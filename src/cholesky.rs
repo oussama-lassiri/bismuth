@@ -1,6 +1,6 @@
 //! Cholesky (LAPACK potrf / potrs / potri), column-major. `Upper`: A = U^T U; `Lower`: A = L L^T. Only the `uplo`
 //! triangle of `A` (diagonal included) is read or written. Slices need only `ld * (cols - 1) + rows`. Factor by
-//! recursive diagonal bisection (split rounded to 16, leaves <= 32): factor A11, TRSM the off-diagonal block, SYRK
+//! blocked panels and recursive diagonal bisection (split rounded to 16, leaves <= 32): factor A11, TRSM the off-diagonal block, SYRK
 //! it out of A22, factor A22. `Err(j)`: the first (0-based) diagonal whose pivot is nonpositive or not finite.
 //! Panics on `ld < max(1, rows)`, a slice shorter than the minimal length, or an overflowing length.
 
@@ -10,9 +10,10 @@ use std::ops::{Add, Div, Mul, Sub};
 type Trsm<T> = fn(crate::Layout, Side, Uplo, Transpose, Diag, usize, usize, T, &[T], usize, &mut [T], usize);
 type Syrk<T> = fn(crate::Layout, Uplo, Transpose, usize, usize, T, &[T], usize, T, &mut [T], usize);
 type Gemm<T> = fn(crate::Layout, Transpose, Transpose, usize, usize, usize, T, &[T], usize, &[T], usize, T, &mut [T], usize);
-type Ops<T> = (Trsm<T>, Syrk<T>, Gemm<T>, fn(T) -> T, T); // (trsm, syrk, gemm, sqrt, one)
-const F64: Ops<f64> = (crate::trsm_f64, crate::syrk_f64, crate::gemm_f64, f64::sqrt, 1.0);
-const F32: Ops<f32> = (crate::trsm_f32, crate::syrk_f32, crate::gemm_f32, f32::sqrt, 1.0);
+type Packed<T> = fn(bool, bool, usize, usize, T, &[T], usize, T, &mut [T], usize) -> bool;
+type Ops<T> = (Trsm<T>, Syrk<T>, Gemm<T>, fn(T) -> T, T, Packed<T>); // (trsm, syrk, gemm, sqrt, one, packed syrk)
+const F64: Ops<f64> = (crate::trsm_f64, crate::syrk_f64, crate::gemm_f64, f64::sqrt, 1.0, crate::blis::syrk_f64);
+const F32: Ops<f32> = (crate::trsm_f32, crate::syrk_f32, crate::gemm_f32, f32::sqrt, 1.0, crate::blis::syrk_f32);
 
 /// Factors the `n x n` `A` in place; on `Err` the factorization stopped at that column.
 pub fn potrf_f64(uplo: Uplo, n: usize, a: &mut [f64], lda: usize) -> Result<(), usize> { potrf(&F64, uplo, n, a, lda) }
@@ -45,12 +46,64 @@ fn potrf<T>(o: &Ops<T>, uplo: Uplo, n: usize, a: &mut [T], lda: usize) -> Result
 where T: Copy + PartialOrd + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output = T> {
     check("A", a.len(), lda, n, n); // re-checked per level on the sub-slice: O(1)
     let (l, one, zero, id) = (uplo == Uplo::Lower, o.4, o.4 - o.4, at(uplo == Uplo::Lower, lda));
+    // On one worker, update an entire block column from the preceding columns. Store its
+    // diagonal factor transposed for the direct NN kernels in the right solve.
+    const SINGLE: usize = 192;
+    if l && n >= 2*SINGLE && crate::pool::threads() == 1 {
+        let mut u = vec![zero; SINGLE*SINGLE];
+        for j in (0..n).step_by(SINGLE) {
+            let (prev, panel) = a.split_at_mut(j * lda);
+            let block = &mut panel[j..];
+            let m = n-j;
+            let d = if m < 2*SINGLE { m } else { SINGLE };
+            if j != 0 { (o.1)(ColMajor, uplo, NoTrans, d, j, zero-one, &prev[j..], lda, one, block, lda); }
+            potrf(o, uplo, d, block, lda).map_err(|i| i+j)?;
+            if m == d { return Ok(()) }
+            if j != 0 {
+                (o.2)(ColMajor, NoTrans, Trans, m-d, d, j, zero-one, &prev[j+d..], lda, &prev[j..], lda, one, &mut block[d..], lda);
+            }
+            for k in 0..d { for i in k..d { u[k+i*d] = block[i+k*lda]; } }
+            (o.0)(ColMajor, Side::Right, Uplo::Upper, NoTrans, Diag::NonUnit, m-d, d, one, &u, d, &mut block[d..], lda);
+        }
+        return Ok(());
+    }
     if n <= 32 { // left-looking unblocked leaf
         for j in 0..n {
             let d = (0..j).fold(a[id(j, j)], |d, k| d - a[id(j, k)] * a[id(j, k)]);
             if bad(d, zero) { return Err(j) }
             a[id(j, j)] = (o.3)(d);
             for i in j + 1..n { a[id(i, j)] = (0..j).fold(a[id(i, j)], |s, k| s - a[id(i, k)] * a[id(j, k)]) / a[id(j, j)] }
+        }
+        return Ok(());
+    }
+    // Capping the panel keeps the trailing update inside one packed K block for both precisions.
+    // The lower panel shares columns with A11 only, so copy just that small triangle and solve in place.
+    const NB: usize = 192;
+    if n >= 2 * NB && crate::pool::threads() > 1 {
+        let mut w = Vec::new();
+        for j in (0..n).step_by(NB) {
+            let b = &mut a[j + j * lda..];
+            let m = n - j;
+            if m < 2 * NB { return potrf(o, uplo, m, b, lda).map_err(|i| i + j) }
+            potrf(o, uplo, NB, b, lda).map_err(|i| i + j)?;
+            let (left, right) = b.split_at_mut(NB * lda);
+            let r = m - NB;
+            if l {
+                w.resize(NB * NB, zero);
+                for k in 0..NB { w[k * NB + k..][..NB-k].copy_from_slice(&left[k * lda + k..][..NB-k]) }
+                (o.0)(ColMajor, Side::Right, uplo, Trans, Diag::NonUnit, r, NB, one, &w, NB, &mut left[NB..], lda);
+                if !(o.5)(true, false, r, NB, zero-one, &left[NB..], lda, one, &mut right[NB..], lda) {
+                    (o.1)(ColMajor, uplo, NoTrans, r, NB, zero-one, &left[NB..], lda, one, &mut right[NB..], lda);
+                }
+            } else {
+                w.clear();
+                for col in right.chunks(lda).take(r) { w.extend_from_slice(&col[..NB]) }
+                (o.0)(ColMajor, Side::Left, uplo, Trans, Diag::NonUnit, NB, r, one, left, lda, &mut w, NB);
+                if !(o.5)(false, true, r, NB, zero-one, &w, NB, one, &mut right[NB..], lda) {
+                    (o.1)(ColMajor, uplo, Trans, r, NB, zero-one, &w, NB, one, &mut right[NB..], lda);
+                }
+                for (col, x) in right.chunks_mut(lda).zip(w.chunks(NB)) { col[..NB].copy_from_slice(x) }
+            }
         }
         return Ok(());
     }

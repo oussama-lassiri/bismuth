@@ -649,6 +649,11 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.70 / 171.88. At 1024 / 2048 
 2026-12-11 · P-SY2 on 6d62d18 · tested tree `22e794b09b` · load 8.70 · gate PASS 66/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 83.88 / 171.08. On one P-core the SY2a candidate lowered 1024 / 2048 / 4096 f64 SYRK from 14.763 / 111.136 / 856.349 to 12.998 / 103.545 / 826.103 ms. f32 fell from 8.755 / 61.372 / 451.085 to 7.252 / 53.356 / 417.057 ms. Five rows faster than paired BLAS. The gate includes 257×513 SYRK in all orientations, large nonzero-beta cancellation in both precisions and fused single-RHS tail checks with padded strides. Grouped B writes remain a separate experiment.
 
+## Row 61 (P-Cpanel) update Cholesky in cache-sized block columns and panels
+
+2026-12-11 · P-Cpanel on 31bf805 · tested tree `062909c71f` · load 8.66 · gate PASS 61/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.65 / 171.93. Lower POTRF at 1024 / 2048 / 4096 on 24 physical cores fell from 8.075 / 13.013 / 74.902 to 7.381 / 6.475 / 36.367 ms. Paired OpenBLAS 1.961 / 7.855 / 47.616 ms. Maximum scaled error 5.663e-16. The 1024 path still loses. On one core the separate Lower S1 measurement improved 7.811 / 48.925 / 346.469 to 7.083 / 46.861 / 325.595 ms. Upper uses the same parallel trailing updates and retains recursive single-worker factorization. The two paths are disjoint by worker count. No POTRI substitution or scaling changes are included.
+
 ## Killed hypotheses
 
 - Z2. Independent column and row strips reduced 24-core ZGETRI 4096 to 871.799 ms, but split range decisions could erase the small imaginary component next to a huge RHS. Z2b bounded growth and passed eight extreme RHS probes (848.140 ms), but a narrower 256-deep update can switch from packed accumulation to independent 64-term partials. Terms 2^55, −2^55, 1 can lose the last unit. Reject both. Preserve full update shapes and parallelize substitution or packing separately.
