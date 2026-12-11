@@ -37,6 +37,8 @@ impl Lib {
     /// names). No path or env var picks it; `path()` is the file `dladdr` reports for `cblas_dgemm`.
     pub fn blas() -> &'static Lib {
         BLAS.get_or_init(|| {
+            // Keep the linked BLAS even under --as-needed when all callers use dynamic lookup.
+            std::hint::black_box(crate::ffi_openblas::cblas_dgemm as *const ());
             let f = Lib { handle: null_mut(), path: "global scope (is OpenBLAS linked?)".into() }.find("cblas_dgemm");
             Lib { handle: null_mut(), path: defining_file(f.unwrap_or_else(|e| panic!("{e}")), "cblas_dgemm") }
         })
