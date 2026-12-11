@@ -103,11 +103,24 @@ fn gemm3m<T>(real: Real<T>, scratch: &'static std::thread::LocalKey<RefCell<Vec<
     // Bound the three planes per matrix. For long reductions accumulate an unscaled output tile
     // before applying alpha and beta once. Full k keeps the range test conservative in each block.
     const TILE: usize = 2048;
-    if prod && m.max(n).max(k) > TILE {
-        let max = |x: &[[T; 2]], ld, r: usize, cols| {
+    // A tall rectangle can fit all three original plane budgets. Join its row tiles
+    // only when the real backend retains its reduction order: full micro-panels in
+    // both precisions, no wide tail, and no long-k skinny dispatch across a work cutoff.
+    let tall = m > TILE && m <= TILE * TILE / n.max(k) && m % 16 == 0
+        && (m % TILE == 0 || m % TILE >= n) && (n > 32 || k <= 128);
+    if prod && !tall && m.max(n).max(k) > TILE {
+        let max = |x: &[[T; 2]], ld, r: usize, cols: usize| {
             let abs = |v: T| if v < zero { -v } else { v };
-            x.chunks(ld).take(cols).flat_map(|col| &col[..r]).map(|v| abs(v[0]) + abs(v[1]))
-                .fold(zero, |mx, v| if v > mx { v } else { mx })
+            let par = r * cols >= 32768 && cols > 1 && crate::pool::threads() > 1;
+            let w = if par { cols.div_ceil(2 * crate::pool::threads()) } else { cols };
+            let peak = Mutex::new(zero);
+            each(par, x.chunks(w * ld).take(cols.div_ceil(w)), |q, y| {
+                let v = y.chunks(ld).take(w.min(cols - q * w)).flat_map(|col| &col[..r])
+                    .map(|v| abs(v[0]) + abs(v[1])).fold(zero, |mx, v| if v > mx { v } else { mx });
+                let mut g = peak.lock().unwrap();
+                if v > *g { *g = v; }
+            });
+            peak.into_inner().unwrap()
         };
         if !(max(a, lda, ar, ac) * max(b, ldb, br, bc) * kf <= lim) { return scalar(c) }
         let mut tmp = if k > TILE { vec![[zero; 2]; m.min(TILE) * n.min(TILE)] } else { Vec::new() };
@@ -119,10 +132,15 @@ fn gemm3m<T>(real: Real<T>, scratch: &'static std::thread::LocalKey<RefCell<Vec<
             for pc in (0..k).step_by(TILE) {
                 block(pc, [one, zero], if pc == 0 { [zero; 2] } else { [one, zero] }, &mut tmp, mb);
             }
-            for j in 0..nb { for i in 0..mb {
-                let (x, [re, im]) = (&mut dst[i + j * ldc], tmp[i + j * mb]);
-                *x = ax(prior(x), re, im);
-            } }
+            let par = mb * nb >= 32768 && crate::pool::threads() > 1;
+            let w = if par { nb.div_ceil(2 * crate::pool::threads()) } else { nb };
+            each(par, dst.chunks_mut(w * ldc).take(nb.div_ceil(w)), |q, y| {
+                for (j, col) in y.chunks_mut(ldc).take(w.min(nb - q * w)).enumerate() {
+                    for (x, &[re, im]) in col[..mb].iter_mut().zip(&tmp[(q * w + j) * mb..]) {
+                        *x = ax(prior(x), re, im);
+                    }
+                }
+            });
         } }
         return;
     }
@@ -214,4 +232,39 @@ fn full_range_and_real_reduction_boundaries() {
     zgemm(Layout::ColMajor, NoTrans, NoTrans, m, n, k, [-1., 0.],
         &vec![[1., 0.]; m * k], m, &b, k, [1., 0.], &mut c, m);
     assert_eq!(c[0], [-1., -e]);
+}
+
+#[test]
+fn tall_updates_and_tiled_range() {
+    use CTranspose::NoTrans;
+    // 64-row remainder just wide enough to retain tall mode, then too narrow.
+    for (m, n, k) in [(2112, 64, 128), (2112, 128, 128), (2112, 24, 512)] {
+        let mut b = vec![[0., 0.]; n * k];
+        for col in b.chunks_mut(k) {
+            (col[0][0], col[64][0], col[65][0]) = (2f64.powi(55), -2f64.powi(55), 1.);
+        }
+        let eval = |rows| {
+            let mut c = vec![[f64::NAN; 2]; rows * n];
+            zgemm(Layout::ColMajor, NoTrans, NoTrans, rows, n, k, [1., 0.], &vec![[1., 0.]; rows * k],
+                rows, &b, k, [0.; 2], &mut c, rows);
+            c
+        };
+        let (all, top, tail) = (eval(m), eval(2048), eval(m - 2048));
+        assert_eq!(all[0], top[0]);
+        assert_eq!(all[m - 1], tail[m - 2049]);
+    }
+    let (m, n, k) = (513, 65, 2049);
+    let mut b = vec![[0., 0.]; n * k];
+    let e = 2f64.powi(-55);
+    b[0] = [1., e];
+    b[k * n - 1] = [f64::MAX / 4., 0.];
+    let mut c = vec![[0., 0.]; (m + 1) * n - 1];
+    let a = vec![[1., 0.]; m * k];
+    zgemm(Layout::ColMajor, NoTrans, NoTrans, 1, n, k, [1., 0.], &a, 1, &b, k, [0.; 2], &mut c, m + 1);
+    assert_eq!(c[0], [1., e]);
+    b[k * n - 1] = [2., 0.];
+    c.fill([f64::NAN; 2]);
+    zgemm(Layout::ColMajor, NoTrans, NoTrans, m, n, k, [2., 0.], &a, m, &b, k, [0.; 2], &mut c, m + 1);
+    assert_eq!(c[c.len() - 1], [4., 0.]);
+    assert!(c[m][0].is_nan());
 }
