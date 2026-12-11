@@ -692,6 +692,13 @@ Legacy protocol, 24 cores. Each entry gives milliseconds and Bismuth’s indepen
 2026-12-12 · P-FairC on a735fa2 · tested tree `a8ca7e7f1b` · load 6.30 · gate PASS 39/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.96 / 172.20. A scheduler probe found 15 OpenBLAS workers consuming 570 ms of CPU during a 37.82 ms Rust 1024 POTRF group. In six instrumented Cholesky groups all pre-existing workers consumed zero CPU during Rust calls after the fix. Before either warmup and at cross-library setup boundaries, the suite now requires the same sleeping threads and identical per-thread CPU counters two milliseconds apart. It retries threads exiting during observation. The warmups, timed regions, three consecutive samples, matrices, masks, validation and reference libraries are unchanged. This addresses cross-library interference and does not count as a kernel gain. On 24 cores, the new complex LU controls for 1024 / 2048 / 4096 were 29.064 / 135.381 / 769.536 ms. Inversion from those factors took 50.400 / 224.527 / 1295.934 ms. Repeated 4096 POTRF measurements varied from 34.732 to 52.941 ms, so repeat multicore results before drawing conclusions.
 
+## Row 66 (P-Z3) parallelize narrow real products within complex GEMM
+
+2026-12-12 · P-Z3 on 9aa98ba · tested tree `1bc2ec43e1` · load 1.94 · gate PASS 64/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.11 / 172.03. Each slab keeps the full reduction boundaries after the global range check. 24 cores, 6 matched rows. Throughput change vs P-FairC-24c was +34.22% geometric mean. Bismuth led OpenBLAS on 0/6.
+ZGETRF c64 at 1024 / 2048 / 4096, ms — before 29.064 / 135.381 / 769.536, after 22.861 / 102.736 / 575.816, OpenBLAS 9.631 / 47.995 / 353.887. Largest reported error 1.52e-13.
+ZGETRI c64 at 1024 / 2048 / 4096, ms — before 50.400 / 224.527 / 1295.934, after 35.711 / 161.265 / 975.181, OpenBLAS 17.134 / 109.876 / 915.218. Largest reported error 7.41e-15.
+
 ## Killed hypotheses
 
 - (Persistent, serial 512³) Fusing A packing into the first six output columns achieved 160.31 f32 vs 163.98 GFLOP/s OpenBLAS. Pairing successive K steps in the packed kernel yielded 161.22 vs 163.39. G6a's eight-stream grouping for A and B delivered 160.98 vs 165.82 and 69.79 vs 73.24 f64. Dropped all three. SY3 groups only the short contiguous runs of six, where cache conflicts hurt transposed-B packing.

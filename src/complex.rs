@@ -126,7 +126,12 @@ fn gemm3m<T>(real: Real<T>, scratch: &'static std::thread::LocalKey<RefCell<Vec<
         } }
         return;
     }
-    let big = m.saturating_mul(n).saturating_mul(k) >= 1 << 24;
+    let work = m.saturating_mul(n).saturating_mul(k);
+    // The real NN direct path is serial, as are sub-threshold packed products. Queue
+    // independent column ranges of all three planes *after* the full range check.
+    let spread = prod && ta == CTranspose::NoTrans && tb == CTranspose::NoTrans && n % 4 == 0
+        && work >= 1 << 18 && (k <= 128 || work < 1 << 24) && crate::pool::threads() > 1;
+    let big = (work >= 1 << 24 || spread) && crate::pool::threads() > 1;
     let cw = |cols: usize| if big { cols.div_ceil(4 * crate::pool::threads()) } else { cols }; // columns per chunk
     let (sa, sb, mn, cn) = (ar * ac, br * bc, m * n, cw(n));
     let len = if prod { 3 * (sa + sb + mn) } else { 0 };
@@ -134,13 +139,28 @@ fn gemm3m<T>(real: Real<T>, scratch: &'static std::thread::LocalKey<RefCell<Vec<
         if s.len() < len { s.resize(len, zero); }
         let (pa, rest) = s[..len].split_at_mut(3 * sa.min(len));
         let (pb, pc) = rest.split_at_mut(3 * sb.min(len));
-        let slow = prod && !(split(big, cw(ac), a, lda, ar, ac, ta == CTranspose::ConjTrans, pa)
-            * split(big, cw(bc), b, ldb, br, bc, tb == CTranspose::ConjTrans, pb) * kf <= lim); // 3M: pc = P1, P2, P3
-        let mut g = |i: usize, j: usize, al: T, be: T, p: usize| real(Layout::ColMajor, rt(ta), rt(tb), m, n, k, al,
-            &pa[i * sa..][..sa], ar, &pb[j * sb..][..sb], br, be, &mut pc[p * mn..][..mn], m);
+        let slow = prod && !(split(big && sa >= 16384, cw(ac), a, lda, ar, ac, ta == CTranspose::ConjTrans, pa)
+            * split(big && sb >= 16384, cw(bc), b, ldb, br, bc, tb == CTranspose::ConjTrans, pb) * kf <= lim);
         if slow { return scalar(c) }
-        if prod { (0..3).for_each(|i| g(i, i, one, zero, i)); }
-        each(big, c.chunks_mut(cn * ldc).take(n.div_ceil(cn)), |q, cc| for jj in 0..cn.min(n - q * cn) {
+        if spread {
+            // Preserve blis::gemm's reduction boundaries. For k=65..128 a wide direct
+            // product must stay wider than m (otherwise direct uses 64-term chunks).
+            // For k>128 never shrink a packed call to the n<=32 direct path. All pieces
+            // are multiples of 4 and the last absorbs the remainder, including odd m.
+            let min = if k > 128 { 36 } else if k > 64 && n > m { (m / 4 + 1) * 4 } else { 4 };
+            let parts = (n / min).clamp(1, crate::pool::threads().div_ceil(3));
+            let w = n / parts / 4 * 4;
+            let jobs = pc.chunks_mut(mn).enumerate().flat_map(|(p, plane)| {
+                let (head, tail) = plane.split_at_mut((parts - 1) * w * m);
+                head.chunks_mut(w * m).chain(std::iter::once(tail)).enumerate().map(move |(j, x)| (p, j * w, x))
+            });
+            each(true, jobs, |_, (p, j, x)| real(Layout::ColMajor, rt(ta), rt(tb), m, x.len() / m, k, one,
+                &pa[p * sa..][..sa], ar, &pb[p * sb + j * br..][..x.len() / m * br], br, zero, x, m));
+        } else if prod {
+            for p in 0..3 { real(Layout::ColMajor, rt(ta), rt(tb), m, n, k, one, &pa[p * sa..][..sa], ar,
+                &pb[p * sb..][..sb], br, zero, &mut pc[p * mn..][..mn], m) }
+        }
+        each(big && mn >= 16384, c.chunks_mut(cn * ldc).take(n.div_ceil(cn)), |q, cc| for jj in 0..cn.min(n - q * cn) {
             for (x, o) in cc[jj * ldc..][..m].iter_mut().zip((q * cn + jj) * m..) {
                 let t = prior(x);
                 *x = if !prod { t }
@@ -164,4 +184,34 @@ fn tile_cancellation_before_scaling() {
     a[2048..2050].fill([f64::MAX, 0.]);
     zgemm(Layout::ColMajor, NoTrans, NoTrans, 1, 1, 4096, [1., 0.], &a, 1, &b, 4096, [0.; 2], &mut c, 1);
     assert_eq!(c, [[f64::MAX, 0.]]);
+}
+
+#[test]
+fn full_range_and_real_reduction_boundaries() {
+    use CTranspose::NoTrans;
+    // A partial last slab, two 64-wide partials versus a continuous sum, and a
+    // packed product that must not turn into the n <= 32 direct case.
+    for (m, n, k) in [(128, 524, 128), (256, 124, 128), (128, 132, 256), (129, 260, 96)] {
+        let (a, mut b) = (vec![[1., 0.]; m * k], vec![[0., 0.]; n * k]);
+        for (j, col) in b.chunks_mut(k).enumerate() {
+            let h = 2f64.powi(55);
+            (col[0][0], col[64][0], col[65][0]) = if j % 2 == 0 { (h, -h, 1.) } else { (1., h, -h) };
+        }
+        let eval = || {
+            let mut c = vec![[7., 8.]; (m + 3) * n - 3];
+            zgemm(Layout::ColMajor, NoTrans, NoTrans, m, n, k, [1., 0.], &a, m, &b, k, [0.; 2], &mut c, m + 3);
+            c
+        };
+        let result = eval();
+        crate::pool::run(1, &|| assert!(eval() == result, "different sums at {m}x{n}x{k}"));
+    }
+    let (m, n, k) = (64, 132, 64);
+    let mut b = vec![[0., 0.]; k * n];
+    let e = 2f64.powi(-55);
+    b[0] = [1., e];
+    b[k * (n - 1)] = [f64::MAX / 4., 0.];
+    let mut c = vec![[0., 0.]; m * n];
+    zgemm(Layout::ColMajor, NoTrans, NoTrans, m, n, k, [-1., 0.],
+        &vec![[1., 0.]; m * k], m, &b, k, [1., 0.], &mut c, m);
+    assert_eq!(c[0], [-1., -e]);
 }
