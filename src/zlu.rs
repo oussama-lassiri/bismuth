@@ -84,18 +84,40 @@ fn rec(s: &mut Vec<C>, m: usize, n: usize, a: &mut [C], lda: usize, ipiv: &mut [
     if k <= 8 { // unblocked: pivot, swap the panel's rows, scale below the pivot, rank-1 update the panel's rest
         let mut info = Ok(());
         for j in 0..k {
-            let p = (j..m).fold(j, |p, i| {
-                let (x,y) = (a[i+j*lda], a[p+j*lda]);
-                let bigger = if cabs1(x).is_infinite() && cabs1(y).is_infinite() {
-                    cabs1(x.map(|v| v*0.5)) > cabs1(y.map(|v| v*0.5))
-                } else { cabs1(x) > cabs1(y) };
-                if bigger { i } else { p }
-            });
+            let col = &a[j * lda..][..m];
+            let (mut p, mut best) = (j, cabs1(col[j]));
+            let mut finite = best.is_finite();
+            for (i, &v) in col.iter().enumerate().skip(j + 1) {
+                let mag = cabs1(v);
+                finite &= mag.is_finite();
+                if mag > best || (best.is_infinite() && mag.is_infinite()
+                    && cabs1(v.map(|x| x * 0.5)) > cabs1(col[p].map(|x| x * 0.5))) {
+                    (p, best) = (i, mag);
+                }
+            }
             ipiv[j] = p;
             if p != j { for c in 0..n { a.swap(j + c * lda, p + c * lda) } }
-            let d = a[j + j * lda];
-            if d == ZERO { info = info.and(Err(j)) } else { for i in j + 1..m { a[i + j * lda] = div(a[i + j * lda], d) } }
-            for c in j + 1..n { let f = a[j + c * lda]; for i in j + 1..m { a[i + c * lda] = sub(a[i + c * lda], mul(a[i + j * lda], f)) } }
+            let panel = &mut a[j * lda..];
+            let (col, trailing) = panel.split_at_mut(lda.min(panel.len()));
+            let (d, below) = (col[j], &mut col[j + 1..m]);
+            if d == ZERO { info = info.and(Err(j)) }
+            // Pivoting bounds every component by best. With a normal pivot and that
+            // upper bound, every Smith division uses scale 1. Share only r and den.
+            else if finite && best <= f64::MAX / 2. && d[0].abs().max(d[1].abs()) >= f64::MIN_POSITIVE {
+                if d[1].abs() <= d[0].abs() {
+                    let r = d[1] / d[0];
+                    let den = d[0] + d[1] * r;
+                    for v in &mut *below { *v = [(v[0] + v[1] * r) / den, (v[1] - v[0] * r) / den] }
+                } else {
+                    let r = d[0] / d[1];
+                    let den = d[0] * r + d[1];
+                    for v in &mut *below { *v = [(v[0] * r + v[1]) / den, (v[1] * r - v[0]) / den] }
+                }
+            } else { for v in &mut *below { *v = div(*v, d) } }
+            for c in trailing.chunks_mut(lda).take(n - 1 - j) {
+                let f = c[j];
+                for (x, &l) in c[j + 1..m].iter_mut().zip(&*below) { *x = sub(*x, mul(l, f)) }
+            }
         }
         return info;
     }
@@ -255,4 +277,21 @@ fn padded_parallel_solves_keep_the_full_update_range() {
     trsm_rlu(cols, n, &mut x, cols + 1, &a, ld);
     assert_eq!(x[0], [-1., -e]);
     assert_eq!(x[cols - 1], [-h, 0.]);
+}
+
+#[test]
+fn pivot_ties_and_smith_scales() {
+    let (tiny, small, h) = (f64::from_bits(1), f64::MIN_POSITIVE, f64::MAX);
+    for d in [[1., -2.], [3., 1.], [-tiny, tiny], [small, -tiny], [h * 0.5, 0.], [h, h]] {
+        let v = [d[1], -d[0]];
+        let mut a = [d, v, [0., 0.]];
+        let mut piv = [2];
+        zgetrf(3, 1, &mut a, 17, &mut piv).unwrap();
+        assert_eq!(piv, [0]);
+        assert_eq!(a[1].map(f64::to_bits), div(v, d).map(f64::to_bits));
+    }
+    let mut a = [[h, h * 0.25], [h * 0.75, h], [h, h * 0.75]];
+    let mut piv = [0];
+    zgetrf(3, 1, &mut a, 3, &mut piv).unwrap();
+    assert_eq!(piv, [1]);
 }
