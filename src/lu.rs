@@ -98,3 +98,85 @@ fn getrs<T: Copy>(o: Ops<T>, trans: Transpose, n: usize, nrhs: usize, a: &[T], l
     for (uplo, diag) in if nt { [l, u] } else { [u, l] } { o.1(ColMajor, Left, uplo, trans, diag, n, nrhs, o.3, a, lda, b, ldb) }
     if !nt { laswp(b, ldb, nrhs, &ipiv[..n], 0, true) }
 }
+/// Inverts `A` in place from the `n x n` factorization `A = P L U` of [`getrf_f64`] (LAPACK `dgetri`): `U` is
+/// inverted recursively, then `X L = U^-1` is solved by column blocks right to left and the column swaps are undone.
+/// `Err(j)`: `U[j][j]` is exactly zero (the first such `j`); `A` is then unchanged.
+/// Panics on `lda < max(1, n)`, `a` shorter than the minimal LAPACK length, `ipiv.len() < n` or `ipiv[i]` outside `i..n`.
+pub fn getri_f64(n: usize, a: &mut [f64], lda: usize, ipiv: &[usize]) -> Result<(), usize> {
+    getri(O64, n, a, lda, ipiv)
+}
+/// Single-precision [`getri_f64`].
+pub fn getri_f32(n: usize, a: &mut [f32], lda: usize, ipiv: &[usize]) -> Result<(), usize> {
+    getri(O32, n, a, lda, ipiv)
+}
+fn getri<T>(o: Ops<T>, n: usize, a: &mut [T], lda: usize, ipiv: &[usize]) -> Result<(), usize>
+where T: Copy + PartialOrd + Sub<Output = T> + Mul<Output = T> + Div<Output = T> {
+    chk("getri", "a", a.len(), lda, n, n);
+    assert!(ipiv.len() >= n, "bismuth::getri: ipiv has {} elements, needs {n}", ipiv.len());
+    if let Some(i) = (0..n).find(|&i| ipiv[i] < i || ipiv[i] >= n) { panic!("bismuth::getri: ipiv[{i}]={} outside {i}..{n}", ipiv[i]) }
+    let ((gemm, trsm, _, one, _), zero) = (o, o.3 - o.3);
+    if let Some(j) = (0..n).find(|&j| a[j + j * lda] == zero) { return Err(j) }
+    if n == 0 { return Ok(()) }
+    o.4.with(|s| {
+        let s = &mut *s.borrow_mut();
+        trtri(o, s, n, a, lda);
+        let nb = n.min(64); // W = strict lower of L's column block, rows j..n, ld n: n * nb scratch
+        if s.len() < n * nb { s.resize(n * nb, zero) }
+        let mut j = (n - 1) / nb * nb;
+        loop { // X[:, j..j+jb] = (U^-1[:, j..j+jb] - X[:, j+jb..] L[j+jb.., j..j+jb]) L[j..j+jb, j..j+jb]^-1
+            let jb = nb.min(n - j);
+            for c in 0..jb { for i in j + c + 1..n { s[i + c * n] = a[i + (j + c) * lda]; a[i + (j + c) * lda] = zero } }
+            let (l, r) = a.split_at_mut(if j + jb == n { a.len() } else { (j + jb) * lda });
+            if j + jb < n { gemm(ColMajor, NoTrans, NoTrans, n, jb, n - j - jb, zero - one, r, lda, &s[j + jb..], n, one, &mut l[j * lda..], lda) }
+            trsm(ColMajor, crate::Side::Right, Uplo::Lower, NoTrans, Diag::Unit, n, jb, one, &s[j..], n, &mut l[j * lda..], lda);
+            if j == 0 { break }
+            j -= nb;
+        }
+    });
+    for j in (0..n - 1).rev() { let p = ipiv[j]; if p != j { for i in 0..n { a.swap(i + j * lda, i + p * lda) } } }
+    Ok(())
+}
+/// Inverts the upper triangle of the `n x n` block in place (non-unit, LAPACK `trtri`); the strict lower part stays.
+/// `U12 := -U11^-1 U12 U22^-1` by two TRSMs on the original diagonal blocks, then both blocks recurse.
+fn trtri<T>(o: Ops<T>, s: &mut Vec<T>, n: usize, a: &mut [T], lda: usize)
+where T: Copy + PartialOrd + Sub<Output = T> + Mul<Output = T> + Div<Output = T> {
+    let ((_, trsm, _, one, _), zero) = (o, o.3 - o.3);
+    if n <= 8 { // column j: x = -d * T x with T the already inverted leading block, i ascending in place
+        for j in 0..n {
+            let d = one / a[j + j * lda];
+            a[j + j * lda] = d;
+            for i in 0..j {
+                a[i + j * lda] = (i..j).fold(zero, |acc, l|
+                    acc - scaled_product(a[i + l * lda], a[l + j * lda], d, zero));
+            }
+        }
+        return;
+    }
+    let n1 = (n / 2 / 8 * 8).max(8);
+    let n2 = n - n1;
+    let (l, r) = a.split_at_mut(n1 * lda);
+    trsm(ColMajor, Left, Uplo::Upper, NoTrans, Diag::NonUnit, n1, n2, zero - one, l, lda, r, lda);
+    if s.len() < n2 * n2 { s.resize(n2 * n2, zero) }
+    for j in 0..n2 { s[j * n2..][..n2].copy_from_slice(&r[n1 + j * lda..][..n2]) } // U22 copied out: shares columns with U12
+    trsm(ColMajor, crate::Side::Right, Uplo::Upper, NoTrans, Diag::NonUnit, n1, n2, one, &s[..n2 * n2], n2, r, lda);
+    trtri(o, s, n1, l, lda);
+    trtri(o, s, n2, &mut r[n1..], lda);
+}
+
+/// Pair the smallest magnitude with the largest before applying the third factor in an inverse leaf.
+pub(crate) fn scaled_product<T>(u: T, v: T, d: T, zero: T) -> T
+where T: Copy + PartialOrd + Sub<Output = T> + Mul<Output = T> {
+    let abs = |x: T| if x < zero { zero - x } else { x };
+    let (a,b) = if abs(u) < abs(v) { (u,v) } else { (v,u) };
+    if abs(d) < abs(a) { (d*b)*a } else if abs(d) > abs(b) { (d*a)*b } else { (a*b)*d }
+}
+
+#[test]
+fn scaled_inverse_with_minimal_storage() {
+    for (x,y,z,expected) in [(1e150,1e-200,1e-150,-1e-200), (1e-300,1e100,1e200,-1e200)] {
+        let mut a = [x,0.,17.,y,z];
+        getri_f64(2,&mut a,3,&[0,1]).unwrap();
+        assert_eq!(a[2],17.);
+        assert!((a[3]/expected-1.).abs() < 1e-14);
+    }
+}

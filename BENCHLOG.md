@@ -432,6 +432,11 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.44 / 172.10. First LU implem
 2026-12-11 · B0b on 98da6be · tested tree `f68e1117ec` · load 6.16 · gate PASS 114/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.74 / 171.06. The timing frame rejects nonfinite output, checks results after timing, and flags low utilization. Separate children set affinity and the OpenBLAS thread count. NaN injection and incorrect accumulation failed. No runtime library changes.
 
+## Row 26 (C1b) invert partial-pivot LU with recursive triangular inversion
+
+2026-12-11 · C1b on b4bf8f1 · tested tree `d4553ac0c3` · load 1.15 · gate PASS 84/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.41 / 171.80. First getri implementation. Audit caught a rightmost block split beyond minimum storage. After the fix, 84 cases per precision including padding trimmed after the last column reached at most 4.69e-5 and 6.84e-4 of tolerance. The 1e-300 / 1e100 / 1e200 leaf probe and the reciprocal scaling case passed.
+
 ## Killed hypotheses
 
 - Huge pages for the pack buffers (2 MiB-aligned, MADV_HUGEPAGE before first touch; THP is in `madvise` mode):

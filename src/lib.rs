@@ -19,7 +19,7 @@ pub use batch::{gemm_batched_f32, gemm_batched_f64, gemm_strided_batched_f32, ge
 pub use complex::{cgemm, zgemm, CTranspose};
 pub use level3::{syrk_f32, syrk_f64, trsm_f32, trsm_f64, Diag, Side, Uplo};
 pub mod lu;
-pub use lu::{gesv_f32, gesv_f64, getrf_f32, getrf_f64, getrs_f32, getrs_f64};
+pub use lu::{getri_f32, getri_f64, gesv_f32, gesv_f64, getrf_f32, getrf_f64, getrs_f32, getrs_f64};
 mod blis;
 mod pool;
 mod ukr;

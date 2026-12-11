@@ -5,29 +5,30 @@ step. Newest entry first.
 
 ---
 
-## Astra follow-through · C1a
+## Astra follow-through · C1b
 
-The commit containing this entry includes C1a. Its gate passed. `main` tracks accepted commits on
+The commit containing this entry includes C1b. Its gate passed. `main` tracks accepted commits on
 `astra-interim`. Recent commits before this one
 
+- b4bf8f1 bench: compare matched OpenBLAS and Rust calls in isolated suites (B0b)
+- 98da6be feat: partial pivot LU factorization and solves (C1a)
 - 0fea769 perf: solve independent right-hand sides in parallel (B3d)
 - ec24cde test: check both triangular solves against OpenBLAS (B3c)
 - cfca09b test: compare complex products with the linked OpenBLAS (B2b-final)
-- fc5cb23 feat: recursive symmetric rank-k updates in both precisions (B3b)
 
 Gate control at 2048³ on one core, in GFLOP/s. Multi-core gate samples are diagnostics only.
 
 | Precision | OpenBLAS | Bismuth |
 |---|---:|---:|
-| f64 | 76.00 | 84.44 |
-| f32 | 166.65 | 172.10 |
+| f64 | 76.06 | 84.41 |
+| f32 | 166.69 | 171.80 |
 
-SYRK, complex verification, the loader link fix, TRSM verification, parallel left solves and real LU have landed.
-The SYRK overflow and no-op probes and all four empty getrs cases pass. Parallel TRSM changes the summation order
-on some shapes, with maximum sweep residuals 1.3e-15 / 1.7e-7. Next are real inverse, Cholesky and the dedicated
-benchmark. The leading unknowns are LU panel time and the cost of the 3M planes. The eight-core deficit remains.
+Real LU inverse uses blocked triangular inversion and a right-to-left solve. All 168 inverse cases pass with the
+last column trimmed to minimum length. Added scaled-leaf handling. The comparison frame is in place. Next are
+Cholesky, category measurements and solver residuals. Main risks remain serial panel work and memory traffic.
+The two OpenBLAS builds on 24 cores had 2048³ f64 medians 568.19 and 565.83 GFLOP/s, with large run variation.
 
-Evidence in `../bismuth-coordinator/iter/C1a.out`, `.test`, `.review`. See BENCHLOG for killed attempts.
+Evidence in `../bismuth-coordinator/iter/C1b.out`, `.test`, `.review`. See BENCHLOG for killed attempts.
 No sweep tag. Earlier in-flight lists below are historical.
 
 ## 2026-12-11 (leg 3, in progress): Stages A-D brief ("dominance")
