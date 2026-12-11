@@ -109,3 +109,72 @@ pub fn zgetrs(trans: crate::CTranspose, n: usize, nrhs: usize, a: &[[f64; 2]], l
     for d in if nt { [true, false] } else { [false, true] } { trs(d, d, trans, n, nrhs, a, lda, b, ldb) } // (lower, unit)
     if !nt { laswp(b, ldb, nrhs, &ipiv[..n], 0, true) }
 }
+/// Inverts `A` in place from the `n x n` factorization `A = P L U` of [`zgetrf`] (LAPACK `zgetri`): `U` is inverted by
+/// recursive diagonal bisection, then `X L = U^-1` is solved by column blocks right to left (block update by [`zgemm`],
+/// small unit triangular solve) and the column swaps are undone. Only rows `0..n` of the first `n` columns are written.
+/// `Err(j)`: `U[j][j]` is exactly zero (the first such `j`); `A` is then unchanged.
+/// Panics on `lda < max(1, n)`, `a` shorter than the minimal LAPACK length, `ipiv.len() < n` or `ipiv[i]` outside `i..n`.
+pub fn zgetri(n: usize, a: &mut [[f64; 2]], lda: usize, ipiv: &[usize]) -> Result<(), usize> {
+    chk("zgetri", "a", a.len(), lda, n, n);
+    assert!(ipiv.len() >= n, "bismuth::zgetri: ipiv has {} elements, needs {n}", ipiv.len());
+    if let Some(i) = (0..n).find(|&i| ipiv[i] < i || ipiv[i] >= n) { panic!("bismuth::zgetri: ipiv[{i}]={} outside {i}..{n}", ipiv[i]) }
+    if let Some(j) = (0..n).find(|&j| a[j + j * lda] == ZERO) { return Err(j) }
+    if n == 0 { return Ok(()) }
+    ztrtri(n, a, lda);
+    let nb = n.min(64); // W = strict lower of L's column block, rows j..n, ld n
+    let mut w = vec![ZERO; n * nb];
+    let mut j = (n - 1) / nb * nb;
+    loop { // X[:, j..j+jb] = (U^-1[:, j..j+jb] - X[:, j+jb..] L[j+jb.., j..j+jb]) L[j..j+jb, j..j+jb]^-1
+        let jb = nb.min(n - j);
+        for c in 0..jb { for i in j + c + 1..n { w[i + c * n] = a[i + (j + c) * lda]; a[i + (j + c) * lda] = ZERO } }
+        let (l, r) = a.split_at_mut(if j + jb == n { a.len() } else { (j + jb) * lda });
+        if j + jb < n { zgemm(ColMajor, NoTrans, NoTrans, n, jb, n - j - jb, NEG, r, lda, &w[j + jb..], n, ONE, &mut l[j * lda..], lda) }
+        for c in (0..jb).rev() { // X[:, c] -= sum_{k > c} X[:, k] L[k, c], unit diagonal
+            for k in c + 1..jb { let f = w[j + k + c * n];
+                for i in 0..n { l[i + (j + c) * lda] = sub(l[i + (j + c) * lda], mul(l[i + (j + k) * lda], f)) } }
+        }
+        if j == 0 { break }
+        j -= nb;
+    }
+    for j in (0..n - 1).rev() { let p = ipiv[j]; if p != j { for i in 0..n { a.swap(i + j * lda, i + p * lda) } } }
+    Ok(())
+}
+/// Inverts the upper triangle of the `n x n` block in place (non-unit); the strict lower part stays. Recursion: invert
+/// `U22`, `U12 := -U12 U22^-1` by [`zgemm`] on zero-padded copies, `U12 := U11^-1 U12` by [`trs`], then invert `U11`.
+fn ztrtri(n: usize, a: &mut [C], lda: usize) {
+    if n <= 8 { // column j: U^-1[i][j] = -(sum_{l=i..j} U^-1[i][l] U[l][j]) / U[j][j], i ascending in place
+        for j in 0..n {
+            let d = div(ONE, a[j + j * lda]);
+            a[j + j * lda] = d;
+            for i in 0..j {
+                let s = (i..j).fold(ZERO, |acc, l| sub(acc, mul(a[i + l * lda], a[l + j * lda])));
+                a[i + j * lda] = mul(s, d);
+            }
+        }
+        return;
+    }
+    let n1 = (n / 2 / 8 * 8).max(8);
+    let n2 = n - n1;
+    let (l, r) = a.split_at_mut(n1 * lda);
+    ztrtri(n2, &mut r[n1..], lda);
+    let (mut s, mut t) = (Vec::with_capacity(n1 * n2), vec![ZERO; n2 * n2]); // U12 and upper U22^-1 copied out
+    for j in 0..n2 { s.extend_from_slice(&r[j * lda..][..n1]); t[j * n2..][..=j].copy_from_slice(&r[n1 + j * lda..][..=j]) }
+    zgemm(ColMajor, NoTrans, NoTrans, n1, n2, n2, NEG, &s, n1, &t, n2, ZERO, r, lda);
+    trs(false, false, NoTrans, n1, n2, l, lda, r, lda);
+    ztrtri(n1, l, lda);
+}
+
+#[test]
+fn scaled_division_and_bad_pivot() {
+    let mut col = [[1e308,1e308];2];
+    zgetrf(2,1,&mut col,2,&mut [0]).unwrap();
+    assert_eq!(col[1],[1.,0.]);
+    zgetri(1,&mut col,1,&[0]).unwrap();
+    assert_eq!(col[0],[5e-309,-5e-309]);
+    let mut b = [[1.,0.],[2.,0.],[3.,0.]];
+    let orig = b;
+    let err = std::panic::catch_unwind(std::panic::AssertUnwindSafe(||
+        zgetrs(NoTrans,2,1,&[[1.,0.];4],2,&[2,1],&mut b,3)));
+    assert!(err.is_err());
+    assert_eq!(b,orig);
+}
