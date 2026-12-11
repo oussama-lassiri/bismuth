@@ -87,7 +87,21 @@ where T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output
     if d <= 8 { // Step k (in solve order) solves x_k, then removes it from its targets t; at(i, k) = op(A)(i, k).
         let (order, targets) = (|s: usize| if fwd { s } else { d - 1 - s }, |k: usize| if fwd { k + 1..d } else { 0..k });
         if left { // per column of B: x = column j, b_t -= op(A)(t, k) * x_k
-            for x in b.chunks_mut(ldb).take(o) { for k in (0..d).map(order) {
+            let done = if d == 8 { o / 4 * 4 } else { 0 }; // d == 8: 4 columns at a time, each in the scalar order
+            if d == 8 && done > 0 { // stage op(A) once: c[k][t] = op(A)(t, k) on the solved triangle, diagonal unless unit
+                let mut c = [[zero; 8]; 8];
+                for k in 0..8 { for t in targets(k) { c[k][t] = at(t, k) } if !unit { c[k][k] = at(k, k) } }
+                for q in b.chunks_mut(4 * ldb).take(o / 4) {
+                    let mut v = [[zero; 4]; 8]; // v[i][l] = row i of column l
+                    for (l, x) in q.chunks(ldb).enumerate() { for (r, &xi) in v.iter_mut().zip(x) { r[l] = xi } }
+                    for k in (0..8).map(order) {
+                        if !unit { let dk = c[k][k]; for y in &mut v[k] { *y = *y / dk } }
+                        for t in targets(k) { let (ct, vk) = (c[k][t], v[k]); for (y, &x) in v[t].iter_mut().zip(&vk) { *y = *y - ct * x } }
+                    }
+                    for (l, x) in q.chunks_mut(ldb).enumerate() { for (xi, r) in x.iter_mut().zip(&v) { *xi = r[l] } }
+                }
+            }
+            for x in b.chunks_mut(ldb).take(o).skip(done) { for k in (0..d).map(order) {
                 if !unit { x[k] = x[k] / at(k, k) }
                 for t in targets(k) { x[t] = x[t] - at(t, k) * x[k] }
             } }

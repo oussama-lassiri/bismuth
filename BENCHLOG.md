@@ -594,6 +594,11 @@ The pre-dispatch and final builds both showed intermittent 1024³ f32 slowdowns.
 2026-12-11 · P-H1 on 93ac04b · tested tree `6cbcad691b` · load 6.37 · gate PASS 29/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 83.93 / 171.88. POTRI f64 medians at 2048 / 4096 on the same host went from 191.465 / 1438.650 to 125.868 / 906.398 ms on one core and from 52.458 / 289.751 to 36.363 / 186.113 ms on 24. OpenBLAS took 89.962 / 674.410 and 17.572 / 110.118 ms respectively. Both triangles passed minimal-stride tests and extra padded 513 and 1025 cases. The new split changes the order of sums. The worst measured residual was 1.3e-15, and multicore utilization remains low.
 
+## Row 50 (P-T1) solve four independent triangular columns per leaf
+
+2026-12-11 · P-T1 on bfd3a51 · tested tree `de7ec27681` · load 3.89 · gate PASS 16/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.81 / 172.15. TRSM 1T f64 / f32 at 1024 went from 20.836 / 13.647 to 19.407 / 10.744 ms (+7.4% / +27.0% throughput). The integrated f64 gain missed the 10% estimate. All six 1T cases improved, with 12.4% geometric mean throughput gain. At 2048 on 24 cores, alternating old / new binaries gave 18.3–18.6 / 17.4–17.6 ms in f64 and 9.2–9.4 / 8.5–8.6 in f32. 4096 f64 varied from 119 to 149 ms for both versions. No repeatable win claimed there. The tile matched scalar solves bitwise across all flags in the auxiliary check.
+
 ## Killed hypotheses
 
 - 2026-12-11, P-L1 on 93ac04b, cache pivot magnitude, skip identity swaps, disjoint rank-one slices and no scratch zero fill.
