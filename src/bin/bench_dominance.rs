@@ -1,0 +1,114 @@
+//! `bench_dominance [category ...]` (none = all): OpenBLAS (`bismuth::dl`) vs bismuth in pinned 1t/8p/24c children.
+#[cfg(not(feature = "bench"))] fn main() { panic!("enable the bench feature") }
+#[cfg(feature = "bench")] fn main() { bench::run() }
+#[cfg(feature = "bench")]
+mod bench {
+use bismuth::{dl::Lib, ffi_openblas::corename, gemm_f32, gemm_f64, Layout::ColMajor, Transpose::NoTrans};
+use std::{ffi::c_int, hint::black_box, process::{Command, Stdio}, time::{Duration, Instant}};
+const CATS: &[&str] = &["gemm"];
+extern "C" {
+    fn sched_setaffinity(pid: i32, cpusetsize: usize, mask: *const u64) -> i32;
+    fn clock_gettime(clock: c_int, ts: *mut [i64; 2]) -> c_int; // struct timespec on x86_64 Linux
+}
+fn rows(cat: &str, th: &str) { match cat { "gemm" => rows_gemm(th), c => panic!("unknown category {c}") } }
+fn suite_cpus(name: &str) -> Vec<usize> {
+    let p: Vec<usize> = (0..16).step_by(2).collect(); // one logical CPU per P-core; E-cores are 16-31
+    match name { "1t" => vec![4], "8p" => p, "24c" => p.into_iter().chain(16..32).collect(), s => panic!("{s}?") }
+}
+fn pin_all_threads(cpus: &[usize]) { // every thread of this process, OpenBLAS workers included
+    let mask = cpus.iter().fold([0u64; 16], |mut m, &c| { m[c / 64] |= 1 << (c % 64); m });
+    for entry in std::fs::read_dir("/proc/self/task").expect("/proc/self/task") {
+        let tid: i32 = entry.unwrap().file_name().to_string_lossy().parse().unwrap();
+        // SAFETY: mask is a valid 1024-bit cpu_set_t that outlives the call.
+        let rc = unsafe { sched_setaffinity(tid, std::mem::size_of_val(&mask), mask.as_ptr()) };
+        assert_eq!(rc, 0, "sched_setaffinity({tid}) failed: {}", std::io::Error::last_os_error());
+    }
+}
+fn cpu_secs() -> f64 {
+    let mut ts = [0i64; 2]; // SAFETY: `ts` is a valid, writable struct timespec; 2 = CLOCK_PROCESS_CPUTIME_ID.
+    (unsafe { clock_gettime(2, &mut ts) } == 0).then(|| ts[0] as f64 + ts[1] as f64 * 1e-9).expect("clock_gettime")
+}
+fn run_for(ms: u64, f: &mut impl FnMut()) -> f64 { // >= 1 call and >= `ms`; returns seconds per call
+    let (t, mut n) = (Instant::now(), 0u32);
+    loop { f(); n += 1; if t.elapsed() >= Duration::from_millis(ms) { return t.elapsed().as_secs_f64() / n as f64 } }
+}
+/// Warmup >= 50 ms, then 3 consecutive >= 30 ms reps -> (s/call, process cpu/wall) of the median-time rep.
+fn time3(mut f: impl FnMut()) -> (f64, f64) {
+    run_for(50, &mut f);
+    let mut rep = || { let (w, c) = (Instant::now(), cpu_secs()); let t = run_for(30, &mut f);
+        (t, (cpu_secs() - c) / w.elapsed().as_secs_f64()) };
+    let mut reps = [rep(), rep(), rep()]; *reps.select_nth_unstable_by(1, |x, y| x.0.total_cmp(&y.0)).1
+}
+/// Panics on non-finite output or `max |bi - ob| > bound`; returns `max |bi - ob| / max |ob|` (abs if /0).
+fn check<T: Copy + Into<f64>>(name: &str, bi: &[T], ob: &[T], bound: f64) -> f64 {
+    assert_eq!(bi.len(), ob.len());
+    let (mut d, mut m) = (0f64, 0f64);
+    for (i, (x, y)) in bi.iter().zip(ob).map(|(&x, &y)| (x.into(), y.into())).enumerate() {
+        assert!(x.is_finite() && y.is_finite(), "{name}: non-finite output at {i} (bismuth {x}, OpenBLAS {y})");
+        (d, m) = (d.max((x - y).abs()), m.max(y.abs()));
+    }
+    assert!(d <= bound, "{name}: max |bismuth - OpenBLAS| = {d:.3e} exceeds the pass bound {bound:.3e}");
+    if m == 0.0 { d } else { d / m }
+}
+/// Times `ob`, `bi` on NaN-filled C (beta 0 overwrites all), checks the C each last timed call left; prints a ROW.
+fn row<T: Copy + From<f32> + Into<f64>>(cat: &str, shape: &str, ty: &str, th: &str, len: usize, bound: f64,
+    ob_first: bool, mut ob: impl FnMut(&mut [T]), mut bi: impl FnMut(&mut [T])) {
+    let name = format!("{cat} {shape} {ty} {th}");
+    let (mut c_ob, mut c_bi) = (vec![T::from(f32::NAN); len], vec![T::from(f32::NAN); len]);
+    let mut tob = || time3(|| { ob(black_box(&mut c_ob)); black_box(&c_ob); });
+    let mut tbi = || time3(|| { bi(black_box(&mut c_bi)); black_box(&c_bi); });
+    let ((t_ob, u_ob), (t_bi, u_bi)) = if ob_first { (tob(), tbi()) } else { let b = tbi(); (tob(), b) };
+    let err = check(&name, &c_bi, &c_ob, bound);
+    let n: f64 = th.split(' ').next().unwrap().parse().unwrap(); let hot = n > 1.0 && u_ob.min(u_bi) < 0.9 * n;
+    if hot { eprintln!("WARNING: {name}: low utilization, cpu/wall OB {u_ob:.2} BI {u_bi:.2} < 0.9 x {n} threads") }
+    println!("ROW\t{cat}\t{shape}\t{ty}\t{th}\t{:.3}\t{:.3}\t{:.2}\t{err:.1e}\t{u_ob:.1}\t{u_bi:.1}{}",
+        t_ob * 1e3, t_bi * 1e3, t_ob / t_bi, if hot { " ⚠ low utilization" } else { "" });
+}
+fn rand(len: usize, mut s: u64) -> Vec<f64> { // xorshift64 -> [-1, 1)
+    (0..len).map(|_| { s ^= s << 13; s ^= s >> 7; s ^= s << 17; (s >> 11) as f64 * 2f64.powi(-52) - 1.0 }).collect()
+}
+type Gemm<T> = unsafe extern "C" fn(c_int, c_int, c_int, c_int, c_int, c_int, T, *const T, c_int, *const T, c_int,
+    T, *mut T, c_int);
+fn rows_gemm(th: &str) {
+    let (n, ni, shape, blas) = (2048usize, 2048 as c_int, "2048x2048x2048 NN", Lib::blas());
+    // SAFETY: Gemm<f64> / Gemm<f32> are the exact CBLAS signatures of cblas_dgemm / cblas_sgemm.
+    let (dg, sg) = unsafe { (blas.sym::<Gemm<f64>>("cblas_dgemm"), blas.sym::<Gemm<f32>>("cblas_sgemm")) };
+    let (a, b) = (rand(n * n, 0x9E37_79B9_7F4A_7C15), rand(n * n, 0x2545_F491_4F6C_DD1D));
+    let (a32, b32) = (a.iter().map(|&x| x as f32).collect::<Vec<_>>(), b.iter().map(|&x| x as f32).collect::<Vec<_>>());
+    let ab = a.iter().fold(0f64, |m, x| m.max(x.abs())) * b.iter().fold(0f64, |m, x| m.max(x.abs())); // |A|max |B|max
+    let bound = |eps: f64| 10.0 * eps * (n as f64).sqrt() * (ab * 1.0 + 0.0); // alpha 1; |C0|max |beta| = 0: beta 0
+    println!("gemm pass bound = 10 eps sqrt(k) |A||B| (beta 0): f64 {:.1e}, f32 {:.1e}", bound(1e-12), bound(1e-4));
+    // SAFETY (both closures): column-major n x n operands with ld = n; a, b, c each hold n * n elements.
+    row("gemm", shape, "f64", th, n * n, bound(1e-12), true,
+        |c| unsafe { dg(102, 111, 111, ni, ni, ni, 1.0, a.as_ptr(), ni, b.as_ptr(), ni, 0.0, c.as_mut_ptr(), ni) },
+        |c| gemm_f64(ColMajor, NoTrans, NoTrans, n, n, n, 1.0, &a, n, &b, n, 0.0, c, n));
+    row("gemm", shape, "f32", th, n * n, bound(1e-4), false,
+        |c| unsafe { sg(102, 111, 111, ni, ni, ni, 1.0, a32.as_ptr(), ni, b32.as_ptr(), ni, 0.0, c.as_mut_ptr(), ni) },
+        |c| gemm_f32(ColMajor, NoTrans, NoTrans, n, n, n, 1.0, &a32, n, &b32, n, 0.0, c, n));
+}
+pub fn run() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "--suite") { // child: --suite <name> <category ...>
+        let (cpus, cats) = (suite_cpus(&args[1]), &args[2..]); let th = cpus.len(); // both libraries get these CPUs
+        assert_eq!(std::env::var("OPENBLAS_NUM_THREADS").ok(), Some(th.to_string()), "OPENBLAS_NUM_THREADS");
+        pin_all_threads(&cpus);
+        unsafe { Lib::blas().set_threads(th) } // SAFETY: only this (main) thread has called into OpenBLAS so far.
+        pin_all_threads(&cpus);
+        return cats.iter().for_each(|c| rows(c, &format!("{th} ({})", args[1])));
+    }
+    let cats: Vec<&str> = if args.is_empty() { CATS.to_vec() } else { args.iter().map(String::as_str).collect() };
+    println!("# bismuth bench_dominance\nOpenBLAS BLAS   = {} ({})", Lib::blas().path(), corename());
+    println!("order = counterbalanced per row: OpenBLAS timed first on f64 rows, bismuth first on f32 rows");
+    println!("load = {}", std::fs::read_to_string("/proc/loadavg").unwrap_or_default());
+    let mut table = String::new(); for suite in ["1t", "8p", "24c"] {
+        let out = Command::new(std::env::current_exe().expect("current_exe")).arg("--suite").arg(suite).args(&cats)
+            .env("OPENBLAS_NUM_THREADS", suite_cpus(suite).len().to_string()).stderr(Stdio::inherit()).output()
+            .expect("spawn suite child");
+        for line in String::from_utf8_lossy(&out.stdout).lines() { match line.strip_prefix("ROW\t") {
+            Some(r) => table += &format!("| {} |\n", r.replace('\t', " | ")), None => println!("{line}") } }
+        assert!(out.status.success(), "suite {suite} failed: {}", out.status);
+    }
+    println!("\n| Category | Shape | Type | Threads | OpenBLAS ms | bismuth ms | Speedup x | Max rel err (vs OB) \
+        | OB cpu/wall | BI cpu/wall |\n|---|---|---|---|--:|--:|--:|--:|--:|--:|\n{table}");
+}
+}

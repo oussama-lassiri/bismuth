@@ -427,6 +427,11 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.47 / 171.19. 384 configurati
 2026-12-11 · C1a on 0fea769 · tested tree `c42456ff2c` · load 4.97 · gate PASS 102/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.44 / 172.10. First LU implementation, no previous speed row. Numerical review against the separate LAPACK copy covered 149 pivot cases and 95 square systems per precision. Maximum scaled factor error below 0.1. Ties can differ. The empty getrs fix preserves both leading dimension checks and allows empty buffers when nrhs is zero.
 
+## Row 25 (B0b) compare matched OpenBLAS and Rust calls in isolated suites
+
+2026-12-11 · B0b on 98da6be · tested tree `f68e1117ec` · load 6.16 · gate PASS 114/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.74 / 171.06. The timing frame rejects nonfinite output, checks results after timing, and flags low utilization. Separate children set affinity and the OpenBLAS thread count. NaN injection and incorrect accumulation failed. No runtime library changes.
+
 ## Killed hypotheses
 
 - Huge pages for the pack buffers (2 MiB-aligned, MADV_HUGEPAGE before first touch; THP is in `madvise` mode):
