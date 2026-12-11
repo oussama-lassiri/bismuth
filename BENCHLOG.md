@@ -447,6 +447,11 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.66 / 171.94. New Cholesky fa
 2026-12-11 · Blevel on b1a15bd · tested tree `18b5f1ac25` · load 4.07 · gate PASS 86/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.55 / 171.93. Test-only extension. Symmetric products start with poison in the active triangle. Triangular solves include identical RHS resets in both timings.
 
+## Row 29 (Bgroup) compare batches and concurrent callers
+
+2026-12-11 · Bgroup on fd9a737 · tested tree `d534a1b34c` · load 5.48 · gate PASS 80/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.59 / 172.08. Tests only. The nested1 comparison runs the OpenBLAS loop at one thread per caller, with the same CPU set and caller count as the normal nested suite. Thread launch is inside both clocks.
+
 ## Killed hypotheses
 
 - Huge pages for the pack buffers (2 MiB-aligned, MADV_HUGEPAGE before first touch; THP is in `madvise` mode):

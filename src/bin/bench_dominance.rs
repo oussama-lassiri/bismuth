@@ -6,12 +6,13 @@ mod bench {
 use bismuth::{dl::Lib, ffi_openblas::corename, gemm_f32, gemm_f64, Layout::ColMajor, Transpose::NoTrans};
 use std::{ffi::c_int, hint::black_box, process::{Command, Stdio}, time::{Duration, Instant}};
 mod level;
-const CATS: &[&str] = &["gemm","complex","trsm","syrk"];
+mod groups;
+const CATS: &[&str] = &["gemm","complex","trsm","syrk","batch","nested","nested1"];
 extern "C" {
     fn sched_setaffinity(pid: i32, cpusetsize: usize, mask: *const u64) -> i32;
     fn clock_gettime(clock: c_int, ts: *mut [i64; 2]) -> c_int; // struct timespec on x86_64 Linux
 }
-fn rows(cat: &str, th: &str) { match cat { "gemm" => rows_gemm(th), "complex"|"trsm"|"syrk" => level::rows(cat,th), c => panic!("unknown category {c}") } }
+fn rows(cat: &str, th: &str) { match cat { "gemm" => rows_gemm(th), "complex"|"trsm"|"syrk" => level::rows(cat,th), "batch"|"nested"|"nested1" => groups::rows(cat,th), c => panic!("unknown category {c}") } }
 fn suite_cpus(name: &str) -> Vec<usize> {
     let p: Vec<usize> = (0..16).step_by(2).collect(); // one logical CPU per P-core; E-cores are 16-31
     match name { "1t" => vec![4], "8p" => p, "24c" => p.into_iter().chain(16..32).collect(), s => panic!("{s}?") }
@@ -71,8 +72,11 @@ fn row<T: Copy + From<f32> + Into<f64>>(cat: &str, shape: &str, ty: &str, th: &s
     }
     let err = check(&name, &c_bi, &c_ob, if cat == "gemm" { bound } else { f64::MAX });
     assert!(err <= bound, "{name}: relative error {err} exceeds {bound}");
-    let n: f64 = th.split(' ').next().unwrap().parse().unwrap(); let hot = n > 1.0 && u_ob.min(u_bi) < 0.9 * n;
-    if hot { eprintln!("WARNING: {name}: low utilization, cpu/wall OB {u_ob:.2} BI {u_bi:.2} < 0.9 x {n} threads") }
+    let n: f64 = th.split(' ').next().unwrap().parse().unwrap();
+    let ob_n = if cat == "nested1" { shape.split_whitespace().next().unwrap().parse::<f64>().unwrap() } else { n };
+    let hot = n > 1.0 && (u_ob < 0.9 * ob_n || u_bi < 0.9 * n);
+    let th = if cat == "nested1" { "24 CPUs, OB 1 per caller, BI pool 24" } else { th };
+    if hot { eprintln!("WARNING: {name}: low utilization, cpu/wall OB {u_ob:.2} BI {u_bi:.2} (budgets OB {ob_n}, BI {n})") }
     println!("ROW\t{cat}\t{shape}\t{ty}\t{th}\t{:.3}\t{:.3}\t{:.2}\t{err:.1e}\t{u_ob:.1}\t{u_bi:.1}{}",
         t_ob * 1e3, t_bi * 1e3, t_ob / t_bi, if hot { " ⚠ low utilization" } else { "" });
 }
@@ -102,9 +106,10 @@ pub fn run() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().is_some_and(|a| a == "--suite") { // child: --suite <name> <category ...>
         let (cpus, cats) = (suite_cpus(&args[1]), &args[2..]); let th = cpus.len(); // both libraries get these CPUs
-        assert_eq!(std::env::var("OPENBLAS_NUM_THREADS").ok(), Some(th.to_string()), "OPENBLAS_NUM_THREADS");
+        let ob = if cats == ["nested1"] { 1 } else { th };
+        assert_eq!(std::env::var("OPENBLAS_NUM_THREADS").ok(), Some(ob.to_string()), "OPENBLAS_NUM_THREADS");
         pin_all_threads(&cpus);
-        unsafe { Lib::blas().set_threads(th) } // SAFETY: only this (main) thread has called into OpenBLAS so far.
+        unsafe { Lib::blas().set_threads(ob) } // SAFETY: only this (main) thread has called into OpenBLAS so far.
         pin_all_threads(&cpus);
         return cats.iter().for_each(|c| rows(c, &format!("{th} ({})", args[1])));
     }
@@ -112,9 +117,13 @@ pub fn run() {
     println!("# bismuth bench_dominance\nOpenBLAS BLAS   = {} ({})", Lib::blas().path(), corename());
     println!("Order alternates by precision or caller count. TRSM includes both RHS resets.");
     println!("load = {}", std::fs::read_to_string("/proc/loadavg").unwrap_or_default());
-    let mut table = String::new(); for suite in ["1t", "8p", "24c"] {
-        let out = Command::new(std::env::current_exe().expect("current_exe")).arg("--suite").arg(suite).args(&cats)
-            .env("OPENBLAS_NUM_THREADS", suite_cpus(suite).len().to_string()).stderr(Stdio::inherit()).output()
+    let mut table = String::new();
+    for (suite, single) in [("1t",false), ("8p",false), ("24c",false), ("24c",true)] {
+        let run: Vec<_> = cats.iter().filter(|&&c| (c == "nested1") == single).copied().collect();
+        if run.is_empty() { continue }
+        let count = if single { 1 } else { suite_cpus(suite).len() };
+        let out = Command::new(std::env::current_exe().expect("current_exe")).arg("--suite").arg(suite).args(&run)
+            .env("OPENBLAS_NUM_THREADS", count.to_string()).stderr(Stdio::inherit()).output()
             .expect("spawn suite child");
         for line in String::from_utf8_lossy(&out.stdout).lines() { match line.strip_prefix("ROW\t") {
             Some(r) => table += &format!("| {} |\n", r.replace('\t', " | ")), None => println!("{line}") } }
