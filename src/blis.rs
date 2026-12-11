@@ -34,9 +34,23 @@ fn pack<T: Copy + From<i8>>(dst: &mut Vec<T>, src: &[T], rows: usize, kc: usize,
 fn pack_into<T: Copy + From<i8>>(dst: &mut [T], src: &[T], rows: usize, kc: usize, rs: usize, cs: usize, w: usize) {
     // Full panels, lanes contiguous: sweep each source column once, scattering w-wide runs into the panels (one stream).
     let full = if rs == 1 { (rows / w).min(dst.len() / (w * kc)) } else { 0 };
-    for p in (0..kc).filter(|_| full > 0) {
-        let col = &src[p * cs..p * cs + full * w];
-        for q in 0..full { dst[q * w * kc + w * p..q * w * kc + w * p + w].copy_from_slice(&col[q * w..q * w + w]); }
+    if w == 6 && full > 8 {
+        // Keep only eight write streams live, even when kc makes successive
+        // panels map to the same L1 cache set. Read up to 48 contiguous values.
+        for start in (0..full).step_by(8) {
+            let end = full.min(start + 8);
+            for p in 0..kc {
+                let col = &src[p * cs..p * cs + end * 6];
+                for q in start..end {
+                    dst[(q * kc + p) * 6..][..6].copy_from_slice(&col[q * 6..][..6]);
+                }
+            }
+        }
+    } else {
+        for p in (0..kc).filter(|_| full > 0) {
+            let col = &src[p * cs..p * cs + full * w];
+            for q in 0..full { dst[q * w * kc + w * p..q * w * kc + w * p + w].copy_from_slice(&col[q * w..q * w + w]); }
+        }
     }
     for (q, panel) in dst.chunks_exact_mut(w * kc).enumerate().skip(full) {
         if q * w + w <= rows && cs == 1 { // full panel, k contiguous: walk each lane's run of kc values

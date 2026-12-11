@@ -654,7 +654,14 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 83.88 / 171.08. On one P-core t
 2026-12-11 · P-Cpanel on 31bf805 · tested tree `062909c71f` · load 8.66 · gate PASS 61/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.65 / 171.93. Lower POTRF at 1024 / 2048 / 4096 on 24 physical cores fell from 8.075 / 13.013 / 74.902 to 7.381 / 6.475 / 36.367 ms. Paired OpenBLAS 1.961 / 7.855 / 47.616 ms. Maximum scaled error 5.663e-16. The 1024 path still loses. On one core the separate Lower S1 measurement improved 7.811 / 48.925 / 346.469 to 7.083 / 46.861 / 325.595 ms. Upper uses the same parallel trailing updates and retains recursive single-worker factorization. The two paths are disjoint by worker count. No POTRI substitution or scaling changes are included.
 
+## Row 62 (P-SY3) limit simultaneous short writes in six-column panel packing
+
+2026-12-11 · P-SY3 on 55178ef · tested tree `c2c878030a` · load 8.56 · gate PASS 20/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.00 / 171.77. On one P-core the new f32 SYRK times at 1024 / 2048 / 4096 were 6.665 / 52.337 / 405.699 ms, down from 7.236 / 53.539 / 417.191. Paired OpenBLAS 7.210 / 56.115 / 426.500. f64 12.956 / 103.666 / 824.748 against OpenBLAS 15.640 / 118.597 / 925.891. The three f64 changes vs SY2 stayed within 0.4%. All six rows passed and were faster than the paired baseline. Total throughput gain vs SY2 across six rows was 2.26% geometric mean for 14 net lines.
+
 ## Killed hypotheses
+
+- (Persistent, serial 512³) Fusing A packing into the first six output columns achieved 160.31 f32 vs 163.98 GFLOP/s OpenBLAS. Pairing successive K steps in the packed kernel yielded 161.22 vs 163.39. G6a's eight-stream grouping for A and B delivered 160.98 vs 165.82 and 69.79 vs 73.24 f64. Dropped all three. SY3 groups only the short contiguous runs of six, where cache conflicts hurt transposed-B packing.
 
 - Z2. Independent column and row strips reduced 24-core ZGETRI 4096 to 871.799 ms, but split range decisions could erase the small imaginary component next to a huge RHS. Z2b bounded growth and passed eight extreme RHS probes (848.140 ms), but a narrower 256-deep update can switch from packed accumulation to independent 64-term partials. Terms 2^55, −2^55, 1 can lose the last unit. Reject both. Preserve full update shapes and parallelize substitution or packing separately.
 
