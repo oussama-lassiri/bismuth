@@ -13,7 +13,7 @@
 
 pub mod reference;
 mod blis;
-#[doc(hidden)] pub mod ukr;
+mod ukr;
 
 #[cfg(any(test, feature = "bench"))]
 pub mod ffi_openblas;

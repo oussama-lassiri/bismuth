@@ -5,6 +5,59 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-11: Stage 1 iterations 1-3 landed (coordinator: Claude Opus 5.5 standing in for Astra)
+
+**State.** Branch `astra-interim`. I1 is committed (`4fdd1cd`). I2+I3 pass the gate and are committed after
+their audit (see BENCHLOG Row 3). Progress page: https://claude.ai/artifact/UYjL7JkvWKy1vBRjvRRuVa
+(one row per gated iteration in its store, `data/bismuth/runs/iNN`).
+
+**LOC cap on this branch.** The frozen gate counts changed lines against `main`, so work accumulates on
+`astra-interim`. Each gate run passes `cap = (lines already accepted on astra-interim vs main) + 120`, and the
+commit's own diff is reported beside it (I1 120, I2+I3 40). The owner may prefer to fast-forward `main` after
+each accepted iteration instead; flagged for decision.
+
+### Current numbers (GFLOP/s, 1 thread on CPU 4, gate run of I2+I3)
+
+| Row | OpenBLAS | bismuth | % of OpenBLAS | target |
+|---|--:|--:|--:|---|
+| 2048³ f64 | 76.01 | **84.26** | 110.9% | >= 82.0: **met** |
+| 1024³ f64 | 75.46 | **83.36** | 110.5% | beat OpenBLAS: **met** |
+| 512³ f64 | 73.80 | 70.32 | 95.3% | beat OpenBLAS: open |
+| 4096x16x64 f64 | 42.93 | 38.67 | 90.1% | >= 70 |
+| 16x4096x64 f64 | 35.48 | 33.41 | 94.2% | >= 68 |
+| 1024x32x1024 f64 | 53.88 | 43.74 | 81.2% | >= 76 |
+| 2048³ f32 | 166.4 | 27.8 (naive) | 17% | >= 171 |
+| 2048³ f64, 24 cores | 574.3 | 88.4 (1 thread) | 15% | >= 950 |
+
+### Killed hypotheses
+- Huge pages (MADV_HUGEPAGE, 2 MiB-aligned) for the pack buffers: no change at 512³-2048³ (TLB is not the limit).
+- Larger MC alone (384-768) at KC = 256: within noise; blocking is not the 2048³ bottleneck.
+
+### Top 2 remaining bottlenecks
+1. **f32 still naive** (17% of OpenBLAS). Next: I4-T1 `bismuth_ukr_f32_16x6`, then I4-T2 generic driver
+   (briefs in the coordinator scratch; reproduced below in short). Expect f32 near 2x the f64 numbers.
+2. **Packing on small/skinny shapes** is 34-55% of their runtime even with fast-path packing (phase timers:
+   4096x16x64 pack_a 34% + edge 24%; 16x4096x64 pack_b 55%; 1024x32x1024 pack_a 46%). Next: Stage 3
+   zero-pack paths that read A/B straight from the caller's layout for NN.
+
+Also open: 512³ needs the next block's source data prefetched while the current block computes (packing there
+is cold DRAM reads, 11% of time). E-cores run the f64 path at 28.6 GFLOP/s vs OpenBLAS 30.2 (KC = 384 panels
+overflow their 32 KiB L1), which matters for Stage 4's per-core blocking. P:E per-core speed is about 2.9.
+
+### Diagnosis toolkit (coordinator scratch, not in the repo)
+`exp.sh <name> <patch.py> [suites]` exports a git ref (default HEAD, or `BASE_REF=$(git stash create)` for the
+working tree), applies a Python patch, builds with its own target dir, and prints bismuth's rows (OpenBLAS timing
+stubbed). Patches used: C/A prefetch, block sweeps, alignment, fast pack, phase timers, huge pages.
+
+### How to verify
+```sh
+. ~/.cargo/env
+OPENBLAS_NUM_THREADS=1 cargo test --release
+scripts/gate.sh 240      # cap = accepted lines (136 vs main incl. I2+I3) + this commit's budget
+```
+
+---
+
 ## 2026-12-11: Phase 0 complete, waiting for owner approval before Iteration 1
 
 **State:**

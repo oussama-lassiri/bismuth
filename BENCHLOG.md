@@ -84,6 +84,39 @@ Audit verdicts:
   buffer (taken into I2 for measurement), make `ukr` private (taken into I2), share the two k-loop copies (not
   taken: the builder showed it spills).
 
+
+## Row 3 (I2+I3): prefetch, Raptor Cove blocking, aligned and fast-path packing (f64)
+
+Date 2026-12-11. Commit: `perf: f64 prefetch, KC=384/MC=288 even blocks, aligned fast packing (I2+I3)`.
+Gate: PASS (`scripts/gate.sh 240`: 136 lines vs main, of which this commit 40), kernel 204 instructions, 0 spills.
+Load average 0.45-0.74. Tickets I2-T1 and I3-T1 (Claude builders), audited by GPT-6.2 Sol.
+
+| Row (1T, CPU 4) | OpenBLAS | I1 | **I2+I3** | % of OpenBLAS | change vs I1 |
+|---|--:|--:|--:|--:|--:|
+| 512³ f64 | 73.80 | 66.98 | **70.32** | 95.3% | +5.0% |
+| 1024³ f64 | 75.46 | 71.18 | **83.36** | 110.5% | +17.1% |
+| 2048³ f64 | 76.01 | 73.05 | **84.26** | 110.9% (92.4% of peak) | +15.3% |
+| 64³ f64 | 62.73 | 53.12 | **55.86** | 89.0% | +5.2% |
+| 4096x16x64 f64 | 42.93 | 32.26 | **38.67** | 90.1% | +19.9% |
+| 16x4096x64 f64 | 35.48 | 27.75 | **33.41** | 94.2% | +20.4% |
+| 1024x32x1024 f64 | 53.88 | 27.92 | **43.74** | 81.2% | +56.7% |
+
+Operative target 1 (2048³ f64 >= 82.0 and >= 90% of peak): **met**. 1024³ beats OpenBLAS; 512³ does not yet.
+
+What moved it (scratch measurements, each repeated):
+- 64-byte-aligned pack buffers: the largest single fix. `Vec<f64>` is only 8-byte aligned, so a misaligned A panel
+  split a cache line on every k-step; unaligned runs swung 76-83 at 2048³, aligned runs hold 84.4-84.8.
+- KC = 384 with an A-panel prefetch 512 bytes ahead, C-tile prefetch, MC = 288, even k and m splits.
+- Fast-path packing: copy_from_slice for contiguous lanes, a per-lane walk for contiguous k.
+
+Audit verdicts: one claim of `+inf` at k = 385 with values at 2^1023 cancelling across the new k-block boundary.
+Ruled ADVICE: coordinator probe shows OpenBLAS also returns `+inf` on inputs of this kind, and the scalar
+reference itself overflows when the large terms come first; once partial sums pass f64::MAX the result depends
+on evaluation order in every implementation. Advice not taken now: drop the duplicate C prefetch on aligned
+columns, trim padding to 7 slots and merge the two fast-path guards (cosmetic).
+
 ## Killed hypotheses
 
-(none yet)
+- Huge pages for the pack buffers (2 MiB-aligned, MADV_HUGEPAGE before first touch; THP is in `madvise` mode):
+  512³ 69.0/68.8, 1024³ 83.4/83.1, 2048³ 84.8/83.3 vs without 69.5/68.9, 83.1/83.2, 83.7/85.0. No gain; dropped.
+- Larger MC alone (384-768) at KC = 256: 2048³ within 74.0-74.4 vs 74.2; blocking was not the bottleneck.

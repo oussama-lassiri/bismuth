@@ -21,6 +21,7 @@ pub unsafe fn bismuth_ukr_f64_8x6(k: usize, a: *const f64, b: *const f64, c: *mu
                 // SAFETY: caller guarantees 8*k doubles at `a`, 6*k at `b`; p < k keeps a[0..8], b[0..6] in bounds.
                 unsafe {
                     let (a0, a1) = (_mm256_loadu_pd(a), _mm256_loadu_pd(a.add(4)));
+                    _mm_prefetch::<_MM_HINT_T0>(a.wrapping_add(64) as *const i8); // 512 B ahead; never faults, wrapping_add: defined past the panel
                     for (j, col) in acc.iter_mut().enumerate() {
                         let bj = _mm256_broadcast_sd(&*b.add(j));
                         col[0] = _mm256_fmadd_pd(a0, bj, col[0]);
@@ -39,6 +40,8 @@ pub unsafe fn bismuth_ukr_f64_8x6(k: usize, a: *const f64, b: *const f64, c: *mu
             }
         }};
     }
+    // SAFETY: a prefetch is only a hint, and c + j*ldc, c + j*ldc + 7 lie in the caller's tile (see # Safety).
+    for j in 0..NR { unsafe { for o in [0, 7] { _mm_prefetch::<_MM_HINT_T0>(c.add(j * ldc + o) as *const i8) } } }
     if beta == 0.0 { // C may hold NaN: store alpha*acc, never load C.
         tile!(cj, acc, va => _mm256_storeu_pd(cj, _mm256_mul_pd(va, acc)))
     } else {
