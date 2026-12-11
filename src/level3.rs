@@ -1,0 +1,111 @@
+//! Level-3 BLAS: TRSM by recursive halving. Solve one half of the triangle, update the other half's
+//! right-hand sides with one GEMM, solve the other half; leaves (d <= 8) solve in place by substitution.
+
+use crate::{Layout, Transpose};
+use std::{cell::RefCell, ops::{Add, Div, Mul, Sub}};
+use Transpose::{NoTrans, Trans};
+
+/// Whether `op(A)` multiplies `B` from the left or the right.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side { Left, Right }
+/// Which triangle of `A` is stored (and the only one read).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Uplo { Upper, Lower }
+/// Whether `A` has an implicit unit diagonal (`Unit`: the diagonal is never read).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Diag { NonUnit, Unit }
+
+type Gemm<T> = fn(Layout, Transpose, Transpose, usize, usize, usize, T, &[T], usize, &[T], usize, T, &mut [T], usize);
+thread_local! {
+    static S64: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) };
+    static S32: RefCell<Vec<f32>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Double-precision TRSM with CBLAS semantics. `B` is `m x n`; it becomes `alpha * op(A)^-1 * B`
+/// (`Side::Left`, `A` is `m x m`) or `alpha * B * op(A)^-1` (`Side::Right`, `A` is `n x n`).
+/// Only the `uplo` triangle of `A` is read, and with `Diag::Unit` not its diagonal either.
+/// `alpha == 0` sets `B` to zero without reading `A` or `B`.
+///
+/// # Panics
+/// On a leading dimension smaller than the stored row (or column) length; for non-empty `B`, on a slice shorter
+/// than the minimal BLAS length, even when `alpha == 0` (the storage contract of [`crate::gemm_f64`]).
+#[allow(clippy::too_many_arguments)]
+pub fn trsm_f64(layout: Layout, side: Side, uplo: Uplo, transa: Transpose, diag: Diag, m: usize, n: usize,
+                alpha: f64, a: &[f64], lda: usize, b: &mut [f64], ldb: usize) {
+    S64.with(|s| trsm(crate::gemm_f64, &mut s.borrow_mut(), (layout, side, uplo, transa, diag), m, n, alpha, 1.0, a, lda, b, ldb))
+}
+
+/// Single-precision TRSM. Same contract as [`trsm_f64`].
+#[allow(clippy::too_many_arguments)]
+pub fn trsm_f32(layout: Layout, side: Side, uplo: Uplo, transa: Transpose, diag: Diag, m: usize, n: usize,
+                alpha: f32, a: &[f32], lda: usize, b: &mut [f32], ldb: usize) {
+    S32.with(|s| trsm(crate::gemm_f32, &mut s.borrow_mut(), (layout, side, uplo, transa, diag), m, n, alpha, 1.0, a, lda, b, ldb))
+}
+
+/// Checks, maps row-major to column-major (flip side and uplo, swap m and n), scales by alpha, solves.
+#[allow(clippy::too_many_arguments)]
+fn trsm<T>(g: Gemm<T>, s: &mut Vec<T>, (layout, side, uplo, transa, diag): (Layout, Side, Uplo, Transpose, Diag),
+           m: usize, n: usize, alpha: T, one: T, a: &[T], lda: usize, b: &mut [T], ldb: usize)
+where T: Copy + PartialEq + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output = T> {
+    let row = layout == Layout::RowMajor;
+    let (m, n, left) = if row { (n, m, side == Side::Right) } else { (m, n, side == Side::Left) };
+    let (tr, lower, zero) = (transa == Trans, (uplo == Uplo::Lower) != row, one - one);
+    let (d, o) = if left { (m, n) } else { (n, m) };
+    for (name, ld, minor) in [("A", lda, d), ("B", ldb, m)] {
+        assert!(ld >= minor.max(1), "bismuth::trsm: ld{name}={ld} < {}", minor.max(1));
+    }
+    if m == 0 || n == 0 { return }
+    for (name, len, ld, minor, major) in [("A", a.len(), lda, d, d), ("B", b.len(), ldb, m, n)] {
+        let need = ld.checked_mul(major - 1).and_then(|x| x.checked_add(minor));
+        let need = need.unwrap_or_else(|| panic!("bismuth::trsm: ld{name}={ld} * {} + {minor} overflows usize", major - 1));
+        assert!(len >= need, "bismuth::trsm: {name} has {len} elements, needs {need}");
+    }
+    if alpha != one {
+        for j in 0..n { for x in &mut b[j * ldb..][..m] { *x = if alpha == zero { zero } else { alpha * *x }; } }
+        if alpha == zero { return; }
+    }
+    rec(g, s, (left, lower != tr, lower, transa, diag == Diag::Unit, one), d, o, a, lda, b, ldb);
+}
+
+/// Column-major solve on dimension `d` (`o`: B's other one); `p` = (left, op(A) lower, stored lower, transa, unit, one).
+#[allow(clippy::too_many_arguments)]
+fn rec<T>(g: Gemm<T>, s: &mut Vec<T>, p: (bool, bool, bool, Transpose, bool, T), d: usize, o: usize,
+          a: &[T], lda: usize, b: &mut [T], ldb: usize)
+where T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output = T> {
+    let ((left, lo, lower, ta, unit, one), zero) = (p, p.5 - p.5);
+    let (fwd, at) = (left == lo, |i: usize, k: usize| if ta == Trans { a[k + i * lda] } else { a[i + k * lda] });
+    if d <= 8 { // Step k (in solve order) solves x_k, then removes it from its targets t; at(i, k) = op(A)(i, k).
+        let (order, targets) = (|s: usize| if fwd { s } else { d - 1 - s }, |k: usize| if fwd { k + 1..d } else { 0..k });
+        if left { // per column of B: x = column j, b_t -= op(A)(t, k) * x_k
+            for x in b.chunks_mut(ldb).take(o) { for k in (0..d).map(order) {
+                if !unit { x[k] = x[k] / at(k, k) }
+                for t in targets(k) { x[t] = x[t] - at(t, k) * x[k] }
+            } }
+        } else { // per column k of X: column t -= op(A)(k, t) * column k, over the o rows
+            for k in (0..d).map(order) {
+                if !unit { let dk = at(k, k); for v in &mut b[k * ldb..][..o] { *v = *v / dk } }
+                for t in targets(k) {
+                    let ((b0, b1), c) = (b.split_at_mut(k.max(t) * ldb), at(k, t));
+                    let (x, y) = if t > k { (&b0[k * ldb..][..o], &mut b1[..o]) } else { (&b1[..o], &mut b0[t * ldb..][..o]) };
+                    for (y, &x) in y.iter_mut().zip(x) { *y = *y - c * x }
+                }
+            }
+        }
+        return;
+    }
+    let d1 = if d > 16 { d / 2 / 8 * 8 } else { d / 2 }; // Solve block [so, so + sl), update [to, to + tl), solve that.
+    let (so, sl, to, tl) = if fwd { (0, d1, d1, d - d1) } else { (d1, d - d1, 0, d1) };
+    let off = |i: usize| if left { i } else { i * ldb };
+    rec(g, s, p, sl, o, &a[so + so * lda..], lda, &mut b[off(so)..], ldb);
+    let blk = if lower { &a[d1..] } else { &a[d1 * lda..] }; // the only non-zero off-diagonal block
+    if left {
+        if s.len() < sl * o { s.resize(sl * o, zero) }
+        for j in 0..o { s[j * sl..][..sl].copy_from_slice(&b[so + j * ldb..][..sl]) } // X copied out: shares columns with C
+        g(Layout::ColMajor, ta, NoTrans, tl, o, sl, zero - one, blk, lda, &s[..sl * o], sl, one, &mut b[to..], ldb);
+    } else {
+        let (b0, b1) = b.split_at_mut(d1 * ldb); // disjoint column blocks: X and the gemm output
+        let (x, y) = if so == 0 { (&*b0, b1) } else { (&*b1, b0) };
+        g(Layout::ColMajor, NoTrans, ta, o, tl, sl, zero - one, x, ldb, blk, lda, one, y, ldb);
+    }
+    rec(g, s, p, tl, o, &a[to + to * lda..], lda, &mut b[off(to)..], ldb);
+}

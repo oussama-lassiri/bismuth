@@ -12,6 +12,8 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 pub mod reference;
+pub mod level3;
+pub use level3::{trsm_f32, trsm_f64, Diag, Side, Uplo};
 mod blis;
 mod pool;
 mod ukr;

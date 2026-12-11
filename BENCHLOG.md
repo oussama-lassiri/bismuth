@@ -363,6 +363,20 @@ panic. Round 3's last finding (retargeting a symlink while the process runs) rul
 replace the library file itself, which no in-process check prevents; candidate hardening: compare link-map identity
 (dlinfo / dladdr1) instead of canonical paths.
 
+## Row 17 (B3a): TRSM (all side / uplo / trans / diag, both layouts) by recursive halving onto GEMM
+
+Date 2026-12-11. Gate PASS (loc 113/120; TRSM is not linked into the GEMM bench, single run: GEMM rows within noise
+of Row 16, the 24-core 2048³ f64 627 coincided with CPU 28 busy). `bismuth::trsm_f64/_f32`: recursion to blocks of
+<= 8 solved by substitution with division by the diagonal, GEMM for every off-diagonal update, right-side updates on
+disjoint column blocks. Audit: round 1 measured the first design (explicit 64x64 inverses at the leaves) at up to
+~1e5x OpenBLAS's forward error and residual for diagonal scales 1e-3..1e-6 and an overflow at MIN_POSITIVE scale ->
+redesigned; round 2: zero error on all 30 accuracy cases, 9,217 index cases per precision across all 32 flag
+combinations pass. Advice kept: an intermediate overflow at 2^512-scale inputs that OpenBLAS shares (a fused
+multiply-add would avoid it, but without compiling for FMA `mul_add` is a library call per element). Builder's
+orientation timing (all cores, f64 2048): Left Lower 115-133 GFLOP/s (bottom levels and leaves serial over 2048
+columns - next: split right-hand sides across cores for small sub-problems), Right Upper 215-248. Bench rows vs
+cblas_dtrsm come with bench_dominance.
+
 ## Killed hypotheses
 
 - Huge pages for the pack buffers (2 MiB-aligned, MADV_HUGEPAGE before first touch; THP is in `madvise` mode):
