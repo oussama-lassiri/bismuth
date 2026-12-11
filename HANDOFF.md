@@ -5,27 +5,27 @@ step. Newest entry first.
 
 ---
 
-## Astra follow-through · C1z
+## Astra follow-through · Cz
 
-The commit containing this entry includes C1z. Its gate passed. `main` tracks accepted commits on
+The commit containing this entry includes Cz. Its gate passed. `main` tracks accepted commits on
 `astra-interim`. Recent commits before this one
 
+- 57e3f06 feat: invert complex LU factors (C1zi)
+- fe21311 feat: complex LU and triangular solves (C1z)
 - d3e7e3d bench: compare rook and global pivoting with separate residuals (Cpivot)
 - 606d354 feat: blocked LU with rook pivoting (C2)
 - 61fba1a bench: verify and time Cholesky factorization and inversion (Cspd)
-- be2f9f2 bench: separate pure f64 and verified mixed-precision solves and inverses (Creal)
-- edebdd8 bench: measure partial-pivot LU and reconstruct both factors (Clu)
 
 Gate control at 2048³ on one core, in GFLOP/s. Multi-core gate samples are diagnostics only.
 
 | Precision | OpenBLAS | Bismuth |
 |---|---:|---:|
-| f64 | 76.22 | 85.64 |
-| f32 | 166.31 | 172.22 |
+| f64 | 76.26 | 84.86 |
+| f32 | 166.63 | 172.28 |
 
-Rook and complex pivoting are integrated. Complex division rescales near the range limit. Next are complex inversion, test suites and panel overlap. Current bottlenecks are solver dependencies and the cost of 3M planes.
+All comparison categories are wired. Complex inversion handles the extreme 1e308 single-entry regression. Next are permanent tests, parallel panel overlap and dispatch, followed by final measurements. The outstanding risks are poor parallel utilization and packing bandwidth.
 
-Evidence in `../bismuth-coordinator/iter/C1z.out`, `.test`, `.review`. See BENCHLOG for killed attempts.
+Evidence in `../bismuth-coordinator/iter/Cz.out`, `.test`, `.review`. See BENCHLOG for killed attempts.
 No sweep tag. Earlier in-flight lists below are historical.
 
 ## 2026-12-11 (leg 3, in progress): Stages A-D brief ("dominance")

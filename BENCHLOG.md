@@ -492,6 +492,11 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.64 / 172.22. Partial row piv
 2026-12-11 · C1zi on fe21311 · tested tree `d3e2e8e988` · load 4.25 · gate PASS 71/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.57 / 171.65. First complex inversion routine, with the same pivot convention as zgetrf.
 
+## Row 38 (Cz) verify complex factorization and inverse against LAPACK
+
+2026-12-11 · Cz on 57e3f06 · tested tree `d4f4ff9431` · load 4.16 · gate PASS 70/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.86 / 172.28. The correctness checks use independent products on the original input.
+
 ## Killed hypotheses
 
 - Huge pages for the pack buffers (2 MiB-aligned, MADV_HUGEPAGE before first touch; THP is in `madvise` mode):
