@@ -5,6 +5,29 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-11 (leg 2): Stage 4B landed; 4C in progress (coordinator: Claude Opus 5.5, owner said run to the end)
+
+**State.** `astra-interim`: ... `1332ded` S4A -> `d6c411b` S4B1 pool -> `4ca1a27` S4B2 (pack A/B once per k block,
+96x96 tiles). In flight: S4C1-T1 (48x48 tiles + column-sweep A packing), then S4C2-T1 (pipelined packing). All
+tickets in `bismuth-coordinator/tickets/`; `bismuth-coordinator/gate_mt.sh <tag>` gates with the cumulative cap and
+prints medians of 3 for MT rows plus every 1T row with a "behind" flag.
+
+**Scoreboard (medians of 3 for MT, S4B2 gate):** 24-core 2048³ 845 f64 / 1734 f32 (targets 950 / 1900); 24-core
+1024³ 756 / 1524 (OB 531 / 1114); 8 P-core 2048³ 567.5 / 1172 (OB 585 / 1197: 97-98%). 1T behind OpenBLAS:
+512³ f64/f32 (97.7% / 95.1%), 1024x32x1024 f64/f32 (80% / 78%), 4096x16x64 f64 (90%, roofline ~65 vs OB 43).
+Open 1T targets: 16³ (59.5 / 110.5 vs 65 / 125), 64³ f64 (66.9 vs 72.3; f32 152.0 vs 152.5), 1024x32x1024 f64.
+
+**Hardware wall evidence (MT):** clocks under 24-core load P 4.9 GHz / E 3.62 GHz (PL1 96.6 W, PL2 253 W);
+clock-limited peak 1090 f64 / 2180 f32; kernels reach 92% (P) / 79% (E) of it; compute-phase capacity ~944 f64 /
+~1941 f32. 950 / 1900 need pack + barrier overhead near zero: that is what 4C-1 (tail) and 4C-2 (pack hidden in the
+compute phase, double-buffered) attack. E-core L1 split and smaller MT KC were tested and killed (BENCHLOG).
+
+**Next after 4C:** Priority 2 (owner's order): 1024x32x1024 (k-chunked direct path helped f32 to 106.9 vs OB 108.9 in
+scratch, f64 not; column-sweep packing is the other lever), then 16³ (top-of-function guard before any setup), then
+64³; then near-misses (512³, 2048³ f32 margin, 8 P-core).
+
+---
+
 ## 2026-12-11 (later): Stages 1-3 landed or gated; Stage 4 ticket ready (coordinator: Claude Opus 5.5)
 
 **State.** Branch `astra-interim`:
