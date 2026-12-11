@@ -442,6 +442,11 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.41 / 171.80. First getri imp
 2026-12-11 · C3a on d3f888f · tested tree `56562a19cd` · load 3.08 · gate PASS 114/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.66 / 171.94. New Cholesky family. Verified both triangles, padded buffers, reconstruction, solve and inverse in both precisions through 257, including invalid pivots. Uses one square temporary for inversion.
 
+## Row 28 (Blevel) check complex GEMM, TRSM and SYRK at one and 24 cores
+
+2026-12-11 · Blevel on b1a15bd · tested tree `18b5f1ac25` · load 4.07 · gate PASS 86/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.55 / 171.93. Test-only extension. Symmetric products start with poison in the active triangle. Triangular solves include identical RHS resets in both timings.
+
 ## Killed hypotheses
 
 - Huge pages for the pack buffers (2 MiB-aligned, MADV_HUGEPAGE before first touch; THP is in `madvise` mode):

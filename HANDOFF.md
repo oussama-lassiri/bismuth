@@ -5,30 +5,29 @@ step. Newest entry first.
 
 ---
 
-## Astra follow-through · C1b
+## Astra follow-through · Blevel
 
-The commit containing this entry includes C1b. Its gate passed. `main` tracks accepted commits on
+The commit containing this entry includes Blevel. Its gate passed. `main` tracks accepted commits on
 `astra-interim`. Recent commits before this one
 
+- b1a15bd feat: factor, solve and invert positive definite systems (C3a)
+- d3f888f feat: invert partial-pivot LU with recursive triangular inversion (C1b)
 - b4bf8f1 bench: compare matched OpenBLAS and Rust calls in isolated suites (B0b)
 - 98da6be feat: partial pivot LU factorization and solves (C1a)
 - 0fea769 perf: solve independent right-hand sides in parallel (B3d)
-- ec24cde test: check both triangular solves against OpenBLAS (B3c)
-- cfca09b test: compare complex products with the linked OpenBLAS (B2b-final)
 
 Gate control at 2048³ on one core, in GFLOP/s. Multi-core gate samples are diagnostics only.
 
 | Precision | OpenBLAS | Bismuth |
 |---|---:|---:|
-| f64 | 76.06 | 84.41 |
-| f32 | 166.69 | 171.80 |
+| f64 | 76.19 | 84.55 |
+| f32 | 166.15 | 171.93 |
 
-Real LU inverse uses blocked triangular inversion and a right-to-left solve. All 168 inverse cases pass with the
-last column trimmed to minimum length. Added scaled-leaf handling. The comparison frame is in place. Next are
-Cholesky, category measurements and solver residuals. Main risks remain serial panel work and memory traffic.
-The two OpenBLAS builds on 24 cores had 2048³ f64 medians 568.19 and 565.83 GFLOP/s, with large run variation.
+Real LU and Cholesky are available for both precisions. The comparison binary now covers complex, triangular
+and symmetric operations. Next are batched and nested rows, permanent residual suites and LAPACK comparisons.
+The biggest unquantified costs are moving complex planes and forming explicit inverses.
 
-Evidence in `../bismuth-coordinator/iter/C1b.out`, `.test`, `.review`. See BENCHLOG for killed attempts.
+Evidence in `../bismuth-coordinator/iter/Blevel.out`, `.test`, `.review`. See BENCHLOG for killed attempts.
 No sweep tag. Earlier in-flight lists below are historical.
 
 ## 2026-12-11 (leg 3, in progress): Stages A-D brief ("dominance")

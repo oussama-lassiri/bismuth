@@ -5,12 +5,13 @@
 mod bench {
 use bismuth::{dl::Lib, ffi_openblas::corename, gemm_f32, gemm_f64, Layout::ColMajor, Transpose::NoTrans};
 use std::{ffi::c_int, hint::black_box, process::{Command, Stdio}, time::{Duration, Instant}};
-const CATS: &[&str] = &["gemm"];
+mod level;
+const CATS: &[&str] = &["gemm","complex","trsm","syrk"];
 extern "C" {
     fn sched_setaffinity(pid: i32, cpusetsize: usize, mask: *const u64) -> i32;
     fn clock_gettime(clock: c_int, ts: *mut [i64; 2]) -> c_int; // struct timespec on x86_64 Linux
 }
-fn rows(cat: &str, th: &str) { match cat { "gemm" => rows_gemm(th), c => panic!("unknown category {c}") } }
+fn rows(cat: &str, th: &str) { match cat { "gemm" => rows_gemm(th), "complex"|"trsm"|"syrk" => level::rows(cat,th), c => panic!("unknown category {c}") } }
 fn suite_cpus(name: &str) -> Vec<usize> {
     let p: Vec<usize> = (0..16).step_by(2).collect(); // one logical CPU per P-core; E-cores are 16-31
     match name { "1t" => vec![4], "8p" => p, "24c" => p.into_iter().chain(16..32).collect(), s => panic!("{s}?") }
@@ -55,10 +56,21 @@ fn row<T: Copy + From<f32> + Into<f64>>(cat: &str, shape: &str, ty: &str, th: &s
     ob_first: bool, mut ob: impl FnMut(&mut [T]), mut bi: impl FnMut(&mut [T])) {
     let name = format!("{cat} {shape} {ty} {th}");
     let (mut c_ob, mut c_bi) = (vec![T::from(f32::NAN); len], vec![T::from(f32::NAN); len]);
+    if cat == "syrk" { // Only the active triangle must overwrite poison. The untouched half uses a sentinel.
+        let n = len.isqrt();
+        for j in 0..n { for c in [&mut c_bi, &mut c_ob] { c[j*n..j*n+j].fill(T::from(-0.25)) } }
+    }
     let mut tob = || time3(|| { ob(black_box(&mut c_ob)); black_box(&c_ob); });
     let mut tbi = || time3(|| { bi(black_box(&mut c_bi)); black_box(&c_bi); });
     let ((t_ob, u_ob), (t_bi, u_bi)) = if ob_first { (tob(), tbi()) } else { let b = tbi(); (tob(), b) };
-    let err = check(&name, &c_bi, &c_ob, bound);
+    if cat == "syrk" {
+        let n = len.isqrt();
+        for j in 0..n { for c in [&c_bi, &c_ob] {
+            assert!(c[j*n..j*n+j].iter().all(|&x| x.into() == -0.25), "{name}: upper triangle modified");
+        } }
+    }
+    let err = check(&name, &c_bi, &c_ob, if cat == "gemm" { bound } else { f64::MAX });
+    assert!(err <= bound, "{name}: relative error {err} exceeds {bound}");
     let n: f64 = th.split(' ').next().unwrap().parse().unwrap(); let hot = n > 1.0 && u_ob.min(u_bi) < 0.9 * n;
     if hot { eprintln!("WARNING: {name}: low utilization, cpu/wall OB {u_ob:.2} BI {u_bi:.2} < 0.9 x {n} threads") }
     println!("ROW\t{cat}\t{shape}\t{ty}\t{th}\t{:.3}\t{:.3}\t{:.2}\t{err:.1e}\t{u_ob:.1}\t{u_bi:.1}{}",
@@ -98,7 +110,7 @@ pub fn run() {
     }
     let cats: Vec<&str> = if args.is_empty() { CATS.to_vec() } else { args.iter().map(String::as_str).collect() };
     println!("# bismuth bench_dominance\nOpenBLAS BLAS   = {} ({})", Lib::blas().path(), corename());
-    println!("order = counterbalanced per row: OpenBLAS timed first on f64 rows, bismuth first on f32 rows");
+    println!("Order alternates by precision or caller count. TRSM includes both RHS resets.");
     println!("load = {}", std::fs::read_to_string("/proc/loadavg").unwrap_or_default());
     let mut table = String::new(); for suite in ["1t", "8p", "24c"] {
         let out = Command::new(std::env::current_exe().expect("current_exe")).arg("--suite").arg(suite).args(&cats)
