@@ -12,6 +12,8 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 pub mod reference;
+mod blis;
+#[doc(hidden)] pub mod ukr;
 
 #[cfg(any(test, feature = "bench"))]
 pub mod ffi_openblas;
@@ -55,9 +57,9 @@ pub fn gemm_f64(
     check(layout, transa, transb, m, n, k, a.len(), lda, b.len(), ldb, c.len(), ldc);
     let (ta, tb) = (transa == Transpose::Trans, transb == Transpose::Trans);
     match layout {
-        Layout::ColMajor => reference::gemm(ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc),
+        Layout::ColMajor => blis::gemm_f64(ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc),
         // Row-major C = op(A) op(B) is column-major C^T = op(B)^T op(A)^T.
-        Layout::RowMajor => reference::gemm(tb, ta, n, m, k, alpha, b, ldb, a, lda, beta, c, ldc),
+        Layout::RowMajor => blis::gemm_f64(tb, ta, n, m, k, alpha, b, ldb, a, lda, beta, c, ldc),
     }
 }
 
@@ -115,7 +117,8 @@ fn check(
             Layout::RowMajor => (cols, rows),
         };
         assert!(ld >= minor.max(1), "bismuth::gemm: ld{name}={ld} < {}", minor.max(1));
-        let need = if minor == 0 || major == 0 { 0 } else { ld * (major - 1) + minor };
+        let need = if minor == 0 || major == 0 { Some(0) } else { ld.checked_mul(major - 1).and_then(|x| x.checked_add(minor)) };
+        let need = need.unwrap_or_else(|| panic!("bismuth::gemm: ld{name}={ld} * {} + {minor} overflows usize", major - 1));
         // A and B are not read when k == 0 or the output is empty; C is not read when empty.
         let used = if name == "C" { m > 0 && n > 0 } else { m > 0 && n > 0 && k > 0 };
         assert!(!used || len >= need, "bismuth::gemm: {name} has {len} elements, needs {need}");

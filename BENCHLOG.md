@@ -51,6 +51,39 @@ Notes:
 - Extra peak checks for OpenBLAS DGEMM 2048³: on CPU 12 at 6.0 GHz, 80.20 GFLOP/s (83.5% of 96.0); on
   E-core CPU 16, 30.29 GFLOP/s (86.0% of 35.2).
 
+## Row 2 (I1): AVX2+FMA f64 kernel + BLIS 5-loop driver
+
+Date 2026-12-11. Commit: `perf: f64 AVX2+FMA micro-kernel and BLIS 5-loop driver (I1)` on `astra-interim`.
+Gate: PASS, 120/120 changed lines, `bismuth_ukr_f64_8x6` 222 instructions, 0 spills. Load average 0.32-3.10.
+Tickets: I1-T1 kernel, I1-T2 driver, I1-T3 overflow-checked `check()` (Claude builders); audited twice by GPT-6.2 Sol.
+
+| Row (1T, CPU 4) | OpenBLAS | Row 1 naive | **I1** | I1 % of OpenBLAS |
+|---|--:|--:|--:|--:|
+| 512³ f64 | 73.66 | 17.44 | **66.98** | 90.9% |
+| 1024³ f64 | 75.47 | 14.51 | **71.18** | 94.3% |
+| 2048³ f64 | 76.47 | 7.59 | **73.05** | 95.5% |
+| 64³ f64 | 62.76 | 19.79 | **53.12** | 84.6% |
+| 16x4096x64 f64 | 33.85 | 14.29 | **27.75** | 82.0% |
+| 1024x32x1024 f64 | 53.58 | 13.26 | **27.92** | 52.1% |
+
+f32 is unchanged (still naive). Multi-thread rows show the single-threaded I1 code (71-78 GFLOP/s).
+
+Diagnosis (scratch copies, same bench, CPU 4):
+- the kernel alone with hot caches runs at 90.18 GFLOP/s = 98.9% of peak at kc=256 (84% at kc=128, 83% at kc=512
+  where the two panels exceed the 48 KiB L1d), so the loop is at the silicon limit;
+- packing is 3.2% of time at 2048³, 6.6% at 1024³, 11.8% at 512³, but 46-58% on the skinny shapes;
+- so the 2048³ gap (80% of peak) is memory stalls feeding the kernel: next ticket I2.
+
+Audit verdicts:
+- pass 1 stopped by the provider's content filter after raising one claim: `check()` length math could wrap in
+  release builds, letting a huge leading dimension pass validation. Confirmed by the builder (old code accepted a
+  wrapping ldc), fixed in I1-T3 with checked arithmetic. BLOCKING, fixed.
+- pass 2: two claims of `+inf` on inputs near f64::MAX whose exact result is finite (intermediate overflow before
+  alpha, and in the edge-tile epilogue). Ruled ADVICE: OpenBLAS 0.3.34 returns `+inf` on both exact inputs too
+  (coordinator probe), and the frozen contract is agreement with OpenBLAS. Other advice: align the packed A
+  buffer (taken into I2 for measurement), make `ukr` private (taken into I2), share the two k-loop copies (not
+  taken: the builder showed it spills).
+
 ## Killed hypotheses
 
 (none yet)
