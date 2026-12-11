@@ -103,13 +103,13 @@ pub fn gemm_f32(ta: bool, tb: bool, m: usize, n: usize, k: usize, alpha: f32, a:
 #[allow(clippy::too_many_arguments)]
 fn avx2_f64(ta: bool, tb: bool, m: usize, n: usize, k: usize, alpha: f64, a: &[f64], lda: usize,
             b: &[f64], ldb: usize, beta: f64, c: &mut [f64], ldc: usize) {
-    gemm::<f64, 8, 6, 384>(bismuth_ukr_f64_8x6, bismuth_ukr_f64_8x4_direct::<false>, bismuth_ukr_f64_8x4_direct::<true>, bismuth_ukr_f64_8x6_direct, &BUF64, &SHB64, None, ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
+    gemm::<f64, 8, 6, 384>(f64::mul_add, bismuth_ukr_f64_8x6, bismuth_ukr_f64_8x4_direct::<false>, bismuth_ukr_f64_8x4_direct::<true>, bismuth_ukr_f64_8x6_direct, &BUF64, &SHB64, None, ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
 }
 /// AVX2+FMA f32 backend: 16x6 packed, 16x4 direct (+prefetch), 16x6 direct. Only [`ops`] selects it, after detection.
 #[allow(clippy::too_many_arguments)]
 fn avx2_f32(ta: bool, tb: bool, m: usize, n: usize, k: usize, alpha: f32, a: &[f32], lda: usize,
             b: &[f32], ldb: usize, beta: f32, c: &mut [f32], ldc: usize) {
-    gemm::<f32, 16, 6, 512>(bismuth_ukr_f32_16x6, bismuth_ukr_f32_16x4_direct::<false>, bismuth_ukr_f32_16x4_direct::<true>, bismuth_ukr_f32_16x6_direct, &BUF32, &SHB32, None, ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
+    gemm::<f32, 16, 6, 512>(f32::mul_add, bismuth_ukr_f32_16x6, bismuth_ukr_f32_16x4_direct::<false>, bismuth_ukr_f32_16x4_direct::<true>, bismuth_ukr_f32_16x6_direct, &BUF32, &SHB32, None, ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
 }
 /// Column-major SYRK triangle `C <- alpha*op(A)*op(A)^T + beta*C` (op(A) = A^T when `tr`) on gemm's packed parallel
 /// path, only the `lower` / upper triangle read or written. Sizes validated by the caller. Returns false, touching
@@ -117,14 +117,14 @@ fn avx2_f32(ta: bool, tb: bool, m: usize, n: usize, k: usize, alpha: f32, a: &[f
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn syrk_f64(lower: bool, tr: bool, n: usize, k: usize, alpha: f64, a: &[f64], lda: usize, beta: f64, c: &mut [f64], ldc: usize) -> bool {
     if !syrk_ok(n, k, alpha == 0.0) { return false; }
-    gemm::<f64, 8, 6, 384>(bismuth_ukr_f64_8x6, bismuth_ukr_f64_8x4_direct::<false>, bismuth_ukr_f64_8x4_direct::<true>, bismuth_ukr_f64_8x6_direct, &BUF64, &SHB64, Some(lower), tr, !tr, n, n, k, alpha, a, lda, a, lda, beta, c, ldc);
+    gemm::<f64, 8, 6, 384>(f64::mul_add, bismuth_ukr_f64_8x6, bismuth_ukr_f64_8x4_direct::<false>, bismuth_ukr_f64_8x4_direct::<true>, bismuth_ukr_f64_8x6_direct, &BUF64, &SHB64, Some(lower), tr, !tr, n, n, k, alpha, a, lda, a, lda, beta, c, ldc);
     true
 }
 /// Single-precision [`syrk_f64`].
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn syrk_f32(lower: bool, tr: bool, n: usize, k: usize, alpha: f32, a: &[f32], lda: usize, beta: f32, c: &mut [f32], ldc: usize) -> bool {
     if !syrk_ok(n, k, alpha == 0.0) { return false; }
-    gemm::<f32, 16, 6, 512>(bismuth_ukr_f32_16x6, bismuth_ukr_f32_16x4_direct::<false>, bismuth_ukr_f32_16x4_direct::<true>, bismuth_ukr_f32_16x6_direct, &BUF32, &SHB32, Some(lower), tr, !tr, n, n, k, alpha, a, lda, a, lda, beta, c, ldc);
+    gemm::<f32, 16, 6, 512>(f32::mul_add, bismuth_ukr_f32_16x6, bismuth_ukr_f32_16x4_direct::<false>, bismuth_ukr_f32_16x4_direct::<true>, bismuth_ukr_f32_16x6_direct, &BUF32, &SHB32, Some(lower), tr, !tr, n, n, k, alpha, a, lda, a, lda, beta, c, ldc);
     true
 }
 /// The syrk_* preconditions: with them gemm (ta != tb, so never direct) takes the parallel path, blocking on the buffer.
@@ -132,12 +132,13 @@ fn syrk_ok(n: usize, k: usize, alpha_zero: bool) -> bool {
     !alpha_zero && k > 0 && n >= 256 && n.saturating_mul(n).saturating_mul(k) >= 1 << 24 && crate::pool::threads() > 1
         && std::ptr::eq(ops(), &AVX2_FMA)
 }
-/// The driver. `ukr` must be a `bismuth_ukr_*` kernel for an MR x NR tile of T (its `# Safety` contract); MR * NR <= 96.
+/// The driver. `fma` is the type's fused multiply-add function item.
+/// `ukr` must be a `bismuth_ukr_*` kernel for an MR x NR tile of T (its `# Safety` contract); MR * NR <= 96.
 /// `dir` / `dirp` / `dir6` must be the direct NN kernel for an MR x 4 tile of T without / with the next-strip prefetch / MR x 6.
 /// KC caps the k-block (f64 384, f32 512: panels fit L1d). Caller: an AVX2+FMA backend, so AVX2 and FMA are detected.
 /// `tri` = Some(lower): only that triangle of the m x m C is read or written (syrk_*: always the parallel path).
 #[allow(clippy::too_many_arguments)]
-fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(ukr: unsafe fn(usize, *const T, *const T, *mut T, usize, T, T),
+fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T, T) -> T + Copy + Sync, ukr: unsafe fn(usize, *const T, *const T, *mut T, usize, T, T),
         dir: unsafe fn(usize, *const T, usize, *const T, usize, *mut T, usize, T, T),
         dirp: unsafe fn(usize, *const T, usize, *const T, usize, *mut T, usize, T, T),
         dir6: unsafe fn(usize, *const T, usize, *const T, usize, *mut T, usize, T, T),
@@ -148,6 +149,30 @@ fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(ukr: unsafe fn(usi
     assert!(MR * NR <= 96, "edge tile t holds 96 values");
     if m == 0 || n == 0 || k == 0 || alpha == zero {
         return crate::reference::gemm(ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc);
+    }
+    if !ta && n == 1 { // matrix-vector: R-row strips of contiguous A columns, no packing or padded tiles
+        const R: usize = 128;
+        // The packed path's balanced k-blocks; each partial is written back like its edge tile: alpha*s (+ beta_p*C).
+        let kb = k.div_ceil(k.div_ceil(KC));
+        let gemv = |i0: usize, cc: &mut [T]| {
+            let mut part = [zero; R]; // caller-owned accumulators: the kernel streams them, no heap
+            for p0 in (0..k).step_by(kb) {
+                let s = &mut part[..cc.len()];
+                s.fill(zero); // here, not in the kernel: a call there would keep 7 values in callee-saved registers (rbp too)
+                // SAFETY: gemm's caller is an AVX2+FMA backend, so both features are detected (the kernel only indexes slices).
+                unsafe { bismuth_ukr_gemv(fma, &a[i0 + p0 * lda..], lda, &b[if tb { p0 * ldb } else { p0 }..], if tb { ldb } else { 1 }, kb.min(k - p0), s) }
+                let bt = if p0 == 0 { beta } else { one };
+                for (x, &s) in cc.iter_mut().zip(&*s) { *x = if bt == zero { alpha * s } else { alpha * s + bt * *x }; }
+            }
+        };
+        if m.saturating_mul(k) >= 1 << 20 && m >= 4 * R && crate::pool::threads() > 1 {
+            // Disjoint R-row chunks of C handed out under a lock that is released before the chunk is computed.
+            let chunks = Mutex::new(c[..m].chunks_mut(R).enumerate());
+            run(crate::pool::threads(), || while let Some((i, cc)) = { let x = chunks.lock().unwrap_or_else(|e| e.into_inner()).next(); x } { gemv(i * R, cc) });
+        } else {
+            for (i, cc) in c[..m].chunks_mut(R).enumerate() { gemv(i * R, cc) }
+        }
+        return;
     }
     // Small or skinny-N NN: no packing (packing A costs about as much as using it when n is small).
     // 128 < k <= 1024 only when the call would not take the parallel path (same threshold as `threads` below); the cap
@@ -333,5 +358,18 @@ fn direct_aligned<T, const MR: usize>(dir: unsafe fn(usize, *const T, usize, *co
                 }
             }
         }
+    }
+}
+/// s[i] += sum over p < kk of a[i + p*lda] * x[p*incx], i < s.len(), accumulated in p order with one fused multiply-add
+/// per term (no intermediate rounding or overflow of a product), like the packed micro-kernels.
+/// # Safety
+/// CPU has AVX2+FMA. Bounds: one up-front assert, then one slice check per column (none in the row loop).
+#[inline(never)]
+#[target_feature(enable = "avx2,fma")]
+unsafe fn bismuth_ukr_gemv<T: Copy, F: Fn(T, T, T) -> T + Copy>(fma: F, a: &[T], lda: usize, x: &[T], incx: usize, kk: usize, s: &mut [T]) {
+    let n = s.len();
+    assert!(kk >= 1 && a.len() >= (kk - 1) * lda + n && x.len() > (kk - 1) * incx, "kk columns of A and kk values of x");
+    for (col, &xp) in a.chunks(lda).zip(x.iter().step_by(incx)).take(kk) {
+        for (s, &v) in s.iter_mut().zip(&col[..n]) { *s = fma(v, xp, *s); }
     }
 }
