@@ -604,6 +604,11 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.81 / 172.15. TRSM 1T f64 / f
 2026-12-11 · P-R1 on ba24c6f · tested tree `97d8cbf87c` · load 5.58 · gate PASS 19/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.46 / 172.32. At 24 cores, f64 POTRF took 7.912 / 12.951 / 74.561 ms at 1024 / 2048 / 4096 against the published 7.233 / 20.292 / 97.731. The 1024 case slowed. GETRI took 8.594 / 39.984 / 288.632 ms from LU factors. Full 2048 / 4096 inverses took 66.831 / 385.306 ms against OpenBLAS 70.297 / 484.520. Residuals 9.4e-16 / 1.2e-15. All multicore rows here have low utilization. An auxiliary 1600-case sweep verified padded and minimally sized storage in both precisions.
 
+## Row 52 (P-Z1) solve inverse blocks recursively in complex LU
+
+2026-12-11 · P-Z1 on 267ac01 · tested tree `cebdaac2dd` · load 3.61 · gate PASS 25/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.98 / 172.14. Complex f64 GETRI time from existing factors at 2048 / 4096 went from 824.525 / 6610.654 to 636.431 / 4639.867 ms on 1T, ahead of the paired OpenBLAS 654.929 / 5087.934. At 24 cores it went from 313.230 / 2444.029 to 225.285 / 1313.903 ms, behind the reference at 108.924 / 791.821. All residuals were below 7.5e-15. Reordered sums may round differently. Lower-block workspace rises from 4 to 64 MiB at 4096 and is capped at 1024 columns.
+
 ## Killed hypotheses
 
 - 2026-12-11, G1a and G1b, specialize the packer for fixed lane counts to close the 512³ f32 1T deficit.

@@ -111,7 +111,7 @@ pub fn zgetrs(trans: crate::CTranspose, n: usize, nrhs: usize, a: &[[f64; 2]], l
 }
 /// Inverts `A` in place from the `n x n` factorization `A = P L U` of [`zgetrf`] (LAPACK `zgetri`): `U` is inverted by
 /// recursive diagonal bisection, then `X L = U^-1` is solved by column blocks right to left (block update by [`zgemm`],
-/// small unit triangular solve) and the column swaps are undone. Only rows `0..n` of the first `n` columns are written.
+/// recursive unit triangular solve) and the column swaps are undone. Only rows `0..n` of the first `n` columns are written.
 /// `Err(j)`: `U[j][j]` is exactly zero (the first such `j`); `A` is then unchanged.
 /// Panics on `lda < max(1, n)`, `a` shorter than the minimal LAPACK length, `ipiv.len() < n` or `ipiv[i]` outside `i..n`.
 pub fn zgetri(n: usize, a: &mut [[f64; 2]], lda: usize, ipiv: &[usize]) -> Result<(), usize> {
@@ -121,7 +121,7 @@ pub fn zgetri(n: usize, a: &mut [[f64; 2]], lda: usize, ipiv: &[usize]) -> Resul
     if let Some(j) = (0..n).find(|&j| a[j + j * lda] == ZERO) { return Err(j) }
     if n == 0 { return Ok(()) }
     ztrtri(n, a, lda);
-    let nb = n.min(64); // W = strict lower of L's column block, rows j..n, ld n
+    let nb = (n / 4 / 32 * 32).clamp(64, 1024).min(n); // W = strict lower of L's column block, rows j..n, ld n
     let mut w = vec![ZERO; n * nb];
     let mut j = (n - 1) / nb * nb;
     loop { // X[:, j..j+jb] = (U^-1[:, j..j+jb] - X[:, j+jb..] L[j+jb.., j..j+jb]) L[j..j+jb, j..j+jb]^-1
@@ -129,15 +129,28 @@ pub fn zgetri(n: usize, a: &mut [[f64; 2]], lda: usize, ipiv: &[usize]) -> Resul
         for c in 0..jb { for i in j + c + 1..n { w[i + c * n] = a[i + (j + c) * lda]; a[i + (j + c) * lda] = ZERO } }
         let (l, r) = a.split_at_mut(if j + jb == n { a.len() } else { (j + jb) * lda });
         if j + jb < n { zgemm(ColMajor, NoTrans, NoTrans, n, jb, n - j - jb, NEG, r, lda, &w[j + jb..], n, ONE, &mut l[j * lda..], lda) }
-        for c in (0..jb).rev() { // X[:, c] -= sum_{k > c} X[:, k] L[k, c], unit diagonal
-            for k in c + 1..jb { let f = w[j + k + c * n];
-                for i in 0..n { l[i + (j + c) * lda] = sub(l[i + (j + c) * lda], mul(l[i + (j + k) * lda], f)) } }
-        }
+        trsm_rlu(n, jb, &mut l[j * lda..], lda, &w[j..], n);
         if j == 0 { break }
         j -= nb;
     }
     for j in (0..n - 1).rev() { let p = ipiv[j]; if p != j { for i in 0..n { a.swap(i + j * lda, i + p * lda) } } }
     Ok(())
+}
+/// Solves `X T = B` in place, `X`/`B` `m x n` in `x`, `T` the unit lower `n x n` triangle of `t` (strict part read).
+/// Recursion: solve the right half, subtract `X2 T21` from the left half by [`zgemm`], solve the left half.
+fn trsm_rlu(m: usize, n: usize, x: &mut [C], ldx: usize, t: &[C], ldt: usize) {
+    if n <= 8 { // X[:, c] -= sum_{k > c} X[:, k] T[k, c], columns as disjoint contiguous slices
+        for c in (0..n.saturating_sub(1)).rev() { let (lo, hi) = x.split_at_mut((c + 1) * ldx);
+            let xc = &mut lo[c * ldx..][..m];
+            for k in c + 1..n { let (f, xk) = (t[k + c * ldt], &hi[(k - c - 1) * ldx..][..m]);
+                for (y, &v) in xc.iter_mut().zip(xk) { *y = sub(*y, mul(v, f)) } } }
+        return;
+    }
+    let n1 = (n / 2 / 8 * 8).max(8);
+    let (l, r) = x.split_at_mut(n1 * ldx);
+    trsm_rlu(m, n - n1, r, ldx, &t[n1 * (ldt + 1)..], ldt);
+    zgemm(ColMajor, NoTrans, NoTrans, m, n1, n - n1, NEG, r, ldx, &t[n1..], ldt, ONE, l, ldx);
+    trsm_rlu(m, n1, l, ldx, t, ldt);
 }
 /// Inverts the upper triangle of the `n x n` block in place (non-unit); the strict lower part stays. Recursion: invert
 /// `U22`, `U12 := -U12 U22^-1` by [`zgemm`] on zero-padded copies, `U12 := U11^-1 U12` by [`trs`], then invert `U11`.
