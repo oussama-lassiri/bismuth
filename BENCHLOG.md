@@ -507,6 +507,11 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.27 / 172.36. Numerical regre
 2026-12-11 · Ctest on 2389e3f · tested tree `f543f0c192` · load 2.57 · gate PASS 107/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.04 / 172.21. Numerical regression suite in tests/lapack_correctness.rs. No change to production code.
 
+## Row 41 (SY-cut) distribute moderate symmetric updates across the pool
+
+2026-12-11 · SY-cut on b0a7b4e · tested tree `d81807f5cf` · load 2.27 · gate PASS 19/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.97 / 172.37. Trial 1 at 2048² f64 / f32 improved from 29.892 / 14.932 to 16.107 / 8.457 ms on 24 cores, but slowed 4096² by 12% / 8%. Trial 2 confines column strips to n≥256, k≥64 and n²k below 2³⁵. Medians of three, 2048² 16.811 / 8.443 ms (+77.8% / +76.9% throughput), OpenBLAS 16.562 / 8.178 ms. At 4096² 123.040 / 63.059 ms vs old 123.404 / 62.745. Old path kept there. The 992-case review sweep per precision passed. See syrk-old, syrk-strip and syrk-cut in the evidence directory.
+
 ## Killed hypotheses
 
 - Huge pages for the pack buffers (2 MiB-aligned, MADV_HUGEPAGE before first touch; THP is in `madvise` mode):

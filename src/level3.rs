@@ -143,7 +143,7 @@ pub fn syrk_f32(layout: Layout, uplo: Uplo, trans: Transpose, n: usize, k: usize
 #[allow(clippy::too_many_arguments)]
 fn syrk<T>(g: Gemm<T>, s: &mut Vec<T>, (layout, uplo, trans): (Layout, Uplo, Transpose), n: usize, k: usize,
            [alpha, beta, one]: [T; 3], a: &[T], lda: usize, c: &mut [T], ldc: usize)
-where T: Copy + PartialEq + Add<Output = T> + Sub<Output = T> + Mul<Output = T> {
+where T: Copy + PartialEq + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Send + Sync {
     crate::check(layout, trans, if trans == Trans { NoTrans } else { Trans }, n, n, k, a.len(), lda, a.len(), lda, c.len(), ldc);
     let row = layout == Layout::RowMajor;
     let (lower, tr, zero) = ((uplo == Uplo::Lower) != row, (trans == Trans) != row, one - one);
@@ -152,7 +152,22 @@ where T: Copy + PartialEq + Add<Output = T> + Sub<Output = T> + Mul<Output = T> 
         for j in 0..n { for x in &mut c[j * ldc..][tri(lower, n, j)] { *x = if beta == zero { zero } else { beta * *x } } }
         return;
     }
-    syrk_rec(g, s, (lower, tr, alpha, beta, one), n, k, a, lda, c, ldc);
+    let (p, t) = ((lower, tr, alpha, beta, one), if n >= 256 && k >= 64 && n.saturating_mul(n).saturating_mul(k) < 1 << 35 { crate::pool::threads() } else { 1 }); // 1 inside a job
+    if t > 1 { // disjoint column strips of C: each gets one serial GEMM for its rectangle, then its diagonal triangle
+        let cw = (n / (3 * t)).clamp(32, 64) / 16 * 16; // strip i holds columns [i * cw, i * cw + cw.min(n - i * cw))
+        let (ta, tb, off) = (if tr { Trans } else { NoTrans }, if tr { NoTrans } else { Trans }, |j| if tr { j * lda } else { j });
+        let mut v: Vec<_> = c.chunks_mut(cw * ldc).take(n.div_ceil(cw)).enumerate().collect();
+        if !lower { v.reverse() } // largest rectangles first
+        let pieces = std::sync::Mutex::new(v.into_iter());
+        return crate::pool::run(t, &|| { let mut s = Vec::new(); loop {
+            let Some((i, x)) = ({ let x = pieces.lock().unwrap().next(); x }) else { break }; // lock released before work
+            let (j, w) = (i * cw, cw.min(n - i * cw)); // rows of C are global, columns local to the strip
+            if lower && j + w < n { g(Layout::ColMajor, ta, tb, n - j - w, w, k, alpha, &a[off(j + w)..], lda, &a[off(j)..], lda, beta, &mut x[j + w..], ldc) }
+            if !lower && j > 0 { g(Layout::ColMajor, ta, tb, j, w, k, alpha, a, lda, &a[off(j)..], lda, beta, x, ldc) }
+            syrk_rec(g, &mut s, p, w, k, &a[off(j)..], lda, &mut x[j..], ldc);
+        } });
+    }
+    syrk_rec(g, s, p, n, k, a, lda, c, ldc);
 }
 
 fn tri(lower: bool, n: usize, j: usize) -> std::ops::Range<usize> { if lower { j..n } else { 0..j + 1 } } // column j's rows
