@@ -1,0 +1,78 @@
+//! Persistent spin-then-park worker pool for the parallel BLIS driver: `threads() - 1` workers, the caller is
+//! participant 0. Work is pulled from the job's own atomics, so any participant count is correct.
+use std::any::Any;
+use std::cell::UnsafeCell;
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::{Acquire, Relaxed, Release, SeqCst}};
+use std::sync::{Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+type Job = *const (dyn Fn() + Sync);
+struct Pool {
+    epoch: AtomicU64, // (job counter << 16) | participants; changed only by the caller holding `busy`
+    job: UnsafeCell<Option<Job>>, // written only while every worker that reads it has finished (see `run`)
+    done: AtomicUsize, // workers that finished the current job
+    sleepers: AtomicUsize, // workers parked (or about to park) on `cv`
+    busy: Mutex<()>, park: Mutex<()>, cv: Condvar,
+    panic: Mutex<Option<Box<dyn Any + Send>>>,
+}
+// SAFETY: `job` is written only by the `busy` holder before its SeqCst epoch bump and read only by workers after an
+// Acquire load of that epoch, never while a reader of the previous job is still running; all else is sync types.
+unsafe impl Sync for Pool {}
+static POOL: Pool = Pool { epoch: AtomicU64::new(0), job: UnsafeCell::new(None), done: AtomicUsize::new(0),
+    sleepers: AtomicUsize::new(0), busy: Mutex::new(()), park: Mutex::new(()), cv: Condvar::new(), panic: Mutex::new(None) };
+static WORKERS: OnceLock<usize> = OnceLock::new();
+const SPIN: Duration = Duration::from_micros(100);
+/// Threads to use for parallel work in this process: `available_parallelism()` read once (OnceLock).
+pub(crate) fn threads() -> usize {
+    static N: OnceLock<usize> = OnceLock::new();
+    *N.get_or_init(|| std::thread::available_parallelism().map_or(1, |t| t.get()))
+}
+/// Worker `i` runs every job whose participant count exceeds `i + 1`, spinning ~100 us between jobs, then parking.
+fn worker(i: usize) {
+    let (mut seen, mut last) = (0, Instant::now()); // 0: the epoch before the first publish (spawns precede it)
+    loop {
+        let e = POOL.epoch.load(Acquire);
+        if e != seen {
+            seen = e;
+            if i + 1 < (e & 0xFFFF) as usize {
+                // SAFETY: the Acquire load saw the epoch published after `job` was set; `run` keeps `f` alive (and
+                // `job` unchanged) until `done` counts this worker, which happens only after its last use of `f`.
+                let f = unsafe { &*(*POOL.job.get()).unwrap() };
+                if let Err(p) = catch_unwind(AssertUnwindSafe(f)) { *POOL.panic.lock().unwrap() = Some(p); }
+                POOL.done.fetch_add(1, Release);
+            }
+            last = Instant::now();
+        } else if last.elapsed() < SPIN {
+            std::hint::spin_loop();
+        } else {
+            let mut g = POOL.park.lock().unwrap();
+            POOL.sleepers.fetch_add(1, SeqCst); // then re-check: `run` bumps the epoch, then reads `sleepers` (SeqCst)
+            while POOL.epoch.load(SeqCst) == seen { g = POOL.cv.wait(g).unwrap(); }
+            POOL.sleepers.fetch_sub(1, SeqCst);
+        }
+    }
+}
+/// Runs `f` once on each of `threads` participants (the caller is one of them) and returns when all have
+/// returned. `f` pulls its work from shared atomics, so correctness never depends on how many participants run.
+pub(crate) fn run(threads: usize, f: &(dyn Fn() + Sync)) {
+    let spawn = || (0..self::threads() - 1).take_while(|&i| std::thread::Builder::new().spawn(move || worker(i)).is_ok()).count();
+    let p = if threads > 1 { threads.min(*WORKERS.get_or_init(spawn) + 1) } else { 1 };
+    let busy = if p > 1 { POOL.busy.try_lock().ok() } else { None };
+    let Some(busy) = busy else { return f() }; // one participant, or another caller owns the pool
+    // SAFETY: only the `busy` holder writes `job`, and every worker of the previous job was counted in `done`
+    // before that `run` returned. Erasing the lifetime is sound because this `run` neither returns nor unwinds
+    // until `done` reaches p - 1, and workers skipped by the participant count never read `job`.
+    unsafe { *POOL.job.get() = Some(std::mem::transmute::<&(dyn Fn() + Sync), &'static (dyn Fn() + Sync)>(f) as Job) };
+    POOL.done.store(0, Relaxed);
+    POOL.epoch.store(((POOL.epoch.load(Relaxed) >> 16) + 1) << 16 | p as u64, SeqCst);
+    if POOL.sleepers.load(SeqCst) > 0 { let _g = POOL.park.lock().unwrap(); POOL.cv.notify_all(); }
+    let mine = catch_unwind(AssertUnwindSafe(f));
+    let mut spins = 0u32;
+    while POOL.done.load(Acquire) < p - 1 {
+        if spins < 1 << 14 { spins += 1; std::hint::spin_loop() } else { std::thread::yield_now() }
+    }
+    let theirs = POOL.panic.lock().unwrap().take();
+    drop(busy); // release before re-panicking so the pool is never poisoned
+    if let Err(p) = mine { resume_unwind(p) }
+    if let Some(p) = theirs { resume_unwind(p) }
+}

@@ -13,6 +13,7 @@
 
 pub mod reference;
 mod blis;
+mod pool;
 mod ukr;
 
 #[cfg(any(test, feature = "bench"))]

@@ -19,7 +19,7 @@ impl<T> CPtr<T> {
 }
 /// Runs f on `threads` scoped threads; the one spawn site (a persistent pool replaces it). Panics propagate at join.
 fn run(threads: usize, f: impl Fn() + Sync) {
-    std::thread::scope(|s| for _ in 0..threads { s.spawn(&f); });
+    crate::pool::run(threads, &f);
 }
 /// [`pack_into`] a grow-only Vec; returns off: the rows.div_ceil(w) panels start at dst[off], 64-byte aligned.
 fn pack<T: Copy + From<i8>>(dst: &mut Vec<T>, src: &[T], rows: usize, kc: usize, rs: usize, cs: usize, w: usize) -> usize {
@@ -90,7 +90,7 @@ fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(ukr: unsafe fn(usi
     }
     let ((rsa, csa), (rsb, csb)) = (if ta { (lda, 1) } else { (1, lda) }, if tb { (ldb, 1) } else { (1, ldb) });
     let (kb, mb) = (k.div_ceil(k.div_ceil(KC)), m.div_ceil(m.div_ceil(MC)).next_multiple_of(MR)); // even blocks; mb < MC + MR
-    let threads = if m.saturating_mul(n).saturating_mul(k) >= 1 << 24 { std::thread::available_parallelism().map_or(1, |t| t.get()) } else { 1 };
+    let threads = if m.saturating_mul(n).saturating_mul(k) >= 1 << 24 { crate::pool::threads() } else { 1 };
     if threads > 1 {
         // Phase 1: pack all of B once. Micro-panel g = (pc / kb) * np + jr / NR sits at g * NR * kb (NR * kc used).
         let (np, mut v) = (n.div_ceil(NR), shb.lock().unwrap_or_else(|e| e.into_inner()));
