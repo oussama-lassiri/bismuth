@@ -8,7 +8,10 @@ type Flags = (Layout, Side, Uplo, Transpose, Diag);
 /// Held by each test for its whole run: OpenBLAS's thread setter mutates unsynchronized globals.
 static OPENBLAS: Mutex<()> = Mutex::new(());
 const SENTINEL: f64 = -7777.25;
-const SHAPES: [(usize, usize); 7] = [(1, 1), (5, 3), (8, 9), (9, 8), (17, 64), (65, 33), (130, 20)];
+// Include the first parallel right-side solve and partial row strips in both storage layouts.
+const SHAPES: [(usize, usize); 10] = [
+    (1, 1), (5, 3), (8, 9), (9, 8), (17, 64), (65, 33), (130, 20), (128, 64), (129, 257), (257, 129),
+];
 fn lcg(s: &mut u64, lo: f64, hi: f64) -> f64 {
     *s = s.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
     lo + (hi - lo) * ((*s >> 11) as f64 / (1u64 << 53) as f64)

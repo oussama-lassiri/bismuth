@@ -609,6 +609,11 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.46 / 172.32. At 24 cores, f6
 2026-12-11 · P-Z1 on 267ac01 · tested tree `cebdaac2dd` · load 3.61 · gate PASS 25/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.98 / 172.14. Complex f64 GETRI time from existing factors at 2048 / 4096 went from 824.525 / 6610.654 to 636.431 / 4639.867 ms on 1T, ahead of the paired OpenBLAS 654.929 / 5087.934. At 24 cores it went from 313.230 / 2444.029 to 225.285 / 1313.903 ms, behind the reference at 108.924 / 791.821. All residuals were below 7.5e-15. Reordered sums may round differently. Lower-block workspace rises from 4 to 64 MiB at 4096 and is capped at 1024 columns.
 
+## Row 53 (P-Rtest) exercise parallel triangular solves and partial strips
+
+2026-12-11 · P-Rtest on 7956e40 · tested tree `9f5a42e87b` · load 1.78 · gate PASS 5/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.99 / 172.14. TRSM now runs 673 cases per precision (three extra shapes by 32 flag sets by two strides). The 128 × 64 boundary and both orientations of 129 × 257 cover non-multiple row counts, padded leading dimensions and poisoned unused data. All 28 release tests passed. Test coverage only.
+
 ## Killed hypotheses
 
 - 2026-12-11, G1a and G1b, specialize the packer for fixed lane counts to close the 512³ f32 1T deficit.
