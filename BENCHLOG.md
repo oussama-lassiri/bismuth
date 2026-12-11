@@ -542,6 +542,11 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.88 / 172.06. 24 CPUs, median
 2026-12-11 · D1 on fb4dce7 · tested tree `f3ea2aa7cc` · load 2.12 · gate PASS 55/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.73 / 172.19. Gate MT, three medians at 2048³, f64 / f32 GFLOP/s. 1T 84.91 / 172.46 and 24 cores 838.16 / 1752.49. At 8P 1024³ f32 ranged 934–1089 with a 939.06 median against 1143.21. A separate three-run 8P control measured 1084.31 vs 1142.18. Neither set is discarded. Eight instantiations with no vector stack transfers in cargo asm and objdump. Forced scalar selection initially failed the long-k regression. One-column scratch and 512-term sums pass 7 correctness, 4 direct and 96 additional strided cases. No reference or kernel changes.
 
+## Row 48 (Final) compare Cholesky solves with LAPACK and exact solutions
+
+2026-12-11 · Final on 0680cc7 · tested tree `cbf206bb3a` · load 3.73 · gate PASS 16/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.11 / 172.30. Dynamically loaded dpotrs with both triangle orientations and two RHS. The locked gate and the complete 26-row median throughput run used the final source and test tree. See DOMINANCE.md for measured wins and misses.
+
 ## Killed hypotheses
 
 - 2026-12-11, overlap the next Cholesky diagonal with trailing GEMM/SYRK, 24 cores, three-sample medians.

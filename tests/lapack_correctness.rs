@@ -98,6 +98,22 @@ fn smoke(s: &mut u64) {
         norm(&u.iter().zip(v).map(|(p, q)| p - q).collect::<Vec<_>>(), n, c, false) / norm(v, n, c, false) };
     let d = [("getrf", diff(&lu, &rlu, n)), ("gesv", diff(&x, &rx, NRHS)), ("getrs T", diff(&y, &ry, NRHS)), ("getri", diff(&inv, &ra, n))];
     assert!(d.iter().all(|&(_, d)| d < 1e-10), "relative differences to LAPACK {d:?}");
+    // potrs: A = L L^T = U^T U = [4 2 -2; 2 10 5; -2 5 21] from L = [2 0 0; 1 3 0; -1 2 4]; B = A X for a known X.
+    // SAFETY: exclusive under OPENBLAS; this C_LAPACK build's dpotrs_ is void(char*, int*, int*, double*, int*, double*, int*, int*).
+    let pr = unsafe { lib.sym::<unsafe extern "C" fn(*const c_char, I, I, *const f64, I, *mut f64, I, *mut c_int)>("dpotrs_") };
+    let nan = f64::NAN; // the unread triangle: any read of it would surface as a non-finite solution
+    let (lo, up) = ([2.0, 1.0, -1.0, nan, 3.0, 2.0, nan, nan, 4.0], [2.0, nan, nan, 1.0, 3.0, nan, -1.0, 2.0, 4.0]);
+    let (xk, b3, k, r2) = ([1.0, -2.0, 3.0, 0.5, 1.0, -1.0], [-6.0, -3.0, 51.0, 6.0, 6.0, -17.0], 3 as c_int, 2 as c_int);
+    let e = |u: &[f64; 6], v: &[f64; 6]| u.iter().zip(v).map(|(p, q)| (p - q).abs()).fold(0.0, f64::max);
+    for (u, c, f) in [(bismuth::Uplo::Lower, b'L', &lo), (bismuth::Uplo::Upper, b'U', &up)] {
+        let (mut x, mut rx, mut inf) = (b3, b3, -1 as c_int);
+        bismuth::potrs_f64(u, 3, 2, f, 3, &mut x, 3);
+        // SAFETY: f is 3 x 3 and rx 3 x 2, both with leading dimension 3 = n, nrhs = 2; all pointers outlive the call.
+        unsafe { pr(&(c as c_char), &k, &r2, f.as_ptr(), &k, rx.as_mut_ptr(), &k, &mut inf) };
+        assert!(x.iter().chain(&rx).all(|v| v.is_finite()), "potrs {}: non-finite {x:?} {rx:?}", c as char);
+        let d = (inf, e(&x, &xk), e(&rx, &xk), e(&x, &rx));
+        assert!(d.0 == 0 && d.1 < 1e-13 && d.2 < 1e-13 && d.3 < 1e-13, "potrs {}: (info, |X-Xk|, |Xref-Xk|, |X-Xref|) {d:?}", c as char);
+    }
 }
 #[test] fn lu_reconstruction_solve_and_inverse() {
     let (_g, mut s) = (OPENBLAS.lock().unwrap_or_else(|e| e.into_inner()), 0x1A9A_C0DEu64);
