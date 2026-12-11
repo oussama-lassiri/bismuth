@@ -12,7 +12,9 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 pub mod reference;
+pub mod complex;
 pub mod level3;
+pub use complex::{cgemm, zgemm, CTranspose};
 pub use level3::{trsm_f32, trsm_f64, Diag, Side, Uplo};
 mod blis;
 mod pool;

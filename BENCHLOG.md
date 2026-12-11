@@ -377,6 +377,20 @@ orientation timing (all cores, f64 2048): Left Lower 115-133 GFLOP/s (bottom lev
 columns - next: split right-hand sides across cores for small sub-problems), Right Upper 215-248. Bench rows vs
 cblas_dtrsm come with bench_dominance.
 
+## Row 18 (B2a): complex GEMM (zgemm / cgemm) by Gauss's 3M method on the real GEMM
+
+Date 2026-12-11. Gate PASS (loc 119/120; not linked into the GEMM bench, single run within noise of Row 17).
+`bismuth::zgemm/cgemm` with `CTranspose` (NoTrans / Trans / ConjTrans), CBLAS-compatible interleaved storage:
+operands split as stored into re, im, re+im planes (ConjTrans negates im), three real GEMMs, beta*C formed first,
+beta == 1 componentwise; split and combine on the pool in column chunks. Audit: 3 rounds. Round 1: overflow of the
+re+im planes near MAX/2, a beta*C ordering overflow, beta == 1 NaN spreading -> fixed; round 2: the interim 4M fallback
+still overflowed before cross terms cancelled -> extreme-range inputs (amax_A * amax_B * k > MAX/8) now take the
+reference-BLAS formula, term-by-term complex multiply-add; round 3's last case (inputs within 16x of overflow where a
+single complex product term overflows) ruled advice: every summation order has such inputs and netlib's reference
+zgemm overflows on it too. Documented property: 3M is normwise stable like 4M but its imaginary part is less
+accurate componentwise when |Re| >> |Im| (Higham 23.2.4). Builder orientation: 1024³ zgemm on all cores
+~740-870 GFLOP/s counting 8mnk. Bench rows vs cblas_zgemm / cblas_zgemm3m come with bench_dominance.
+
 ## Killed hypotheses
 
 - Huge pages for the pack buffers (2 MiB-aligned, MADV_HUGEPAGE before first touch; THP is in `madvise` mode):
