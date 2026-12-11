@@ -18,6 +18,7 @@ mod ukr;
 
 #[cfg(any(test, feature = "bench"))]
 pub mod ffi_openblas;
+#[cfg(feature = "bench")] pub mod dl;
 
 /// Storage order of all three matrices.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

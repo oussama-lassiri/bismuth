@@ -351,6 +351,18 @@ packed serial loop moved out of `gemm`: the guard's inlined `threads()` check al
 | 24-core 2048³ f64 / f32 | 570 / 1149 | 840 | 841 / 1756 |
 | others | | | unchanged within noise |
 
+## Row 16 (B0): test/bench-only loader for OpenBLAS and LAPACK reference symbols
+
+Date 2026-12-11. Gate PASS (loc 96/120; no GEMM code touched, single bench run in a quiet window: every row within
+noise of Row 15). `src/dl.rs` behind the default `bench` feature: `Lib::blas()` is the global symbol scope (the
+library build.rs linked), `Lib::lapack()` the separate OpenBLAS 0.3.34 + C_LAPACK build, opened RTLD_DEEPBIND, refused
+if already loaded, and required to define dgetrf_ and its own openblas_set_num_threads (dladdr provenance);
+`set_threads` is unsafe (OpenBLAS's setter writes unsynchronized globals). Audit: 3 rounds; rounds 1-2 found real
+misconfiguration paths (runtime env overrides, same-file aliases, a pre-opened copy, a wrapper library), all now
+panic. Round 3's last finding (retargeting a symlink while the process runs) ruled advice: whoever can do that can
+replace the library file itself, which no in-process check prevents; candidate hardening: compare link-map identity
+(dlinfo / dladdr1) instead of canonical paths.
+
 ## Killed hypotheses
 
 - Huge pages for the pack buffers (2 MiB-aligned, MADV_HUGEPAGE before first touch; THP is in `madvise` mode):
