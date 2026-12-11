@@ -26,32 +26,49 @@ fn chk(f: &str, x: &str, len: usize, ld: usize, rows: usize, cols: usize) {
         .unwrap_or_else(|| panic!("bismuth::{f}: ld{x}={ld} * {} + {rows} overflows usize", cols - 1));
     assert!(len >= need, "bismuth::{f}: {x} has {len} elements, needs {need}");
 }
+/// Independent column groups. Read only the logical columns even if the last slice has a suffix.
+fn columns(x: &mut [C], ld: usize, n: usize, width: usize, f: impl Fn(usize, &mut [C]) + Sync) {
+    let count = n.div_ceil(width);
+    if count <= 1 || crate::pool::threads() == 1 { return f(n, x) }
+    let it = std::sync::Mutex::new(x.chunks_mut(width * ld).take(count).enumerate());
+    crate::pool::run(count.min(crate::pool::threads()), &|| loop {
+        let Some((q, y)) = it.lock().unwrap().next() else { break };
+        f(width.min(n - q * width), y)
+    })
+}
 /// Swaps row `k0 + i` with row `piv[i]` in the first `cols` columns, `i` ascending (`rev`: descending).
 fn laswp(a: &mut [C], lda: usize, cols: usize, piv: &[usize], k0: usize, rev: bool) {
     let order = |k: usize| if rev { piv.len() - 1 - k } else { k };
-    for c in 0..cols { for i in (0..piv.len()).map(order) { a.swap(c * lda + k0 + i, c * lda + piv[i]) } }
+    let width = if piv.len() >= 128 && cols >= 128 { 16 } else { cols };
+    columns(a, lda, cols, width, |n, x| for col in x.chunks_mut(lda).take(n) {
+        for i in (0..piv.len()).map(order) { col.swap(k0 + i, piv[i]) }
+    });
 }
 /// Solves `op(T) X = B` in place, `T` the `n x n` lower (`lower`) or upper triangle of `a`, unit diagonal if `unit`.
-fn trs(lower: bool, unit: bool, t: CTranspose, n: usize, nrhs: usize, a: &[C], lda: usize, b: &mut [C], ldb: usize) {
+fn trs(scratch: &mut Vec<C>, lower: bool, unit: bool, t: CTranspose, n: usize, nrhs: usize, a: &[C], lda: usize, b: &mut [C], ldb: usize) {
     let (nt, fwd) = (t == NoTrans, lower == (t == NoTrans)); // fwd: op(T) is lower triangular, substitute forward
     if n <= 16 || nrhs < 4 {
         let get = |i: usize, j: usize| match t { NoTrans => a[i + j * lda], Trans => a[j + i * lda],
                                                  ConjTrans => [a[j + i * lda][0], -a[j + i * lda][1]] };
-        for c in 0..nrhs { let x = &mut b[c * ldb..][..n];
+        let w = if nrhs >= 128 && n >= 8 { 16 } else { nrhs };
+        columns(b, ldb, nrhs, w, |cols, b| for col in b.chunks_mut(ldb).take(cols) {
+            let x = &mut col[..n];
             for s in 0..n {
                 let (i, mut v) = if fwd { (s, x[s]) } else { (n - 1 - s, x[n - 1 - s]) };
                 for j in if fwd { 0..i } else { i + 1..n } { v = sub(v, mul(get(i, j), x[j])) }
                 x[i] = if unit { v } else { div(v, get(i, i)) };
-            } } return;
+            }
+        });
+        return;
     }
     let n1 = n / 2; // solve block `src` (size `cols`), subtract its product from block `dst` (size `rows`), solve `dst`
     let (src, dst, cols, rows) = if fwd { (0, n1, n1, n - n1) } else { (n1, 0, n - n1, n1) };
-    trs(lower, unit, t, cols, nrhs, &a[src * (lda + 1)..], lda, &mut b[src..], ldb);
-    let mut s = Vec::with_capacity(cols * nrhs); // X_src copied out: shares columns with B_dst
-    for c in 0..nrhs { s.extend_from_slice(&b[c * ldb + src..][..cols]) }
+    trs(scratch, lower, unit, t, cols, nrhs, &a[src * (lda + 1)..], lda, &mut b[src..], ldb);
+    scratch.clear(); scratch.reserve(cols * nrhs); // X_src copied out: shares columns with B_dst
+    for c in 0..nrhs { scratch.extend_from_slice(&b[c * ldb + src..][..cols]) }
     let off = if nt { dst + src * lda } else { src + dst * lda }; // stored block holding op(T)[dst, src]
-    zgemm(ColMajor, t, NoTrans, rows, nrhs, cols, NEG, &a[off..], lda, &s, cols, ONE, &mut b[dst..], ldb);
-    trs(lower, unit, t, rows, nrhs, &a[dst * (lda + 1)..], lda, &mut b[dst..], ldb);
+    zgemm(ColMajor, t, NoTrans, rows, nrhs, cols, NEG, &a[off..], lda, scratch, cols, ONE, &mut b[dst..], ldb);
+    trs(scratch, lower, unit, t, rows, nrhs, &a[dst * (lda + 1)..], lda, &mut b[dst..], ldb);
 }
 /// Double-complex LU with partial pivoting of the column-major `m x n` matrix `A`: `A = P L U` in place (`L` unit
 /// lower, diagonal not stored; `U` upper). Step `i < min(m, n)` swapped row `i` with row `ipiv[i] >= i` (0-based), the
@@ -60,9 +77,9 @@ fn trs(lower: bool, unit: bool, t: CTranspose, n: usize, nrhs: usize, a: &[C], l
 pub fn zgetrf(m: usize, n: usize, a: &mut [[f64; 2]], lda: usize, ipiv: &mut [usize]) -> Result<(), usize> {
     chk("zgetrf", "a", a.len(), lda, m, n);
     assert!(ipiv.len() >= m.min(n), "bismuth::zgetrf: ipiv has {} elements, needs {}", ipiv.len(), m.min(n));
-    if m == 0 || n == 0 { Ok(()) } else { rec(m, n, a, lda, &mut ipiv[..m.min(n)]) }
+    if m == 0 || n == 0 { Ok(()) } else { rec(&mut Vec::new(), m, n, a, lda, &mut ipiv[..m.min(n)]) }
 }
-fn rec(m: usize, n: usize, a: &mut [C], lda: usize, ipiv: &mut [usize]) -> Result<(), usize> {
+fn rec(s: &mut Vec<C>, m: usize, n: usize, a: &mut [C], lda: usize, ipiv: &mut [usize]) -> Result<(), usize> {
     let k = m.min(n);
     if k <= 8 { // unblocked: pivot, swap the panel's rows, scale below the pivot, rank-1 update the panel's rest
         let mut info = Ok(());
@@ -82,15 +99,16 @@ fn rec(m: usize, n: usize, a: &mut [C], lda: usize, ipiv: &mut [usize]) -> Resul
         }
         return info;
     }
-    let (n1, s) = ((k / 2 / 8 * 8).max(8), &mut Vec::new()); // split on min(m, n), so n1 < m and n1 < n
+    let n1 = (k / 2 / 8 * 8).max(8); // split on min(m, n), so n1 < m and n1 < n
     let n2 = n - n1; // A = [A11 A12; A21 A22] with A11 n1 x n1
     let (l, r) = a.split_at_mut(n1 * lda);
-    let e1 = rec(m, n1, l, lda, &mut ipiv[..n1]);
+    let e1 = rec(s, m, n1, l, lda, &mut ipiv[..n1]);
     laswp(r, lda, n2, &ipiv[..n1], 0, false);
-    trs(true, true, NoTrans, n1, n2, l, lda, r, lda);
+    trs(s, true, true, NoTrans, n1, n2, l, lda, r, lda);
+    s.clear(); s.reserve(n1 * n2);
     for j in 0..n2 { s.extend_from_slice(&r[j * lda..][..n1]) } // A12 copied out: shares columns with A22
     zgemm(ColMajor, NoTrans, NoTrans, m - n1, n2, n1, NEG, &l[n1..], lda, s, n1, ONE, &mut r[n1..], lda);
-    let e2 = rec(m - n1, n2, &mut r[n1..], lda, &mut ipiv[n1..]).map_err(|j| j + n1);
+    let e2 = rec(s, m - n1, n2, &mut r[n1..], lda, &mut ipiv[n1..]).map_err(|j| j + n1);
     for p in &mut ipiv[n1..] { *p += n1 }
     laswp(l, lda, n1, &ipiv[n1..], n1, false);
     e1.and(e2)
@@ -106,7 +124,8 @@ pub fn zgetrs(trans: crate::CTranspose, n: usize, nrhs: usize, a: &[[f64; 2]], l
     assert!(ipiv[..n].iter().enumerate().all(|(i,&p)| (i..n).contains(&p)), "invalid zgetrs pivot");
     let nt = trans == NoTrans; // NoTrans: P^T B, L, U; otherwise op(U), op(L), then P
     if nt { laswp(b, ldb, nrhs, &ipiv[..n], 0, false) }
-    for d in if nt { [true, false] } else { [false, true] } { trs(d, d, trans, n, nrhs, a, lda, b, ldb) } // (lower, unit)
+    let mut s = Vec::new();
+    for d in if nt { [true, false] } else { [false, true] } { trs(&mut s, d, d, trans, n, nrhs, a, lda, b, ldb) } // (lower, unit)
     if !nt { laswp(b, ldb, nrhs, &ipiv[..n], 0, true) }
 }
 /// Inverts `A` in place from the `n x n` factorization `A = P L U` of [`zgetrf`] (LAPACK `zgetri`): `U` is inverted by
@@ -120,20 +139,31 @@ pub fn zgetri(n: usize, a: &mut [[f64; 2]], lda: usize, ipiv: &[usize]) -> Resul
     if let Some(i) = (0..n).find(|&i| ipiv[i] < i || ipiv[i] >= n) { panic!("bismuth::zgetri: ipiv[{i}]={} outside {i}..{n}", ipiv[i]) }
     if let Some(j) = (0..n).find(|&j| a[j + j * lda] == ZERO) { return Err(j) }
     if n == 0 { return Ok(()) }
-    ztrtri(n, a, lda);
+    ztrtri(&mut Vec::new(), n, a, lda);
     let nb = (n / 4 / 32 * 32).clamp(64, 1024).min(n); // W = strict lower of L's column block, rows j..n, ld n
     let mut w = vec![ZERO; n * nb];
     let mut j = (n - 1) / nb * nb;
     loop { // X[:, j..j+jb] = (U^-1[:, j..j+jb] - X[:, j+jb..] L[j+jb.., j..j+jb]) L[j..j+jb, j..j+jb]^-1
         let jb = nb.min(n - j);
-        for c in 0..jb { for i in j + c + 1..n { w[i + c * n] = a[i + (j + c) * lda]; a[i + (j + c) * lda] = ZERO } }
+        for c in 0..jb {
+            let i = j + c + 1;
+            let col = &mut a[(j + c) * lda..][i..n];
+            w[c * n..][i..n].copy_from_slice(col);
+            col.fill(ZERO);
+        }
         let (l, r) = a.split_at_mut(if j + jb == n { a.len() } else { (j + jb) * lda });
         if j + jb < n { zgemm(ColMajor, NoTrans, NoTrans, n, jb, n - j - jb, NEG, r, lda, &w[j + jb..], n, ONE, &mut l[j * lda..], lda) }
         trsm_rlu(n, jb, &mut l[j * lda..], lda, &w[j..], n);
         if j == 0 { break }
         j -= nb;
     }
-    for j in (0..n - 1).rev() { let p = ipiv[j]; if p != j { for i in 0..n { a.swap(i + j * lda, i + p * lda) } } }
+    for j in (0..n - 1).rev() {
+        let p = ipiv[j];
+        if p != j {
+            let (lo, hi) = a.split_at_mut(p * lda);
+            lo[j * lda..][..n].swap_with_slice(&mut hi[..n]);
+        }
+    }
     Ok(())
 }
 /// Solves `X T = B` in place, `X`/`B` `m x n` in `x`, `T` the unit lower `n x n` triangle of `t` (strict part read).
@@ -154,7 +184,7 @@ fn trsm_rlu(m: usize, n: usize, x: &mut [C], ldx: usize, t: &[C], ldt: usize) {
 }
 /// Inverts the upper triangle of the `n x n` block in place (non-unit); the strict lower part stays. Recursion: invert
 /// `U22`, `U12 := -U12 U22^-1` by [`zgemm`] on zero-padded copies, `U12 := U11^-1 U12` by [`trs`], then invert `U11`.
-fn ztrtri(n: usize, a: &mut [C], lda: usize) {
+fn ztrtri(s: &mut Vec<C>, n: usize, a: &mut [C], lda: usize) {
     if n <= 8 { // column j: U^-1[i][j] = -(sum_{l=i..j} U^-1[i][l] U[l][j]) / U[j][j], i ascending in place
         for j in 0..n {
             let d = div(ONE, a[j + j * lda]);
@@ -169,12 +199,14 @@ fn ztrtri(n: usize, a: &mut [C], lda: usize) {
     let n1 = (n / 2 / 8 * 8).max(8);
     let n2 = n - n1;
     let (l, r) = a.split_at_mut(n1 * lda);
-    ztrtri(n2, &mut r[n1..], lda);
-    let (mut s, mut t) = (Vec::with_capacity(n1 * n2), vec![ZERO; n2 * n2]); // U12 and upper U22^-1 copied out
+    ztrtri(s, n2, &mut r[n1..], lda);
+    s.clear(); s.reserve(n1 * n2);
+    let mut t = vec![ZERO; n2 * n2]; // U12 and upper U22^-1 copied out
     for j in 0..n2 { s.extend_from_slice(&r[j * lda..][..n1]); t[j * n2..][..=j].copy_from_slice(&r[n1 + j * lda..][..=j]) }
-    zgemm(ColMajor, NoTrans, NoTrans, n1, n2, n2, NEG, &s, n1, &t, n2, ZERO, r, lda);
-    trs(false, false, NoTrans, n1, n2, l, lda, r, lda);
-    ztrtri(n1, l, lda);
+    zgemm(ColMajor, NoTrans, NoTrans, n1, n2, n2, NEG, s, n1, &t, n2, ZERO, r, lda);
+    drop(t);
+    trs(s, false, false, NoTrans, n1, n2, l, lda, r, lda);
+    ztrtri(s, n1, l, lda);
 }
 
 #[test]
@@ -190,4 +222,37 @@ fn scaled_division_and_bad_pivot() {
         zgetrs(NoTrans,2,1,&[[1.,0.];4],2,&[2,1],&mut b,3)));
     assert!(err.is_err());
     assert_eq!(b,orig);
+}
+
+#[test]
+fn padded_parallel_solves_keep_the_full_update_range() {
+    let (n, cols, ld) = (128, 132, 131);
+    let mut a = vec![ZERO; ld * (n - 1) + n];
+    for i in 0..n { a[i * (ld + 1)] = ONE }
+    a[64] = ONE;
+    let (e, h) = (2f64.powi(-55), f64::MAX / 4.);
+    let piv = (0..n).collect::<Vec<_>>();
+    for op in [NoTrans, Trans, ConjTrans] {
+        let (src, dst) = if op == NoTrans { (0, 64) } else { (64, 0) };
+        let mut b = vec![ZERO; ld * (cols - 1) + n];
+        b[src] = [1., e];
+        b[(cols - 1) * ld + src] = [h, 0.];
+        b[n] = [3., 4.];
+        zgetrs(op, n, cols, &a, ld, &piv, &mut b, ld);
+        assert_eq!(b[dst], [-1., -e]);
+        assert_eq!(b[(cols - 1) * ld + dst], [-h, 0.]);
+        assert_eq!(b[n], [3., 4.]);
+        let swaps = vec![n - 1; n];
+        let saved = b.clone();
+        laswp(&mut b, ld, cols, &swaps, 0, false);
+        assert_eq!(b[0], saved[n - 1]);
+        laswp(&mut b, ld, cols, &swaps, 0, true);
+        assert!(b == saved);
+    }
+    let mut x = vec![ZERO; (cols + 1) * n - 1];
+    x[64 * (cols + 1)] = [1., e];
+    x[64 * (cols + 1) + cols - 1] = [h, 0.];
+    trsm_rlu(cols, n, &mut x, cols + 1, &a, ld);
+    assert_eq!(x[0], [-1., -e]);
+    assert_eq!(x[cols - 1], [-h, 0.]);
 }
