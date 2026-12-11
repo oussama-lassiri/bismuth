@@ -109,3 +109,64 @@ where T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output
     }
     rec(g, s, p, tl, o, &a[to + to * lda..], lda, &mut b[off(to)..], ldb);
 }
+
+/// Double-precision SYRK with CBLAS semantics: `C <- alpha * A * A^T + beta * C` (`NoTrans`, `A` is `n x k`) or
+/// `C <- alpha * A^T * A + beta * C` (`Trans`, `A` is `k x n`). Only the `uplo` triangle of `C` (diagonal included)
+/// is read and written. `beta == 0` never reads `C`; `alpha == 0` or `k == 0` never reads `A`.
+///
+/// # Panics
+/// Exactly where [`crate::gemm_f64`] with `op(B) = op(A)^T` would (same validation, messages and storage contract).
+#[allow(clippy::too_many_arguments)]
+pub fn syrk_f64(layout: Layout, uplo: Uplo, trans: Transpose, n: usize, k: usize, alpha: f64, a: &[f64], lda: usize,
+                beta: f64, c: &mut [f64], ldc: usize) {
+    S64.with(|s| syrk(crate::gemm_f64, &mut s.borrow_mut(), (layout, uplo, trans), n, k, [alpha, beta, 1.0], a, lda, c, ldc))
+}
+
+/// Single-precision SYRK. Same contract as [`syrk_f64`].
+#[allow(clippy::too_many_arguments)]
+pub fn syrk_f32(layout: Layout, uplo: Uplo, trans: Transpose, n: usize, k: usize, alpha: f32, a: &[f32], lda: usize,
+                beta: f32, c: &mut [f32], ldc: usize) {
+    S32.with(|s| syrk(crate::gemm_f32, &mut s.borrow_mut(), (layout, uplo, trans), n, k, [alpha, beta, 1.0], a, lda, c, ldc))
+}
+
+/// Checks like gemm, maps row-major to column-major (flip uplo and trans), handles alpha == 0 / k == 0, recurses.
+#[allow(clippy::too_many_arguments)]
+fn syrk<T>(g: Gemm<T>, s: &mut Vec<T>, (layout, uplo, trans): (Layout, Uplo, Transpose), n: usize, k: usize,
+           [alpha, beta, one]: [T; 3], a: &[T], lda: usize, c: &mut [T], ldc: usize)
+where T: Copy + PartialEq + Add<Output = T> + Sub<Output = T> + Mul<Output = T> {
+    crate::check(layout, trans, if trans == Trans { NoTrans } else { Trans }, n, n, k, a.len(), lda, a.len(), lda, c.len(), ldc);
+    let row = layout == Layout::RowMajor;
+    let (lower, tr, zero) = ((uplo == Uplo::Lower) != row, (trans == Trans) != row, one - one);
+    if n == 0 || alpha == zero || k == 0 { // C = beta * C on the triangle, A unread
+        if beta == one { return }
+        for j in 0..n { for x in &mut c[j * ldc..][tri(lower, n, j)] { *x = if beta == zero { zero } else { beta * *x } } }
+        return;
+    }
+    syrk_rec(g, s, (lower, tr, alpha, beta, one), n, k, a, lda, c, ldc);
+}
+
+fn tri(lower: bool, n: usize, j: usize) -> std::ops::Range<usize> { if lower { j..n } else { 0..j + 1 } } // column j's rows
+
+/// Column-major SYRK; `p` = (lower, op(A) = A^T, alpha, beta, one). Leaf: full product in scratch; else C11, gemm, C22.
+#[allow(clippy::too_many_arguments)]
+fn syrk_rec<T>(g: Gemm<T>, s: &mut Vec<T>, p: (bool, bool, T, T, T), n: usize, k: usize, a: &[T], lda: usize,
+               c: &mut [T], ldc: usize)
+where T: Copy + PartialEq + Add<Output = T> + Sub<Output = T> + Mul<Output = T> {
+    let ((lower, tr, alpha, beta, _), zero) = (p, p.4 - p.4);
+    let (ta, tb) = if tr { (Trans, NoTrans) } else { (NoTrans, Trans) };
+    if n <= 64 {
+        if s.len() < n * n { s.resize(n * n, zero) }
+        g(Layout::ColMajor, ta, tb, n, n, k, alpha, a, lda, a, lda, zero, &mut s[..n * n], n);
+        for j in 0..n { for i in tri(lower, n, j) {
+            let (t, x) = (s[i + j * n], &mut c[i + j * ldc]); *x = if beta == zero { t } else { t + beta * *x };
+        } }
+        return;
+    }
+    let n1 = n / 2 / 16 * 16;
+    let a2 = &a[if tr { n1 * lda } else { n1 }..];
+    let (c0, c1) = c.split_at_mut(n1 * ldc); // columns [0, n1): C11 and C21; [n1, n): C12 and C22
+    syrk_rec(g, s, p, n1, k, a, lda, c0, ldc);
+    if lower { g(Layout::ColMajor, ta, tb, n - n1, n1, k, alpha, a2, lda, a, lda, beta, &mut c0[n1..], ldc) }
+    else { g(Layout::ColMajor, ta, tb, n1, n - n1, k, alpha, a, lda, a2, lda, beta, c1, ldc) }
+    syrk_rec(g, s, p, n - n1, k, a2, lda, &mut c1[n1..], ldc);
+}

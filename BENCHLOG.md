@@ -402,6 +402,11 @@ vectors removed). Results bit-identical to a loop of gemm calls (448 configs per
 Builder orientation on 8 E-cores only: 16³ x 4096 3.0-3.9x, 32³ x 1024 4.5-5.9x, 64³ x 256 5.4-6.5x vs a gemm loop.
 Bench rows vs an OpenBLAS loop come with bench_dominance.
 
+## Row 20 (B3b) recursive symmetric rank-k updates in both precisions
+
+2026-12-11 · B3b on 9095b1c · tested tree `50a5dee69f` · load 2.04 · gate PASS 63/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.63 / 171.79. SYRK uses our GEMM for each off-diagonal rectangle. A new operation with no earlier performance row. The independent 480-case sweep per precision passed. Applied alpha within GEMM after the reviewer found overflow, and skip the beta=1 no-op after validation. The sparse k=513 probe now equals OpenBLAS exactly. Signaling NaNs keep their bits. As with GEMM, Rust still requires valid input storage when alpha is zero.
+
 ## Killed hypotheses
 
 - Huge pages for the pack buffers (2 MiB-aligned, MADV_HUGEPAGE before first touch; THP is in `madvise` mode):

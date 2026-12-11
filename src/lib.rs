@@ -17,7 +17,7 @@ pub mod complex;
 pub mod level3;
 pub use batch::{gemm_batched_f32, gemm_batched_f64, gemm_strided_batched_f32, gemm_strided_batched_f64};
 pub use complex::{cgemm, zgemm, CTranspose};
-pub use level3::{trsm_f32, trsm_f64, Diag, Side, Uplo};
+pub use level3::{syrk_f32, syrk_f64, trsm_f32, trsm_f64, Diag, Side, Uplo};
 mod blis;
 mod pool;
 mod ukr;
