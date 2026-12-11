@@ -517,6 +517,11 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.97 / 172.37. Trial 1 at 2048
 2026-12-11 · pivots on dc57ea4 · tested tree `d58b33c693` · load 4.08 · gate PASS 10/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.99 / 172.15. GETRS rejects invalid swaps before touching any RHS or padding. Includes a regression case for a pivot equal to n.
 
+## Row 43 (Cother) check Cholesky and both refinement routes
+
+2026-12-11 · Cother on 859b44d · tested tree `1f54063a51` · load 4.59 · gate PASS 95/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.01 / 172.48. Numerical regression suite in tests/solver_correctness.rs. No change to production code.
+
 ## Killed hypotheses
 
 - 2026-12-11, overlap the next Cholesky diagonal with trailing GEMM/SYRK, 24 cores, three-sample medians.
