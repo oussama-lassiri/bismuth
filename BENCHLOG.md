@@ -462,6 +462,11 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.01 / 172.27. First implement
 2026-12-11 · Clu on d5c95db · tested tree `f01ae0ee78` · load 2.71 · gate PASS 111/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.60 / 171.94. The LAPACK copy is loaded separately and pinned. Destructive input resets are outside the three timed calls. Both outputs must reconstruct the original matrix within 50 n eps.
 
+## Row 32 (Creal) separate pure f64 and verified mixed-precision solves and inverses
+
+2026-12-11 · Creal on edebdd8 · tested tree `2a97b59b57` · load 2.62 · gate PASS 83/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 83.49 / 171.96. Pure factorization plus inverse supplies the end-to-end IR baseline. GETRI alone starts from the same existing factors for each library. Residuals are computed from the untouched system.
+
 ## Killed hypotheses
 
 - Huge pages for the pack buffers (2 MiB-aligned, MADV_HUGEPAGE before first touch; THP is in `madvise` mode):

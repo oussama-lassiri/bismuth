@@ -1,0 +1,77 @@
+//! Pure f64 and verified mixed precision on identical inputs. GETRI alone starts from factors.
+//! IR inversion starts from A and is also paired with the complete f64 factor + inversion.
+use super::{*,lapack::*};
+type Sv = unsafe extern "C" fn(&i32,&i32,*mut f64,&i32,*mut i32,*mut f64,&i32,&mut i32) -> i32;
+type Ri = unsafe extern "C" fn(&i32,*mut f64,&i32,*const i32,*mut f64,&i32,&mut i32);
+
+pub(super) fn solves(th: &str, n: usize) {
+    let (a,d,mut info) = (matrix(n),n as i32,-1);
+    let mut system = a.clone();
+    system.extend(rand(n,93));
+    let (mut op, mut bp) = (vec![0;n], vec![0;n]);
+    let lib = Lib::lapack();
+    // SAFETY: Fortran LP64 entry points, no character arguments.
+    let (sv,rf,ri) = unsafe { (lib.sym::<Sv>("dgesv_"),lib.sym::<Rf>("dgetrf_"),lib.sym::<Ri>("dgetri_")) };
+    let (x,ot) = timed(&system, |ab| {
+        let (m,b) = ab.split_at_mut(n*n);
+        // SAFETY: n*n input matrix, n pivot indices and a disjoint n-vector for one RHS.
+        unsafe { sv(&d,&1,m.as_mut_ptr(),&d,op.as_mut_ptr(),b.as_mut_ptr(),&d,&mut info); }
+        assert_eq!(info,0);
+    });
+    let (y,bt) = timed(&system, |ab| {
+        let (m,b) = ab.split_at_mut(n*n);
+        bismuth::gesv_f64(n,1,m,n,&mut bp,b,n).unwrap()
+    });
+    let solve_err = |x: &[f64]| residual(n,&a,x,system[n*n..].to_vec(),false);
+    let (xe, tol) = (solve_err(&x[n*n..]), 1e-12*(n as f64).sqrt());
+    report("gesv",n,"f64",th,ot,bt,[xe,solve_err(&y[n*n..])],tol);
+    drop((x,y));
+    let (mut factors,mut work) = (a.clone(),vec![0.;n*128]);
+    factor(n,&mut factors,&mut op,rf);
+    let mut inv = |m: &mut [f64], piv: &[i32]| {
+        // SAFETY: n*n LU with n pivots from dgetrf, length-128n workspace and valid leading dimension.
+        unsafe { ri(&d,m.as_mut_ptr(),&d,piv.as_ptr(),work.as_mut_ptr(),&(work.len() as i32),&mut info) }
+        assert_eq!(info,0)
+    };
+    let inv_err = |x: &[f64]| {
+        let mut eye = vec![0.;n*n];
+        for i in 0..n { eye[i*n+i]=1. }
+        residual(n,&a,x,eye,false)
+    };
+    let (z,zt) = timed(&factors,|m| inv(m,&op));
+    let piv: Vec<_> = op.iter().map(|&i| (i-1) as usize).collect();
+    let (w,wt) = timed(&factors,|m| bismuth::getri_f64(n,m,n,&piv).unwrap());
+    report("getri",n,"f64",th,zt,wt,[inv_err(&z),inv_err(&w)],tol);
+    drop((z,w,factors));
+    if n < 2048 { return }
+    let (z,full) = timed(&a,|m| { factor(n,m,&mut op,rf); inv(m,&op) });
+    let (w,pure) = timed(&a,|m| {
+        bismuth::getrf_f64(n,n,m,n,&mut bp).unwrap();
+        bismuth::getri_f64(n,m,n,&bp).unwrap()
+    });
+    let ze = inv_err(&z);
+    report("inverse",n,"f64",th,full,pure,[ze,inv_err(&w)],tol);
+    drop((z,w));
+    for inverse in [false,true] {
+        let solve = || if inverse { bismuth::invert_f64_ir(n,&a) }
+            else { bismuth::solve_f64_ir(n,1,&a,&system[n*n..]) }.unwrap();
+        drop(solve()); // warmup
+        let sample = || {
+            let (c,t) = (cpu_secs(),Instant::now());
+            let result = black_box(solve());
+            let elapsed = t.elapsed().as_secs_f64();
+            ((elapsed,(cpu_secs()-c)/elapsed),result)
+        };
+        let mut times = [sample().0,sample().0,(0.,0.)];
+        let (last,(out,internal,fallback)) = sample();
+        times[2] = last;
+        times.sort_by(|x,y| x.0.total_cmp(&y.0));
+        let stats = times[1];
+        let (label,baseline,oe,be) = if inverse { ("inverse_ir",full,ze,inv_err(&out)) }
+            else { ("solve_ir",ot,xe,solve_err(&out)) };
+        println!("{label} {n}: internal {internal:e}, fallback {fallback}");
+        assert!(internal.is_finite() && internal <= tol/10.);
+        assert!(be < tol/10., "independent IR residual {be}");
+        report(label,n,"f64",th,baseline,stats,[oe,be],tol);
+    }
+}

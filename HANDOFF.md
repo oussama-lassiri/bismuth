@@ -5,30 +5,29 @@ step. Newest entry first.
 
 ---
 
-## Astra follow-through · C4
+## Astra follow-through · Creal
 
-The commit containing this entry includes C4. Its gate passed. `main` tracks accepted commits on
+The commit containing this entry includes Creal. Its gate passed. `main` tracks accepted commits on
 `astra-interim`. Recent commits before this one
 
+- edebdd8 bench: measure partial-pivot LU and reconstruct both factors (Clu)
+- d5c95db feat: residual-verified mixed-precision solve and inversion (C4)
 - 0a3928c bench: compare batches and concurrent callers (Bgroup)
 - fd9a737 bench: check complex GEMM, TRSM and SYRK at one and 24 cores (Blevel)
 - b1a15bd feat: factor, solve and invert positive definite systems (C3a)
-- d3f888f feat: invert partial-pivot LU with recursive triangular inversion (C1b)
-- b4bf8f1 bench: compare matched OpenBLAS and Rust calls in isolated suites (B0b)
 
 Gate control at 2048³ on one core, in GFLOP/s. Multi-core gate samples are diagnostics only.
 
 | Precision | OpenBLAS | Bismuth |
 |---|---:|---:|
-| f64 | 76.12 | 85.01 |
-| f32 | 166.41 | 172.27 |
+| f64 | 75.97 | 83.49 |
+| f32 | 166.85 | 171.96 |
 
-Real LU and Cholesky, their inverses, and iterative refinement are integrated. The IR check now rescales an overflowing
-denominator. First runs on condition numbers about 100 and 1e10 passed the residual target, using the fallback on
-the latter. Next are real LAPACK timing rows and the complex/pivoted systems. The batch comparison uses a loop on
-the reference side, so its CPU utilization is naturally low. Nested calls can lose against single-thread OpenBLAS.
+The benchmark now separates GETRI on precomputed factors from full inverse and verified IR. Solver correctness
+uses independent products through linked OpenBLAS. Next are Cholesky comparisons, rook LU and complex solves.
+Large host-load variation and low parallel utilization are tracked separately.
 
-Evidence in `../bismuth-coordinator/iter/C4.out`, `.test`, `.review`. See BENCHLOG for killed attempts.
+Evidence in `../bismuth-coordinator/iter/Creal.out`, `.test`, `.review`. See BENCHLOG for killed attempts.
 No sweep tag. Earlier in-flight lists below are historical.
 
 ## 2026-12-11 (leg 3, in progress): Stages A-D brief ("dominance")
