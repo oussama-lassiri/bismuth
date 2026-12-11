@@ -1,7 +1,7 @@
 //! BLIS 5-loop driver (SPEC.md section 6), generic over f64/f32: packs A and B, feeds one MR x NR micro-kernel tile at a time.
 use crate::ukr::{bismuth_ukr_f32_16x4_direct, bismuth_ukr_f32_16x6, bismuth_ukr_f32_16x6_direct, bismuth_ukr_f64_8x4_direct, bismuth_ukr_f64_8x6, bismuth_ukr_f64_8x6_direct};
 use std::cell::RefCell;
-use std::sync::{atomic::{AtomicUsize, Ordering::Relaxed}, Mutex, TryLockError};
+use std::sync::{atomic::{AtomicUsize, Ordering::Relaxed}, Mutex, OnceLock, TryLockError};
 const MC: usize = 288; const NC: usize = 4080;
 thread_local!(static BUF64: RefCell<(Vec<f64>, Vec<f64>)> = const { RefCell::new((Vec::new(), Vec::new())) };
               static BUF32: RefCell<(Vec<f32>, Vec<f32>)> = const { RefCell::new((Vec::new(), Vec::new())) });
@@ -52,21 +52,68 @@ fn pack_into<T: Copy + From<i8>>(dst: &mut [T], src: &[T], rows: usize, kc: usiz
         }
     }
 }
+/// A column-major GEMM entry (the signature of [`gemm_f64`] / [`gemm_f32`]).
+type GemmFn<T> = fn(bool, bool, usize, usize, usize, T, &[T], usize, &[T], usize, T, &mut [T], usize);
+/// Per-process backend: one whole monomorphized driver per type, so its kernels stay direct, compile-time-constant calls.
+struct ArchOps { f64: GemmFn<f64>, f32: GemmFn<f32> }
+static AVX2_FMA: ArchOps = ArchOps { f64: avx2_f64, f32: avx2_f32 };
+static REFERENCE: ArchOps = ArchOps { f64: portable::<f64>, f32: portable::<f32> };
+/// Scalar backend: [`crate::reference::gemm`], except k > 512 sums each 512-deep slice of op(A)*op(B) in scratch
+/// before adding it to C, so small terms are not lost against a large running C.
+#[allow(clippy::too_many_arguments)]
+fn portable<T>(ta: bool, tb: bool, m: usize, n: usize, k: usize, alpha: T, a: &[T], lda: usize,
+               b: &[T], ldb: usize, beta: T, c: &mut [T], ldc: usize)
+    where T: Copy + PartialEq + From<i8> + core::ops::Add<Output = T> + core::ops::Mul<Output = T> {
+    const KB: usize = 512;
+    let zero = T::from(0);
+    if m == 0 || n == 0 || k <= KB || alpha == zero {
+        return crate::reference::gemm(ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc);
+    }
+    let mut s = vec![zero; m];
+    for j in 0..n {
+        for p in (0..k).step_by(KB) {
+            // Column j of op(B), reduction indices p..p+kb, including the final short block.
+            let (ao, bo) = (if ta { p } else { p * lda }, if tb { j + p * ldb } else { p + j * ldb });
+            crate::reference::gemm(ta, tb, m, 1, KB.min(k - p), alpha, &a[ao..], lda, &b[bo..], ldb, zero, &mut s, m);
+            for (x, &v) in c[j * ldc..j * ldc + m].iter_mut().zip(&s) {
+                // First slice applies beta; beta == 0 never reads C (BLAS semantics).
+                *x = if p > 0 { *x + v } else if beta == zero { v } else { beta * *x + v };
+            }
+        }
+    }
+}
+/// The backend, chosen on first use: AVX2+FMA when both are detected, else the scalar reference.
+fn ops() -> &'static ArchOps {
+    static OPS: OnceLock<&'static ArchOps> = OnceLock::new();
+    OPS.get_or_init(|| if is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") { &AVX2_FMA } else { &REFERENCE })
+}
 /// Column-major C <- alpha*op(A)*op(B) + beta*C. Arguments are already validated by lib.rs.
 #[allow(clippy::too_many_arguments)]
 pub fn gemm_f64(ta: bool, tb: bool, m: usize, n: usize, k: usize, alpha: f64, a: &[f64], lda: usize,
                 b: &[f64], ldb: usize, beta: f64, c: &mut [f64], ldc: usize) {
-    gemm::<f64, 8, 6, 384>(bismuth_ukr_f64_8x6, bismuth_ukr_f64_8x4_direct::<false>, bismuth_ukr_f64_8x4_direct::<true>, bismuth_ukr_f64_8x6_direct, &BUF64, &SHB64, ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
+    (ops().f64)(ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
 }
 /// Single-precision [`gemm_f64`].
 #[allow(clippy::too_many_arguments)]
 pub fn gemm_f32(ta: bool, tb: bool, m: usize, n: usize, k: usize, alpha: f32, a: &[f32], lda: usize,
                 b: &[f32], ldb: usize, beta: f32, c: &mut [f32], ldc: usize) {
+    (ops().f32)(ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
+}
+/// AVX2+FMA f64 backend: 8x6 packed, 8x4 direct (+prefetch), 8x6 direct. Only [`ops`] selects it, after detection.
+#[allow(clippy::too_many_arguments)]
+fn avx2_f64(ta: bool, tb: bool, m: usize, n: usize, k: usize, alpha: f64, a: &[f64], lda: usize,
+            b: &[f64], ldb: usize, beta: f64, c: &mut [f64], ldc: usize) {
+    gemm::<f64, 8, 6, 384>(bismuth_ukr_f64_8x6, bismuth_ukr_f64_8x4_direct::<false>, bismuth_ukr_f64_8x4_direct::<true>, bismuth_ukr_f64_8x6_direct, &BUF64, &SHB64, ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
+}
+/// AVX2+FMA f32 backend: 16x6 packed, 16x4 direct (+prefetch), 16x6 direct. Only [`ops`] selects it, after detection.
+#[allow(clippy::too_many_arguments)]
+fn avx2_f32(ta: bool, tb: bool, m: usize, n: usize, k: usize, alpha: f32, a: &[f32], lda: usize,
+            b: &[f32], ldb: usize, beta: f32, c: &mut [f32], ldc: usize) {
     gemm::<f32, 16, 6, 512>(bismuth_ukr_f32_16x6, bismuth_ukr_f32_16x4_direct::<false>, bismuth_ukr_f32_16x4_direct::<true>, bismuth_ukr_f32_16x6_direct, &BUF32, &SHB32, ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
 }
 /// The driver. `ukr` must be a `bismuth_ukr_*` kernel for an MR x NR tile of T (its `# Safety` contract); MR * NR <= 96.
 /// `dir` / `dirp` / `dir6` must be the direct NN kernel for an MR x 4 tile of T without / with the next-strip prefetch / MR x 6.
-/// KC caps the k-block (f64 384, f32 512: panels fit L1d).
+/// KC caps the k-block (f64 384, f32 512: panels fit L1d). Caller: an AVX2+FMA backend, so AVX2 and FMA are detected.
 #[allow(clippy::too_many_arguments)]
 fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(ukr: unsafe fn(usize, *const T, *const T, *mut T, usize, T, T),
         dir: unsafe fn(usize, *const T, usize, *const T, usize, *mut T, usize, T, T),
@@ -77,7 +124,7 @@ fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(ukr: unsafe fn(usi
     where T: Copy + PartialEq + From<i8> + core::ops::Add<Output = T> + core::ops::Mul<Output = T> + Send + Sync {
     let (zero, one) = (T::from(0), T::from(1));
     assert!(MR * NR <= 96, "edge tile t holds 96 values");
-    if m == 0 || n == 0 || k == 0 || alpha == zero || !is_x86_feature_detected!("avx2") || !is_x86_feature_detected!("fma") {
+    if m == 0 || n == 0 || k == 0 || alpha == zero {
         return crate::reference::gemm(ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc);
     }
     // Small or skinny-N NN: no packing (packing A costs about as much as using it when n is small).
