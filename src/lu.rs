@@ -47,20 +47,35 @@ fn laswp<T>(a: &mut [T], lda: usize, cols: usize, piv: &[usize], k0: usize, rev:
     let order = |k: usize| if rev { piv.len() - 1 - k } else { k };
     for c in 0..cols { for i in (0..piv.len()).map(order) { a.swap(c * lda + k0 + i, c * lda + piv[i]) } }
 }
+/// Forward [`laswp`], on disjoint column strips of the pool when both sides are at least 256.
+fn plaswp<T: Send>(a: &mut [T], lda: usize, cols: usize, piv: &[usize], k0: usize) {
+    let t = crate::pool::threads();
+    if t < 2 || cols < 256 || piv.len() < 256 { return laswp(a, lda, cols, piv, k0, false) }
+    strips(a, lda, cols, cols.div_ceil(t).max(16), &|c, w, _| laswp(c, lda, w, piv, k0, false));
+}
+/// Runs `f(strip, local columns, private scratch)` over `w`-column strips of the first `cols` columns on the pool.
+fn strips<T: Send>(a: &mut [T], lda: usize, cols: usize, w: usize, f: &(dyn Fn(&mut [T], usize, &mut Vec<T>) + Sync)) {
+    let n = cols.div_ceil(w);
+    let it = std::sync::Mutex::new(a.chunks_mut(w * lda).take(n).enumerate());
+    crate::pool::run(crate::pool::threads().min(n), &|| { let mut s = Vec::new(); loop {
+        let Some((i, c)) = it.lock().unwrap().next() else { break }; // guard dropped here, before the work
+        f(c, w.min(cols - i * w), &mut s)
+    } });
+}
 fn gesv<T>(o: Ops<T>, n: usize, nrhs: usize, a: &mut [T], lda: usize, ipiv: &mut [usize], b: &mut [T], ldb: usize)
-    -> Result<(), usize> where T: Copy + PartialOrd + Sub<Output = T> + Mul<Output = T> + Div<Output = T> {
+    -> Result<(), usize> where T: Copy + Send + Sync + PartialOrd + Sub<Output = T> + Mul<Output = T> + Div<Output = T> {
     chk("gesv", "b", b.len(), ldb, n, nrhs);
     getrf(o, n, n, a, lda, ipiv).map(|()| getrs(o, NoTrans, n, nrhs, a, lda, ipiv, b, ldb))
 }
 fn getrf<T>(o: Ops<T>, m: usize, n: usize, a: &mut [T], lda: usize, ipiv: &mut [usize]) -> Result<(), usize>
-where T: Copy + PartialOrd + Sub<Output = T> + Mul<Output = T> + Div<Output = T> {
+where T: Copy + Send + Sync + PartialOrd + Sub<Output = T> + Mul<Output = T> + Div<Output = T> {
     chk("getrf", "a", a.len(), lda, m, n);
     assert!(ipiv.len() >= m.min(n), "bismuth::getrf: ipiv has {} elements, needs {}", ipiv.len(), m.min(n));
     if m == 0 || n == 0 { return Ok(()) }
     o.4.with(|s| rec(o, &mut s.borrow_mut(), m, n, a, lda, &mut ipiv[..m.min(n)]))
 }
 fn rec<T>(o: Ops<T>, s: &mut Vec<T>, m: usize, n: usize, a: &mut [T], lda: usize, ipiv: &mut [usize]) -> Result<(), usize>
-where T: Copy + PartialOrd + Sub<Output = T> + Mul<Output = T> + Div<Output = T> {
+where T: Copy + Send + Sync + PartialOrd + Sub<Output = T> + Mul<Output = T> + Div<Output = T> {
     let ((gemm, trsm, abs, one, _), k, zero) = (o, m.min(n), o.3 - o.3);
     if k <= 8 { // unblocked: pivot, swap the panel's rows, scale below the pivot, rank-1 update the panel's rest
         let mut info = Ok(());
@@ -76,16 +91,23 @@ where T: Copy + PartialOrd + Sub<Output = T> + Mul<Output = T> + Div<Output = T>
     }
     let n1 = (k / 2 / 8 * 8).max(8); // split on min(m, n), so n1 < m and n1 < n also for wide blocks
     let n2 = n - n1;
-    let (l, r) = a.split_at_mut(n1 * lda);
-    let e1 = rec(o, s, m, n1, l, lda, &mut ipiv[..n1]);
-    laswp(r, lda, n2, &ipiv[..n1], 0, false);
-    trsm(ColMajor, Left, Uplo::Lower, NoTrans, Diag::Unit, n1, n2, one, l, lda, r, lda);
-    if s.len() < n1 * n2 { s.resize(n1 * n2, zero) }
-    for j in 0..n2 { s[j * n1..][..n1].copy_from_slice(&r[j * lda..][..n1]) } // A12 copied out: shares columns with A22
-    gemm(ColMajor, NoTrans, NoTrans, m - n1, n2, n1, zero - one, &l[n1..], lda, &s[..n1 * n2], n1, one, &mut r[n1..], lda);
-    let e2 = rec(o, s, m - n1, n2, &mut r[n1..], lda, &mut ipiv[n1..]).map_err(|j| j + n1);
-    for p in &mut ipiv[n1..] { *p += n1 }
-    laswp(l, lda, n1, &ipiv[n1..], n1, false);
+    let ((l, r), (p1, p2)) = (a.split_at_mut(n1 * lda), ipiv.split_at_mut(n1));
+    let e1 = rec(o, s, m, n1, l, lda, p1);
+    let (lf, p1, t) = (&*l, &*p1, crate::pool::threads());
+    let upd = |r: &mut [T], c: usize, s: &mut Vec<T>| { // the update of `c` columns of `r`, `lda` unchanged
+        plaswp(r, lda, c, p1, 0);
+        trsm(ColMajor, Left, Uplo::Lower, NoTrans, Diag::Unit, n1, c, one, lf, lda, r, lda);
+        if s.len() < n1 * c { s.resize(n1 * c, zero) }
+        for j in 0..c { s[j * n1..][..n1].copy_from_slice(&r[j * lda..][..n1]) } // A12 copied out: shares columns with A22
+        gemm(ColMajor, NoTrans, NoTrans, m - n1, c, n1, zero - one, &lf[n1..], lda, &s[..n1 * c], n1, one, &mut r[n1..], lda);
+    };
+    if t > 1 && (64..=128).contains(&n1) && n2 >= 64 && m.saturating_mul(n1).saturating_mul(n2) >= 1 << 21 {
+        let w = match n2.div_ceil(t) { 0..=8 => 8, 9..=12 => 12, c => c.div_ceil(12).min(4) * 12 };
+        strips(r, lda, n2, w, &upd); // independent column strips, each with its own A12 scratch
+    } else { upd(r, n2, s) }
+    let e2 = rec(o, s, m - n1, n2, &mut r[n1..], lda, p2).map_err(|j| j + n1);
+    for p in p2.iter_mut() { *p += n1 }
+    plaswp(l, lda, n1, p2, n1);
     e1.and(e2)
 }
 fn getrs<T: Copy>(o: Ops<T>, trans: Transpose, n: usize, nrhs: usize, a: &[T], lda: usize, ipiv: &[usize], b: &mut [T], ldb: usize) {

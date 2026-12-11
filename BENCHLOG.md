@@ -614,7 +614,18 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.98 / 172.14. Complex f64 GET
 2026-12-11 · P-Rtest on 7956e40 · tested tree `9f5a42e87b` · load 1.78 · gate PASS 5/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.99 / 172.14. TRSM now runs 673 cases per precision (three extra shapes by 32 flag sets by two strides). The 128 × 64 boundary and both orientations of 129 × 257 cover non-multiple row counts, padded leading dimensions and poisoned unused data. All 28 release tests passed. Test coverage only.
 
+## Row 54 (P-L2) fuse narrow LU updates and parallelize pivot propagation
+
+2026-12-11 · P-L2 on 3569a91 · tested tree `498641222e` · load 2.03 · gate PASS 48/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.74 / 172.32. Published GETRF 24-core f64 at 1024 / 2048 / 4096 took 6.911 / 28.090 / 134.828 ms. Two runs after the change took 4.254 / 19.084 / 128.076 and 4.251 / 19.224 / 104.049 ms. Second-run OpenBLAS took 3.684 / 17.787 / 102.738 ms. The geometric mean speedup in the first run was 36%, with 4096 variable and CPU utilization low. On 1T the 4096 times were 637.941 vs 637.568 ms. Auxiliary tall, wide, padded and singular cases passed. Column widths can affect rounding.
+
 ## Killed hypotheses
+
+- 2026-12-11, H2a and H2b. Using two triangular solves in place of triangular inversion products
+  improved 4096 POTRI 1T from 906.398 to 705.447 ms. At 24 cores, the two trials took 160.718 and
+  167.795 ms at 4096, and 46.362 and 40.346 ms at 2048. Rejected both. Opposite diagonal scales
+  caused intermediate overflow in a 33 × 33 factor. A pivot-only fallback fixed that case but
+  lost a representable 2e-34 f32 entry with a tiny off-diagonal. Preserve product order and test both.
 
 - 2026-12-11, G1a and G1b, specialize the packer for fixed lane counts to close the 512³ f32 1T deficit.
   Constant widths alone reached 162.53 vs 165.68 GFLOP/s for OpenBLAS. Transposing six lanes in groups
