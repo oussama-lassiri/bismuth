@@ -1,5 +1,5 @@
 //! BLIS 5-loop driver (SPEC.md section 6), generic over f64/f32: packs A and B, feeds one MR x NR micro-kernel tile at a time.
-use crate::ukr::{bismuth_ukr_f32_16x4_direct, bismuth_ukr_f32_16x6, bismuth_ukr_f64_8x4_direct, bismuth_ukr_f64_8x6};
+use crate::ukr::{bismuth_ukr_f32_16x4_direct, bismuth_ukr_f32_16x6, bismuth_ukr_f32_16x6_direct, bismuth_ukr_f64_8x4_direct, bismuth_ukr_f64_8x6, bismuth_ukr_f64_8x6_direct};
 use std::cell::RefCell;
 use std::sync::{atomic::{AtomicUsize, Ordering::Relaxed}, Mutex};
 const MC: usize = 288; const NC: usize = 4080;
@@ -56,21 +56,22 @@ fn pack_into<T: Copy + From<i8>>(dst: &mut [T], src: &[T], rows: usize, kc: usiz
 #[allow(clippy::too_many_arguments)]
 pub fn gemm_f64(ta: bool, tb: bool, m: usize, n: usize, k: usize, alpha: f64, a: &[f64], lda: usize,
                 b: &[f64], ldb: usize, beta: f64, c: &mut [f64], ldc: usize) {
-    gemm::<f64, 8, 6, 384>(bismuth_ukr_f64_8x6, bismuth_ukr_f64_8x4_direct::<false>, bismuth_ukr_f64_8x4_direct::<true>, &BUF64, &SHB64, ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
+    gemm::<f64, 8, 6, 384>(bismuth_ukr_f64_8x6, bismuth_ukr_f64_8x4_direct::<false>, bismuth_ukr_f64_8x4_direct::<true>, bismuth_ukr_f64_8x6_direct, &BUF64, &SHB64, ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
 }
 /// Single-precision [`gemm_f64`].
 #[allow(clippy::too_many_arguments)]
 pub fn gemm_f32(ta: bool, tb: bool, m: usize, n: usize, k: usize, alpha: f32, a: &[f32], lda: usize,
                 b: &[f32], ldb: usize, beta: f32, c: &mut [f32], ldc: usize) {
-    gemm::<f32, 16, 6, 512>(bismuth_ukr_f32_16x6, bismuth_ukr_f32_16x4_direct::<false>, bismuth_ukr_f32_16x4_direct::<true>, &BUF32, &SHB32, ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
+    gemm::<f32, 16, 6, 512>(bismuth_ukr_f32_16x6, bismuth_ukr_f32_16x4_direct::<false>, bismuth_ukr_f32_16x4_direct::<true>, bismuth_ukr_f32_16x6_direct, &BUF32, &SHB32, ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
 }
 /// The driver. `ukr` must be a `bismuth_ukr_*` kernel for an MR x NR tile of T (its `# Safety` contract); MR * NR <= 96.
-/// `dir` / `dirp` must be the direct NN kernel for an MR x 4 tile of T without / with the next-strip prefetch.
+/// `dir` / `dirp` / `dir6` must be the direct NN kernel for an MR x 4 tile of T without / with the next-strip prefetch / MR x 6.
 /// KC caps the k-block (f64 384, f32 512: panels fit L1d).
 #[allow(clippy::too_many_arguments)]
 fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(ukr: unsafe fn(usize, *const T, *const T, *mut T, usize, T, T),
         dir: unsafe fn(usize, *const T, usize, *const T, usize, *mut T, usize, T, T),
         dirp: unsafe fn(usize, *const T, usize, *const T, usize, *mut T, usize, T, T),
+        dir6: unsafe fn(usize, *const T, usize, *const T, usize, *mut T, usize, T, T),
         buf: &'static std::thread::LocalKey<RefCell<(Vec<T>, Vec<T>)>>, shb: &'static Mutex<(Vec<T>, Vec<T>)>, ta: bool, tb: bool, m: usize, n: usize, k: usize,
         alpha: T, a: &[T], lda: usize, b: &[T], ldb: usize, beta: T, c: &mut [T], ldc: usize)
     where T: Copy + PartialEq + From<i8> + core::ops::Add<Output = T> + core::ops::Mul<Output = T> + Send + Sync {
@@ -80,12 +81,16 @@ fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(ukr: unsafe fn(usi
         return crate::reference::gemm(ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc);
     }
     // Small or skinny-N NN: no packing (packing A costs about as much as using it when n is small).
-    // k > 128 only when the call would not take the parallel path (same threshold as `threads` below).
+    // 128 < k <= 1024 only when the call would not take the parallel path (same threshold as `threads` below); the cap
+    // bounds the (k/64)-step rounding of 64-wide partials into C to ~31% (f32) / ~6% (f64) of the correctness tolerance.
     if !ta && !tb && m % MR == 0 && n % 4 == 0
         && (k <= 128 || (n <= 32 && k <= 1024 && (m.saturating_mul(n).saturating_mul(k) < 1 << 24 || crate::pool::threads() <= 1))) {
+        // Column groups wd(jr) of width 6 (dir6), else 4; n % 4 == 0 ends exactly (16 = 6+6+4, 64 = 10x6 + 4).
+        let wd = |jr: usize| if n - jr >= 10 || n - jr == 6 { 6 } else { 4 }; // jr <= n
+        let cols = || core::iter::successors(Some(0), move |&jr| Some(jr + wd(jr))).take_while(move |&jr| jr < n);
         let mut tile = |ir: usize, jr: usize, p0: usize, kk: usize, bt: T, pf: bool| {
-            let f = if pf { dirp } else { dir };
-            // SAFETY: AVX2+FMA detected; ir + MR <= m, jr + 4 <= n, p0 + kk <= k, and lib.rs validated
+            let f = if wd(jr) == 6 { dir6 } else if pf { dirp } else { dir };
+            // SAFETY: AVX2+FMA detected; ir + MR <= m, jr + wd(jr) <= n, p0 + kk <= k, and lib.rs validated
             // (k-1)*lda + m <= a.len(), (n-1)*ldb + k <= b.len(), (n-1)*ldc + m <= c.len(), so every address dir reads
             // or writes (rows ir.., columns p0..p0+kk of A; rows p0..p0+kk of B) is inside a, b and c (dirp only prefetches more).
             unsafe { f(kk, a[ir + p0 * lda..].as_ptr(), lda, b[p0 + jr * ldb..].as_ptr(), ldb, c[ir + jr * ldc..].as_mut_ptr(), ldc, alpha, bt) }
@@ -94,10 +99,10 @@ fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(ukr: unsafe fn(usi
             // and the next strip's chunk prefetched just before use (p0 outermost keeps prefetch distance and TLB set small)
             for p0 in (0..k).step_by(64) {
                 let (kk, bb) = (64.min(k - p0), if p0 == 0 { beta } else { one });
-                for ir in (0..m).step_by(MR) { for jr in (0..n).step_by(4) { tile(ir, jr, p0, kk, bb, ir + MR < m && kk >= 64) } }
+                for ir in (0..m).step_by(MR) { for jr in cols() { tile(ir, jr, p0, kk, bb, ir + MR < m && kk >= 64) } }
             }
         } else { // B strip reused
-            for jr in (0..n).step_by(4) { for ir in (0..m).step_by(MR) { tile(ir, jr, 0, k, beta, false) } }
+            for jr in cols() { for ir in (0..m).step_by(MR) { tile(ir, jr, 0, k, beta, false) } }
         }
         return;
     }

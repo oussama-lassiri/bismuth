@@ -176,3 +176,61 @@ direct!(
     /// Same for f32 with a 16x4 tile: A(i, p) = a[i + p*lda] for i in 0..16.
     fn bismuth_ukr_f32_16x4_direct, f32, 8, _mm256_setzero_ps, _mm256_set1_ps, _mm256_loadu_ps, _mm256_storeu_ps,
     _mm256_broadcast_ss, _mm256_fmadd_ps, _mm256_mul_ps);
+
+// Direct NN kernels, 6 columns: 12 accumulators, 2 A, broadcasts take up to 16 ymm, so beta is applied before the
+// k-loop (expanded once per beta case, as in the packed 8x6 kernel) and alpha rides the loop in a GPR.
+macro_rules! direct6 {
+    ($(#[$m:meta])* fn $name:ident, $t:ty, $h:expr, $zero:ident, $set1:ident, $loadu:ident, $storeu:ident,
+     $bcast:ident, $fmadd:ident, $mul:ident) => {
+        $(#[$m])*
+        /// # Safety
+        /// As for the 4-column direct kernels without `PF`, for every column j < 6 instead of j < 4.
+        #[inline(never)]
+        #[target_feature(enable = "avx2,fma")]
+        pub unsafe fn $name(k: usize, a: *const $t, lda: usize, b: *const $t, ldb: usize, c: *mut $t, ldc: usize,
+                            alpha: $t, beta: $t) {
+            // wrapping_add: column bases past the caller's B are never dereferenced (k == 0 reads nothing).
+            let bc: [*const $t; 6] = core::array::from_fn(|j| b.wrapping_add(j * ldb));
+            macro_rules! kloop { () => {{
+                let mut acc = [[$zero(); 2]; 6]; // acc[j][h]: rows h*H..h*H+H of column j
+                for p in 0..k {
+                    // SAFETY: p < k, so a + p*lda + 0..2H and bc[j] + p (j < 6) lie in the caller's A and B (# Safety).
+                    unsafe {
+                        let ap = a.add(p * lda);
+                        let (a0, a1) = ($loadu(ap), $loadu(ap.add($h)));
+                        for (j, col) in acc.iter_mut().enumerate() {
+                            let bj = $bcast(&*bc[j].add(p));
+                            col[0] = $fmadd(a0, bj, col[0]);
+                            col[1] = $fmadd(a1, bj, col[1]);
+                        }
+                    }
+                }
+                acc
+            }} }
+            let mut ab = alpha.to_bits(); // asm!, not intrinsics: LLVM folds a vmovq round trip and alpha spills
+            // SAFETY: an empty asm that only claims to rewrite one GPR; it touches no memory, stack or flags.
+            unsafe { core::arch::asm!("/* {0:r} */", inout(reg) ab, options(nomem, nostack, preserves_flags)) }
+            let cj = |j: usize| c.wrapping_add((j / 2) * ldc + (j % 2) * $h); // rows (j%2)*H.. of column j/2 < 6
+            if beta == 0.0 { // C may hold NaN: store alpha*acc, never load C.
+                let (acc, va) = (kloop!(), $set1(<$t>::from_bits(ab)));
+                // SAFETY: cj(j) .. cj(j) + H lies in the caller's writable C tile (# Safety).
+                for j in 0..12 { unsafe { $storeu(cj(j), $mul(va, acc[j / 2][j % 2])) } }
+            } else {
+                if beta != 1.0 {
+                    let vb = $set1(beta);
+                    // SAFETY: cj(j) .. cj(j) + H lies in the caller's readable and writable C tile (# Safety).
+                    for j in 0..12 { unsafe { $storeu(cj(j), $mul(vb, $loadu(cj(j)))) } }
+                }
+                let (acc, va) = (kloop!(), $set1(<$t>::from_bits(ab)));
+                // SAFETY: as for the beta scaling.
+                for j in 0..12 { unsafe { $storeu(cj(j), $fmadd(va, acc[j / 2][j % 2], $loadu(cj(j)))) } }
+            }
+        }
+    };
+}
+direct6!(/// Direct NN kernel: C[0..8, 0..6] = alpha * A[0..8, 0..k] * B[0..k, 0..6] + beta * C, column-major, in place.
+    fn bismuth_ukr_f64_8x6_direct, f64, 4, _mm256_setzero_pd, _mm256_set1_pd, _mm256_loadu_pd, _mm256_storeu_pd,
+    _mm256_broadcast_sd, _mm256_fmadd_pd, _mm256_mul_pd);
+direct6!(/// Same for f32 with a 16x6 tile.
+    fn bismuth_ukr_f32_16x6_direct, f32, 8, _mm256_setzero_ps, _mm256_set1_ps, _mm256_loadu_ps, _mm256_storeu_ps,
+    _mm256_broadcast_ss, _mm256_fmadd_ps, _mm256_mul_ps);

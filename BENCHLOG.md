@@ -271,6 +271,22 @@ whole second half (f32 0.80, f64 1.86e-9 from OpenBLAS, beyond tolerance). Fixed
 ~31% / ~6% of tolerance) and regression tests. Note: on the auditor's f32 input OpenBLAS itself is 0.195 from exact
 (7.6x tolerance) while capped bismuth is exact; the f32 regression case therefore uses k = 8192, tail 2^-18.
 
+## Row 11 (P2B): direct 8x6 / 16x6 kernels for small and skinny NN shapes
+
+78 changed lines (62 net: Complexity Tax needs >= +3% on the target rows; 64³ f64 +8.6%). Gate PASS
+(`scripts/gate.sh 704`), loadavg 1.24 at start; medians of 3 for every row. Kernels 232 / 228 instructions, 0 spills;
+one empty `asm!` line keeps alpha in a general-purpose register (LLVM spilled it with intrinsics only; SPEC section 6
+allows asm after a spill intrinsics cannot remove). Audit (Sol): no blocking findings; the asm line is sound.
+
+| Row (median of 3) | OpenBLAS | previous | **P2B** | % of OpenBLAS | target |
+|---|--:|--:|--:|--:|---|
+| 64³ f64 / f32 | 62.81 / 132.50 | 67.76 / 135.33 | **73.57 / 147.29** | 117.1% / 111.2% | 72.3 met / 152.5 |
+| 32³ f64 / f32 | 59.23 / 112.86 | 74.09 / 140.97 | **78.08 / 136.26** | 131.8% / 120.7% | met / met |
+| 4096x16x64 f64 / f32 | 42.96 / 104.16 | 44.32 / 115.11 | **49.63 / 125.57** | 115.5% / 120.6% | - |
+| 16x4096x64 f32 | 104.80 | 128.48 | **147.89** | 141.1% | - |
+| 1024x32x1024 f64 / f32 | 54.13 / 107.97 | 51.49 / 96.86 | **52.12 / 107.73** | 96.3% / 99.8% | 76 |
+| 16³ f64 / f32 | 42.96 / 69.67 | 59.74 / 109.78 | 59.33 / 107.93 | 138.1% / 154.9% | 65 / 125 |
+
 ## Killed hypotheses
 
 - Huge pages for the pack buffers (2 MiB-aligned, MADV_HUGEPAGE before first touch; THP is in `madvise` mode):
@@ -286,3 +302,4 @@ whole second half (f32 0.80, f64 1.86e-9 from OpenBLAS, beyond tolerance). Fixed
 - 128-bit E-core kernel (same 8x6 tile from the same panels, movddup broadcasts): E-core 28.50 vs 28.72; the 256-bit
   broadcast is not what limits Gracemont. Dropped.
 - Next-strip prefetch gated by k >= 64 inside the flag: no measurable difference; superseded by the const generic.
+- Next-strip prefetch in the 6-wide direct kernels: 64³ f32 147.7 both ways, 1024x32x1024 f64 50.0 vs 51.1. Dropped.
