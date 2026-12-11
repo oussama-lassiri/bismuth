@@ -391,6 +391,17 @@ zgemm overflows on it too. Documented property: 3M is normwise stable like 4M bu
 accurate componentwise when |Re| >> |Im| (Higham 23.2.4). Builder orientation: 1024³ zgemm on all cores
 ~740-870 GFLOP/s counting 8mnk. Bench rows vs cblas_zgemm / cblas_zgemm3m come with bench_dominance.
 
+## Row 19 (B1b): batched GEMM (pointer-array and strided forms)
+
+Date 2026-12-11. Gate PASS (loc 97/120; not linked into the GEMM bench). `bismuth::gemm_batched_f64/_f32` and
+`gemm_strided_batched_f64/_f32`: uniform shapes, all items validated before any work (checked last offsets, strided C
+must not overlap), then chunks of items on the pool, each item through the public gemm (serial inside the job, so
+small NN items hit the zero-pack kernels); a caller loop for 1 thread, 1 item or total work < 2^20. Audit 2 rounds
+(round 1: a capacity-overflow panic at batch = usize::MAX on an empty shape, an unchecked C offset - fixed; per-item
+vectors removed). Results bit-identical to a loop of gemm calls (448 configs per precision + pool-path probes).
+Builder orientation on 8 E-cores only: 16³ x 4096 3.0-3.9x, 32³ x 1024 4.5-5.9x, 64³ x 256 5.4-6.5x vs a gemm loop.
+Bench rows vs an OpenBLAS loop come with bench_dominance.
+
 ## Killed hypotheses
 
 - Huge pages for the pack buffers (2 MiB-aligned, MADV_HUGEPAGE before first touch; THP is in `madvise` mode):
