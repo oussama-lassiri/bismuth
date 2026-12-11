@@ -639,6 +639,11 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.91 / 172.01. 24-core GETRF a
 2026-12-11 · P-V2 on 5c7bbe2 · tested tree `ae0878f78e` · load 4.23 · gate PASS 50/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.87 / 172.41. Both GEMV monomorphizations show fused AVX instructions, zero spills in cargo asm and the final ELF. Across ten kernel instances the scan is clean. Paired 24-core solve_ir at 2048 / 4096 took 14.859 / 77.578 ms vs 25.765 / 94.748 prior and 16.969 / 114.377 OpenBLAS with normalized residual 6.446e-16 / 6.881e-16. GESV 17.217 / 100.217 ms. GESV at 2048 varied up to 24.633 ms on the first run. 1,728 edge cases passed with the candidate.
 
+## Row 59 (P-T4) solve f32 triangular leaves sixteen rows at a time
+
+2026-12-11 · P-T4 on c21578b · tested tree `1ab48fb593` · load 4.86 · gate PASS 59/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.70 / 171.88. At 1024 / 2048 / 4096 on one P-core f32 TRSM improved 10.287 / 68.660 / 491.905 → 9.306 / 63.038 / 462.690 ms. OpenBLAS took 7.235 / 53.720 / 413.070. The audited candidate also ran all six 24-core rows faster than the paired reference, including 1.367 / 8.224 / 55.152 ms for f32. 6,336 flag and stride cases matched prior bits. Eight-term f32 dots retain fused ascending order. f64 stays on its previous algorithm.
+
 ## Killed hypotheses
 
 - Z2. Independent column and row strips reduced 24-core ZGETRI 4096 to 871.799 ms, but split range decisions could erase the small imaginary component next to a huge RHS. Z2b bounded growth and passed eight extreme RHS probes (848.140 ms), but a narrower 256-deep update can switch from packed accumulation to independent 64-term partials. Terms 2^55, −2^55, 1 can lose the last unit. Reject both. Preserve full update shapes and parallelize substitution or packing separately.

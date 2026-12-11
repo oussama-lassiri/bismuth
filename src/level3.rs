@@ -16,6 +16,8 @@ pub enum Uplo { Upper, Lower }
 pub enum Diag { NonUnit, Unit }
 
 type Gemm<T> = fn(Layout, Transpose, Transpose, usize, usize, usize, T, &[T], usize, &[T], usize, T, &mut [T], usize);
+/// A type's direct d = 16 left leaf: (forward, unit, staged op(A) as in `rec`, B, ldb, o) -> columns solved (0 = none).
+type Leaf<T> = fn(bool, bool, &[[T; 16]; 16], &mut [T], usize, usize) -> usize;
 thread_local! {
     static S64: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) };
     static S32: RefCell<Vec<f32>> = const { RefCell::new(Vec::new()) };
@@ -33,20 +35,20 @@ thread_local! {
 /// Splitting right-hand sides across threads can change GEMM summation order and last-bit rounding.
 pub fn trsm_f64(layout: Layout, side: Side, uplo: Uplo, transa: Transpose, diag: Diag, m: usize, n: usize,
                 alpha: f64, a: &[f64], lda: usize, b: &mut [f64], ldb: usize) {
-    S64.with(|s| trsm(crate::gemm_f64, &mut s.borrow_mut(), (layout, side, uplo, transa, diag), m, n, alpha, 1.0, a, lda, b, ldb))
+    S64.with(|s| trsm(crate::gemm_f64, &mut s.borrow_mut(), (layout, side, uplo, transa, diag), m, n, alpha, 1.0, None, a, lda, b, ldb))
 }
 
 /// Single-precision TRSM. Same contract as [`trsm_f64`].
 #[allow(clippy::too_many_arguments)]
 pub fn trsm_f32(layout: Layout, side: Side, uplo: Uplo, transa: Transpose, diag: Diag, m: usize, n: usize,
                 alpha: f32, a: &[f32], lda: usize, b: &mut [f32], ldb: usize) {
-    S32.with(|s| trsm(crate::gemm_f32, &mut s.borrow_mut(), (layout, side, uplo, transa, diag), m, n, alpha, 1.0, a, lda, b, ldb))
+    S32.with(|s| trsm(crate::gemm_f32, &mut s.borrow_mut(), (layout, side, uplo, transa, diag), m, n, alpha, 1.0, Some(leaf16_f32), a, lda, b, ldb))
 }
 
 /// Checks, maps row-major to column-major (flip side and uplo, swap m and n), scales by alpha, solves.
 #[allow(clippy::too_many_arguments)]
 fn trsm<T>(g: Gemm<T>, s: &mut Vec<T>, (layout, side, uplo, transa, diag): (Layout, Side, Uplo, Transpose, Diag),
-           m: usize, n: usize, alpha: T, one: T, a: &[T], lda: usize, b: &mut [T], ldb: usize)
+           m: usize, n: usize, alpha: T, one: T, leaf: Option<Leaf<T>>, a: &[T], lda: usize, b: &mut [T], ldb: usize)
 where T: Copy + PartialEq + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output = T> + Send + Sync {
     let row = layout == Layout::RowMajor;
     let (m, n, left) = if row { (n, m, side == Side::Right) } else { (m, n, side == Side::Left) };
@@ -65,15 +67,15 @@ where T: Copy + PartialEq + Add<Output = T> + Sub<Output = T> + Mul<Output = T> 
         for j in 0..n { for x in &mut b[j * ldb..][..m] { *x = if alpha == zero { zero } else { alpha * *x }; } }
         if alpha == zero { return; }
     }
-    rec(g, s, (left, lower != tr, lower, transa, diag == Diag::Unit, one), d, o, a, lda, b, ldb);
+    rec(g, s, (left, lower != tr, lower, transa, diag == Diag::Unit, one, leaf), d, o, a, lda, b, ldb);
 }
 
-/// Column-major solve on dimension `d` (`o`: B's other one); `p` = (left, op(A) lower, stored lower, transa, unit, one).
+/// Column-major solve on dimension `d` (`o`: B's other one); `p` = (left, op(A) lower, stored lower, transa, unit, one, leaf).
 #[allow(clippy::too_many_arguments)]
-fn rec<T>(g: Gemm<T>, s: &mut Vec<T>, p: (bool, bool, bool, Transpose, bool, T), d: usize, o: usize,
+fn rec<T>(g: Gemm<T>, s: &mut Vec<T>, p: (bool, bool, bool, Transpose, bool, T, Option<Leaf<T>>), d: usize, o: usize,
           a: &[T], lda: usize, b: &mut [T], ldb: usize)
 where T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output = T> + Send + Sync {
-    let ((left, lo, lower, ta, unit, one), zero) = (p, p.5 - p.5);
+    let ((left, lo, lower, ta, unit, one, leaf), zero) = (p, p.5 - p.5);
     let t = if !left && (64..=1024).contains(&d) && o >= 128 { crate::pool::threads() } else { 1 }; // 1 inside a job
     if t > 1 { // rows of B are independent: each participant solves h-row strips on private contiguous scratch
         let h = (o / (3 * t)).clamp(16, 64) / 16 * 16; // one iterator per column over its disjoint h-row chunks
@@ -84,7 +86,7 @@ where T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output
             w.clear();
             if ta == Trans { // X A^T = B  <=>  A X^T = B^T: solve the transposed strip (d x r, ld d) from the left
                 w.extend((0..r).flat_map(|i| x.iter().map(move |c| c[i])));
-                rec(g, &mut s, (true, !lo, lower, NoTrans, unit, one), d, r, a, lda, &mut w, d);
+                rec(g, &mut s, (true, !lo, lower, NoTrans, unit, one, leaf), d, r, a, lda, &mut w, d);
                 for (k, c) in x.into_iter().enumerate() { for (i, v) in c.iter_mut().enumerate() { *v = w[k + i * d] } }
             } else { // r x d strip copied column by column (ld r), solved natively on the right
                 for c in &x { w.extend_from_slice(c) }
@@ -114,6 +116,12 @@ where T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output
         return;
     }
     let (fwd, at) = (left == lo, |i: usize, k: usize| if ta == Trans { a[k + i * lda] } else { a[i + k * lda] });
+    if let (true, 16, true, Some(f)) = (left, d, o >= 4, leaf) { // stage op(A) once like the d == 8 leaf, all 16 rows
+        let mut c = [[zero; 16]; 16];
+        for k in 0..16 { for t in if fwd { k + 1..16 } else { 0..k } { c[k][t] = at(t, k) } if !unit { c[k][k] = at(k, k) } }
+        let done = f(fwd, unit, &c, b, ldb, o); // a multiple of 4; the rest (or all, if 0) takes the halving path
+        if done > 0 { if done < o { rec(g, s, p, d, o - done, a, lda, &mut b[done * ldb..], ldb) } return }
+    }
     if d <= 8 { // Step k (in solve order) solves x_k, then removes it from its targets t; at(i, k) = op(A)(i, k).
         let (order, targets) = (|s: usize| if fwd { s } else { d - 1 - s }, |k: usize| if fwd { k + 1..d } else { 0..k });
         if left { // per column of B: x = column j, b_t -= op(A)(t, k) * x_k
@@ -162,6 +170,41 @@ where T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output
         g(Layout::ColMajor, NoTrans, ta, o, tl, sl, zero - one, x, ldb, blk, lda, one, y, ldb);
     }
     rec(g, s, p, tl, o, &a[to + to * lda..], lda, &mut b[off(to)..], ldb);
+}
+
+/// f32 [`Leaf`] with AVX2+FMA (else 0): the same values as halving into two d = 8 leaves around the f32 GEMM update.
+fn leaf16_f32(fwd: bool, unit: bool, c: &[[f32; 16]; 16], b: &mut [f32], ldb: usize, o: usize) -> usize {
+    if !(is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")) { return 0 }
+    let n8 = o / 8 * 8;
+    // SAFETY: AVX2 and FMA were detected just above; group16 only indexes slices.
+    unsafe {
+        group16::<8>(fwd, unit, c, b, ldb, n8);
+        if o - n8 >= 4 { group16::<4>(fwd, unit, c, &mut b[n8 * ldb..], ldb, 4) }
+    }
+    o / 4 * 4
+}
+
+/// Solves the first `o / L * L` columns L at a time: eight pivot rows exactly as the d == 8 leaf, the other eight minus
+/// the 8-term dot of the GEMM kernel (fused per term from zero, sources ascending, then subtracted), then those eight.
+#[target_feature(enable = "avx2,fma")]
+fn group16<const L: usize>(fwd: bool, unit: bool, c: &[[f32; 16]; 16], b: &mut [f32], ldb: usize, o: usize) {
+    let (r1, r2) = if fwd { (0, 8) } else { (8, 0) };
+    for q in b.chunks_mut(L * ldb).take(o / L) {
+        let mut v = [[0f32; L]; 16]; // v[i][l] = row i of column l
+        for (l, x) in q.chunks(ldb).enumerate() { for (r, &xi) in v.iter_mut().zip(x) { r[l] = xi } }
+        for r0 in [r1, r2] {
+            if r0 == r2 { for t in r2..r2 + 8 {
+                let mut z = [0f32; L];
+                for p in r1..r1 + 8 { for (z, &x) in z.iter_mut().zip(&v[p]) { *z = c[p][t].mul_add(x, *z) } }
+                for (y, z) in v[t].iter_mut().zip(z) { *y = *y - z }
+            } }
+            for k in (0..8).map(|i| if fwd { r0 + i } else { r0 + 7 - i }) {
+                if !unit { let dk = c[k][k]; for y in &mut v[k] { *y = *y / dk } }
+                for t in if fwd { k + 1..r0 + 8 } else { r0..k } { let (ct, vk) = (c[k][t], v[k]); for (y, &x) in v[t].iter_mut().zip(&vk) { *y = *y - ct * x } }
+            }
+        }
+        for (l, x) in q.chunks_mut(ldb).enumerate() { for (xi, r) in x.iter_mut().zip(&v) { *xi = r[l] } }
+    }
 }
 
 /// Double-precision SYRK with CBLAS semantics: `C <- alpha * A * A^T + beta * C` (`NoTrans`, `A` is `n x k`) or
