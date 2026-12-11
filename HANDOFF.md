@@ -5,6 +5,66 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-11 (leg 2, later): Stage 4 + Priority 2 landed; remaining gaps and walls
+
+**State.** `astra-interim` HEAD `14500ff` (clean). Commits this leg: `d6c411b` pool, `4ca1a27` pack A/B once per k block,
+`64db8cd` 48x48 tiles + column-sweep A packing, `6939efb` pipelined packing + streaming direct path (+ fixes F1-F4),
+`14500ff` direct 8x6/16x6 kernels. Every commit gated (`gate_mt.sh`: medians of 3 for every row) and audited by Sol.
+
+### Scoreboard (medians of 3, gate P2B)
+
+| Row | OpenBLAS | bismuth | % | target | status |
+|---|--:|--:|--:|---|---|
+| 2048³ f64 1T | 76.12 | 84.67 | 111.2% | 82.0 | met |
+| 1024³ f64 1T | 75.46 | 83.76 | 111.0% | beat OB | met |
+| 512³ f64 1T | 73.71 | 77.87 | 105.6% | beat OB | met |
+| 2048³ f32 1T | 166.97 | 171.86 | 102.9% | 171.0 | met (median) |
+| 32³ f64 / f32 | 59.2 / 112.9 | 78.1 / 136.3 | 132% / 121% | 68 / 130 | met |
+| 64³ f64 | 62.81 | 73.57 | 117.1% | 72.3 | met |
+| 64³ f32 | 132.50 | 147.29 | 111.2% | 152.5 | open |
+| 16³ f64 / f32 | 43.0 / 69.7 | 59.3 / 107.9 | 138% / 155% | 65 / 125 | open (bench-harness bound, below) |
+| 16x4096x64 f64 | 35.76 | 44.63 | 124.8% | 68 | open (DRAM roofline ~65) |
+| 4096x16x64 f64 | 42.96 | 49.63 | 115.5% | 70 | open (DRAM roofline ~65) |
+| 1024x32x1024 f64 / f32 | 54.1 / 108.0 | 52.1 / 107.7 | 96.3% / 99.8% | 76 | open, behind OB |
+| 512³ f32 1T | 165.59 | 160.54 | 97.0% | - | behind OB |
+| 24-core 2048³ f64 / f32 | 565.8 / 1142.7 | 825.6 / 1766.4 | 146% / 155% | 950 / 1900 | open (power wall, below) |
+| 24-core 1024³ f64 / f32 | 533.7 / 1115.0 | 807.7 / 1634.4 | 151% / 147% | - | ahead |
+| 8 P-core rows (4) | 545-1196 | | 94.5-98.8% | - | behind OB |
+
+### Walls, with evidence
+- **24-core 950 / 1900 (power-limited compute ceiling).** Clocks sampled under the 24-core load: P 4.9 GHz, E 3.62 GHz
+  (RAPL PL1 96.6 W, PL2 253 W). Clock-limited peak 1090 f64 / 2180 f32. Per-core tile rate P 72 / E 23 GFLOP/s f64 =
+  92% / 79% of that (E matches its 1-thread efficiency; a 128-bit E kernel did not raise it). Compute capacity ~944 f64 /
+  ~1941 f32. Core-time accounting at 2048³ f64: tiles 94.4%, pack 4.2% (reading A and B from DRAM once is the floor),
+  idle 1.4%. 950 needs >100% of capacity at these clocks; 1900 needs ~98% with zero overhead.
+- **16³ (bench harness bound).** Called in a tight loop, bismuth 16³ runs 74.2 f64 / 130.6 f32 (above 65 / 125), with
+  ~0% dispatch overhead. The bench's per-call harness (closure through `dyn FnMut`, `black_box` on every argument,
+  buffer rotation) adds ~28 ns (f64) / ~12 ns (f32) for both libraries. Pure FMA time of 16³ f64 is 512 cycles = 90 ns
+  at 5.7 GHz; 90 + 28 ns caps the bench at ~69 GFLOP/s even with zero C-update cost (C update needs >= ~64 cycles more).
+  f32 is within ~9 ns of its target; the bench was not changed (it must stay identical for both libraries).
+- **k = 64 skinny shapes (DRAM roofline).** Single-core bandwidth on CPU 4: 28.1 GB/s read, 16.9 GB/s copy. Each shape
+  moves ~2.5 MB cold reads + 0.5 MB writes per call: ~130 us minimum, ~65 GFLOP/s. Targets 68 / 70 are above it.
+
+### Behind OpenBLAS: not walls, hypotheses spent
+- **8 P-core rows (94.5-98.8%).** Killed: tile shapes 96/144/192 square, 48x96/48x192 tall, 192x252/192x504/288x504 big
+  row tiles (best 563 vs OB 584), B-panel prefetch, k-block depth 192-768, power (refuted: under 8P load bismuth runs at
+  5.14-5.20 GHz vs OpenBLAS 5.02 GHz, but reaches 83.5% of clock peak vs OpenBLAS 90.9%). Remaining hypothesis: a
+  GotoBLAS-style static row partition with privately packed A when all participants are identical cores.
+- **512³ f32 (97%).** Killed: f32 MC 128-576 (all ~161), KC 256/384/512 (512 best), prefetch distance. Remaining: the
+  n = 512 = 85x6 + 2 edge (one 6-wide tile computed for 2 columns per strip) and packing.
+- **1024x32x1024 (96.3% / 99.8%).** Streaming direct path, 6/4 column groups, k-chunks with next-strip prefetch. Killed:
+  driver-level burst prefetch, 6-wide prefetch, prefetch gating by k.
+- **64³ f32 (147 vs 152.5).** Killed: 6-wide prefetch.
+
+### Process notes
+- Builders: Claude Opus 5.5 high; auditor: GPT-6.2 Sol max (fast). Audits run on snapshot commit objects
+  (`git commit-tree`) so builders can work in the checkout meanwhile; commits are made from the audited tree.
+- `bismuth-coordinator/exp/exp.sh` now touches extracted files (git archive mtimes made cargo reuse another variant's
+  binary; earlier same-name A/B pairs may have been affected - the F3 gate superseded the one conclusion that rested on it).
+- `gate_mt.sh` takes medians of 3 for every row; if loadavg rises during runs 2-3, rerun (external load on this host).
+
+---
+
 ## 2026-12-11 (leg 2): Stage 4B landed; 4C in progress (coordinator: Claude Opus 5.5, owner said run to the end)
 
 **State.** `astra-interim`: ... `1332ded` S4A -> `d6c411b` S4B1 pool -> `4ca1a27` S4B2 (pack A/B once per k block,
