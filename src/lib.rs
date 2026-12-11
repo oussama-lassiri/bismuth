@@ -1,0 +1,123 @@
+//! bismuth: pure-Rust dense GEMM.
+//!
+//! `C <- alpha * op(A) * op(B) + beta * C`, with the CBLAS argument order and
+//! semantics:
+//! - `beta == 0` never reads `C` (NaN in `C` must not propagate);
+//! - `alpha == 0` never reads `A` or `B`;
+//! - slices need only the minimal BLAS length `ld * (major - 1) + minor`.
+//!
+//! Phase 0: both entry points dispatch to the scalar [`reference`] code.
+//! The signatures below are locked (see SPEC.md); kernels go behind them.
+
+#![deny(unsafe_op_in_unsafe_fn)]
+
+pub mod reference;
+
+#[cfg(any(test, feature = "bench"))]
+pub mod ffi_openblas;
+
+/// Storage order of all three matrices.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layout {
+    ColMajor,
+    RowMajor,
+}
+
+/// Whether an operand is used as stored or transposed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Transpose {
+    NoTrans,
+    Trans,
+}
+
+/// Double-precision GEMM. `C` is `m x n`, `op(A)` is `m x k`, `op(B)` is `k x n`.
+///
+/// # Panics
+/// On a leading dimension smaller than the stored row (or column) length, or a
+/// slice shorter than the minimal BLAS length.
+#[allow(clippy::too_many_arguments)]
+pub fn gemm_f64(
+    layout: Layout,
+    transa: Transpose,
+    transb: Transpose,
+    m: usize,
+    n: usize,
+    k: usize,
+    alpha: f64,
+    a: &[f64],
+    lda: usize,
+    b: &[f64],
+    ldb: usize,
+    beta: f64,
+    c: &mut [f64],
+    ldc: usize,
+) {
+    check(layout, transa, transb, m, n, k, a.len(), lda, b.len(), ldb, c.len(), ldc);
+    let (ta, tb) = (transa == Transpose::Trans, transb == Transpose::Trans);
+    match layout {
+        Layout::ColMajor => reference::gemm(ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc),
+        // Row-major C = op(A) op(B) is column-major C^T = op(B)^T op(A)^T.
+        Layout::RowMajor => reference::gemm(tb, ta, n, m, k, alpha, b, ldb, a, lda, beta, c, ldc),
+    }
+}
+
+/// Single-precision GEMM. Same contract as [`gemm_f64`].
+#[allow(clippy::too_many_arguments)]
+pub fn gemm_f32(
+    layout: Layout,
+    transa: Transpose,
+    transb: Transpose,
+    m: usize,
+    n: usize,
+    k: usize,
+    alpha: f32,
+    a: &[f32],
+    lda: usize,
+    b: &[f32],
+    ldb: usize,
+    beta: f32,
+    c: &mut [f32],
+    ldc: usize,
+) {
+    check(layout, transa, transb, m, n, k, a.len(), lda, b.len(), ldb, c.len(), ldc);
+    let (ta, tb) = (transa == Transpose::Trans, transb == Transpose::Trans);
+    match layout {
+        Layout::ColMajor => reference::gemm(ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc),
+        Layout::RowMajor => reference::gemm(tb, ta, n, m, k, alpha, b, ldb, a, lda, beta, c, ldc),
+    }
+}
+
+/// Validates leading dimensions and slice lengths like BLAS `xerbla`, in the
+/// caller's layout. `rows x cols` is the matrix as stored (before `op`).
+#[allow(clippy::too_many_arguments)]
+fn check(
+    layout: Layout,
+    transa: Transpose,
+    transb: Transpose,
+    m: usize,
+    n: usize,
+    k: usize,
+    a_len: usize,
+    lda: usize,
+    b_len: usize,
+    ldb: usize,
+    c_len: usize,
+    ldc: usize,
+) {
+    let stored = |t: Transpose, r: usize, c: usize| if t == Transpose::Trans { (c, r) } else { (r, c) };
+    let (ar, ac) = stored(transa, m, k);
+    let (br, bc) = stored(transb, k, n);
+    let mats = [("A", ar, ac, a_len, lda), ("B", br, bc, b_len, ldb), ("C", m, n, c_len, ldc)];
+    for (name, rows, cols, len, ld) in mats {
+        // `minor` is the contiguous extent, `major` the number of strided lines.
+        let (minor, major) = match layout {
+            Layout::ColMajor => (rows, cols),
+            Layout::RowMajor => (cols, rows),
+        };
+        assert!(ld >= minor.max(1), "bismuth::gemm: ld{name}={ld} < {}", minor.max(1));
+        let need = if minor == 0 || major == 0 { 0 } else { ld * (major - 1) + minor };
+        // A and B are not read when k == 0 or the output is empty; C is not read when empty.
+        let used = if name == "C" { m > 0 && n > 0 } else { m > 0 && n > 0 && k > 0 };
+        assert!(!used || len >= need, "bismuth::gemm: {name} has {len} elements, needs {need}");
+    }
+}

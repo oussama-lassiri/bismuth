@@ -1,0 +1,287 @@
+//! Head-to-head GEMM benchmark: system OpenBLAS vs bismuth.
+//!
+//! Usage: `cargo run --release --bin bench_openblas [suite ...]`
+//!   suites: small skinny large-1t large-24t large-8p (default: all)
+//!   env BISMUTH_PIN_1T=<cpu> overrides the 1-thread CPU (default 4, a P-core).
+//!
+//! Anti-cheat rules:
+//! - each suite runs in a fresh child process with OPENBLAS_NUM_THREADS=<n>
+//!   and openblas_set_num_threads(n); it panics unless OpenBLAS reports n;
+//! - every thread of the child (including OpenBLAS workers) is pinned to the
+//!   suite's CPU set with sched_setaffinity;
+//! - OpenBLAS and bismuth run on the same buffers, shapes, alpha/beta and CPUs;
+//! - large shapes rotate through enough buffer sets to exceed 2x L3, so each
+//!   call starts cold; small/skinny shapes stay hot;
+//! - median of timed samples after warmup; inputs and outputs go through
+//!   `black_box`.
+//!
+//! Shapes are m x n x k, column-major, NoTrans/NoTrans, alpha = beta = 1.
+//! GFLOP/s = 2mnk / time.
+
+use bismuth::ffi_openblas as ob;
+use bismuth::{gemm_f32, gemm_f64, Layout, Transpose};
+use std::hint::black_box;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+// ---- Host constants: must match SPEC.md section 1 ----------------------------
+// Clocks come from each CPU's cpuinfo_max_freq (P 0-11: 5.7, P 12-15: 6.0, E: 4.4 GHz).
+/// Raptor Cove: 2 FMA units x 256-bit = 2 x 4 lanes x 2 flops.
+const P_FLOP_PER_CYCLE_F64: f64 = 16.0;
+/// Gracemont: 2 FMA pipes x 128-bit = 2 x 2 lanes x 2 flops.
+const E_FLOP_PER_CYCLE_F64: f64 = 8.0;
+const P_CPUS: &str = "0-15";
+const E_CPUS: &str = "16-31";
+const DEFAULT_PIN_1T: usize = 4;
+const L2_BYTES: usize = 2 << 20;
+const L3_BYTES: usize = 36 << 20;
+/// One logical CPU per physical core.
+const P_CORES: [usize; 8] = [0, 2, 4, 6, 8, 10, 12, 14];
+const E_CORES: [usize; 16] = [16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31];
+
+type Shape = (usize, usize, usize);
+
+struct Suite {
+    name: &'static str,
+    title: &'static str,
+    threads: usize,
+    cpus: Vec<usize>,
+    shapes: &'static [Shape],
+}
+
+fn suites() -> Vec<Suite> {
+    let pin = std::env::var("BISMUTH_PIN_1T")
+        .map(|v| v.parse().expect("BISMUTH_PIN_1T must be a CPU number"))
+        .unwrap_or(DEFAULT_PIN_1T);
+    let all: Vec<usize> = P_CORES.iter().chain(E_CORES.iter()).copied().collect();
+    vec![
+        Suite { name: "small", title: "Small (1T)", threads: 1, cpus: vec![pin],
+            shapes: &[(16, 16, 16), (32, 32, 32), (64, 64, 64)] },
+        Suite { name: "skinny", title: "Skinny (1T)", threads: 1, cpus: vec![pin],
+            shapes: &[(4096, 16, 64), (16, 4096, 64), (1024, 32, 1024)] },
+        Suite { name: "large-1t", title: "Large (1T)", threads: 1, cpus: vec![pin],
+            shapes: &[(512, 512, 512), (1024, 1024, 1024), (2048, 2048, 2048)] },
+        Suite { name: "large-24t", title: "Large (24 cores, 8P+16E)", threads: all.len(), cpus: all,
+            shapes: &[(1024, 1024, 1024), (2048, 2048, 2048)] },
+        Suite { name: "large-8p", title: "Large (8 P-cores)", threads: P_CORES.len(), cpus: P_CORES.to_vec(),
+            shapes: &[(1024, 1024, 1024), (2048, 2048, 2048)] },
+    ]
+}
+
+/// Theoretical f64 peak of a CPU set (GFLOP/s): sum of max clock x FLOP/cycle
+/// per core class. f32 is twice this.
+fn peak_f64(cpus: &[usize]) -> f64 {
+    cpus.iter()
+        .map(|&c| {
+            let khz: f64 = read(&format!("/sys/devices/system/cpu/cpu{c}/cpufreq/cpuinfo_max_freq"))
+                .parse()
+                .expect("cpuinfo_max_freq");
+            let per_cycle = if c >= 16 { E_FLOP_PER_CYCLE_F64 } else { P_FLOP_PER_CYCLE_F64 };
+            khz / 1e6 * per_cycle
+        })
+        .sum()
+}
+
+fn read(path: &str) -> String {
+    std::fs::read_to_string(path).map(|s| s.trim().to_string()).unwrap_or_else(|_| "?".into())
+}
+
+/// Panics if this is not the host SPEC.md describes.
+fn check_host() {
+    let (p, e) = (read("/sys/devices/cpu_core/cpus"), read("/sys/devices/cpu_atom/cpus"));
+    assert!(
+        p == P_CPUS && e == E_CPUS,
+        "host topology P={p} E={e} differs from SPEC.md (P={P_CPUS} E={E_CPUS}); update SPEC.md and the bench constants"
+    );
+}
+
+extern "C" {
+    fn sched_setaffinity(pid: i32, cpusetsize: usize, mask: *const u64) -> i32;
+}
+
+/// Pins every thread of this process (OpenBLAS workers included) to `cpus`.
+fn pin_all_threads(cpus: &[usize]) {
+    let mut mask = [0u64; 16];
+    for &c in cpus {
+        mask[c / 64] |= 1 << (c % 64);
+    }
+    for entry in std::fs::read_dir("/proc/self/task").expect("/proc/self/task") {
+        let tid: i32 = entry.unwrap().file_name().to_string_lossy().parse().unwrap();
+        // SAFETY: mask is a valid 1024-bit cpu_set_t that outlives the call.
+        let rc = unsafe { sched_setaffinity(tid, std::mem::size_of_val(&mask), mask.as_ptr()) };
+        assert_eq!(rc, 0, "sched_setaffinity({tid}) failed: {}", std::io::Error::last_os_error());
+    }
+}
+
+/// Median seconds per call. `f(set)` runs one GEMM on buffer set `set`.
+fn time_median(nsets: usize, mut f: impl FnMut(usize)) -> f64 {
+    let mut rot = 0usize;
+    let mut call = |f: &mut dyn FnMut(usize)| {
+        f(rot % nsets);
+        rot += 1;
+    };
+    // Warmup: at least one call and 100 ms.
+    let t0 = Instant::now();
+    let mut calls = 0u32;
+    while calls == 0 || t0.elapsed() < Duration::from_millis(100) {
+        call(&mut f);
+        calls += 1;
+    }
+    let per_call = t0.elapsed().as_secs_f64() / calls as f64;
+    // Batch fast calls so one sample lasts at least ~200 us.
+    let batch = ((200e-6 / per_call).ceil() as usize).max(1);
+    let (min_samples, budget) = if per_call > 0.2 { (3, 0.0) } else { (7, 0.4) };
+    let mut samples = Vec::new();
+    let t1 = Instant::now();
+    while samples.len() < min_samples || (t1.elapsed().as_secs_f64() < budget && samples.len() < 2000) {
+        let s = Instant::now();
+        for _ in 0..batch {
+            call(&mut f);
+        }
+        samples.push(s.elapsed().as_secs_f64() / batch as f64);
+    }
+    samples.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    samples[samples.len() / 2]
+}
+
+/// Buffer sets so that large problems are cold on every call.
+fn n_sets(bytes_per_set: usize) -> usize {
+    if bytes_per_set <= L2_BYTES { 1 } else { (2 * L3_BYTES).div_ceil(bytes_per_set).max(2) }
+}
+
+struct Sets<T> {
+    a: Vec<Vec<T>>,
+    b: Vec<Vec<T>>,
+    c: Vec<Vec<T>>,
+}
+
+fn make_sets<T: Copy>((m, n, k): Shape, conv: fn(f64) -> T) -> Sets<T> {
+    let nsets = n_sets((m * k + k * n + m * n) * std::mem::size_of::<T>());
+    let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+    let mut vec_of = |len: usize| -> Vec<T> {
+        (0..len)
+            .map(|_| {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                conv((seed >> 11) as f64 / (1u64 << 52) as f64 - 1.0)
+            })
+            .collect()
+    };
+    let mut s = Sets { a: vec![], b: vec![], c: vec![] };
+    for _ in 0..nsets {
+        s.a.push(vec_of(m * k));
+        s.b.push(vec_of(k * n));
+        s.c.push(vec_of(m * n));
+    }
+    s
+}
+
+/// Runs one suite inside this (child) process and prints ROW lines.
+fn run_suite(suite: &Suite) {
+    let env = std::env::var("OPENBLAS_NUM_THREADS").unwrap_or_default();
+    assert_eq!(env, suite.threads.to_string(), "OPENBLAS_NUM_THREADS must equal the suite thread count");
+    pin_all_threads(&suite.cpus);
+    ob::set_num_threads(suite.threads);
+    let got = ob::num_threads();
+    assert_eq!(got, suite.threads, "OpenBLAS reports {got} threads, suite requires {}", suite.threads);
+    pin_all_threads(&suite.cpus);
+    println!(
+        "[{}] openblas_get_corename() = {} | openblas_get_num_threads() = {} | cpus = {:?}",
+        suite.name, ob::corename(), got, suite.cpus
+    );
+
+    let (cm, nt) = (Layout::ColMajor, Transpose::NoTrans);
+    for &(m, n, k) in suite.shapes {
+        let flops = 2.0 * (m * n * k) as f64;
+        let peak = peak_f64(&suite.cpus);
+
+        let mut s = make_sets::<f64>((m, n, k), |x| x);
+        let nsets = s.a.len();
+        let t_ob = time_median(nsets, |i| {
+            ob::dgemm(false, false, false, m, n, k, black_box(1.0), black_box(&s.a[i]), m,
+                black_box(&s.b[i]), k, black_box(1.0), black_box(&mut s.c[i]), m);
+            black_box(&s.c[i]);
+        });
+        let t_bi = time_median(nsets, |i| {
+            gemm_f64(cm, nt, nt, m, n, k, black_box(1.0), black_box(&s.a[i]), m,
+                black_box(&s.b[i]), k, black_box(1.0), black_box(&mut s.c[i]), m);
+            black_box(&s.c[i]);
+        });
+        drop(s);
+        println!("ROW\t{}\t{m}x{n}x{k}\tf64\t{}\t{}\t{}\t{peak}",
+            suite.title, suite.threads, flops / t_ob / 1e9, flops / t_bi / 1e9);
+
+        let mut s = make_sets::<f32>((m, n, k), |x| x as f32);
+        let nsets = s.a.len();
+        let t_ob = time_median(nsets, |i| {
+            ob::sgemm(false, false, false, m, n, k, black_box(1.0), black_box(&s.a[i]), m,
+                black_box(&s.b[i]), k, black_box(1.0), black_box(&mut s.c[i]), m);
+            black_box(&s.c[i]);
+        });
+        let t_bi = time_median(nsets, |i| {
+            gemm_f32(cm, nt, nt, m, n, k, black_box(1.0), black_box(&s.a[i]), m,
+                black_box(&s.b[i]), k, black_box(1.0), black_box(&mut s.c[i]), m);
+            black_box(&s.c[i]);
+        });
+        println!("ROW\t{}\t{m}x{n}x{k}\tf32\t{}\t{}\t{}\t{}",
+            suite.title, suite.threads, flops / t_ob / 1e9, flops / t_bi / 1e9, 2.0 * peak);
+    }
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let all = suites();
+    if args.len() == 3 && args[1] == "--suite" {
+        let suite = all.iter().find(|s| s.name == args[2]).expect("unknown suite");
+        run_suite(suite);
+        return;
+    }
+    let wanted: Vec<&str> = args[1..].iter().map(String::as_str).collect();
+    for w in &wanted {
+        assert!(all.iter().any(|s| s.name == *w), "unknown suite {w}; known: small skinny large-1t large-24t large-8p");
+    }
+
+    check_host();
+    println!("# bismuth bench_openblas");
+    println!("openblas_get_corename()     = {}", ob::corename());
+    println!("openblas_get_config()       = {}", ob::config());
+    println!("openblas_get_num_threads()  = {}", ob::num_threads());
+    println!("linked library              = {}", option_env!("BISMUTH_OPENBLAS_LIB").unwrap_or("?"));
+    println!("OPENBLAS_NUM_THREADS (env)  = {:?} (each suite child overrides it with its own count)",
+        std::env::var("OPENBLAS_NUM_THREADS").ok());
+    println!("loadavg at start            = {}", read("/proc/loadavg"));
+    println!();
+
+    let exe = std::env::current_exe().expect("current_exe");
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    for suite in all.iter().filter(|s| wanted.is_empty() || wanted.contains(&s.name)) {
+        let out = Command::new(&exe)
+            .args(["--suite", suite.name])
+            .env("OPENBLAS_NUM_THREADS", suite.threads.to_string())
+            .stderr(Stdio::inherit())
+            .output()
+            .expect("spawn suite child");
+        let text = String::from_utf8_lossy(&out.stdout);
+        for line in text.lines() {
+            match line.strip_prefix("ROW\t") {
+                Some(row) => rows.push(row.split('\t').map(String::from).collect()),
+                None => println!("{line}"),
+            }
+        }
+        assert!(out.status.success(), "suite {} failed: {}", suite.name, out.status);
+    }
+
+    println!();
+    println!("| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s | % of OpenBLAS | OpenBLAS % of peak | Bismuth % of peak | Peak GFLOP/s |");
+    println!("|---|---|---|--:|--:|--:|--:|--:|--:|--:|");
+    for r in &rows {
+        let (ob, bi, peak): (f64, f64, f64) = (r[4].parse().unwrap(), r[5].parse().unwrap(), r[6].parse().unwrap());
+        println!(
+            "| {} | {} | {} | {} | {:.2} | {:.2} | {:.1}% | {:.1}% | {:.1}% | {:.1} |",
+            r[0], r[1], r[2], r[3], ob, bi, 100.0 * bi / ob, 100.0 * ob / peak, 100.0 * bi / peak, peak
+        );
+    }
+    println!();
+    println!("loadavg at end = {}", read("/proc/loadavg"));
+}

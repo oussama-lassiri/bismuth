@@ -1,0 +1,28 @@
+[package]
+name = "bismuth"
+version = "0.0.0"
+edition = "2021"
+description = "Pure-Rust dense linear algebra (GEMM), verified against OpenBLAS"
+publish = false
+
+# Zero runtime dependencies: std/core only. OpenBLAS is linked into test and
+# bench binaries only (see build.rs); the library itself never links it.
+[dependencies]
+
+[features]
+# `bench` exposes `bismuth::ffi_openblas` to the bench binary. It is on by
+# default so `cargo run --release --bin bench_openblas` works as written.
+# `--no-default-features` builds the pure library with no OpenBLAS symbols.
+default = ["bench"]
+bench = []
+
+[[bin]]
+name = "bench_openblas"
+path = "src/bin/bench_openblas.rs"
+required-features = ["bench"]
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+debug = true
