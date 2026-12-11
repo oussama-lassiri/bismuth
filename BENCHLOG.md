@@ -457,6 +457,11 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.59 / 172.08. Tests only. The
 2026-12-11 · C4 on 0a3928c · tested tree `ab68fa1186` · load 2.91 · gate PASS 106/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.01 / 172.27. First implementation. Up to five corrections through single-precision factors, then a verified f64 fallback. Condition numbers near 100 and 1e10 exercised both paths. A singular matrix rounded nonsingular in f32 requires the unscaled inverse residual guard. Both that probe and a 1e308 system pass.
 
+## Row 31 (Clu) measure partial-pivot LU and reconstruct both factors
+
+2026-12-11 · Clu on d5c95db · tested tree `f01ae0ee78` · load 2.71 · gate PASS 111/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.60 / 171.94. The LAPACK copy is loaded separately and pinned. Destructive input resets are outside the three timed calls. Both outputs must reconstruct the original matrix within 50 n eps.
+
 ## Killed hypotheses
 
 - Huge pages for the pack buffers (2 MiB-aligned, MADV_HUGEPAGE before first touch; THP is in `madvise` mode):

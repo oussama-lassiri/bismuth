@@ -7,12 +7,23 @@ use bismuth::{dl::Lib, ffi_openblas::corename, gemm_f32, gemm_f64, Layout::ColMa
 use std::{ffi::c_int, hint::black_box, process::{Command, Stdio}, time::{Duration, Instant}};
 mod level;
 mod groups;
-const CATS: &[&str] = &["gemm","complex","trsm","syrk","batch","nested","nested1"];
+mod lapack;
+const CATS: &[&str] = &["gemm","complex","trsm","syrk","batch","nested","nested1","getrf"];
 extern "C" {
     fn sched_setaffinity(pid: i32, cpusetsize: usize, mask: *const u64) -> i32;
     fn clock_gettime(clock: c_int, ts: *mut [i64; 2]) -> c_int; // struct timespec on x86_64 Linux
 }
-fn rows(cat: &str, th: &str) { match cat { "gemm" => rows_gemm(th), "complex"|"trsm"|"syrk" => level::rows(cat,th), "batch"|"nested"|"nested1" => groups::rows(cat,th), c => panic!("unknown category {c}") } }
+fn rows(cat: &str, th: &str) {
+    if is_lapack(cat) {
+        if !th.starts_with("8 ") {
+            for n in [1024,2048,4096] { match cat {
+                "getrf" => lapack::lu(th,n),
+                _ => unreachable!(),
+            } }
+        }
+        return
+    }
+    match cat { "gemm" => rows_gemm(th), "complex"|"trsm"|"syrk" => level::rows(cat,th), "batch"|"nested"|"nested1" => groups::rows(cat,th), c => panic!("unknown category {c}") } }
 fn suite_cpus(name: &str) -> Vec<usize> {
     let p: Vec<usize> = (0..16).step_by(2).collect(); // one logical CPU per P-core; E-cores are 16-31
     match name { "1t" => vec![4], "8p" => p, "24c" => p.into_iter().chain(16..32).collect(), s => panic!("{s}?") }
@@ -102,6 +113,7 @@ fn rows_gemm(th: &str) {
         |c| unsafe { sg(102, 111, 111, ni, ni, ni, 1.0, a32.as_ptr(), ni, b32.as_ptr(), ni, 0.0, c.as_mut_ptr(), ni) },
         |c| gemm_f32(ColMajor, NoTrans, NoTrans, n, n, n, 1.0, &a32, n, &b32, n, 0.0, c, n));
 }
+fn is_lapack(cat: &str) -> bool { matches!(cat, "getrf") }
 pub fn run() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().is_some_and(|a| a == "--suite") { // child: --suite <name> <category ...>
@@ -110,6 +122,12 @@ pub fn run() {
         assert_eq!(std::env::var("OPENBLAS_NUM_THREADS").ok(), Some(ob.to_string()), "OPENBLAS_NUM_THREADS");
         pin_all_threads(&cpus);
         unsafe { Lib::blas().set_threads(ob) } // SAFETY: only this (main) thread has called into OpenBLAS so far.
+        if cats.iter().any(|c| is_lapack(c)) {
+            let lap = Lib::lapack();
+            // SAFETY: single application thread before any timed calls or user workers.
+            unsafe { lap.set_threads(ob) }
+            println!("LAPACK reference = {} ({} threads)", lap.path(), ob);
+        }
         pin_all_threads(&cpus);
         return cats.iter().for_each(|c| rows(c, &format!("{th} ({})", args[1])));
     }
@@ -129,7 +147,7 @@ pub fn run() {
             Some(r) => table += &format!("| {} |\n", r.replace('\t', " | ")), None => println!("{line}") } }
         assert!(out.status.success(), "suite {suite} failed: {}", out.status);
     }
-    println!("\n| Category | Shape | Type | Threads | OpenBLAS ms | bismuth ms | Speedup x | Max rel err (vs OB) \
+    println!("\n| Category | Shape | Type | Threads | OpenBLAS ms | bismuth ms | Speedup x | Max relative error or residual \
         | OB cpu/wall | BI cpu/wall |\n|---|---|---|---|--:|--:|--:|--:|--:|--:|\n{table}");
 }
 }
