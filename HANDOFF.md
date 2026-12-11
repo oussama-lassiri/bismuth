@@ -52,7 +52,13 @@ Single-core bandwidth on CPU 4 (measured): 28.1 GB/s read, 16.9 GB/s copy. The t
    runs each suite in its own child process, so a OnceLock is safe there); 2 x thread spawns per call hurt 1024³;
    `threads.min(units)`; NU = 252 (multiple of NR); this host reports 32 threads with no affinity (tests). (shared packed B, dynamic 48x256 / 96x256 C units over full
    k, `std::thread::scope`, raw-pointer C with SAFETY). Measure median of 3 runs on `large-24t` and `large-8p`.
-3. Stage 4 commit B: persistent spin-then-park pool (removes per-call spawns; measure on 1024³ rows), then
+3. **Stage 4 commit B (next ticket to write and dispatch).** Measured gaps after S4A: 24-core 727/1420 vs targets
+   950/1900; 24-core 1024³ f32 829 (OB 1115); 8 P-core 2048³ f64 494 (OB 586). In one or two <=120-line commits:
+   (a) persistent spin-then-park pool replacing the two `thread::scope` launches per call; (b) cache the thread
+   count per process (OnceLock; each bench suite is its own process) instead of 22-38 us `available_parallelism()`
+   per call; (c) `threads.min(units)` and finer units for 1024³; (d) stop re-packing the same A block for every
+   column unit of a row (audit: repeated A packing is the 8 P-core gap), e.g. units = one A block x several B
+   chunks, or pack A once per (ic, pc) into a shared buffer. Then
    per-core-type KC for E-cores (KC 384 panels overflow their 32 KiB L1d: E-core 1T is 28.6 vs OpenBLAS 30.2).
 4. Small shapes: per-call overhead (lib.rs check + dispatch) and 8-accumulator latency limit 16³/64³; try an 8x6
    direct kernel for n % 6 == 0 parts, and k-unrolling.
