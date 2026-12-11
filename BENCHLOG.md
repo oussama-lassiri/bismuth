@@ -619,7 +619,15 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.99 / 172.14. TRSM now runs 6
 2026-12-11 · P-L2 on 3569a91 · tested tree `498641222e` · load 2.03 · gate PASS 48/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.74 / 172.32. Published GETRF 24-core f64 at 1024 / 2048 / 4096 took 6.911 / 28.090 / 134.828 ms. Two runs after the change took 4.254 / 19.084 / 128.076 and 4.251 / 19.224 / 104.049 ms. Second-run OpenBLAS took 3.684 / 17.787 / 102.738 ms. The geometric mean speedup in the first run was 36%, with 4096 variable and CPU utilization low. On 1T the 4096 times were 637.941 vs 637.568 ms. Auxiliary tall, wide, padded and singular cases passed. Column widths can affect rounding.
 
+## Row 55 (P-T3) bound triangular RHS blocks without splitting long reductions
+
+2026-12-11 · P-T3 on 4dfda7c · tested tree `b64fff541b` · load 2.40 · gate PASS 13/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.76 / 170.69. Six TRSM cases per suite. Geometric mean throughput rose 3.97% on one core and 4.64% on 24. At 1024 f64, 19.407 → 18.110 ms (OpenBLAS 16.283) and 3.052 → 2.714 ms (OpenBLAS 5.944). All six 1T times improved. At 24 cores f32 lost 1.1% and 1.4% at 2048 and 4096. Max errors 1.1e-15 / 4.7e-7. Multicore utilization varied across rows.
+
 ## Killed hypotheses
+
+- Hsafe / Hfix. Validating squared input magnitudes missed a small entry generated inside W11. Hsafe passed six routine tests but took 191.998 vs 182.749 ms for POTRI 4096 on 24 cores. Guarding computed blocks and scaling each term separately still turns an exact cancellation into Inf − Inf on a 33×33 factor with entries 2^650 and 2^-400. The H3guard combination was faster at 4096 on one core (718.646 vs 906.398 ms) and slower on 24 (245.189 ms), and could overflow within a split dot. Rejected both policies. Evaluate cancellation before scaling in extended exponent range.
+- T2, T3a. Unconditional width blocking can change a packed 128-deep reduction into two 64-term partial sums. Terms −1e308 at 0 and +1e308 at 64 and 65 make the latter overflow. Restrict splits to paths with matching inner reductions.
 
 - 2026-12-11, H2a and H2b. Using two triangular solves in place of triangular inversion products
   improved 4096 POTRI 1T from 906.398 to 705.447 ms. At 24 cores, the two trials took 160.718 and

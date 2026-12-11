@@ -95,12 +95,23 @@ where T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output
     }
     let t = if left && d <= 256 && o >= 2 * 64 { crate::pool::threads() } else { 1 }; // 1 inside a pool job
     if t > 1 { // columns of B are independent: solve column chunks in parallel, each participant with its own scratch
-        let cw = 64.max(o.div_ceil(4 * t)); // piece i holds columns [i * cw, i * cw + cw.min(o - i * cw)) of B
+        // Keep the same k reduction on all columns. Below these aligned splits each child has k <= 64.
+        let mut cw = 64.max(o.div_ceil(4 * t));
+        if cw == 64 && d % 16 == 0 && o % 4 == 0 {
+            cw = o.div_ceil(3 * t).next_multiple_of(12).min(64);
+        }
         let pieces = std::sync::Mutex::new(b.chunks_mut(cw * ldb).take(o.div_ceil(cw)).enumerate());
         return crate::pool::run(t, &|| { let mut s = Vec::new(); loop {
             let Some((i, x)) = ({ let x = pieces.lock().unwrap().next(); x }) else { break }; // lock released before solving
             rec(g, &mut s, p, d, cw.min(o - i * cw), a, lda, x, ldb);
         } });
+    }
+    // Keep repeated small solves on a group of RHS columns resident while the direct updates reuse the same A.
+    if left && (64..=128).contains(&d) && d % 8 == 0 && o > 96 {
+        for (i, x) in b.chunks_mut(96 * ldb).take(o.div_ceil(96)).enumerate() {
+            rec(g, s, p, d, 96.min(o - i * 96), a, lda, x, ldb);
+        }
+        return;
     }
     let (fwd, at) = (left == lo, |i: usize, k: usize| if ta == Trans { a[k + i * lda] } else { a[i + k * lda] });
     if d <= 8 { // Step k (in solve order) solves x_k, then removes it from its targets t; at(i, k) = op(A)(i, k).
