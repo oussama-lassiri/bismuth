@@ -733,6 +733,13 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.31 / 172.28. On 24 cores, th
 ZGETRF c64, 24 (24c) at 1024 / 2048 / 4096 (+4.41%). Median ms before 18.341 / 77.392 / 419.823, after 17.591 / 73.052 / 407.471, OpenBLAS 9.596 / 48.335 / 343.257. Largest reported error 1.52e-13.
 ZGETRI c64, 24 (24c) at 1024 / 2048 / 4096 (+7.97%). Median ms before 32.109 / 136.882 / 783.388, after 26.142 / 131.358 / 796.551, OpenBLAS 18.279 / 107.673 / 801.681. Largest reported error 7.41e-15.
 
+## Row 72 (P-Z11) solve short complex left updates with direct sums
+
+2026-12-12 · P-Z11 on e17228a · tested tree `d461511bc9` · load 7.84 · gate PASS 49/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.00 / 171.32. Compute whole short reductions directly and retain scalar order for exceptional inputs. Ordinary 3M rounding can change. Added a test for final columns. Both 4096 cases led in this run, although OpenBLAS ZGETRF varied from 342.931 to 422.261 ms across these runs. Use the complete suite for the final verdict. Paired controls P-Z910-24c,P-Z910b-24c against P-Z11-24c. Geometric mean throughput change +10.33% across 6 shapes. All measurements retained.
+ZGETRF c64, 24 (24c) at 1024 / 2048 / 4096 (+13.02%). Median ms before 17.591 / 73.052 / 407.471, after 14.796 / 65.236 / 375.821, OpenBLAS 10.219 / 48.336 / 422.261. Largest reported error 1.54e-13.
+ZGETRI c64, 24 (24c) at 1024 / 2048 / 4096 (+7.71%). Median ms before 26.142 / 131.358 / 796.551, after 23.810 / 125.891 / 730.263, OpenBLAS 17.067 / 108.116 / 793.103. Largest reported error 7.25e-15.
+
 ## Killed hypotheses
 
 - (Persistent, serial 512³) Fusing A packing into the first six output columns achieved 160.31 f32 vs 163.98 GFLOP/s OpenBLAS. Pairing successive K steps in the packed kernel yielded 161.22 vs 163.39. G6a's eight-stream grouping for A and B delivered 160.98 vs 165.82 and 69.79 vs 73.24 f64. Dropped all three. SY3 groups only the short contiguous runs of six, where cache conflicts hurt transposed-B packing.

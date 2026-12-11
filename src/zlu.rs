@@ -44,6 +44,30 @@ fn laswp(a: &mut [C], lda: usize, cols: usize, piv: &[usize], k0: usize, rev: bo
         for i in (0..piv.len()).map(order) { col.swap(k0 + i, piv[i]) }
     });
 }
+/// NoTrans solve up to 64 rows. Keep the 16-row leaves, but evaluate each
+/// intervening update with the full scalar complex sum for every RHS. The choice
+/// never depends on a group's values, width or position (including a 1-column tail).
+fn short_left(lower: bool, unit: bool, n: usize, nrhs: usize, a: &[C], lda: usize, b: &mut [C], ldb: usize) {
+    if n <= 16 { return trs(&mut Vec::new(), lower, unit, NoTrans, n, nrhs, a, lda, b, ldb) }
+    let h = n / 2;
+    let (src, dst, k, m) = if lower { (0, h, h, n - h) } else { (h, 0, n - h, h) };
+    short_left(lower, unit, k, nrhs, &a[src * (lda + 1)..], lda, &mut b[src..], ldb);
+    for col in b.chunks_mut(ldb).take(nrhs) {
+        let mut sum = [ZERO; 32];
+        for p in 0..k {
+            let f = col[src + p];
+            for (s, &v) in sum[..m].iter_mut().zip(&a[dst + (src + p) * lda..][..m]) {
+                let q = mul(v, f);
+                s[0] += q[0]; s[1] += q[1];
+            }
+        }
+        for (y, &s) in col[dst..][..m].iter_mut().zip(&sum) {
+            let q = mul(NEG, s);
+            y[0] += q[0]; y[1] += q[1];
+        }
+    }
+    short_left(lower, unit, m, nrhs, &a[dst * (lda + 1)..], lda, &mut b[dst..], ldb);
+}
 /// Solves `op(T) X = B` in place, `T` the `n x n` lower (`lower`) or upper triangle of `a`, unit diagonal if `unit`.
 fn trs(scratch: &mut Vec<C>, lower: bool, unit: bool, t: CTranspose, n: usize, nrhs: usize, a: &[C], lda: usize, b: &mut [C], ldb: usize) {
     let (nt, fwd) = (t == NoTrans, lower == (t == NoTrans)); // fwd: op(T) is lower triangular, substitute forward
@@ -77,6 +101,9 @@ fn trs(scratch: &mut Vec<C>, lower: bool, unit: bool, t: CTranspose, n: usize, n
             }
         });
         return;
+    }
+    if nt && n <= 64 && nrhs >= 64 && crate::pool::threads() > 1 {
+        return columns(b, ldb, nrhs, 8, |cols, x| short_left(lower, unit, n, cols, a, lda, x, ldb));
     }
     let n1 = n / 2; // solve block `src` (size `cols`), subtract its product from block `dst` (size `rows`), solve `dst`
     let (src, dst, cols, rows) = if fwd { (0, n1, n1, n - n1) } else { (n1, 0, n - n1, n1) };
@@ -261,6 +288,28 @@ fn scaled_division_and_bad_pivot() {
         zgetrs(NoTrans,2,1,&[[1.,0.];4],2,&[2,1],&mut b,3)));
     assert!(err.is_err());
     assert_eq!(b,orig);
+}
+
+#[test]
+fn short_left_keeps_small_final_column() {
+    for n in [32, 63, 64] {
+        let (cols, ld, h) = (129, n + 3, n / 2);
+        let piv = (0..n).collect::<Vec<_>>();
+        let (e, big) = (2f64.powi(-55), f64::MAX / 4.);
+        for (src, dst) in [(0, h), (h, 0)] {
+            let mut a = vec![ZERO; ld * (n - 1) + n];
+            for i in 0..n { a[i * (ld + 1)] = ONE }
+            a[src * ld + dst] = ONE;
+            let mut b = vec![ZERO; ld * (cols - 1) + n];
+            b[src] = [big, 0.];
+            b[(cols - 1) * ld + src] = [1., e];
+            b[n] = [3., 4.];
+            zgetrs(NoTrans, n, cols, &a, ld, &piv, &mut b, ld);
+            assert_eq!(b[dst], [-big, 0.]);
+            assert_eq!(b[(cols - 1) * ld + dst], [-1., -e]);
+            assert_eq!(b[n], [3., 4.]);
+        }
+    }
 }
 
 #[test]
