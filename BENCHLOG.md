@@ -226,6 +226,23 @@ Diagnosis after S4B2 (coordinator phase timers, scratch copies of this tree):
   = 1090 GFLOP/s; P-cores reach 92% and E-cores 79% of it (same as their 1-thread efficiency). Compute-phase capacity
   ~944 f64 / ~1941 f32, so 950 / 1900 need near-zero pack and barrier overhead.
 
+## Row 9 (S4C1): 48x48 parallel tiles + column-sweep packing of contiguous A
+
+14 lines. Gate PASS (`scripts/gate.sh 634`). Audit (Sol): no blocking findings.
+
+| Row | OpenBLAS | S4B2 | **S4C1** | % of OpenBLAS |
+|---|--:|--:|--:|--:|
+| 512³ f64 1T | 73.76 | 71.88 | **77.81** | 105.5% (now ahead) |
+| 512³ f32 1T | 165.56 | 157.72 | **161.03** | 97.3% |
+| 1024x32x1024 f64 / f32 1T | 54.12 / 108.23 | 43.63 / 84.95 | **47.98 / 88.92** | 88.7% / 82.2% |
+| 24-core 1024³ f64 / f32 (median 3) | 530.4 / 1111.7 | 755.6 / 1523.9 | **783.6 / 1586.3** | 147.7% / 142.7% |
+| 24-core 2048³ f64 / f32 (median 3) | 571.5 / 1154.7 | 844.9 / 1733.6 | **837.7 / 1746.1** | 146.6% / 151.2% |
+| 8 P-core 2048³ f64 / f32 (median 3) | 586.3 / 1197.4 | 567.5 / 1171.8 | **562.2 / 1155.5** | 95.9% / 96.5% |
+
+Scratch finding for Priority 2 (not yet committed): a next-strip prefetch inside the direct kernels plus k-chunks of
+64 lifts 1024x32x1024 f64 to 51.3-51.9 and f32 to 108-110, 4096x16x64 f64 to 44.6; it cost 16x4096x64 f32 7%
+unconditionally, so ticket P2A-T1 gates it with a flag. A driver-level burst prefetch gave nothing (killed).
+
 ## Killed hypotheses
 
 - Huge pages for the pack buffers (2 MiB-aligned, MADV_HUGEPAGE before first touch; THP is in `madvise` mode):
@@ -234,3 +251,5 @@ Diagnosis after S4B2 (coordinator phase timers, scratch copies of this tree):
 - E-core half-k split (each micro-kernel call as two kc/2 calls on E-cores to fit their 32 KiB L1d): E rate 23.0 vs
   23.1 without; no gain. Smaller k block for the parallel path (f64 256, f32 320): E 22.9, totals lower. E-cores are
   clock-bound (3.62 GHz under load), not L1-bound. Dropped.
+- Driver-level burst prefetch of the next A strip (64 prefetches before the strip's tiles): 4096x16x64 f64 37 vs
+  44.6 with the in-kernel per-step prefetch; 1024x32x1024 f64 40 vs 51.5. Dropped; the prefetch stays in the k-loop.
