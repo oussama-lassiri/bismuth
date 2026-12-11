@@ -115,6 +115,29 @@ reference itself overflows when the large terms come first; once partial sums pa
 on evaluation order in every implementation. Advice not taken now: drop the duplicate C prefetch on aligned
 columns, trim padding to 7 slots and merge the two fast-path guards (cosmetic).
 
+## Row 4 (I4): f32 kernel + generic driver
+
+Date 2026-12-11. Commit: `perf: f32 AVX2+FMA micro-kernel, generic BLIS driver (I4)`.
+Gate: PASS (`scripts/gate.sh 256`: 213 lines vs main, this commit 109); `bismuth_ukr_f32_16x6` 202 instructions,
+0 spills; f64 kernel unchanged (204, 0 spills). Tickets I4-T1 (kernel), I4-T2 (generic driver); audited by Sol.
+
+| Row (1T, CPU 4) | OpenBLAS | before (naive f32) | **I4** | % of OpenBLAS |
+|---|--:|--:|--:|--:|
+| 2048³ f32 | 166.99 | 27.78 | **169.91** | 101.8% (93.2% of peak; target 171.0 = 93.7%) |
+| 1024³ f32 | 165.57 | 29.27 | **164.35** | 99.3% |
+| 512³ f32 | 165.85 | 33.79 | **141.36** | 85.2% |
+| 64³ f32 | 133.22 | 34.71 | **85.24** | 64.0% |
+| 1024x32x1024 f32 | 108.18 | 27.16 | **85.31** | 78.9% |
+| 2048³ f64 | 76.10 | 84.26 | **84.58** | 111.1% (unchanged) |
+
+Audit: one claim, `0` instead of 2^-120 when an f32 product underflows before alpha (A = 2^-100, B = 2^-60,
+alpha = 2^40). Ruled ADVICE: OpenBLAS 0.3.34 sgemm returns `0` on the same inputs (coordinator probe, 1x1x1,
+16x6x1, 16x6x600); range-edge evaluation order, same class as the earlier overflow rulings. Other advice: the f64
+edge temporary clears 96 elements for a 48-element tile (minor); share the two k-loop copies (not taken: spills).
+
+Next (measured in scratch on this tree): f32 KC = 512 lifts 2048³ f32 to 171.4-172.0, 1024³ to 166.2-166.7 and
+512³ to 157.5; it goes in with the Stage 3 direct kernels (I5).
+
 ## Killed hypotheses
 
 - Huge pages for the pack buffers (2 MiB-aligned, MADV_HUGEPAGE before first touch; THP is in `madvise` mode):

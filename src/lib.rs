@@ -84,8 +84,8 @@ pub fn gemm_f32(
     check(layout, transa, transb, m, n, k, a.len(), lda, b.len(), ldb, c.len(), ldc);
     let (ta, tb) = (transa == Transpose::Trans, transb == Transpose::Trans);
     match layout {
-        Layout::ColMajor => reference::gemm(ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc),
-        Layout::RowMajor => reference::gemm(tb, ta, n, m, k, alpha, b, ldb, a, lda, beta, c, ldc),
+        Layout::ColMajor => blis::gemm_f32(ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc),
+        Layout::RowMajor => blis::gemm_f32(tb, ta, n, m, k, alpha, b, ldb, a, lda, beta, c, ldc),
     }
 }
 
