@@ -74,6 +74,25 @@ fn rec<T>(g: Gemm<T>, s: &mut Vec<T>, p: (bool, bool, bool, Transpose, bool, T),
           a: &[T], lda: usize, b: &mut [T], ldb: usize)
 where T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output = T> + Send + Sync {
     let ((left, lo, lower, ta, unit, one), zero) = (p, p.5 - p.5);
+    let t = if !left && (64..=1024).contains(&d) && o >= 128 { crate::pool::threads() } else { 1 }; // 1 inside a job
+    if t > 1 { // rows of B are independent: each participant solves h-row strips on private contiguous scratch
+        let h = (o / (3 * t)).clamp(16, 64) / 16 * 16; // one iterator per column over its disjoint h-row chunks
+        let cols = std::sync::Mutex::new(b.chunks_mut(ldb).take(d).map(|c| c[..o].chunks_mut(h)).collect::<Vec<_>>());
+        return crate::pool::run(t, &|| { let (mut s, mut w) = (Vec::new(), Vec::new()); loop {
+            let x: Vec<&mut [T]> = { let mut c = cols.lock().unwrap(); c.iter_mut().map_while(Iterator::next).collect() };
+            let Some(r) = x.first().map(|c| c.len()) else { break }; // lock released before solving; r rows here
+            w.clear();
+            if ta == Trans { // X A^T = B  <=>  A X^T = B^T: solve the transposed strip (d x r, ld d) from the left
+                w.extend((0..r).flat_map(|i| x.iter().map(move |c| c[i])));
+                rec(g, &mut s, (true, !lo, lower, NoTrans, unit, one), d, r, a, lda, &mut w, d);
+                for (k, c) in x.into_iter().enumerate() { for (i, v) in c.iter_mut().enumerate() { *v = w[k + i * d] } }
+            } else { // r x d strip copied column by column (ld r), solved natively on the right
+                for c in &x { w.extend_from_slice(c) }
+                rec(g, &mut s, p, d, r, a, lda, &mut w, r);
+                for (c, y) in x.into_iter().zip(w.chunks(r)) { c.copy_from_slice(y) }
+            }
+        } });
+    }
     let t = if left && d <= 256 && o >= 2 * 64 { crate::pool::threads() } else { 1 }; // 1 inside a pool job
     if t > 1 { // columns of B are independent: solve column chunks in parallel, each participant with its own scratch
         let cw = 64.max(o.div_ceil(4 * t)); // piece i holds columns [i * cw, i * cw + cw.min(o - i * cw)) of B

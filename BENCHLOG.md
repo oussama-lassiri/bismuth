@@ -599,7 +599,16 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 83.93 / 171.88. POTRI f64 media
 2026-12-11 · P-T1 on bfd3a51 · tested tree `de7ec27681` · load 3.89 · gate PASS 16/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.81 / 172.15. TRSM 1T f64 / f32 at 1024 went from 20.836 / 13.647 to 19.407 / 10.744 ms (+7.4% / +27.0% throughput). The integrated f64 gain missed the 10% estimate. All six 1T cases improved, with 12.4% geometric mean throughput gain. At 2048 on 24 cores, alternating old / new binaries gave 18.3–18.6 / 17.4–17.6 ms in f64 and 9.2–9.4 / 8.5–8.6 in f32. 4096 f64 varied from 119 to 149 ms for both versions. No repeatable win claimed there. The tile matched scalar solves bitwise across all flags in the auxiliary check.
 
+## Row 51 (P-R1) distribute right-side triangular solves by independent rows
+
+2026-12-11 · P-R1 on ba24c6f · tested tree `97d8cbf87c` · load 5.58 · gate PASS 19/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.46 / 172.32. At 24 cores, f64 POTRF took 7.912 / 12.951 / 74.561 ms at 1024 / 2048 / 4096 against the published 7.233 / 20.292 / 97.731. The 1024 case slowed. GETRI took 8.594 / 39.984 / 288.632 ms from LU factors. Full 2048 / 4096 inverses took 66.831 / 385.306 ms against OpenBLAS 70.297 / 484.520. Residuals 9.4e-16 / 1.2e-15. All multicore rows here have low utilization. An auxiliary 1600-case sweep verified padded and minimally sized storage in both precisions.
+
 ## Killed hypotheses
+
+- 2026-12-11, G1a and G1b, specialize the packer for fixed lane counts to close the 512³ f32 1T deficit.
+  Constant widths alone reached 162.53 vs 165.68 GFLOP/s for OpenBLAS. Transposing six lanes in groups
+  of eight reached 162.58 vs 165.32. Both missed 165.8 and the paired OpenBLAS score. Neither landed.
 
 - 2026-12-11, P-L1 on 93ac04b, cache pivot magnitude, skip identity swaps, disjoint rank-one slices and no scratch zero fill.
   Gate passed at 17 changed lines. A promising first 24-core GETRF 2048 result of 30.989 → 27.759 ms was unstable.
