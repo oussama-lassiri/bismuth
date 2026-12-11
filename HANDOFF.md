@@ -5,11 +5,13 @@ step. Newest entry first.
 
 ---
 
-## Astra follow-through · B3c
+## Astra follow-through · C1a
 
-The commit containing this entry includes B3c. Its gate passed. `main` tracks accepted commits on
+The commit containing this entry includes C1a. Its gate passed. `main` tracks accepted commits on
 `astra-interim`. Recent commits before this one
 
+- 0fea769 perf: solve independent right-hand sides in parallel (B3d)
+- ec24cde test: check both triangular solves against OpenBLAS (B3c)
 - cfca09b test: compare complex products with the linked OpenBLAS (B2b-final)
 - fc5cb23 feat: recursive symmetric rank-k updates in both precisions (B3b)
 
@@ -17,15 +19,15 @@ Gate control at 2048³ on one core, in GFLOP/s. Multi-core gate samples are diag
 
 | Precision | OpenBLAS | Bismuth |
 |---|---:|---:|
-| f64 | 76.19 | 84.35 |
-| f32 | 166.68 | 171.54 |
+| f64 | 76.00 | 84.44 |
+| f32 | 166.65 | 172.10 |
 
-SYRK, complex verification, the loader link fix and TRSM verification have landed. The SYRK overflow and no-op
-probes pass. Remaining bottlenecks are serial work on narrow triangular solves and the eight-core GEMM gap.
-Next are RHS parallelism, partial-pivot LU and the dedicated comparison binary. Real inversion and Cholesky
-have separate tickets. The original Stage A findings stand.
+SYRK, complex verification, the loader link fix, TRSM verification, parallel left solves and real LU have landed.
+The SYRK overflow and no-op probes and all four empty getrs cases pass. Parallel TRSM changes the summation order
+on some shapes, with maximum sweep residuals 1.3e-15 / 1.7e-7. Next are real inverse, Cholesky and the dedicated
+benchmark. The leading unknowns are LU panel time and the cost of the 3M planes. The eight-core deficit remains.
 
-Evidence in `../bismuth-coordinator/iter/B3c.out`, `.test`, `.review`. See BENCHLOG for killed attempts.
+Evidence in `../bismuth-coordinator/iter/C1a.out`, `.test`, `.review`. See BENCHLOG for killed attempts.
 No sweep tag. Earlier in-flight lists below are historical.
 
 ## 2026-12-11 (leg 3, in progress): Stages A-D brief ("dominance")

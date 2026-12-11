@@ -422,6 +422,11 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.35 / 171.54. 962 TRSM cases 
 2026-12-11 · B3d on ec24cde · tested tree `02bfecf017` · load 3.59 · gate PASS 14/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.47 / 171.19. 384 configurations, maximum residuals 1.3e-15 and 1.7e-7. Splitting changes the NN GEMM choice and rounding in 60 of 192 parallel cases. Accuracy is governed by residuals. Scratch timings excluded. Compare via the dedicated benchmark.
 
+## Row 24 (C1a) partial pivot LU factorization and solves
+
+2026-12-11 · C1a on 0fea769 · tested tree `c42456ff2c` · load 4.97 · gate PASS 102/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.44 / 172.10. First LU implementation, no previous speed row. Numerical review against the separate LAPACK copy covered 149 pivot cases and 95 square systems per precision. Maximum scaled factor error below 0.1. Ties can differ. The empty getrs fix preserves both leading dimension checks and allows empty buffers when nrhs is zero.
+
 ## Killed hypotheses
 
 - Huge pages for the pack buffers (2 MiB-aligned, MADV_HUGEPAGE before first touch; THP is in `madvise` mode):
