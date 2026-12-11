@@ -54,15 +54,32 @@ fn split<T>(big: bool, cw: usize, x: &[[T; 2]], ld: usize, rows: usize, cols: us
     let (im, sum) = rest.split_at_mut(rows * cols);
     let (w, amax, abs) = (rows * cw, Mutex::new(T::from(0)), |v: T| if v < T::from(0) { -v } else { v });
     each(big, re.chunks_mut(w).zip(im.chunks_mut(w)).zip(sum.chunks_mut(w)), |q, ((re, im), sum)| {
-        let mut mx = T::from(0);
+        // Independent maxima keep the loop vectorizable. Each comparison ignores
+        // NaNs exactly as in the final reduction. No rounding across elements.
+        let mut peaks = [T::from(0); 4];
         for (j, ((re, im), sum)) in re.chunks_mut(rows).zip(im.chunks_mut(rows)).zip(sum.chunks_mut(rows)).enumerate() {
             let col = &x[(q * cw + j) * ld..][..rows];
-            for (((r, i), s), v) in re.iter_mut().zip(im.iter_mut()).zip(sum.iter_mut()).zip(col) {
-                let vi = if conj { -v[1] } else { v[1] };
-                (*r, *i, *s) = (v[0], vi, v[0] + vi);
-                if abs(v[0]) + abs(vi) > mx { mx = abs(v[0]) + abs(vi); }
+            let (r4, rt) = re.as_chunks_mut::<4>();
+            let (i4, it) = im.as_chunks_mut::<4>();
+            let (s4, st) = sum.as_chunks_mut::<4>();
+            let (v4, vt) = col.as_chunks::<4>();
+            for (((r, i), s), v) in r4.iter_mut().zip(i4).zip(s4).zip(v4) {
+                for l in 0..4 {
+                    let [vr, vi] = v[l];
+                    let vi = if conj { -vi } else { vi };
+                    (r[l], i[l], s[l]) = (vr, vi, vr + vi);
+                    let mag = abs(vr) + abs(vi);
+                    if mag > peaks[l] { peaks[l] = mag; }
+                }
+            }
+            for (((r, i), s), &[vr, vi]) in rt.iter_mut().zip(it).zip(st).zip(vt) {
+                let vi = if conj { -vi } else { vi };
+                (*r, *i, *s) = (vr, vi, vr + vi);
+                let mag = abs(vr) + abs(vi);
+                if mag > peaks[0] { peaks[0] = mag; }
             }
         }
+        let mx = peaks.into_iter().fold(T::from(0), |x, y| if x > y { x } else { y });
         let mut g = amax.lock().unwrap(); if mx > *g { *g = mx; }
     });
     amax.into_inner().unwrap()
@@ -150,15 +167,15 @@ fn gemm3m<T>(real: Real<T>, scratch: &'static std::thread::LocalKey<RefCell<Vec<
     let spread = prod && ta == CTranspose::NoTrans && tb == CTranspose::NoTrans && n % 4 == 0
         && work >= 1 << 18 && (k <= 128 || work < 1 << 24) && crate::pool::threads() > 1;
     let big = (work >= 1 << 24 || spread) && crate::pool::threads() > 1;
-    let cw = |cols: usize| if big { cols.div_ceil(4 * crate::pool::threads()) } else { cols }; // columns per chunk
-    let (sa, sb, mn, cn) = (ar * ac, br * bc, m * n, cw(n));
+    let cw = |cols: usize, len: usize| if big && len >= 16384 { cols.div_ceil(4 * crate::pool::threads()) } else { cols }; // columns per chunk
+    let (sa, sb, mn, cn) = (ar * ac, br * bc, m * n, cw(n, m * n));
     let len = if prod { 3 * (sa + sb + mn) } else { 0 };
     scratch.with_borrow_mut(|s| {
         if s.len() < len { s.resize(len, zero); }
         let (pa, rest) = s[..len].split_at_mut(3 * sa.min(len));
         let (pb, pc) = rest.split_at_mut(3 * sb.min(len));
-        let slow = prod && !(split(big && sa >= 16384, cw(ac), a, lda, ar, ac, ta == CTranspose::ConjTrans, pa)
-            * split(big && sb >= 16384, cw(bc), b, ldb, br, bc, tb == CTranspose::ConjTrans, pb) * kf <= lim);
+        let slow = prod && !(split(big && sa >= 16384, cw(ac, sa), a, lda, ar, ac, ta == CTranspose::ConjTrans, pa)
+            * split(big && sb >= 16384, cw(bc, sb), b, ldb, br, bc, tb == CTranspose::ConjTrans, pb) * kf <= lim);
         if slow { return scalar(c) }
         if spread {
             // Preserve blis::gemm's reduction boundaries. For k=65..128 a wide direct
@@ -179,10 +196,12 @@ fn gemm3m<T>(real: Real<T>, scratch: &'static std::thread::LocalKey<RefCell<Vec<
                 &pb[p * sb..][..sb], br, zero, &mut pc[p * mn..][..mn], m) }
         }
         each(big && mn >= 16384, c.chunks_mut(cn * ldc).take(n.div_ceil(cn)), |q, cc| for jj in 0..cn.min(n - q * cn) {
-            for (x, o) in cc[jj * ldc..][..m].iter_mut().zip((q * cn + jj) * m..) {
-                let t = prior(x);
-                *x = if !prod { t }
-                     else { ax(t, pc[o] - pc[mn + o], pc[2 * mn + o] - pc[o] - pc[mn + o]) };
+            let col = &mut cc[jj * ldc..][..m];
+            if !prod { for x in col { *x = prior(x) } continue }
+            let o = (q * cn + jj) * m;
+            let (r, i, s) = (&pc[o..][..m], &pc[mn + o..][..m], &pc[2 * mn + o..][..m]);
+            for (((x, &r), &i), &s) in col.iter_mut().zip(r).zip(i).zip(s) {
+                *x = ax(prior(x), r - i, s - r - i);
             }
         });
     });
@@ -267,4 +286,21 @@ fn tall_updates_and_tiled_range() {
     zgemm(Layout::ColMajor, NoTrans, NoTrans, m, n, k, [2., 0.], &a, m, &b, k, [0.; 2], &mut c, m + 1);
     assert_eq!(c[c.len() - 1], [4., 0.]);
     assert!(c[m][0].is_nan());
+}
+
+#[test]
+fn split_peak_covers_each_lane_and_tail() {
+    for rows in 1..=13 {
+        let (cols, ld) = (3, rows + 1);
+        let mut x = vec![[1f64, -2.]; cols * ld - 1];
+        x[rows] = [f64::INFINITY, 0.];
+        x[ld] = [f64::NAN, 1.];
+        for i in 0..rows {
+            let mut y = vec![0.; 3 * cols * rows];
+            x[ld * 2 + i] = [-10., -4.];
+            assert_eq!(split(true, 2, &x, ld, rows, cols, true, &mut y), 14.);
+            assert_eq!(y[2 * rows + i + 2 * cols * rows], -6.);
+            x[ld * 2 + i] = [1., -2.];
+        }
+    }
 }

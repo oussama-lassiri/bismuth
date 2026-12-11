@@ -719,6 +719,13 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.97 / 172.21. The 4096-only t
 ZGETRF c64 at 1024 / 2048 / 4096, ms — before 19.262 / 78.930 / 476.818, after 19.122 / 79.598 / 420.514, OpenBLAS 9.743 / 48.878 / 436.641. Largest reported error 1.52e-13.
 ZGETRI c64 at 1024 / 2048 / 4096, ms — before 29.652 / 143.522 / 954.449, after 28.857 / 145.045 / 798.847, OpenBLAS 17.700 / 110.274 / 802.560. Largest reported error 7.41e-15.
 
+## Row 70 (P-Z7) vectorize complex plane maxima and recombination
+
+2026-12-12 · P-Z7 on 2d06ded · tested tree `f29411cc71` · load 6.00 · gate PASS 62/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.79 / 172.35. Range detection still precedes every split. Padded tails are covered. 24 cores, 6 matched rows. Throughput change vs P-Z6-24c was +2.99% geometric mean. Bismuth led OpenBLAS on 1/6.
+ZGETRF c64 at 1024 / 2048 / 4096, ms — before 19.122 / 79.598 / 420.514, after 18.130 / 78.514 / 418.213, OpenBLAS 9.933 / 48.677 / 342.446. Largest reported error 1.52e-13.
+ZGETRI c64 at 1024 / 2048 / 4096, ms — before 28.857 / 145.045 / 798.847, after 28.294 / 135.012 / 788.697, OpenBLAS 17.200 / 107.523 / 848.352. Largest reported error 7.41e-15.
+
 ## Killed hypotheses
 
 - (Persistent, serial 512³) Fusing A packing into the first six output columns achieved 160.31 f32 vs 163.98 GFLOP/s OpenBLAS. Pairing successive K steps in the packed kernel yielded 161.22 vs 163.39. G6a's eight-stream grouping for A and B delivered 160.98 vs 165.82 and 69.79 vs 73.24 f64. Dropped all three. SY3 groups only the short contiguous runs of six, where cache conflicts hurt transposed-B packing.
