@@ -5,30 +5,27 @@ step. Newest entry first.
 
 ---
 
-## Astra follow-through · Ctest
+## Astra follow-through · pivots
 
-The commit containing this entry includes Ctest. Its gate passed. `main` tracks accepted commits on
+The commit containing this entry includes pivots. Its gate passed. `main` tracks accepted commits on
 `astra-interim`. Recent commits before this one
 
+- dc57ea4 perf: distribute moderate symmetric updates across the pool (SY-cut)
+- b0a7b4e test: verify LU factors, solves and inverses (Ctest)
 - 2389e3f test: cover SYRK triangles and both batch interfaces (B3e)
 - de1729c bench: verify complex factorization and inverse against LAPACK (Cz)
 - 57e3f06 feat: invert complex LU factors (C1zi)
-- fe21311 feat: complex LU and triangular solves (C1z)
-- d3e7e3d bench: compare rook and global pivoting with separate residuals (Cpivot)
 
 Gate control at 2048³ on one core, in GFLOP/s. Multi-core gate samples are diagnostics only.
 
 | Precision | OpenBLAS | Bismuth |
 |---|---:|---:|
-| f64 | 76.28 | 85.04 |
-| f32 | 167.01 | 172.21 |
+| f64 | 76.24 | 84.99 |
+| f32 | 167.04 | 172.15 |
 
-Real solver tests now include random, dominant and nearly singular matrices through 2048, pivot checks and
-the system LAPACK comparison. SYRK and batch checks are in the default suite. Next compare the proposed SYRK
-column strips and LU/Cholesky overlaps against the original binary. At 2048, SYRK used around 12 of 24 cores,
-while Cholesky took 26.588 ms and LU took 28.481 ms. Keep low-utilization and load caveats in the final report.
+The two 4096 lookahead experiments for each factorization missed their goals. See BENCHLOG for all four medians. Neither experimental parallel algorithm is in the library. Successful SYRK work remains. CPU affinity, numerical guards and padding were checked in scratch. Next integrate the remaining tests, measure nested calls, and verify kernel selection.
 
-Evidence in `../bismuth-coordinator/iter/Ctest.out`, `.test`, `.review`. See BENCHLOG for killed attempts.
+Evidence in `../bismuth-coordinator/iter/pivots.out`, `.test`, `.review`. See BENCHLOG for killed attempts.
 No sweep tag. Earlier in-flight lists below are historical.
 
 ## 2026-12-11 (leg 3, in progress): Stages A-D brief ("dominance")

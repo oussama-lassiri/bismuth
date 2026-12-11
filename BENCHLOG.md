@@ -512,7 +512,24 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.04 / 172.21. Numerical regre
 2026-12-11 · SY-cut on b0a7b4e · tested tree `d81807f5cf` · load 2.27 · gate PASS 19/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.97 / 172.37. Trial 1 at 2048² f64 / f32 improved from 29.892 / 14.932 to 16.107 / 8.457 ms on 24 cores, but slowed 4096² by 12% / 8%. Trial 2 confines column strips to n≥256, k≥64 and n²k below 2³⁵. Medians of three, 2048² 16.811 / 8.443 ms (+77.8% / +76.9% throughput), OpenBLAS 16.562 / 8.178 ms. At 4096² 123.040 / 63.059 ms vs old 123.404 / 62.745. Old path kept there. The 992-case review sweep per precision passed. See syrk-old, syrk-strip and syrk-cut in the evidence directory.
 
+## Row 42 (pivots) validate LU pivots before mutating the right-hand side
+
+2026-12-11 · pivots on dc57ea4 · tested tree `d58b33c693` · load 4.08 · gate PASS 10/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.99 / 172.15. GETRS rejects invalid swaps before touching any RHS or padding. Includes a regression case for a pivot equal to n.
+
 ## Killed hypotheses
+
+- 2026-12-11, overlap the next Cholesky diagonal with trailing GEMM/SYRK, 24 cores, three-sample medians.
+  On dc57ea4 the 4096² control was 96.358 ms. Recursive half splits gave 94.946 ms (+1.5% throughput),
+  then 512-column panels above 2048 gave 94.670 ms (+1.8%). OpenBLAS measured 47.581, 47.752 and 47.069 ms.
+  Both passed correctness and the locked gate. Neither met +3%. Reverted both. The 512-column version used
+  10.7 CPU seconds per second. Serial work remains in triangular solves, copying and panel dependencies.
+- 2026-12-11, real LU panel overlap, 24 cores, three-sample medians. At 4096² the original recursive path
+  took 138.935 ms. Direct 128-column lookahead took 150.090 ms (−7.4% throughput). Keeping broad updates
+  in packed GEMM and applying lookahead in 1024–2048 subproblems took 173.032 ms (−19.7%). OpenBLAS times
+  were 101.859, 101.204 and 102.244 ms. At 2048² the three Bismuth times were 28.967, 26.873 and 28.787 ms.
+  Both passed the gate, including rectangular and singular checks in scratch. Reverted both and the shared
+  reservation helper. Panel serial work and column copies are software costs. No hardware limit is established.
 
 - Huge pages for the pack buffers (2 MiB-aligned, MADV_HUGEPAGE before first touch; THP is in `madvise` mode):
   512³ 69.0/68.8, 1024³ 83.4/83.1, 2048³ 84.8/83.3 vs without 69.5/68.9, 83.1/83.2, 83.7/85.0. No gain; dropped.

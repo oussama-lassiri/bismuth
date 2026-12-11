@@ -93,6 +93,7 @@ fn getrs<T: Copy>(o: Ops<T>, trans: Transpose, n: usize, nrhs: usize, a: &[T], l
     chk("getrs", "b", b.len(), ldb, n, nrhs);
     if n == 0 || nrhs == 0 { return }
     assert!(ipiv.len() >= n, "bismuth::getrs: ipiv has {} elements, needs {n}", ipiv.len());
+    assert!(ipiv[..n].iter().enumerate().all(|(i,&p)| (i..n).contains(&p)), "invalid getrs pivot");
     let (nt, l, u) = (trans == NoTrans, (Uplo::Lower, Diag::Unit), (Uplo::Upper, Diag::NonUnit));
     if nt { laswp(b, ldb, nrhs, &ipiv[..n], 0, false) } // NoTrans: P^T B, L, U; Trans: U^T, L^T, then P
     for (uplo, diag) in if nt { [l, u] } else { [u, l] } { o.1(ColMajor, Left, uplo, trans, diag, n, nrhs, o.3, a, lda, b, ldb) }
@@ -179,4 +180,13 @@ fn scaled_inverse_with_minimal_storage() {
         assert_eq!(a[2],17.);
         assert!((a[3]/expected-1.).abs() < 1e-14);
     }
+}
+
+#[test]
+fn invalid_pivots_leave_rhs_unchanged() {
+    let mut b = [1.,2.,3.];
+    let bad = std::panic::catch_unwind(std::panic::AssertUnwindSafe(||
+        getrs_f64(NoTrans,2,1,&[1.,0.,0.,1.],2,&[2,1],&mut b,3)));
+    assert!(bad.is_err());
+    assert_eq!(b,[1.,2.,3.]);
 }
