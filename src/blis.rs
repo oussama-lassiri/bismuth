@@ -179,6 +179,16 @@ fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(ukr: unsafe fn(usi
         }
         return;
     }
+    serial::<T, MR, NR>(ukr, buf, m, n, k, kb, mb, (rsa, csa, rsb, csb), alpha, a, b, beta, c, ldc);
+}
+/// The single-threaded packed path (its own function so edits elsewhere in `gemm` never move its code).
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn serial<T, const MR: usize, const NR: usize>(ukr: unsafe fn(usize, *const T, *const T, *mut T, usize, T, T),
+        buf: &'static std::thread::LocalKey<RefCell<(Vec<T>, Vec<T>)>>, m: usize, n: usize, k: usize, kb: usize, mb: usize,
+        (rsa, csa, rsb, csb): (usize, usize, usize, usize), alpha: T, a: &[T], b: &[T], beta: T, c: &mut [T], ldc: usize)
+    where T: Copy + PartialEq + From<i8> + core::ops::Add<Output = T> + core::ops::Mul<Output = T> {
+    let (zero, one) = (T::from(0), T::from(1));
     buf.with_borrow_mut(|(pa, pb)| for jc in (0..n).step_by(NC) {
         let nc = NC.min(n - jc);
         for pc in (0..k).step_by(kb) {

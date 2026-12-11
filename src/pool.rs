@@ -1,7 +1,7 @@
-//! Persistent spin-then-park worker pool for the parallel BLIS driver: `threads() - 1` workers, the caller is
+//! Persistent spin-then-park worker pool for the parallel BLIS driver: `cpus() - 1` workers, the caller is
 //! participant 0. Work is pulled from the job's own atomics, so any participant count is correct.
 use std::any::Any;
-use std::cell::UnsafeCell;
+use std::cell::{Cell, UnsafeCell};
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::{Acquire, Relaxed, Release, SeqCst}};
 use std::sync::{Condvar, Mutex, OnceLock};
@@ -22,11 +22,17 @@ static POOL: Pool = Pool { epoch: AtomicU64::new(0), job: UnsafeCell::new(None),
     sleepers: AtomicUsize::new(0), busy: Mutex::new(()), park: Mutex::new(()), cv: Condvar::new(), panic: Mutex::new(None) };
 static WORKERS: OnceLock<usize> = OnceLock::new();
 const SPIN: Duration = Duration::from_micros(100);
-/// Threads to use for parallel work in this process: `available_parallelism()` read once (OnceLock).
-pub(crate) fn threads() -> usize {
+thread_local!(static IN_JOB: Cell<bool> = const { Cell::new(false) }); // true while this thread runs a job closure
+struct InJob(bool); // sets IN_JOB while alive; drop (also on unwind) restores the previous value
+impl InJob { fn enter() -> Self { InJob(IN_JOB.replace(true)) } }
+impl Drop for InJob { fn drop(&mut self) { IN_JOB.set(self.0) } }
+/// `available_parallelism()` read once (OnceLock).
+fn cpus() -> usize {
     static N: OnceLock<usize> = OnceLock::new();
     *N.get_or_init(|| std::thread::available_parallelism().map_or(1, |t| t.get()))
 }
+/// Threads to use for parallel work: 1 inside a job (nested calls run serially on their thread), else `cpus()`.
+pub(crate) fn threads() -> usize { if IN_JOB.get() { 1 } else { cpus() } }
 /// Worker `i` runs every job whose participant count exceeds `i + 1`, spinning ~100 us between jobs, then parking.
 fn worker(i: usize) {
     let (mut seen, mut last) = (0, Instant::now()); // 0: the epoch before the first publish (spawns precede it)
@@ -38,6 +44,7 @@ fn worker(i: usize) {
                 // SAFETY: the Acquire load saw the epoch published after `job` was set; `run` keeps `f` alive (and
                 // `job` unchanged) until `done` counts this worker, which happens only after its last use of `f`.
                 let f = unsafe { &*(*POOL.job.get()).unwrap() };
+                let _j = InJob::enter(); // until this job's bookkeeping ends
                 if let Err(p) = catch_unwind(AssertUnwindSafe(f)) { *POOL.panic.lock().unwrap() = Some(p); }
                 POOL.done.fetch_add(1, Release);
             }
@@ -55,10 +62,10 @@ fn worker(i: usize) {
 /// Runs `f` once on each of `threads` participants (the caller is one of them) and returns when all have
 /// returned. `f` pulls its work from shared atomics, so correctness never depends on how many participants run.
 pub(crate) fn run(threads: usize, f: &(dyn Fn() + Sync)) {
-    let spawn = || (0..self::threads() - 1).take_while(|&i| std::thread::Builder::new().spawn(move || worker(i)).is_ok()).count();
+    let spawn = || (0..cpus() - 1).take_while(|&i| std::thread::Builder::new().spawn(move || worker(i)).is_ok()).count();
     let p = if threads > 1 { threads.min(*WORKERS.get_or_init(spawn) + 1) } else { 1 };
     let busy = if p > 1 { POOL.busy.try_lock().ok() } else { None };
-    let Some(busy) = busy else { return f() }; // one participant, or another caller owns the pool
+    let Some(busy) = busy else { let _j = InJob::enter(); return f() }; // one participant, or another caller owns the pool
     // SAFETY: only the `busy` holder writes `job`, and every worker of the previous job was counted in `done`
     // before that `run` returned. Erasing the lifetime is sound because this `run` neither returns nor unwinds
     // until `done` reaches p - 1, and workers skipped by the participant count never read `job`.
@@ -66,7 +73,7 @@ pub(crate) fn run(threads: usize, f: &(dyn Fn() + Sync)) {
     POOL.done.store(0, Relaxed);
     POOL.epoch.store(((POOL.epoch.load(Relaxed) >> 16) + 1) << 16 | p as u64, SeqCst);
     if POOL.sleepers.load(SeqCst) > 0 { let _g = POOL.park.lock().unwrap(); POOL.cv.notify_all(); }
-    let mine = catch_unwind(AssertUnwindSafe(f));
+    let mine = { let _j = InJob::enter(); catch_unwind(AssertUnwindSafe(f)) };
     let mut spins = 0u32;
     while POOL.done.load(Acquire) < p - 1 {
         if spins < 1 << 14 { spins += 1; std::hint::spin_loop() } else { std::thread::yield_now() }

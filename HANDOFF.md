@@ -5,6 +5,32 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-11 (leg 3, in progress): Stages A-D brief ("dominance")
+
+State at this entry: `main` = `astra-interim` = eb3fa25 (fast-forwarded after every gated + audited commit, per the
+brief). Coordinator toolkit additions: `quiet.sh` (waits until <= 1-2 logical CPUs are busy; other users' work runs on
+this machine, so every gate waits for a quiet window and suspicious rows are re-measured old-vs-new binary, alternating),
+`exp.sh` now copies `.cargo/`. Builders/auditors run under `nice -n 19 taskset -c 24-31` - which still overlaps the
+24-core suite, so never trust a 24-core row measured while they run.
+
+Done (BENCHLOG Rows 13-14): AL 64-byte function alignment (removes the build-to-build code-placement lottery between
+functions: 512³ f64 had swung 71-78 with edits that never ran on its path); A1 aligned row strips for misaligned A
+(1024x32x1024 now ahead, 107% / 110%; 4096x16x64 f64 +20%).
+Killed (BENCHLOG "Killed hypotheses", leg 3): brief's 4-wide edge kernels (bound +0.7%), static row bands for 8P
+(strike 2: f32 +1-2%, f64 0), serial fallback for concurrent big callers (8x512³ 2.5x slower).
+In flight (tickets in bismuth-coordinator/tickets/): B1a pool nested-call guard + serial path as its own fn (edits
+inside `gemm` still move its own loop); B0 dlopen loader for reference symbols (hardened after audit: global scope for
+BLAS, deep-bound distinct LAPACK copy); B2a 3M zgemm/cgemm (audit fixes: 4M fallback for range, beta*C first,
+beta == 1 componentwise); B3a TRSM (audit: explicit-inverse leaves were up to 1e5x less accurate than OpenBLAS ->
+substitution leaves). Queued: tests + bench_dominance rows per category, batched GEMM, SYRK, LU (C1a ticket written),
+Cholesky, IR, full-pivot LU, ArchOps seam, DOMINANCE.md.
+LAPACK reference: OpenBLAS 0.3.34 rebuilt with C_LAPACK=1 (no gfortran on this host) at
+~/.local/opt/openblas-0.3.34-lapack (dgetrf_/dgetri_/dgetc2_/dpotrf_/dpotri_/zgetrf_/zgetri_ present); its dgemm
+matches the original at 1T (75.3 vs 75.3); 24-thread parity still to re-check on a quiet machine.
+Still behind OpenBLAS: 512³ f32 (97-98%), 8 P-core rows (94-99%) - both with spent hypotheses (no tag v0.1 yet).
+Owner note (2026-12-11): when everything is verified here, rerun on the BUW supercomputer (PLEIADES; AVX-512 kernels
+go behind the Stage D dispatch seam).
+
 ## 2026-12-11 (leg 2, close): final state of this leg
 
 **State.** HEAD `54623b4` (F5, loop order by shape), clean tree. The entry below ("Stage 4 + Priority 2 landed") holds

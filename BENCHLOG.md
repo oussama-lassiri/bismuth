@@ -336,6 +336,21 @@ swung 286-572 in the same minutes).
 | 512³ f64 | 73.8 | 77.9 | 76.0 |
 | others | | | unchanged within noise |
 
+## Row 15 (B1a): nested-call guard in the pool; single-threaded packed path as its own function
+
+Date 2026-12-11. Gate PASS (loc 31/120), medians of 3 (`iter/B1b-mt.out`), audits clean (pool guard; code move).
+A GEMM called from inside a pool job (batched items, later Level-3/LAPACK code) now runs serially on its own thread
+with thread-local buffers; before, it would have blocked forever on the shared buffers the outer call holds. The
+packed serial loop moved out of `gemm`: the guard's inlined `threads()` check alone had moved it and cost 512³ f64
+77 -> 71-73 (old vs new binary alternated 3x); as its own function it measures 74.6 here.
+
+| Row | OB | Row 14 | Row 15 |
+|---|--:|--:|--:|
+| 512³ f64 | 73.7 | 76.0 | 74.6 |
+| 32³ f32 | 112.9 | 139.8 | 158.2 |
+| 24-core 2048³ f64 / f32 | 570 / 1149 | 840 | 841 / 1756 |
+| others | | | unchanged within noise |
+
 ## Killed hypotheses
 
 - Huge pages for the pack buffers (2 MiB-aligned, MADV_HUGEPAGE before first touch; THP is in `madvise` mode):
