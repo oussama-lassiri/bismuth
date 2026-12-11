@@ -437,6 +437,11 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.74 / 171.06. The timing fram
 2026-12-11 · C1b on b4bf8f1 · tested tree `d4553ac0c3` · load 1.15 · gate PASS 84/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.41 / 171.80. First getri implementation. Audit caught a rightmost block split beyond minimum storage. After the fix, 84 cases per precision including padding trimmed after the last column reached at most 4.69e-5 and 6.84e-4 of tolerance. The 1e-300 / 1e100 / 1e200 leaf probe and the reciprocal scaling case passed.
 
+## Row 27 (C3a) factor, solve and invert positive definite systems
+
+2026-12-11 · C3a on d3f888f · tested tree `56562a19cd` · load 3.08 · gate PASS 114/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.66 / 171.94. New Cholesky family. Verified both triangles, padded buffers, reconstruction, solve and inverse in both precisions through 257, including invalid pivots. Uses one square temporary for inversion.
+
 ## Killed hypotheses
 
 - Huge pages for the pack buffers (2 MiB-aligned, MADV_HUGEPAGE before first touch; THP is in `madvise` mode):

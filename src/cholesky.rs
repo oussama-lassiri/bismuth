@@ -1,0 +1,112 @@
+//! Cholesky (LAPACK potrf / potrs / potri), column-major. `Upper`: A = U^T U; `Lower`: A = L L^T. Only the `uplo`
+//! triangle of `A` (diagonal included) is read or written. Slices need only `ld * (cols - 1) + rows`. Factor by
+//! recursive diagonal bisection (split rounded to 16, leaves <= 32): factor A11, TRSM the off-diagonal block, SYRK
+//! it out of A22, factor A22. `Err(j)`: the first (0-based) diagonal whose pivot is nonpositive or not finite.
+//! Panics on `ld < max(1, rows)`, a slice shorter than the minimal length, or an overflowing length.
+
+use crate::{Diag, Layout::ColMajor, Side, Transpose, Transpose::{NoTrans, Trans}, Uplo};
+use std::ops::{Add, Div, Mul, Sub};
+
+type Trsm<T> = fn(crate::Layout, Side, Uplo, Transpose, Diag, usize, usize, T, &[T], usize, &mut [T], usize);
+type Syrk<T> = fn(crate::Layout, Uplo, Transpose, usize, usize, T, &[T], usize, T, &mut [T], usize);
+type Gemm<T> = fn(crate::Layout, Transpose, Transpose, usize, usize, usize, T, &[T], usize, &[T], usize, T, &mut [T], usize);
+type Ops<T> = (Trsm<T>, Syrk<T>, Gemm<T>, fn(T) -> T, T); // (trsm, syrk, gemm, sqrt, one)
+const F64: Ops<f64> = (crate::trsm_f64, crate::syrk_f64, crate::gemm_f64, f64::sqrt, 1.0);
+const F32: Ops<f32> = (crate::trsm_f32, crate::syrk_f32, crate::gemm_f32, f32::sqrt, 1.0);
+
+/// Factors the `n x n` `A` in place; on `Err` the factorization stopped at that column.
+pub fn potrf_f64(uplo: Uplo, n: usize, a: &mut [f64], lda: usize) -> Result<(), usize> { potrf(&F64, uplo, n, a, lda) }
+/// Single-precision [`potrf_f64`].
+pub fn potrf_f32(uplo: Uplo, n: usize, a: &mut [f32], lda: usize) -> Result<(), usize> { potrf(&F32, uplo, n, a, lda) }
+/// Solves `A X = B` in place (`B` is `n x nrhs`) with the factor from [`potrf_f64`].
+pub fn potrs_f64(uplo: Uplo, n: usize, nrhs: usize, a: &[f64], lda: usize, b: &mut [f64], ldb: usize) {
+    potrs(&F64, uplo, n, nrhs, a, lda, b, ldb)
+}
+/// Single-precision [`potrs_f64`].
+pub fn potrs_f32(uplo: Uplo, n: usize, nrhs: usize, a: &[f32], lda: usize, b: &mut [f32], ldb: usize) {
+    potrs(&F32, uplo, n, nrhs, a, lda, b, ldb)
+}
+/// Overwrites the factor from [`potrf_f64`] with that triangle of `A^-1`; `Err(j)`, nothing written, on a bad factor
+/// diagonal. Cost: out-of-place TRTRI on GEMM (~n^3/3 FMA) + dense SYRK (~n^3/2) and n^2 scratch, vs LAPACK's n^3/3.
+pub fn potri_f64(uplo: Uplo, n: usize, a: &mut [f64], lda: usize) -> Result<(), usize> { potri(&F64, uplo, n, a, lda) }
+/// Single-precision [`potri_f64`].
+pub fn potri_f32(uplo: Uplo, n: usize, a: &mut [f32], lda: usize) -> Result<(), usize> { potri(&F32, uplo, n, a, lda) }
+fn check(name: &str, len: usize, ld: usize, rows: usize, cols: usize) {
+    assert!(ld >= rows.max(1), "bismuth::cholesky: ld{name}={ld} < {}", rows.max(1));
+    if rows == 0 || cols == 0 { return }
+    let need = ld.checked_mul(cols - 1).and_then(|x| x.checked_add(rows));
+    let need = need.unwrap_or_else(|| panic!("bismuth::cholesky: ld{name}={ld} * {} + {rows} overflows usize", cols - 1));
+    assert!(len >= need, "bismuth::cholesky: {name} has {len} elements, needs {need}");
+}
+/// Index of `L(i, j)`, `i >= j`, where `L = U^T` for `Upper`: only the stored triangle is ever addressed.
+fn at(lower: bool, lda: usize) -> impl Fn(usize, usize) -> usize { move |i, j| if lower { i + j * lda } else { j + i * lda } }
+fn bad<T: Copy + PartialOrd + Sub<Output = T>>(d: T, zero: T) -> bool { !(d > zero && d - d == zero) } // also NaN, inf
+fn potrf<T>(o: &Ops<T>, uplo: Uplo, n: usize, a: &mut [T], lda: usize) -> Result<(), usize>
+where T: Copy + PartialOrd + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output = T> {
+    check("A", a.len(), lda, n, n); // re-checked per level on the sub-slice: O(1)
+    let (l, one, zero, id) = (uplo == Uplo::Lower, o.4, o.4 - o.4, at(uplo == Uplo::Lower, lda));
+    if n <= 32 { // left-looking unblocked leaf
+        for j in 0..n {
+            let d = (0..j).fold(a[id(j, j)], |d, k| d - a[id(j, k)] * a[id(j, k)]);
+            if bad(d, zero) { return Err(j) }
+            a[id(j, j)] = (o.3)(d);
+            for i in j + 1..n { a[id(i, j)] = (0..j).fold(a[id(i, j)], |s, k| s - a[id(i, k)] * a[id(j, k)]) / a[id(j, j)] }
+        }
+        return Ok(());
+    }
+    let (n1, n2) = (n / 2 / 16 * 16, n - n / 2 / 16 * 16);
+    potrf(o, uplo, n1, a, lda)?;
+    // The off-diagonal block (lower: A21, n2 x n1; upper: A12, n1 x n2) shares columns with A11 or A22: copy it out.
+    let (r, c, off) = if l { (n2, n1, n1) } else { (n1, n2, n1 * lda) }; let mut w = vec![zero; r * c];
+    for j in 0..c { w[j * r..][..r].copy_from_slice(&a[off + j * lda..][..r]) }
+    (o.0)(ColMajor, if l { Side::Right } else { Side::Left }, uplo, Trans, Diag::NonUnit, r, c, one, a, lda, &mut w, r);
+    (o.1)(ColMajor, uplo, if l { NoTrans } else { Trans }, n2, n1, zero - one, &w, r, one, &mut a[n1 + n1 * lda..], lda);
+    for j in 0..c { a[off + j * lda..][..r].copy_from_slice(&w[j * r..][..r]) }
+    potrf(o, uplo, n2, &mut a[n1 + n1 * lda..], lda).map_err(|j| j + n1)
+}
+#[allow(clippy::too_many_arguments)]
+fn potrs<T: Copy>(o: &Ops<T>, uplo: Uplo, n: usize, nrhs: usize, a: &[T], lda: usize, b: &mut [T], ldb: usize) {
+    check("A", a.len(), lda, n, n); check("B", b.len(), ldb, n, nrhs);
+    let ts = if uplo == Uplo::Lower { [NoTrans, Trans] } else { [Trans, NoTrans] }; // L then L^T; U^T then U
+    for t in ts { (o.0)(ColMajor, Side::Left, uplo, t, Diag::NonUnit, n, nrhs, o.4, a, lda, b, ldb) }
+}
+fn potri<T>(o: &Ops<T>, uplo: Uplo, n: usize, a: &mut [T], lda: usize) -> Result<(), usize>
+where T: Copy + PartialOrd + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output = T> {
+    let zero = o.4 - o.4; check("A", a.len(), lda, n, n);
+    if let Some(j) = (0..n).find(|&j| bad(a[j + j * lda], zero)) { return Err(j) } else if n == 0 { return Ok(()) }
+    // W = L^-1 (dense, zero above the diagonal); A^-1 = L^-T L^-1 = U^-1 U^-T = W^T W, either triangle.
+    let mut w = vec![zero; n * n];
+    trtri(o, uplo == Uplo::Lower, n, a, lda, &mut w, n);
+    (o.1)(ColMajor, uplo, Trans, n, n, o.4, &w, n, zero, a, lda); Ok(())
+}
+/// `W <- L^-1` out of place: invert L11 and L22, then W21 = -X22 (L21 X11) by two GEMMs.
+fn trtri<T>(o: &Ops<T>, l: bool, n: usize, a: &[T], lda: usize, w: &mut [T], ldw: usize)
+where T: Copy + PartialOrd + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output = T> {
+    let (one, zero, id) = (o.4, o.4 - o.4, at(l, lda));
+    if n <= 32 {
+        for j in 0..n {
+            w[j + j * ldw] = one / a[id(j, j)];
+            for i in j + 1..n {
+                let d = one / a[id(i,i)];
+                w[i + j * ldw] = (j..i).fold(zero, |s, k|
+                    s - crate::lu::scaled_product(a[id(i,k)], w[k+j*ldw], d, zero));
+            }
+        }
+        return;
+    }
+    let (n1, n2) = (n / 2 / 16 * 16, n - n / 2 / 16 * 16);
+    trtri(o, l, n1, a, lda, w, ldw);
+    trtri(o, l, n2, &a[n1 + n1 * lda..], lda, &mut w[n1 + n1 * ldw..], ldw);
+    let (mut t, (ta, off)) = (vec![zero; n2 * n1], if l { (NoTrans, n1) } else { (Trans, n1 * lda) }); // L21 = A21 | U12^T
+    (o.2)(ColMajor, ta, NoTrans, n2, n1, n1, one, &a[off..], lda, w, ldw, zero, &mut t, n2);
+    let (w0, w1) = w.split_at_mut(n1 * ldw);
+    (o.2)(ColMajor, NoTrans, NoTrans, n2, n1, n2, zero - one, &w1[n1..], ldw, &t, n2, zero, &mut w0[n1..], ldw);
+}
+
+#[test]
+fn inverse_preserves_small_entry() {
+    let mut a = [1e150,1e-200,17.,1e-150];
+    potri_f64(Uplo::Lower,2,&mut a,2).unwrap();
+    assert_eq!(a[2],17.);
+    assert!((a[1]/-1e-50-1.).abs() < 1e-14);
+}

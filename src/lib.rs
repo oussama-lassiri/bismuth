@@ -20,6 +20,8 @@ pub use complex::{cgemm, zgemm, CTranspose};
 pub use level3::{syrk_f32, syrk_f64, trsm_f32, trsm_f64, Diag, Side, Uplo};
 pub mod lu;
 pub use lu::{getri_f32, getri_f64, gesv_f32, gesv_f64, getrf_f32, getrf_f64, getrs_f32, getrs_f64};
+pub mod cholesky;
+pub use cholesky::{potrf_f32, potrf_f64, potri_f32, potri_f64, potrs_f32, potrs_f64};
 mod blis;
 mod pool;
 mod ukr;
