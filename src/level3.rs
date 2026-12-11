@@ -30,6 +30,7 @@ thread_local! {
 /// On a leading dimension smaller than the stored row (or column) length; for non-empty `B`, on a slice shorter
 /// than the minimal BLAS length, even when `alpha == 0` (the storage contract of [`crate::gemm_f64`]).
 #[allow(clippy::too_many_arguments)]
+/// Splitting right-hand sides across threads can change GEMM summation order and last-bit rounding.
 pub fn trsm_f64(layout: Layout, side: Side, uplo: Uplo, transa: Transpose, diag: Diag, m: usize, n: usize,
                 alpha: f64, a: &[f64], lda: usize, b: &mut [f64], ldb: usize) {
     S64.with(|s| trsm(crate::gemm_f64, &mut s.borrow_mut(), (layout, side, uplo, transa, diag), m, n, alpha, 1.0, a, lda, b, ldb))
@@ -46,7 +47,7 @@ pub fn trsm_f32(layout: Layout, side: Side, uplo: Uplo, transa: Transpose, diag:
 #[allow(clippy::too_many_arguments)]
 fn trsm<T>(g: Gemm<T>, s: &mut Vec<T>, (layout, side, uplo, transa, diag): (Layout, Side, Uplo, Transpose, Diag),
            m: usize, n: usize, alpha: T, one: T, a: &[T], lda: usize, b: &mut [T], ldb: usize)
-where T: Copy + PartialEq + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output = T> {
+where T: Copy + PartialEq + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output = T> + Send + Sync {
     let row = layout == Layout::RowMajor;
     let (m, n, left) = if row { (n, m, side == Side::Right) } else { (m, n, side == Side::Left) };
     let (tr, lower, zero) = (transa == Trans, (uplo == Uplo::Lower) != row, one - one);
@@ -71,8 +72,17 @@ where T: Copy + PartialEq + Add<Output = T> + Sub<Output = T> + Mul<Output = T> 
 #[allow(clippy::too_many_arguments)]
 fn rec<T>(g: Gemm<T>, s: &mut Vec<T>, p: (bool, bool, bool, Transpose, bool, T), d: usize, o: usize,
           a: &[T], lda: usize, b: &mut [T], ldb: usize)
-where T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output = T> {
+where T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output = T> + Send + Sync {
     let ((left, lo, lower, ta, unit, one), zero) = (p, p.5 - p.5);
+    let t = if left && d <= 256 && o >= 2 * 64 { crate::pool::threads() } else { 1 }; // 1 inside a pool job
+    if t > 1 { // columns of B are independent: solve column chunks in parallel, each participant with its own scratch
+        let cw = 64.max(o.div_ceil(4 * t)); // piece i holds columns [i * cw, i * cw + cw.min(o - i * cw)) of B
+        let pieces = std::sync::Mutex::new(b.chunks_mut(cw * ldb).take(o.div_ceil(cw)).enumerate());
+        return crate::pool::run(t, &|| { let mut s = Vec::new(); loop {
+            let Some((i, x)) = ({ let x = pieces.lock().unwrap().next(); x }) else { break }; // lock released before solving
+            rec(g, &mut s, p, d, cw.min(o - i * cw), a, lda, x, ldb);
+        } });
+    }
     let (fwd, at) = (left == lo, |i: usize, k: usize| if ta == Trans { a[k + i * lda] } else { a[i + k * lda] });
     if d <= 8 { // Step k (in solve order) solves x_k, then removes it from its targets t; at(i, k) = op(A)(i, k).
         let (order, targets) = (|s: usize| if fwd { s } else { d - 1 - s }, |k: usize| if fwd { k + 1..d } else { 0..k });

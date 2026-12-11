@@ -417,6 +417,11 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.74 / 172.03. The loader keep
 2026-12-11 · B3c on cfca09b · tested tree `9634b34eef` · load 1.60 · gate PASS 100/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.35 / 171.54. 962 TRSM cases across all flags and layouts. Order, unit-diagonal and wrong-triangle mutations failed in both precisions. Tightened the ill-conditioned residual guard to four times the OpenBLAS residual plus four squared epsilons. Test only.
 
+## Row 23 (B3d) solve independent right-hand sides in parallel
+
+2026-12-11 · B3d on ec24cde · tested tree `02bfecf017` · load 3.59 · gate PASS 14/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.47 / 171.19. 384 configurations, maximum residuals 1.3e-15 and 1.7e-7. Splitting changes the NN GEMM choice and rounding in 60 of 192 parallel cases. Accuracy is governed by residuals. Scratch timings excluded. Compare via the dedicated benchmark.
+
 ## Killed hypotheses
 
 - Huge pages for the pack buffers (2 MiB-aligned, MADV_HUGEPAGE before first touch; THP is in `madvise` mode):
