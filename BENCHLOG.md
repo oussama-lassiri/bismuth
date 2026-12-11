@@ -202,8 +202,35 @@ whose only possible panics carry std String payloads with non-panicking destruct
 reaches it. Advice queued for cleanup: delete the forwarding `run` wrapper and the unused `CPtr: Send` impl.
 Committed from the audited snapshot tree (22035f8) so the in-progress 4B-2 edits in the checkout were untouched.
 
+## Row 8 (S4B2): pack A and B once per k block (shared), 96x96 tiles from one atomic queue
+
+Date 2026-12-11. 72 lines. Gate PASS (`scripts/gate.sh 630`). Audit (Sol): no blocking findings.
+
+| Row (median of 3) | OpenBLAS | S4B1 | **S4B2** | % of OpenBLAS | target |
+|---|--:|--:|--:|--:|---|
+| 24-core 2048³ f64 | 569.8 | 738.3 | **844.9** | 148.3% | 950 |
+| 24-core 2048³ f32 | 1148.5 | 1520.3 | **1733.6** | 150.9% | 1900 |
+| 24-core 1024³ f64 | 531.1 | 633.1 | **755.6** | 142.3% | - |
+| 24-core 1024³ f32 | 1114.2 | 1155.5 | **1523.9** | 136.8% | - |
+| 8 P-core 2048³ f64 | 585.0 | 504.8 | **567.5** | 97.0% | > 600 |
+| 8 P-core 2048³ f32 | 1197.0 | 923.7 | **1171.8** | 97.9% | > 1220 |
+| 8 P-core 1024³ f64 / f32 | 549.8 / 1144.0 | 510.0 / 1014.5 | **539.0 / 1098.1** | 98.0% / 96.0% | - |
+
+Same gate run, 1-thread: 64³ f32 152.01 (target 152.5).
+
+Diagnosis after S4B2 (coordinator phase timers, scratch copies of this tree):
+- 24-core 2048³: pack phase 7.5-8.6%, compute 92%, barrier tail 1.3-3.4%; P-cores take 3.1-3.2x the tiles of an E-core.
+- 1024³: pack 14-15%, tail 13-14% (only ~121 tiles of 96x96 per k block).
+- Per-core tile rate under 24-core load: P 72 GFLOP/s f64 / 149 f32, E 23.1 / 46.8. Clocks sampled during the run:
+  P 4.9 GHz, E 3.62 GHz (power limits read PL1 96.6 W, PL2 253 W). Clock-limited f64 peak = 8x4.9x16 + 16x3.62x8
+  = 1090 GFLOP/s; P-cores reach 92% and E-cores 79% of it (same as their 1-thread efficiency). Compute-phase capacity
+  ~944 f64 / ~1941 f32, so 950 / 1900 need near-zero pack and barrier overhead.
+
 ## Killed hypotheses
 
 - Huge pages for the pack buffers (2 MiB-aligned, MADV_HUGEPAGE before first touch; THP is in `madvise` mode):
   512³ 69.0/68.8, 1024³ 83.4/83.1, 2048³ 84.8/83.3 vs without 69.5/68.9, 83.1/83.2, 83.7/85.0. No gain; dropped.
 - Larger MC alone (384-768) at KC = 256: 2048³ within 74.0-74.4 vs 74.2; blocking was not the bottleneck.
+- E-core half-k split (each micro-kernel call as two kc/2 calls on E-cores to fit their 32 KiB L1d): E rate 23.0 vs
+  23.1 without; no gain. Smaller k block for the parallel path (f64 256, f32 320): E 22.9, totals lower. E-cores are
+  clock-bound (3.62 GHz under load), not L1-bound. Dropped.
