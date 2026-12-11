@@ -5,6 +5,56 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-11 (later): Stages 1-3 landed or gated; Stage 4 ticket ready (coordinator: Claude Opus 5.5)
+
+**State.** Branch `astra-interim`:
+`4fdd1cd` I1 (f64 kernel + BLIS) -> `0867918` I2+I3 (prefetch, blocking, aligned fast packing) -> `08bdee6` I4 (f32
+kernel + generic driver) -> `931c9c4` tests/direct.rs (coverage for the zero-pack path) -> I5 (direct 8x4/16x4
+kernels + f32 KC = 512): gate PASS, audit clean, committed (BENCHLOG Row 5, page row i04).
+Progress page: https://claude.ai/artifact/UYjL7JkvWKy1vBRjvRRuVa (one store doc per kept iteration,
+`data/bismuth/runs/iNN`; generator `dash_run.py run <gate bench log> <n> <date> <outcome> <title> <note> <out>`).
+Durable coordinator toolkit (scratchpad copies get cleared): `/home/oussama/.t3/scratch/bismuth-coordinator/`
+(`tickets/` every brief incl. AUDIT-TEMPLATE and S4A-T1; `exp/exp.sh` + patches; `dash/`; `gate-negative.sh`).
+
+**Gate cap on this branch:** `scripts/gate.sh $((accepted_lines_vs_main + 120))`; each commit's own diff <= 120.
+
+### Targets vs gate numbers (I5 gate run, GFLOP/s)
+
+| Target | OpenBLAS | bismuth | status |
+|---|--:|--:|---|
+| 2048³ f64 1T >= 82.0 (90% peak) | 76.13 | **84.32** | met |
+| 1024³ / 512³ f64 1T beat OpenBLAS | 75.53 / 73.62 | **83.07** / 71.45 | met / 97% |
+| 2048³ f32 1T >= 171.0 | 167.01 | 170.26 (scratch 171.4-172.0) | 0.4% short, noise is ~0.5% |
+| 32³ f64 / f32 >= 115% OB (68 / 130) | 59.29 / 112.89 | **74.35 / 147.60** | met |
+| 16³ f64 / f32 >= 65 / 125 | 43.03 / 70.25 | 59.71 / 110.79 | open |
+| 64³ f64 / f32 >= 72.3 / 152.5 | 62.91 / 132.48 | 67.26 / 133.75 | open |
+| 16x4096x64 f64 >= 68 | 35.94 | 46.01 | open; DRAM roofline ~65 |
+| 4096x16x64 f64 >= 70 | 42.68 | 38.47 | open; DRAM roofline ~65 |
+| 1024x32x1024 f64 >= 76 | 53.89 | 43.01 | open (packed path, n edge 32 = 5x6+2) |
+| 24-core 2048³ f64 / f32 >= 950 / 1900 | 575 / 1161 | 85 / 172 (1 thread) | Stage 4 next |
+
+Single-core bandwidth on CPU 4 (measured): 28.1 GB/s read, 16.9 GB/s copy. The two k = 64 skinny shapes move
+~2.5 MB cold reads + 0.5 MB writes, so their roofline is ~65 GFLOP/s: the 68/70 targets sit at or above it.
+
+### Next steps, in order
+1. (done) I5 committed.
+2. **Stage 4 commit A**: `tickets/S4A-T1.md` was dispatched to a Claude builder at the end of this leg; process its
+   result (gate with cap accepted+120, audit, commit), or re-dispatch the ticket if the thread is gone. (shared packed B, dynamic 48x256 / 96x256 C units over full
+   k, `std::thread::scope`, raw-pointer C with SAFETY). Measure median of 3 runs on `large-24t` and `large-8p`.
+3. Stage 4 commit B: persistent spin-then-park pool (removes per-call spawns; measure on 1024³ rows), then
+   per-core-type KC for E-cores (KC 384 panels overflow their 32 KiB L1d: E-core 1T is 28.6 vs OpenBLAS 30.2).
+4. Small shapes: per-call overhead (lib.rs check + dispatch) and 8-accumulator latency limit 16³/64³; try an 8x6
+   direct kernel for n % 6 == 0 parts, and k-unrolling.
+5. 1024x32x1024: pack A by sweeping A's contiguous columns (p outer) and an 8x4 packed edge kernel for n % 6.
+6. 512³ f64: overlap packing with compute (prefetch the next block's source while computing).
+
+### Audit rulings so far (all in BENCHLOG)
+Real and fixed: `check()` length overflow (I1). Ruled advice: every claim about intermediate overflow/underflow near
+the f64/f32 range edge (OpenBLAS behaves the same; evaluation-order dependent in every BLAS). Provider content
+filter stopped one Sol audit: neutral wording in AUDIT-TEMPLATE.md fixed it.
+
+---
+
 ## 2026-12-11: Stage 1 iterations 1-3 landed (coordinator: Claude Opus 5.5 standing in for Astra)
 
 **State.** Branch `astra-interim`. I1 is committed (`4fdd1cd`). I2+I3 pass the gate and are committed after

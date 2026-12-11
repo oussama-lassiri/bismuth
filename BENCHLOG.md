@@ -138,6 +138,29 @@ edge temporary clears 96 elements for a 48-element tile (minor); share the two k
 Next (measured in scratch on this tree): f32 KC = 512 lifts 2048³ f32 to 171.4-172.0, 1024³ to 166.2-166.7 and
 512³ to 157.5; it goes in with the Stage 3 direct kernels (I5).
 
+## Row 5 (I5-T0 + I5): direct (zero-pack) small/skinny path, f32 KC = 512
+
+Date 2026-12-11. Commits: `test: correctness coverage for small/skinny NN shapes (I5-T0)` (73 lines, gate PASS)
+then `perf: direct 8x4/16x4 NN kernels for small/skinny shapes, f32 KC=512 (I5)` (85 lines, gate PASS,
+`scripts/gate.sh 406`: 361 lines vs main). Kernels: f64_8x4_direct 97 instr, f32_16x4_direct 102, 0 spills.
+Why a test first: the frozen suite reached the direct-path condition only with alpha == 0 (found by the I5-T2
+builder); tests/direct.rs (468 cases, mutation-checked) covers it before the path merged. Audit: no blocking
+findings; 4 cosmetic advice items not taken.
+
+| Row (1T, CPU 4) | OpenBLAS | before (I4) | **I5** | % of OpenBLAS | target |
+|---|--:|--:|--:|--:|---|
+| 16³ f64 / f32 | 43.03 / 70.25 | 23.22 / 27.17 | **59.71 / 110.79** | 139% / 158% | 65 / 125 |
+| 32³ f64 / f32 | 59.29 / 112.89 | 39.01 / 54.67 | **74.35 / 147.60** | 125% / 131% | met / met |
+| 64³ f64 / f32 | 62.91 / 132.48 | 54.88 / 85.24 | **67.26 / 133.75** | 107% / 101% | 72.3 / 152.5 |
+| 16x4096x64 f64 / f32 | 35.94 / 104.82 | 33.17 / 56.91 | **46.01 / 134.03** | 128% / 128% | 68 (roofline ~65) |
+| 4096x16x64 f64 / f32 | 42.68 / 103.93 | 30.09 / 83.25 | **38.47 / 119.70** | 90% / 115% | 70 (roofline ~65) |
+| 512³ f32 | 165.91 | 141.36 | **157.01** | 94.6% | - |
+| 1024³ f32 | 160.49 | 164.35 | **166.67** | 103.8% | beat OB: met |
+| 2048³ f32 | 167.01 | 169.91 | **170.26** | 101.9% | 171.0 (scratch 171.4-172.0) |
+
+Memory roofline for the k = 64 skinny shapes: single-core bandwidth on CPU 4 measured 28.1 GB/s read and
+16.9 GB/s copy; each shape moves ~2.5 MB of cold reads and 0.5 MB of writes, about 130 us, so ~65 GFLOP/s.
+
 ## Killed hypotheses
 
 - Huge pages for the pack buffers (2 MiB-aligned, MADV_HUGEPAGE before first touch; THP is in `madvise` mode):

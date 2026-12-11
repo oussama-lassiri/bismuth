@@ -113,3 +113,63 @@ pub unsafe fn bismuth_ukr_f32_16x6(k: usize, a: *const f32, b: *const f32, c: *m
         tile!(cj, acc, va => _mm256_storeu_ps(cj, _mm256_fmadd_ps(va, acc, _mm256_loadu_ps(cj))))
     }
 }
+
+// Direct (zero-pack) NN kernels: A, B and C read in place, column-major. 8 accumulators, 2 A loads, 4 broadcasts
+// and 8 FMAs per k-step; 13 ymm live, so alpha and beta stay in registers and one k-loop serves every beta.
+macro_rules! direct {
+    ($(#[$m:meta])* fn $name:ident, $t:ty, $h:expr, $zero:ident, $set1:ident, $loadu:ident, $storeu:ident,
+     $bcast:ident, $fmadd:ident, $mul:ident) => {
+        $(#[$m])*
+        /// # Safety
+        /// CPU has AVX2+FMA; `a + p*lda .. a + p*lda + 2*H` (H = 4 for f64, 8 for f32) is readable for every p < k;
+        /// `b + j*ldb .. b + j*ldb + k` is readable for every j < 4; `c + j*ldc .. c + j*ldc + 2*H` is readable and
+        /// writable for every j < 4. With `beta == 0.0`, C is never read.
+        #[inline(never)]
+        #[target_feature(enable = "avx2,fma")]
+        pub unsafe fn $name(k: usize, a: *const $t, lda: usize, b: *const $t, ldb: usize,
+                            c: *mut $t, ldc: usize, alpha: $t, beta: $t) {
+            let mut acc = [[$zero(); 2]; 4]; // acc[j][h]: rows h*H..h*H+H of column j
+            // wrapping_add: column bases past the caller's B are never dereferenced (k == 0 reads nothing).
+            let bc = [b, b.wrapping_add(ldb), b.wrapping_add(2 * ldb), b.wrapping_add(3 * ldb)];
+            for p in 0..k {
+                // SAFETY: p < k, so a + p*lda + 0..2H and bc[j] + p (j < 4) lie in the caller's A and B (see # Safety);
+                // indexing by p never forms a pointer past the last column of A, which may end at lda*(k-1) + 2H.
+                unsafe {
+                    let ap = a.add(p * lda);
+                    let (a0, a1) = ($loadu(ap), $loadu(ap.add($h)));
+                    for (j, col) in acc.iter_mut().enumerate() {
+                        let bj = $bcast(&*bc[j].add(p));
+                        col[0] = $fmadd(a0, bj, col[0]);
+                        col[1] = $fmadd(a1, bj, col[1]);
+                    }
+                }
+            }
+            let va = $set1(alpha);
+            if beta == 0.0 { // C may hold NaN: store alpha*acc, never load C.
+                for j in 0..8 {
+                    // SAFETY: c + (j/2)*ldc + (j%2)*H .. +H lies in the caller's C tile (column j/2 < 4).
+                    unsafe { $storeu(c.add((j / 2) * ldc + (j % 2) * $h), $mul(va, acc[j / 2][j % 2])) }
+                }
+            } else {
+                let vb = $set1(beta);
+                for j in 0..8 {
+                    // SAFETY: as above; the tile is also readable.
+                    unsafe {
+                        let cj = c.add((j / 2) * ldc + (j % 2) * $h);
+                        $storeu(cj, $fmadd(vb, $loadu(cj), $mul(va, acc[j / 2][j % 2])));
+                    }
+                }
+            }
+        }
+    };
+}
+
+direct!(
+    /// Direct NN kernel: C[0..8, 0..4] = alpha * A[0..8, 0..k] * B[0..k, 0..4] + beta * C, all column-major,
+    /// read in place: A(i, p) = a[i + p*lda], B(p, j) = b[p + j*ldb], C(i, j) = c[i + j*ldc].
+    fn bismuth_ukr_f64_8x4_direct, f64, 4, _mm256_setzero_pd, _mm256_set1_pd, _mm256_loadu_pd, _mm256_storeu_pd,
+    _mm256_broadcast_sd, _mm256_fmadd_pd, _mm256_mul_pd);
+direct!(
+    /// Same for f32 with a 16x4 tile: A(i, p) = a[i + p*lda] for i in 0..16.
+    fn bismuth_ukr_f32_16x4_direct, f32, 8, _mm256_setzero_ps, _mm256_set1_ps, _mm256_loadu_ps, _mm256_storeu_ps,
+    _mm256_broadcast_ss, _mm256_fmadd_ps, _mm256_mul_ps);
