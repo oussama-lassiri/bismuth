@@ -39,7 +39,9 @@ Single-core bandwidth on CPU 4 (measured): 28.1 GB/s read, 16.9 GB/s copy. The t
 ### Next steps, in order
 1. (done) I5 committed.
 2. **Stage 4 commit A**: `tickets/S4A-T1.md` was dispatched to a Claude builder at the end of this leg; process its
-   result (gate with cap accepted+120, audit, commit), or re-dispatch the ticket if the thread is gone. (shared packed B, dynamic 48x256 / 96x256 C units over full
+   result (gate with cap accepted+120, audit, commit), or re-dispatch the ticket if the thread is gone.
+   In flight: T3 task `node:delegated-task:command%3Amcp%3A907f1ed5-1596-4747-9062-f0bb105d564b%3Adelegate-task%3Ab899448d-8819-4bd8-a88e-cd4f7284d9cf`
+   (Claude Opus 5.5, effort high). Its uncommitted edits land in src/blis.rs of this checkout. (shared packed B, dynamic 48x256 / 96x256 C units over full
    k, `std::thread::scope`, raw-pointer C with SAFETY). Measure median of 3 runs on `large-24t` and `large-8p`.
 3. Stage 4 commit B: persistent spin-then-park pool (removes per-call spawns; measure on 1024³ rows), then
    per-core-type KC for E-cores (KC 384 panels overflow their 32 KiB L1d: E-core 1T is 28.6 vs OpenBLAS 30.2).
