@@ -532,6 +532,11 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.97 / 172.50. Numerical regre
 2026-12-11 · B2final on 3b9be95 · tested tree `3e162f7ddf` · load 3.31 · gate PASS 80/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.96 / 172.15. Plane length capped at 9 × 2048² scalars, with one extra tile of unscaled complex sums for longer reductions. Both precisions passed the 13-wide forced tiling sweep and 145 real boundary cases each against OpenBLAS. MAX times two cancelling partial sums now gives zero. Workspace safety change, no speed claim.
 
+## Row 46 (B1last) avoid queueing moderate concurrent products on busy scratch
+
+2026-12-11 · B1last on db98095 · tested tree `be196283c0` · load 3.77 · gate PASS 13/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.88 / 172.06. 24 CPUs, medians of three. 16 concurrent 256³ f64 calls fell from 2.632 to 2.418 ms (+8.9% throughput) and from 2.564 to 2.455 ms (+4.4%) in the one-thread-per-caller control. The latter OpenBLAS control still won at 1.728 ms. CPU use was low for both. The unchanged larger 8 × 512³ path took 4.157 vs 4.136 ms and 4.123 vs 4.013 ms. Earlier unconditional fallback slowed that path. Only 2²⁴ ≤ mnk < 2²⁶ avoids waiting for shared buffers on contention. Both precisions passed the 16-caller padded stress test. See concurrent-old and concurrent-new.
+
 ## Killed hypotheses
 
 - 2026-12-11, overlap the next Cholesky diagonal with trailing GEMM/SYRK, 24 cores, three-sample medians.

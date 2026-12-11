@@ -1,7 +1,7 @@
 //! BLIS 5-loop driver (SPEC.md section 6), generic over f64/f32: packs A and B, feeds one MR x NR micro-kernel tile at a time.
 use crate::ukr::{bismuth_ukr_f32_16x4_direct, bismuth_ukr_f32_16x6, bismuth_ukr_f32_16x6_direct, bismuth_ukr_f64_8x4_direct, bismuth_ukr_f64_8x6, bismuth_ukr_f64_8x6_direct};
 use std::cell::RefCell;
-use std::sync::{atomic::{AtomicUsize, Ordering::Relaxed}, Mutex};
+use std::sync::{atomic::{AtomicUsize, Ordering::Relaxed}, Mutex, TryLockError};
 const MC: usize = 288; const NC: usize = 4080;
 thread_local!(static BUF64: RefCell<(Vec<f64>, Vec<f64>)> = const { RefCell::new((Vec::new(), Vec::new())) };
               static BUF32: RefCell<(Vec<f32>, Vec<f32>)> = const { RefCell::new((Vec::new(), Vec::new())) });
@@ -111,13 +111,18 @@ fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(ukr: unsafe fn(usi
     }
     let ((rsa, csa), (rsb, csb)) = (if ta { (lda, 1) } else { (1, lda) }, if tb { (ldb, 1) } else { (1, ldb) });
     let (kb, mb) = (k.div_ceil(k.div_ceil(KC)), m.div_ceil(m.div_ceil(MC)).next_multiple_of(MR)); // even blocks; mb < MC + MR
-    let threads = if m.saturating_mul(n).saturating_mul(k) >= 1 << 24 { crate::pool::threads() } else { 1 };
-    if threads > 1 {
+    let work = m.saturating_mul(n).saturating_mul(k);
+    let threads = if work >= 1 << 24 { crate::pool::threads() } else { 1 };
+    // Below 2^26 queueing on a busy shared buffer costs more than running serially, so only take it if free.
+    let guard = if threads <= 1 { None } else if work < 1 << 26 {
+        match shb.try_lock() { Ok(g) => Some(g), Err(TryLockError::Poisoned(e)) => Some(e.into_inner()), Err(TryLockError::WouldBlock) => None }
+    } else { Some(shb.lock().unwrap_or_else(|e| e.into_inner())) };
+    if let Some(mut v) = guard {
         // Per k block: pack A (m x kc, MR-row panels) and B (kc x n, NR-column panels) once, shared by all participants,
         // then compute MT x NT tiles of C (edge tiles smaller). Panel ir/MR of A starts at ir*kc, panel jr/NR of B at jr*kc.
         const MT: usize = 48; const NT: usize = 48;
         assert!(MT % MR == 0 && NT % NR == 0, "tiles hold whole micro-tiles except at the m/n edges");
-        let (mp, np, al, mut v) = (m.div_ceil(MR), n.div_ceil(NR), 64 / size_of::<T>(), shb.lock().unwrap_or_else(|e| e.into_inner()));
+        let (mp, np, al) = (m.div_ceil(MR), n.div_ceil(NR), 64 / size_of::<T>());
         let (va, vb) = &mut *v;
         // Two buffer sets per Vec (set 1 starts sa / sb after set 0, both 64-byte aligned): block r is packed into set r % 2.
         let (sa, sb, blocks) = ((mp * MR * kb).next_multiple_of(al), (np * NR * kb).next_multiple_of(al), k.div_ceil(kb));
