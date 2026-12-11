@@ -5,30 +5,27 @@ step. Newest entry first.
 
 ---
 
-## Astra follow-through · C2
+## Astra follow-through · C1z
 
-The commit containing this entry includes C2. Its gate passed. `main` tracks accepted commits on
+The commit containing this entry includes C1z. Its gate passed. `main` tracks accepted commits on
 `astra-interim`. Recent commits before this one
 
+- d3e7e3d bench: compare rook and global pivoting with separate residuals (Cpivot)
+- 606d354 feat: blocked LU with rook pivoting (C2)
 - 61fba1a bench: verify and time Cholesky factorization and inversion (Cspd)
 - be2f9f2 bench: separate pure f64 and verified mixed-precision solves and inverses (Creal)
 - edebdd8 bench: measure partial-pivot LU and reconstruct both factors (Clu)
-- d5c95db feat: residual-verified mixed-precision solve and inversion (C4)
-- 0a3928c bench: compare batches and concurrent callers (Bgroup)
 
 Gate control at 2048³ on one core, in GFLOP/s. Multi-core gate samples are diagnostics only.
 
 | Precision | OpenBLAS | Bismuth |
 |---|---:|---:|
-| f64 | 76.14 | 84.93 |
-| f32 | 167.78 | 172.40 |
+| f64 | 76.22 | 85.64 |
+| f32 | 166.31 | 172.22 |
 
-Real LAPACK comparisons are wired. Rook search accepts a pivot maximal in both its row and its column. DGETC2
-does a complete global search. Their residuals are comparable, their permutations can differ. Next are complex
-solves, independent test coverage and performance checks. Early measurements show penalties for small parallel
-subproblems, and the 8P gap has yet to close.
+Rook and complex pivoting are integrated. Complex division rescales near the range limit. Next are complex inversion, test suites and panel overlap. Current bottlenecks are solver dependencies and the cost of 3M planes.
 
-Evidence in `../bismuth-coordinator/iter/C2.out`, `.test`, `.review`. See BENCHLOG for killed attempts.
+Evidence in `../bismuth-coordinator/iter/C1z.out`, `.test`, `.review`. See BENCHLOG for killed attempts.
 No sweep tag. Earlier in-flight lists below are historical.
 
 ## 2026-12-11 (leg 3, in progress): Stages A-D brief ("dominance")

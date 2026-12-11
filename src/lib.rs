@@ -26,6 +26,8 @@ pub mod refine;
 pub use refine::{solve_f64_ir, invert_f64_ir};
 pub mod pivot;
 pub use pivot::{getrf_full_piv};
+pub mod zlu;
+pub use zlu::{zgetrf, zgetrs};
 mod blis;
 mod pool;
 mod ukr;

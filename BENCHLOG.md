@@ -482,6 +482,11 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.93 / 172.40. A new operation
 2026-12-11 · Cpivot on 606d354 · tested tree `b151514b00` · load 5.66 · gate PASS 26/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.57 / 172.00. Both paths must reconstruct permuted dense random inputs, with the pivot rule stated on the row.
 
+## Row 36 (C1z) complex LU and triangular solves
+
+2026-12-11 · C1z on d3e7e3d · tested tree `540828faee` · load 6.07 · gate PASS 113/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.64 / 172.22. Partial row pivoting with interleaved complex double precision, tested before timing.
+
 ## Killed hypotheses
 
 - Huge pages for the pack buffers (2 MiB-aligned, MADV_HUGEPAGE before first touch; THP is in `madvise` mode):
