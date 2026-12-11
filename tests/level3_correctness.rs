@@ -98,3 +98,103 @@ fn trsm_suite<T: Copy + Into<f64>>(eps: f64, cast: fn(f64) -> T, ours: Trsm<T>, 
 fn trsm_vs_openblas_f64() { trsm_suite::<f64>(f64::EPSILON, |x| x, trsm_f64, "cblas_dtrsm", 1e-6) }
 #[test]
 fn trsm_vs_openblas_f32() { trsm_suite::<f32>(f32::EPSILON as f64, |x| x as f32, trsm_f32, "cblas_strsm", 1e-3) }
+use bismuth::{gemm_f32, gemm_f64, syrk_f32, syrk_f64, batch::*, Transpose::{NoTrans, Trans}};
+type CSyrk<T> = unsafe extern "C" fn(c_int, c_int, c_int, c_int, c_int, T, *const T, c_int, T, *mut T, c_int);
+type Syrk<T> = fn(Layout, Uplo, Transpose, usize, usize, T, &[T], usize, T, &mut [T], usize);
+type Gemm<T> = fn(Layout, Transpose, Transpose, usize, usize, usize, T, &[T], usize, &[T], usize, T, &mut [T], usize);
+type Batched<T> = fn(Layout, Transpose, Transpose, usize, usize, usize, T, &[&[T]], usize, &[&[T]], usize, T, &mut [&mut [T]], usize);
+type Strided<T> = fn(Layout, Transpose, Transpose, usize, usize, usize, T, &[T], usize, usize, &[T], usize, usize, T, &mut [T], usize, usize, usize);
+/// (ld, minimal length) of an `r x c` matrix whose leading dimension has `pad` extra slots, by the gemm storage rule.
+fn store(col: bool, r: usize, c: usize, pad: usize) -> (usize, usize) {
+    let ((minor, major), ld) = (if col { (r, c) } else { (c, r) }, if col { r } else { c }.max(1) + pad);
+    (ld, if minor == 0 || major == 0 { 0 } else { ld * (major - 1) + minor })
+}
+fn syrk_suite<T: Copy + Into<f64>>(eps: f64, cast: fn(f64) -> T, bits: fn(T) -> u64, snan: T, big: i32, ours: Syrk<T>, sym: &str) {
+    let _lock = OPENBLAS.lock().unwrap_or_else(|e| e.into_inner());
+    // SAFETY: the OPENBLAS lock makes this test thread the only one using OpenBLAS; this precedes every other call.
+    unsafe { Lib::blas().set_threads(1) };
+    // SAFETY: OpenBLAS's cblas_dsyrk / cblas_ssyrk have exactly the CSyrk<f64> / CSyrk<f32> signature.
+    let ob: CSyrk<T> = unsafe { Lib::blas().sym(sym) };
+    let (mut fails, mut cases, mut seed) = (Vec::<String>::new(), 0, 0xB3E0_5112u64);
+    for (fi, (n, k), pad) in (0..8).flat_map(|f| [(1, 1), (5, 3), (9, 17), (65, 7), (129, 33), (130, 65)].into_iter().flat_map(move |s| [0, 3].map(move |p| (f, s, p)))) {
+        let (col, up, tr) = (fi & 1 == 0, fi & 2 == 0, fi & 4 != 0);
+        let (l, u, t) = ([Layout::ColMajor, Layout::RowMajor][fi & 1], [Uplo::Upper, Uplo::Lower][fi >> 1 & 1], [NoTrans, Trans][fi >> 2]);
+        let (tag, _) = (format!("{l:?} {u:?} {t:?} n {n} k {k} pad {pad}"), cases += 4);
+        let lda_len = |k: usize| if tr { store(col, k, n, pad) } else { store(col, n, k, pad) };
+        let ((lda, alen), (ldc, clen)) = (lda_len(k), store(col, n, n, pad));
+        let in_tri = |x: usize| { let (r, s) = (x % ldc, x / ldc); let (i, j) = if col { (r, s) } else { (s, r) }; r < n && if up { i <= j } else { i >= j } };
+        let a: Vec<T> = (0..alen).map(|x| cast(if x % lda < if col == tr { k } else { n } { lcg(&mut seed, -1.0, 1.0) } else { f64::NAN })).collect();
+        for (alpha, beta, fill) in [(0.75, 0.5, None), (-1.25, 0.0, Some(f64::NAN))] { // beta 0: NaN in C is overwritten
+            let c0: Vec<T> = (0..clen).map(|x| cast(if !in_tri(x) { SENTINEL } else { fill.unwrap_or_else(|| lcg(&mut seed, -1.0, 1.0)) })).collect();
+            let (mut got, mut want) = (c0.clone(), c0.clone());
+            // SAFETY: a, want have minimal CBLAS lengths for these flags and sizes (far inside c_int); the lock gives sole use.
+            unsafe { ob(101 + col as c_int, 121 + !up as c_int, 111 + tr as c_int, n as c_int, k as c_int, cast(alpha),
+                        a.as_ptr(), lda as c_int, cast(beta), want.as_mut_ptr(), ldc as c_int) };
+            ours(l, u, t, n, k, cast(alpha), &a, lda, cast(beta), &mut got, ldc);
+            let (g, w): (Vec<f64>, Vec<f64>) = (0..clen).filter(|&x| in_tri(x)).map(|x| (got[x].into(), want[x].into())).unzip();
+            let err = g.iter().zip(&w).fold(0.0f64, |e, (g, w)| e.max((g - w).abs()));
+            if let Some(x) = (0..clen).find(|&x| !in_tri(x) && bits(got[x]) != bits(c0[x])) {
+                fails.push(format!("{tag} beta {beta}: opposite triangle or padding modified at {x}"));
+            } else if err > 8.0 * eps * (k as f64 + 2.0) || !g.iter().chain(&w).all(|v| v.is_finite()) { // max is NaN-blind
+                fails.push(format!("{tag} beta {beta}: err {err:e}, {} non-finite", g.iter().chain(&w).filter(|v| !v.is_finite()).count()));
+            }
+        }
+        let c0: Vec<T> = (0..clen).map(|x| if in_tri(x) { snan } else { cast(SENTINEL) }).collect();
+        for (kk, alpha, a) in [(k, 0.0, vec![cast(f64::NAN); alen]), (0, 1.0, vec![])] { // beta 1: C bit-identical, sNaN too
+            let mut got = c0.clone();
+            ours(l, u, t, n, kk, cast(alpha), &a, lda_len(kk).0, cast(1.0), &mut got, ldc);
+            if got.iter().zip(&c0).any(|(g, c)| bits(*g) != bits(*c)) { fails.push(format!("{tag} k {kk} alpha {alpha} beta 1: C changed")) }
+        }
+    }
+    for fi in 0..4 { // sparse k = 513: 257 squares of 2^big would overflow before alpha = 2^-16 scales them
+        let (l, u) = ([Layout::ColMajor, Layout::RowMajor][fi & 1], [Uplo::Upper, Uplo::Lower][fi >> 1]);
+        let a: Vec<T> = (0..513).map(|p| cast(if p % 2 == 0 { 2f64.powi(big) } else { 0.0 })).collect();
+        let (mut c, want, _) = (vec![cast(f64::NAN)], 257.0 * 2f64.powi(2 * big - 16), cases += 1);
+        ours(l, u, Trans, 1, 513, cast(2f64.powi(-16)), &a, if fi & 1 == 0 { 513 } else { 1 }, cast(0.0), &mut c, 1);
+        if c[0].into() != want { fails.push(format!("sparse overflow {l:?} {u:?}: {} != {want:e}", c[0].into())) }
+    }
+    println!("{sym}: {cases} cases, {} failed", fails.len());
+    assert!(fails.is_empty(), "{} of {cases} cases failed:\n{}", fails.len(), fails[..fails.len().min(10)].join("\n"));
+}
+#[test]
+fn syrk_against_openblas() {
+    syrk_suite::<f64>(f64::EPSILON, |x| x, f64::to_bits, f64::from_bits(0x7FF0_0000_0000_0001), 508, syrk_f64, "cblas_dsyrk");
+    syrk_suite::<f32>(f32::EPSILON as f64, |x| x as f32, |x| x.to_bits() as u64, f32::from_bits(0x7F80_0001), 60, syrk_f32, "cblas_ssyrk");
+}
+/// Both batch APIs against one gemm per item, bit-exact over all of C (strided gaps included).
+fn batch_suite<T: Copy + Send + Sync>(cast: fn(f64) -> T, bits: fn(T) -> u64, gemm: Gemm<T>, batched: Batched<T>, strided: Strided<T>) {
+    let mut seed = 0xB3E0_BA7Cu64;
+    let mut rnd = |n: usize| -> Vec<T> { (0..n).map(|_| cast(lcg(&mut seed, -1.0, 1.0))).collect() };
+    let same = |x: &[T], y: &[T]| x.len() == y.len() && x.iter().zip(y).all(|(p, q)| bits(*p) == bits(*q));
+    // (64, 64, 64, 16): batch * m * n * k = 2^22 >= 2^20 takes the pool path on more than one thread.
+    for (fi, (m, n, k, batch)) in (0..8).flat_map(|f| [(5, 7, 3, 6), (64, 64, 64, 16), (3, 2, 0, 4), (9, 1, 5, 1)].map(move |s| (f, s))) {
+        let (col, l, ta, tb) = (fi & 1 == 0, [Layout::ColMajor, Layout::RowMajor][fi & 1], [NoTrans, Trans][fi >> 1 & 1], [NoTrans, Trans][fi >> 2]);
+        let ((ar, ac), (br, bc)) = (if ta == Trans { (k, m) } else { (m, k) }, if tb == Trans { (n, k) } else { (k, n) });
+        let ((lda, alen), (ldb, blen), (ldc, clen)) = (store(col, ar, ac, 1), store(col, br, bc, 2), store(col, m, n, 1));
+        let (sb, sc, tag) = (blen + 1, clen + 2, format!("{l:?} {ta:?} {tb:?} {m}x{n}x{k} batch {batch}")); // gaps stay untouched
+        let (a, b, c0) = (rnd((alen + 3) * batch), rnd(sb * batch), rnd(sc * batch));
+        for sa in [alen + 3, 0] { // 0: every item broadcasts A item 0
+            let (mut want, mut got, mut got2) = (c0.clone(), c0.clone(), c0.clone());
+            for i in 0..batch { gemm(l, ta, tb, m, n, k, cast(0.75), &a[i * sa..], lda, &b[i * sb..], ldb, cast(-0.5), &mut want[i * sc..], ldc) }
+            strided(l, ta, tb, m, n, k, cast(0.75), &a, lda, sa, &b, ldb, sb, cast(-0.5), &mut got, ldc, sc, batch);
+            assert!(same(&got, &want), "strided {tag} stride_a {sa}: differs from per-item gemm");
+            let (ai, bi): (Vec<&[T]>, Vec<&[T]>) = (0..batch).map(|i| (&a[i * sa..][..alen], &b[i * sb..][..blen])).unzip();
+            batched(l, ta, tb, m, n, k, cast(0.75), &ai, lda, &bi, ldb, cast(-0.5), &mut got2.chunks_mut(sc).map(|c| &mut c[..clen]).collect::<Vec<_>>(), ldc);
+            assert!(same(&got2, &want), "batched {tag} stride_a {sa}: differs from per-item gemm");
+        }
+    }
+    let (keep, ones) = (rnd(8), [cast(1.0); 4]);
+    let mut c = keep.clone();
+    strided(Layout::ColMajor, NoTrans, NoTrans, 2, 2, 2, cast(1.0), &[], 2, 4, &[], 2, 4, cast(0.0), &mut c, 2, 4, 0);
+    batched(Layout::ColMajor, NoTrans, NoTrans, 2, 2, 2, cast(1.0), &[], 2, &[], 2, cast(0.0), &mut [], 2);
+    assert!(same(&c, &keep), "empty batch modified C");
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| // stride_c 3 < C extent 4: items would overlap
+        strided(Layout::ColMajor, NoTrans, NoTrans, 2, 2, 1, cast(1.0), &ones, 2, 2, &ones, 1, 2, cast(0.0), &mut c, 2, 3, 2)));
+    let msg = r.err().and_then(|e| e.downcast_ref::<String>().cloned()).unwrap_or_default();
+    assert!(msg.contains("stride_c") && same(&c, &keep), "overlapping C: panic {msg:?}, C unchanged {}", same(&c, &keep));
+}
+#[test]
+fn batch_against_gemm() {
+    batch_suite::<f64>(|x| x, f64::to_bits, gemm_f64, gemm_batched_f64, gemm_strided_batched_f64);
+    batch_suite::<f32>(|x| x as f32, |x| x.to_bits() as u64, gemm_f32, gemm_batched_f32, gemm_strided_batched_f32);
+}

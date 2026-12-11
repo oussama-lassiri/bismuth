@@ -497,6 +497,11 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.57 / 171.65. First complex i
 2026-12-11 · Cz on 57e3f06 · tested tree `d4f4ff9431` · load 4.16 · gate PASS 70/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.86 / 172.28. The correctness checks use independent products on the original input.
 
+## Row 39 (B3e) cover SYRK triangles and both batch interfaces
+
+2026-12-11 · B3e on de1729c · tested tree `a876a98bda` · load 1.46 · gate PASS 100/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.27 / 172.36. Numerical regression suite in tests/level3_correctness.rs. No change to production code.
+
 ## Killed hypotheses
 
 - Huge pages for the pack buffers (2 MiB-aligned, MADV_HUGEPAGE before first touch; THP is in `madvise` mode):
