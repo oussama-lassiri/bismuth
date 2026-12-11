@@ -90,6 +90,9 @@ where T: Copy + Send + Sync + PartialOrd + Sub<Output = T> + Mul<Output = T> + D
         return info;
     }
     let n1 = (k / 2 / 8 * 8).max(8); // split on min(m, n), so n1 < m and n1 < n also for wide blocks
+    // A wide, fixed-depth Schur update replaces most of the large triangular solve.
+    // Avoid skinny panels and keep the reduction tree logarithmic even for huge inputs.
+    let n1 = if crate::pool::threads() > 1 { n1.min((k / 256 * 8).max(256)) } else { n1 };
     let n2 = n - n1;
     let ((l, r), (p1, p2)) = (a.split_at_mut(n1 * lda), ipiv.split_at_mut(n1));
     let e1 = rec(o, s, m, n1, l, lda, p1);
@@ -143,7 +146,8 @@ where T: Copy + PartialOrd + Sub<Output = T> + Mul<Output = T> + Div<Output = T>
     o.4.with(|s| {
         let s = &mut *s.borrow_mut();
         trtri(o, s, n, a, lda);
-        let nb = n.min(64); // W = strict lower of L's column block, rows j..n, ld n: n * nb scratch
+        // Wider panels let many threads share the trailing update. Limit scratch to n × 512.
+        let nb = if crate::pool::threads() > 1 { (n / 128 * 32).clamp(64, 512).min(n) } else { n.min(64) };
         if s.len() < n * nb { s.resize(n * nb, zero) }
         let mut j = (n - 1) / nb * nb;
         loop { // X[:, j..j+jb] = (U^-1[:, j..j+jb] - X[:, j+jb..] L[j+jb.., j..j+jb]) L[j..j+jb, j..j+jb]^-1

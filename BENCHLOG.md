@@ -629,7 +629,14 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.76 / 170.69. Six TRSM cases 
 2026-12-11 · P-SY1s on 874e963 · tested tree `b3183a0a19` · load 9.09 · gate PASS 49/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.58 / 172.10. On 24 cores, 1024 / 2048 / 4096 f64 fell from 3.491 / 16.909 / 135.102 to 1.405 / 10.481 / 81.139 ms, f32 from 1.833 / 8.586 / 64.860 to 0.719 / 5.119 / 40.089. All six beat OpenBLAS by 1.56–1.95×. Repeat runs before the final beta guard showed similar Bismuth times. Nonzero beta stays on the prior path to preserve cancellation across K panels. Reproduced finite f32/f64 cancellation at n=256,513 in both triangles. Cholesky timings varied, no speedup claimed there.
 
+## Row 57 (P-L3I1) shift parallel factorization and inversion work to wide GEMMs
+
+2026-12-11 · P-L3I1 on dea6a80 · tested tree `be93846895` · load 5.01 · gate PASS 6/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.91 / 172.01. 24-core GETRF at 1024 / 2048 / 4096 measured 4.128 / 16.208 / 97.189 ms against OpenBLAS 4.618 / 17.073 / 105.067. GETRI from factors took 8.063 / 31.571 / 184.874 ms versus 11.035 / 54.604 / 436.925. Full 2048 / 4096 inverses from A took 51.611 / 345.348 vs 86.838 / 485.787 ms. Residuals within bound, variable CPU occupancy. Panel scratch increases from n × 64 to at most n × 512 on parallel calls. The triangular inversion workspace already grows quadratically.
+
 ## Killed hypotheses
+
+- Z2. Independent column and row strips reduced 24-core ZGETRI 4096 to 871.799 ms, but split range decisions could erase the small imaginary component next to a huge RHS. Z2b bounded growth and passed eight extreme RHS probes (848.140 ms), but a narrower 256-deep update can switch from packed accumulation to independent 64-term partials. Terms 2^55, −2^55, 1 can lose the last unit. Reject both. Preserve full update shapes and parallelize substitution or packing separately.
 
 - Hsafe / Hfix. Validating squared input magnitudes missed a small entry generated inside W11. Hsafe passed six routine tests but took 191.998 vs 182.749 ms for POTRI 4096 on 24 cores. Guarding computed blocks and scaling each term separately still turns an exact cancellation into Inf − Inf on a 33×33 factor with entries 2^650 and 2^-400. The H3guard combination was faster at 4096 on one core (718.646 vs 906.398 ms) and slower on 24 (245.189 ms), and could overflow within a split dot. Rejected both policies. Evaluate cancellation before scaling in extended exponent range.
 - T2, T3a. Unconditional width blocking can change a packed 128-deep reduction into two 64-term partial sums. Terms −1e308 at 0 and +1e308 at 64 and 65 make the latter overflow. Restrict splits to paths with matching inner reductions.
