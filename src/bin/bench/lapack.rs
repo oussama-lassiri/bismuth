@@ -3,6 +3,7 @@ use super::*;
 pub(super) type Stats = (f64, f64);
 
 pub(super) fn timed<T: Copy>(input: &[T], mut call: impl FnMut(&mut [T])) -> (Vec<T>, Stats) {
+    wait_idle();
     let mut out = input.to_vec();
     call(&mut out);
     let mut sample = || {
@@ -43,6 +44,7 @@ pub(super) fn norm(x: &[f64], n: usize) -> f64 {
 }
 /// Relative infinity-norm residual of a*b - rhs. Factor checks divide only by the input norm.
 pub(super) fn residual(n: usize, a: &[f64], b: &[f64], mut rhs: Vec<f64>, factor: bool) -> f64 {
+    wait_idle();
     assert_eq!(a.len(), n*n); assert_eq!(b.len(), rhs.len()); assert_eq!(b.len()%n, 0);
     let mut scale = norm(&rhs,n);
     if !factor { scale += norm(a,n)*norm(b,n) }

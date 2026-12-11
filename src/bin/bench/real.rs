@@ -27,6 +27,7 @@ pub(super) fn solves(th: &str, n: usize) {
     report("gesv",n,"f64",th,ot,bt,[xe,solve_err(&y[n*n..])],tol);
     drop((x,y));
     let (mut factors,mut work) = (a.clone(),vec![0.;n*128]);
+    wait_idle();
     factor(n,&mut factors,&mut op,rf);
     let mut inv = |m: &mut [f64], piv: &[i32]| {
         // SAFETY: n*n LU with n pivots from dgetrf, length-128n workspace and valid leading dimension.
@@ -55,6 +56,7 @@ pub(super) fn solves(th: &str, n: usize) {
     for inverse in [false,true] {
         let solve = || if inverse { bismuth::invert_f64_ir(n,&a) }
             else { bismuth::solve_f64_ir(n,1,&a,&system[n*n..]) }.unwrap();
+        wait_idle();
         drop(solve()); // warmup
         let sample = || {
             let (c,t) = (cpu_secs(),Instant::now());

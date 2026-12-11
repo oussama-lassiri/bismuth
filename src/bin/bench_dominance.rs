@@ -49,12 +49,45 @@ fn cpu_secs() -> f64 {
     let mut ts = [0i64; 2]; // SAFETY: `ts` is a valid, writable struct timespec; 2 = CLOCK_PROCESS_CPUTIME_ID.
     (unsafe { clock_gettime(2, &mut ts) } == 0).then(|| ts[0] as f64 + ts[1] as f64 * 1e-9).expect("clock_gettime")
 }
+/// A previous call can return while its workers still spin on the same CPUs.
+/// Before either library warms up, wait for every other task in this child
+/// (the BLAS, LAPACK and Rust pools) to park. No wait inside a timed group.
+fn wait_idle() {
+    fn snapshot() -> Option<Vec<(u32,u64)>> {
+        let mut parked = Vec::new();
+        for entry in std::fs::read_dir("/proc/self/task").expect("task list") {
+            let task = entry.expect("task");
+            let tid: u32 = task.file_name().to_str().unwrap().parse().unwrap();
+            if tid == std::process::id() { continue; } // suite runs on its child main thread
+            let read = |file| match std::fs::read_to_string(task.path().join(file)) {
+                Ok(data) => Some(data),
+                // Linux procfs can report ENOENT or ESRCH as a thread exits.
+                Err(e) if matches!(e.raw_os_error(), Some(2 | 3)) => None,
+                Err(e) => panic!("worker {tid} {file}: {e}"),
+            };
+            let stat = read("stat")?;
+            if !stat.rsplit_once(") ")?.1.starts_with("S ") { return None; }
+            let ns = read("schedstat")?.split_whitespace().next()?.parse().expect("CPU ns");
+            parked.push((tid,ns));
+        }
+        parked.sort_unstable();
+        Some(parked)
+    }
+    let start = Instant::now();
+    loop {
+        let before = snapshot();
+        std::thread::sleep(Duration::from_millis(2));
+        if before.is_some() && before == snapshot() { return; }
+        assert!(start.elapsed() < Duration::from_secs(3), "workers still active before handoff");
+    }
+}
 fn run_for(ms: u64, f: &mut impl FnMut()) -> f64 { // >= 1 call and >= `ms`; returns seconds per call
     let (t, mut n) = (Instant::now(), 0u32);
     loop { f(); n += 1; if t.elapsed() >= Duration::from_millis(ms) { return t.elapsed().as_secs_f64() / n as f64 } }
 }
 /// Warmup >= 50 ms, then 3 consecutive >= 30 ms reps -> (s/call, process cpu/wall) of the median-time rep.
 fn time3(mut f: impl FnMut()) -> (f64, f64) {
+    wait_idle();
     run_for(50, &mut f);
     let mut rep = || { let (w, c) = (Instant::now(), cpu_secs()); let t = run_for(30, &mut f);
         (t, (cpu_secs() - c) / w.elapsed().as_secs_f64()) };
@@ -141,6 +174,7 @@ pub fn run() {
     }
     let cats: Vec<&str> = if args.is_empty() { CATS.to_vec() } else { args.iter().map(String::as_str).collect() };
     println!("# bismuth bench_dominance\nOpenBLAS BLAS   = {} ({})", Lib::blas().path(), corename());
+    println!("All worker pools park before each warmup. Timing excludes that wait.");
     println!("Order alternates by precision or caller count. TRSM includes both RHS resets.");
     println!("load = {}", std::fs::read_to_string("/proc/loadavg").unwrap_or_default());
     let mut table = String::new();

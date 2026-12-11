@@ -19,6 +19,7 @@ fn norm(a: &[C], n: usize) -> f64 {
     assert!(v.is_finite()); v
 }
 fn error(n: usize, a: &[C], b: &[C], mut rhs: Vec<C>, factor: bool) -> f64 {
+    wait_idle();
     let d = n as i32;
     assert!([a.len(),b.len(),rhs.len()].iter().all(|&l| l==n*n));
     let den = if factor { norm(&rhs,n) } else { norm(a,n)*norm(b,n) };

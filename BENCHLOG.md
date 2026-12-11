@@ -687,6 +687,11 @@ Legacy protocol, 24 cores. Each entry gives milliseconds and Bismuth’s indepen
 | 4096 | Solve | 106.201 | 104.516, 4.989e-16 | 82.843, 6.881e-16 |
 | 4096 | Inverse from A | 468.127 | 274.453, 1.197e-15 | 729.084, 1.803e-15 |
 
+## Row 65 (P-FairC) separate worker pools before timing either library
+
+2026-12-12 · P-FairC on a735fa2 · tested tree `a8ca7e7f1b` · load 6.30 · gate PASS 39/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.96 / 172.20. A scheduler probe found 15 OpenBLAS workers consuming 570 ms of CPU during a 37.82 ms Rust 1024 POTRF group. In six instrumented Cholesky groups all pre-existing workers consumed zero CPU during Rust calls after the fix. Before either warmup and at cross-library setup boundaries, the suite now requires the same sleeping threads and identical per-thread CPU counters two milliseconds apart. It retries threads exiting during observation. The warmups, timed regions, three consecutive samples, matrices, masks, validation and reference libraries are unchanged. This addresses cross-library interference and does not count as a kernel gain. On 24 cores, the new complex LU controls for 1024 / 2048 / 4096 were 29.064 / 135.381 / 769.536 ms. Inversion from those factors took 50.400 / 224.527 / 1295.934 ms. Repeated 4096 POTRF measurements varied from 34.732 to 52.941 ms, so repeat multicore results before drawing conclusions.
+
 ## Killed hypotheses
 
 - (Persistent, serial 512³) Fusing A packing into the first six output columns achieved 160.31 f32 vs 163.98 GFLOP/s OpenBLAS. Pairing successive K steps in the packed kernel yielded 161.22 vs 163.39. G6a's eight-stream grouping for A and B delivered 160.98 vs 165.82 and 69.79 vs 73.24 f64. Dropped all three. SY3 groups only the short contiguous runs of six, where cache conflicts hurt transposed-B packing.
