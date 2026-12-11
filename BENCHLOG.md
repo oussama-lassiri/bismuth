@@ -467,6 +467,11 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.60 / 171.94. The LAPACK copy
 2026-12-11 · Creal on edebdd8 · tested tree `2a97b59b57` · load 2.62 · gate PASS 83/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 83.49 / 171.96. Pure factorization plus inverse supplies the end-to-end IR baseline. GETRI alone starts from the same existing factors for each library. Residuals are computed from the untouched system.
 
+## Row 33 (Cspd) verify and time Cholesky factorization and inversion
+
+2026-12-11 · Cspd on be2f9f2 · tested tree `e48a3e587b` · load 4.41 · gate PASS 50/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.60 / 171.66. Both libraries see the same symmetric diagonally dominant system and the same input factor for POTRI. Residuals include reconstruction of the symmetric result.
+
 ## Killed hypotheses
 
 - Huge pages for the pack buffers (2 MiB-aligned, MADV_HUGEPAGE before first touch; THP is in `madvise` mode):

@@ -8,8 +8,9 @@ use std::{ffi::c_int, hint::black_box, process::{Command, Stdio}, time::{Duratio
 mod level;
 mod groups;
 mod lapack;
+mod spd;
 mod real;
-const CATS: &[&str] = &["gemm","complex","trsm","syrk","batch","nested","nested1","solve","getrf"];
+const CATS: &[&str] = &["gemm","complex","trsm","syrk","batch","nested","nested1","solve","chol","getrf"];
 extern "C" {
     fn sched_setaffinity(pid: i32, cpusetsize: usize, mask: *const u64) -> i32;
     fn clock_gettime(clock: c_int, ts: *mut [i64; 2]) -> c_int; // struct timespec on x86_64 Linux
@@ -20,6 +21,7 @@ fn rows(cat: &str, th: &str) {
             for n in [1024,2048,4096] { match cat {
                 "getrf" => lapack::lu(th,n),
                 "solve" => real::solves(th,n),
+                "chol" => spd::run(th,n),
                 _ => unreachable!(),
             } }
         }
@@ -115,7 +117,7 @@ fn rows_gemm(th: &str) {
         |c| unsafe { sg(102, 111, 111, ni, ni, ni, 1.0, a32.as_ptr(), ni, b32.as_ptr(), ni, 0.0, c.as_mut_ptr(), ni) },
         |c| gemm_f32(ColMajor, NoTrans, NoTrans, n, n, n, 1.0, &a32, n, &b32, n, 0.0, c, n));
 }
-fn is_lapack(cat: &str) -> bool { matches!(cat, "solve" | "getrf") }
+fn is_lapack(cat: &str) -> bool { matches!(cat, "chol" | "solve" | "getrf") }
 pub fn run() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().is_some_and(|a| a == "--suite") { // child: --suite <name> <category ...>
