@@ -19,7 +19,7 @@ fn solve(n: usize, nrhs: usize, a: &[f64], b: &[f64], inverse: bool) -> Result<(
     assert!(b.len() >= nb, "bismuth::solve_f64_ir: b has {} elements, needs {nb}", b.len());
     let (a, b) = (&a[..nn], &b[..nb]);
     if nb == 0 { return Ok((Vec::new(), 0.0, false)) }
-    let (na, nbn) = (ninf(a, n, n), ninf(b, n, nrhs)); // NaN for any non-finite entry, inf on overflow
+    let (na, nbn) = (ninf(a, n, n), ninf(b, n, nrhs)); // NaN for a non-finite entry or overflow
     if !na.is_finite() || !nbn.is_finite() { return Err(n) }
     let mut x = vec![0.0; nb];
     let mut a32 = vec![0.0f32; nn];
@@ -59,7 +59,7 @@ fn refine(n: usize, nrhs: usize, a: &[f64], b: &[f64], na: f64, nb: f64, x: &mut
     for it in 0..=CORRECTIONS + 1 {
         r.copy_from_slice(b);
         if it > 0 { gemm_f64(ColMajor, NoTrans, NoTrans, n, nrhs, n, -1.0, a, n, x, n, 1.0, &mut r, n); } // x is exactly zero before the first solve.
-        let (num, nx) = (ninf(&r, n, nrhs), ninf(x, n, nrhs));
+        let (num, nx) = if it == 0 { (nb, 0.) } else { (ninf(&r, n, nrhs), ninf(x, n, nrhs)) };
         if !num.is_finite() || !nx.is_finite() { break }
         let den = na * nx + nb;
         let res = if num == 0. { 0. } else if den.is_finite() { num / den } else {
@@ -67,27 +67,43 @@ fn refine(n: usize, nrhs: usize, a: &[f64], b: &[f64], na: f64, nb: f64, x: &mut
             (num/m) / ((na/m)*nx + nb/m)
         };
         if !res.is_finite() { break }
-        if (!inverse || num < 1.) && best.as_ref().map_or(true, |(_, b)| res < *b) { best = Some((x.clone(), res)) }
+        if (!inverse || num < 1.) && best.as_ref().is_none_or(|(_, b)| res < *b) {
+            if res <= TARGET { return Some(res); } // already in x
+            if res <= 1e-13 * (n as f64).sqrt() { best = Some((x.clone(), res)) }
+        }
         if res <= TARGET || it == CORRECTIONS + 1 || res > 0.5 * prev || !solve(&mut r) { break }
         prev = res;
         x.iter_mut().zip(&r).for_each(|(x, d)| *x += d);
     }
     let (bx, res) = best?;
     *x = bx;
-    (res <= 1e-13 * (n as f64).sqrt()).then_some(res)
+    Some(res)
 }
 /// Infinity norm (max row sum of |m|) of the packed column-major `rows x cols` matrix; NaN if any entry is not finite.
 fn ninf(m: &[f64], rows: usize, cols: usize) -> f64 {
     let mut s = vec![0.0f64; rows];
-    for c in 0..cols { for (s, &v) in s.iter_mut().zip(&m[c * rows..][..rows]) { *s += if v.is_finite() { v.abs() } else { f64::NAN } } }
-    s.iter().fold(0.0, |m, &v| if v.is_nan() || v > m { v } else { m })
+    // Each strip sums its own set of rows in the original column order.
+    let sum = |i: usize, part: &mut [f64]| for c in m.chunks_exact(rows).take(cols) {
+        for (x, v) in part.iter_mut().zip(&c[i..]) { *x += v.abs(); }
+    };
+    let t = if m.len() >= 1 << 20 && rows >= 512 { crate::pool::threads() } else { 1 };
+    if t == 1 { sum(0, &mut s) } else {
+        let w = rows.div_ceil(t).next_multiple_of(32);
+        let work = Mutex::new(s.chunks_mut(w).enumerate());
+        crate::pool::run(t, &|| loop {
+            let Some((i, part)) = work.lock().unwrap().next() else { break };
+            sum(i*w, part);
+        });
+    }
+    s.into_iter().fold(0., |m, v| if !v.is_finite() { f64::NAN } else if v > m { v } else { m })
 }
 /// `dst = (src * k) as f32`, on the pool for large inputs; false if any converted value is not finite.
 fn down(src: &[f64], k: f64, dst: &mut [f32]) -> bool {
     let ok = AtomicBool::new(true);
-    let f = |s: &[f64], d: &mut [f32]| for (d, &s) in d.iter_mut().zip(s) {
-        *d = (s * k) as f32;
-        if !d.is_finite() { ok.store(false, Relaxed) }
+    let f = |s: &[f64], d: &mut [f32]| {
+        let mut finite = true;
+        for (d, &v) in d.iter_mut().zip(s) { *d = (v * k) as f32; finite &= d.is_finite(); }
+        if !finite { ok.store(false, Relaxed) }
     };
     if src.len() < 1 << 18 { f(src, dst) } else {
         let it = Mutex::new(src.chunks(1 << 15).zip(dst.chunks_mut(1 << 15)));
