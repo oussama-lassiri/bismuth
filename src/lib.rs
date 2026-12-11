@@ -24,6 +24,8 @@ pub mod cholesky;
 pub use cholesky::{potrf_f32, potrf_f64, potri_f32, potri_f64, potrs_f32, potrs_f64};
 pub mod refine;
 pub use refine::{solve_f64_ir, invert_f64_ir};
+pub mod pivot;
+pub use pivot::{getrf_full_piv};
 mod blis;
 mod pool;
 mod ukr;

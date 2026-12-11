@@ -472,6 +472,11 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 83.49 / 171.96. Pure factorizat
 2026-12-11 · Cspd on be2f9f2 · tested tree `e48a3e587b` · load 4.41 · gate PASS 50/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.60 / 171.66. Both libraries see the same symmetric diagonally dominant system and the same input factor for POTRI. Residuals include reconstruction of the symmetric result.
 
+## Row 34 (C2) blocked LU with rook pivoting
+
+2026-12-11 · C2 on 61fba1a · tested tree `f555c5d340` · load 4.94 · gate PASS 94/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.93 / 172.40. A new operation with a delayed block of 32 updates. The scratch reconstruction sweep covered 67 matrices through n=400, with worst normalized error 0.08 against a limit of 50. Not an exact global-maximum search.
+
 ## Killed hypotheses
 
 - Huge pages for the pack buffers (2 MiB-aligned, MADV_HUGEPAGE before first touch; THP is in `madvise` mode):

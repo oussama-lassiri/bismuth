@@ -5,29 +5,30 @@ step. Newest entry first.
 
 ---
 
-## Astra follow-through · Creal
+## Astra follow-through · C2
 
-The commit containing this entry includes Creal. Its gate passed. `main` tracks accepted commits on
+The commit containing this entry includes C2. Its gate passed. `main` tracks accepted commits on
 `astra-interim`. Recent commits before this one
 
+- 61fba1a bench: verify and time Cholesky factorization and inversion (Cspd)
+- be2f9f2 bench: separate pure f64 and verified mixed-precision solves and inverses (Creal)
 - edebdd8 bench: measure partial-pivot LU and reconstruct both factors (Clu)
 - d5c95db feat: residual-verified mixed-precision solve and inversion (C4)
 - 0a3928c bench: compare batches and concurrent callers (Bgroup)
-- fd9a737 bench: check complex GEMM, TRSM and SYRK at one and 24 cores (Blevel)
-- b1a15bd feat: factor, solve and invert positive definite systems (C3a)
 
 Gate control at 2048³ on one core, in GFLOP/s. Multi-core gate samples are diagnostics only.
 
 | Precision | OpenBLAS | Bismuth |
 |---|---:|---:|
-| f64 | 75.97 | 83.49 |
-| f32 | 166.85 | 171.96 |
+| f64 | 76.14 | 84.93 |
+| f32 | 167.78 | 172.40 |
 
-The benchmark now separates GETRI on precomputed factors from full inverse and verified IR. Solver correctness
-uses independent products through linked OpenBLAS. Next are Cholesky comparisons, rook LU and complex solves.
-Large host-load variation and low parallel utilization are tracked separately.
+Real LAPACK comparisons are wired. Rook search accepts a pivot maximal in both its row and its column. DGETC2
+does a complete global search. Their residuals are comparable, their permutations can differ. Next are complex
+solves, independent test coverage and performance checks. Early measurements show penalties for small parallel
+subproblems, and the 8P gap has yet to close.
 
-Evidence in `../bismuth-coordinator/iter/Creal.out`, `.test`, `.review`. See BENCHLOG for killed attempts.
+Evidence in `../bismuth-coordinator/iter/C2.out`, `.test`, `.review`. See BENCHLOG for killed attempts.
 No sweep tag. Earlier in-flight lists below are historical.
 
 ## 2026-12-11 (leg 3, in progress): Stages A-D brief ("dominance")
