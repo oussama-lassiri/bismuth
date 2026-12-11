@@ -119,7 +119,7 @@ fn syrk_suite<T: Copy + Into<f64>>(eps: f64, cast: fn(f64) -> T, bits: fn(T) -> 
     // SAFETY: OpenBLAS's cblas_dsyrk / cblas_ssyrk have exactly the CSyrk<f64> / CSyrk<f32> signature.
     let ob: CSyrk<T> = unsafe { Lib::blas().sym(sym) };
     let (mut fails, mut cases, mut seed) = (Vec::<String>::new(), 0, 0xB3E0_5112u64);
-    for (fi, (n, k), pad) in (0..8).flat_map(|f| [(1, 1), (5, 3), (9, 17), (65, 7), (129, 33), (130, 65)].into_iter().flat_map(move |s| [0, 3].map(move |p| (f, s, p)))) {
+    for (fi, (n, k), pad) in (0..8).flat_map(|f| [(1, 1), (5, 3), (9, 17), (65, 7), (129, 33), (130, 65), (257, 513)].into_iter().flat_map(move |s| [0, 3].map(move |p| (f, s, p)))) {
         let (col, up, tr) = (fi & 1 == 0, fi & 2 == 0, fi & 4 != 0);
         let (l, u, t) = ([Layout::ColMajor, Layout::RowMajor][fi & 1], [Uplo::Upper, Uplo::Lower][fi >> 1 & 1], [NoTrans, Trans][fi >> 2]);
         let (tag, _) = (format!("{l:?} {u:?} {t:?} n {n} k {k} pad {pad}"), cases += 4);
@@ -155,6 +155,17 @@ fn syrk_suite<T: Copy + Into<f64>>(eps: f64, cast: fn(f64) -> T, bits: fn(T) -> 
         let (mut c, want, _) = (vec![cast(f64::NAN)], 257.0 * 2f64.powi(2 * big - 16), cases += 1);
         ours(l, u, Trans, 1, 513, cast(2f64.powi(-16)), &a, if fi & 1 == 0 { 513 } else { 1 }, cast(0.0), &mut c, 1);
         if c[0].into() != want { fails.push(format!("sparse overflow {l:?} {u:?}: {} != {want:e}", c[0].into())) }
+    }
+    // The first K panel alone overflows if beta*C is added before cancellation.
+    let (n, k, e) = (256, 1024, if big == 60 { 126 } else { 1022 });
+    let mut a = vec![cast(0.); n*k];
+    for j in 0..k { a[j*n] = cast(1.); a[j*n+1] = cast(if j < 512 { 1. } else { -1. }); }
+    for (u, i) in [(Uplo::Upper,n), (Uplo::Lower,1)] {
+        let mut c = vec![cast(0.); n*n];
+        c[i] = cast(3. * 2f64.powi(e));
+        ours(Layout::ColMajor, u, NoTrans, n, k, cast(2f64.powi(e-8)), &a, n, cast(1.), &mut c, n);
+        assert_eq!(c[i].into(), 3. * 2f64.powi(e));
+        cases += 1;
     }
     println!("{sym}: {cases} cases, {} failed", fails.len());
     assert!(fails.is_empty(), "{} of {cases} cases failed:\n{}", fails.len(), fails[..fails.len().min(10)].join("\n"));

@@ -150,3 +150,28 @@ fn misaligned_a() {
     fails.extend(misaligned_case::<f32>(1e-4, |x| x as f32, gemm_f32, ffi_openblas::sgemm, 16, (512, 32, 1000)));
     assert!(fails.is_empty(), "{} of 180 cases failed:\n{}", fails.len(), fails[..fails.len().min(10)].join("\n"));
 }
+
+// FMA keeps the second term finite. The final row and K term hit both tails.
+#[test]
+#[cfg(target_arch = "x86_64")]
+fn fused_single_rhs() {
+    if !is_x86_feature_detected!("avx2") || !is_x86_feature_detected!("fma") { return; }
+    fn check<T: Copy + Into<f64>>(g: Gemm<T>, cast: fn(f64) -> T, huge: f64) {
+        let (m,k,ld) = (513,2049,516);
+        let mut a = vec![cast(f64::NAN); (k-1)*ld+m];
+        for col in a.chunks_mut(ld) { col[..m].fill(cast(0.)); }
+        for i in 0..m-1 { a[i] = cast(-huge); a[ld+i] = cast(huge); }
+        a[(k-1)*ld+m-1] = cast(7.);
+        for (t, inc) in [(NoTrans,1), (Transpose::Trans,3)] {
+            let mut b = vec![cast(f64::NAN); (k-1)*inc+1];
+            for v in b.iter_mut().step_by(inc) { *v = cast(1.); }
+            b[inc] = cast(2.);
+            let mut c = vec![cast(f64::NAN); m];
+            g(Layout::ColMajor,NoTrans,t,m,1,k,cast(1.),&a,ld,&b,if t==NoTrans {k} else {inc},cast(0.),&mut c,ld);
+            assert!(c[..m-1].iter().all(|&x| x.into() == cast(huge).into()));
+            assert_eq!(c[m-1].into(), 7.);
+        }
+    }
+    check(gemm_f32, |x| x as f32, 3e38);
+    check(gemm_f64, |x| x, 1e308);
+}

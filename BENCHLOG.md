@@ -644,6 +644,11 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.87 / 172.41. Both GEMV monom
 2026-12-11 · P-T4 on c21578b · tested tree `1ab48fb593` · load 4.86 · gate PASS 59/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.70 / 171.88. At 1024 / 2048 / 4096 on one P-core f32 TRSM improved 10.287 / 68.660 / 491.905 → 9.306 / 63.038 / 462.690 ms. OpenBLAS took 7.235 / 53.720 / 413.070. The audited candidate also ran all six 24-core rows faster than the paired reference, including 1.367 / 8.224 / 55.152 ms for f32. 6,336 flag and stride cases matched prior bits. Eight-term f32 dots retain fused ascending order. f64 stays on its previous algorithm.
 
+## Row 60 (P-SY2) use triangular masks for single-core symmetric products
+
+2026-12-11 · P-SY2 on 6d62d18 · tested tree `22e794b09b` · load 8.70 · gate PASS 66/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 83.88 / 171.08. On one P-core the SY2a candidate lowered 1024 / 2048 / 4096 f64 SYRK from 14.763 / 111.136 / 856.349 to 12.998 / 103.545 / 826.103 ms. f32 fell from 8.755 / 61.372 / 451.085 to 7.252 / 53.356 / 417.057 ms. Five rows faster than paired BLAS. The gate includes 257×513 SYRK in all orientations, large nonzero-beta cancellation in both precisions and fused single-RHS tail checks with padded strides. Grouped B writes remain a separate experiment.
+
 ## Killed hypotheses
 
 - Z2. Independent column and row strips reduced 24-core ZGETRI 4096 to 871.799 ms, but split range decisions could erase the small imaginary component next to a huge RHS. Z2b bounded growth and passed eight extreme RHS probes (848.140 ms), but a narrower 256-deep update can switch from packed accumulation to independent 64-term partials. Terms 2^55, −2^55, 1 can lose the last unit. Reject both. Preserve full update shapes and parallelize substitution or packing separately.

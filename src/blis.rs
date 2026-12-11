@@ -111,9 +111,9 @@ fn avx2_f32(ta: bool, tb: bool, m: usize, n: usize, k: usize, alpha: f32, a: &[f
             b: &[f32], ldb: usize, beta: f32, c: &mut [f32], ldc: usize) {
     gemm::<f32, 16, 6, 512>(f32::mul_add, bismuth_ukr_f32_16x6, bismuth_ukr_f32_16x4_direct::<false>, bismuth_ukr_f32_16x4_direct::<true>, bismuth_ukr_f32_16x6_direct, &BUF32, &SHB32, None, ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
 }
-/// Column-major SYRK triangle `C <- alpha*op(A)*op(A)^T + beta*C` (op(A) = A^T when `tr`) on gemm's packed parallel
+/// Column-major SYRK triangle `C <- alpha*op(A)*op(A)^T + beta*C` (op(A) = A^T when `tr`) on gemm's packed
 /// path, only the `lower` / upper triangle read or written. Sizes validated by the caller. Returns false, touching
-/// nothing, unless AVX2+FMA, pool threads > 1, n >= 256, n*n*k >= 2^24 and alpha != 0, k > 0 (that path is then certain).
+/// nothing, unless AVX2+FMA, n >= 256, n*n*k >= 2^24 and alpha != 0, k > 0 (that path is then certain).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn syrk_f64(lower: bool, tr: bool, n: usize, k: usize, alpha: f64, a: &[f64], lda: usize, beta: f64, c: &mut [f64], ldc: usize) -> bool {
     if !syrk_ok(n, k, alpha == 0.0) { return false; }
@@ -127,16 +127,16 @@ pub(crate) fn syrk_f32(lower: bool, tr: bool, n: usize, k: usize, alpha: f32, a:
     gemm::<f32, 16, 6, 512>(f32::mul_add, bismuth_ukr_f32_16x6, bismuth_ukr_f32_16x4_direct::<false>, bismuth_ukr_f32_16x4_direct::<true>, bismuth_ukr_f32_16x6_direct, &BUF32, &SHB32, Some(lower), tr, !tr, n, n, k, alpha, a, lda, a, lda, beta, c, ldc);
     true
 }
-/// The syrk_* preconditions: with them gemm (ta != tb, so never direct) takes the parallel path, blocking on the buffer.
+/// SYRK uses the packed path in both drivers because ta != tb.
 fn syrk_ok(n: usize, k: usize, alpha_zero: bool) -> bool {
-    !alpha_zero && k > 0 && n >= 256 && n.saturating_mul(n).saturating_mul(k) >= 1 << 24 && crate::pool::threads() > 1
+    !alpha_zero && k > 0 && n >= 256 && n.saturating_mul(n).saturating_mul(k) >= 1 << 24
         && std::ptr::eq(ops(), &AVX2_FMA)
 }
 /// The driver. `fma` is the type's fused multiply-add function item.
 /// `ukr` must be a `bismuth_ukr_*` kernel for an MR x NR tile of T (its `# Safety` contract); MR * NR <= 96.
 /// `dir` / `dirp` / `dir6` must be the direct NN kernel for an MR x 4 tile of T without / with the next-strip prefetch / MR x 6.
 /// KC caps the k-block (f64 384, f32 512: panels fit L1d). Caller: an AVX2+FMA backend, so AVX2 and FMA are detected.
-/// `tri` = Some(lower): only that triangle of the m x m C is read or written (syrk_*: always the parallel path).
+/// `tri` = Some(lower): only that triangle of the m x m C is read or written.
 #[allow(clippy::too_many_arguments)]
 fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T, T) -> T + Copy + Sync, ukr: unsafe fn(usize, *const T, *const T, *mut T, usize, T, T),
         dir: unsafe fn(usize, *const T, usize, *const T, usize, *mut T, usize, T, T),
@@ -283,14 +283,18 @@ fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T,
         }
         return;
     }
-    serial::<T, MR, NR>(ukr, buf, m, n, k, kb, mb, (rsa, csa, rsb, csb), alpha, a, b, beta, c, ldc);
+    if let Some(lower) = tri {
+        serial::<T, MR, NR, true>(ukr, buf, m, n, k, kb, mb, (rsa, csa, rsb, csb), alpha, a, b, beta, c, ldc, lower);
+    } else {
+        serial::<T, MR, NR, false>(ukr, buf, m, n, k, kb, mb, (rsa, csa, rsb, csb), alpha, a, b, beta, c, ldc, false);
+    }
 }
 /// The single-threaded packed path (its own function so edits elsewhere in `gemm` never move its code).
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-fn serial<T, const MR: usize, const NR: usize>(ukr: unsafe fn(usize, *const T, *const T, *mut T, usize, T, T),
+fn serial<T, const MR: usize, const NR: usize, const TRI: bool>(ukr: unsafe fn(usize, *const T, *const T, *mut T, usize, T, T),
         buf: &'static std::thread::LocalKey<RefCell<(Vec<T>, Vec<T>)>>, m: usize, n: usize, k: usize, kb: usize, mb: usize,
-        (rsa, csa, rsb, csb): (usize, usize, usize, usize), alpha: T, a: &[T], b: &[T], beta: T, c: &mut [T], ldc: usize)
+        (rsa, csa, rsb, csb): (usize, usize, usize, usize), alpha: T, a: &[T], b: &[T], beta: T, c: &mut [T], ldc: usize, lower: bool)
     where T: Copy + PartialEq + From<i8> + core::ops::Add<Output = T> + core::ops::Mul<Output = T> {
     let (zero, one) = (T::from(0), T::from(1));
     buf.with_borrow_mut(|(pa, pb)| for jc in (0..n).step_by(NC) {
@@ -300,12 +304,16 @@ fn serial<T, const MR: usize, const NR: usize>(ukr: unsafe fn(usize, *const T, *
             let ob = pack(pb, &b[pc * rsb + jc * csb..], nc, kc, csb, rsb, NR);
             for ic in (0..m).step_by(mb) {
                 let mc = mb.min(m - ic);
+                if TRI && (if lower { ic + mc <= jc } else { ic >= jc + nc }) { continue; }
                 let oa = pack(pa, &a[ic * rsa + pc * csa..], mc, kc, rsa, csa, MR); // no resize until next pack: oa/ob valid
                 for (jr, ir) in (0..nc).step_by(NR).flat_map(|jr| (0..mc).step_by(MR).map(move |ir| (jr, ir))) {
                     let (mr, nr, c0) = (MR.min(mc - ir), NR.min(nc - jr), (jc + jr) * ldc + ic + ir);
                     // Panel ir/MR of A starts at ir*kc, panel jr/NR of B at jr*kc; the slices check MR*kc / NR*kc values.
                     let (ap, bp) = (pa[oa + ir * kc..oa + (ir + MR) * kc].as_ptr(), pb[ob + jr * kc..ob + (jr + NR) * kc].as_ptr());
-                    if mr == MR && nr == NR {
+                    let active = |i: usize, j: usize| !TRI || if lower { ic+ir+i >= jc+jr+j } else { ic+ir+i <= jc+jr+j };
+                    let (lo, hi) = (active(mr-1, 0), active(0, nr-1));
+                    if !lo && !hi { continue; }
+                    if mr == MR && nr == NR && lo && hi {
                         // SAFETY: AVX2+FMA detected; ukr is MR x NR; ap/bp hold MR*kc / NR*kc; last element
                         // (jc+jr+NR-1)*ldc+ic+ir+MR-1 <= ldc*(n-1)+m-1.
                         unsafe { ukr(kc, ap, bp, c[c0..].as_mut_ptr(), ldc, alpha, beta_p) }
@@ -313,7 +321,7 @@ fn serial<T, const MR: usize, const NR: usize>(ukr: unsafe fn(usize, *const T, *
                         let mut t = [zero; 96];
                         // SAFETY: AVX2+FMA detected; ap/bp as above; t holds MR rows x NR columns at ldc = MR (MR*NR <= 96).
                         unsafe { ukr(kc, ap, bp, t.as_mut_ptr(), MR, alpha, zero) }
-                        for (j, i) in (0..nr).flat_map(|j| (0..mr).map(move |i| (j, i))) {
+                        for (j, i) in (0..nr).flat_map(|j| (0..mr).map(move |i| (j, i))).filter(|&(j,i)| active(i,j)) {
                             let x = &mut c[c0 + j * ldc + i]; // beta_p == 0.0: C is never read (may be NaN)
                             *x = if beta_p == zero { t[j * MR + i] } else { t[j * MR + i] + beta_p * *x };
                         }
