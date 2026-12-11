@@ -522,6 +522,11 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.99 / 172.15. GETRS rejects i
 2026-12-11 · Cother on 859b44d · tested tree `1f54063a51` · load 4.59 · gate PASS 95/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.01 / 172.48. Numerical regression suite in tests/solver_correctness.rs. No change to production code.
 
+## Row 44 (Cztest) exercise complex solves and rook pivots
+
+2026-12-11 · Cztest on 303932d · tested tree `c57b363788` · load 4.75 · gate PASS 100/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.97 / 172.50. Numerical regression suite in tests/pivot_correctness.rs. No change to production code.
+
 ## Killed hypotheses
 
 - 2026-12-11, overlap the next Cholesky diagonal with trailing GEMM/SYRK, 24 cores, three-sample medians.
