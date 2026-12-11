@@ -24,23 +24,79 @@ fn solve(n: usize, nrhs: usize, a: &[f64], b: &[f64], inverse: bool) -> Result<(
     let mut x = vec![0.0; nb];
     let mut a32 = vec![0.0f32; nn];
     let mut ipiv = vec![0; n];
-    if down(a, 1.0, &mut a32) && getrf_f32(n, n, &mut a32, n, &mut ipiv).is_ok() {
-        let solve = |r: &mut [f64]| { // r <- A^-1 r through the f32 factors, r scaled to max |r| = 1 (no under/overflow)
-            let s = r.iter().fold(0.0f64, |m, v| m.max(v.abs()));
-            let mut r32 = vec![0.0f32; r.len()];
-            if !(s > 0.0 && s.is_finite()) || !down(r, 1.0 / s, &mut r32) { return false }
-            getrs_f32(NoTrans, n, nrhs, &a32, n, &ipiv, &mut r32, n);
-            r.iter_mut().zip(&r32).for_each(|(r, &d)| *r = d as f64 * s);
+    // For an inverse, materialize the f32 inverse of the LU factors once. Each
+    // correction then applies them by one GEMM. All residuals use the original A.
+    let explicit = inverse && n >= 128;
+    if down(a, 1.0, &mut a32) && getrf_f32(n, n, &mut a32, n, &mut ipiv).is_ok()
+        && (!explicit || crate::getri_f32(n, &mut a32, n, &ipiv).is_ok()) {
+        let mut solve = |r: &mut [f64], it: usize, norm: f64| {
+            if explicit && it == 1 && norm <= 1. / 131072. {
+                return correct(n, r, norm, &mut a32, &ipiv);
+            }
+            if explicit && it == 0 {
+                r.iter_mut().zip(&a32).for_each(|(x, &v)| *x = v as f64);
+            } else {
+                let s = r.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+                let mut r32 = vec![0.0f32; r.len()];
+                if !(s > 0.0 && s.is_finite()) || !down(r, 1.0 / s, &mut r32) { return false }
+                if explicit {
+                    let mut delta = vec![0.0f32; r.len()];
+                    crate::gemm_f32(ColMajor, NoTrans, NoTrans, n, n, n, 1., &a32, n, &r32, n, 0., &mut delta, n);
+                    r32 = delta;
+                } else {
+                    getrs_f32(NoTrans, n, nrhs, &a32, n, &ipiv, &mut r32, n);
+                }
+                r.iter_mut().zip(&r32).for_each(|(r, &d)| *r = d as f64 * s);
+            }
             r.iter().all(|v| v.is_finite())
         };
-        if let Some(res) = refine(n, nrhs, a, b, na, nbn, &mut x, inverse, &solve) { return Ok((x, res, false)) }
+        if let Some(res) = refine(n, nrhs, a, b, na, nbn, &mut x, inverse, &mut solve) { return Ok((x, res, false)) }
     }
+    drop(a32);
     let mut lu = a.to_vec(); // fallback: f64 LU; its singular pivot is the real one
     getrf_f64(n, n, &mut lu, n, &mut ipiv)?;
     x.fill(0.0);
-    let solve = |r: &mut [f64]| { getrs_f64(NoTrans, n, nrhs, &lu, n, &ipiv, r, n); r.iter().all(|v| v.is_finite()) };
-    refine(n, nrhs, a, b, na, nbn, &mut x, inverse, &solve).map(|res| (x, res, true)).ok_or(n)
+    let mut solve = |r: &mut [f64], _: usize, _: f64| { getrs_f64(NoTrans, n, nrhs, &lu, n, &ipiv, r, n); r.iter().all(|v| v.is_finite()) };
+    refine(n, nrhs, a, b, na, nbn, &mut x, inverse, &mut solve).map(|res| (x, res, true)).ok_or(n)
 }
+/// M is the f32 inverse. With R=I−AM and H=diag(R), use M Z with
+/// Z=R+HR+RH−H². This cancels diagonal terms of R² at quadratic cost.
+/// Keep the pivot entries E of M and diag(Z) out of the rounded dense product.
+/// Only the next full f64 residual can accept the resulting iterate.
+fn correct(n: usize, r: &mut [f64], norm: f64, m: &mut [f32], piv: &[usize]) -> bool {
+    let mut q: Vec<_> = (0..n).collect();
+    for (i,&j) in piv.iter().enumerate() { q.swap(i,j); }
+    let h: Vec<_> = (0..n).map(|i| r[i*(n+1)]).collect();
+    let t = if r.len() >= 1 << 18 { crate::pool::threads() } else { 1 };
+    let work = Mutex::new(r.chunks_mut(n).enumerate());
+    crate::pool::run(t, &|| loop {
+        let Some((j, col)) = work.lock().unwrap().next() else { break };
+        for (z, &v) in col.iter_mut().zip(&h) { *z *= 1. + h[j] + v; }
+        col[j] = h[j] * (1. + h[j]);
+    });
+    let mut w = vec![0f32; r.len()];
+    if !down(r, 1./norm, &mut w) { return false; }
+    for i in 0..n { w[i*(n+1)] = 0.; }
+    let e: Vec<_> = (0..n).map(|i| std::mem::take(&mut m[i+q[i]*n])).collect();
+    let mut y = vec![0f32; r.len()];
+    crate::gemm_f32(ColMajor, NoTrans, NoTrans, n,n,n,1.,m,n,&w,n,0.,&mut y,n);
+    for i in 0..n { m[i+q[i]*n] = e[i]; }
+    // MZ = (M−E) offdiag(Z) + M diag(Z) + E offdiag(Z).
+    let work = Mutex::new(r.chunks_mut(n).enumerate());
+    crate::pool::run(t, &|| {
+        let mut v = vec![0.; n];
+        loop {
+            let Some((j, col)) = work.lock().unwrap().next() else { break };
+            v.copy_from_slice(col);
+            let d = std::mem::take(&mut v[j]);
+            for i in 0..n {
+                col[i] = y[i+j*n] as f64 * norm + m[i+j*n] as f64 * d + e[i] as f64 * v[q[i]];
+            }
+        }
+    });
+    r.iter().all(|v| v.is_finite())
+}
+
 /// Requires the unscaled infinity norm of the inverse residual to be below one as well.
 /// Inverts the packed column-major `n x n` matrix `A`: [`solve_f64_ir`] with `B = I`; same results and errors.
 pub fn invert_f64_ir(n: usize, a: &[f64]) -> Result<(Vec<f64>, f64, bool), usize> {
@@ -54,7 +110,7 @@ pub fn invert_f64_ir(n: usize, a: &[f64]) -> Result<(Vec<f64>, f64, bool), usize
 /// Returns the verified residual of the `x` it leaves, or `None` when that residual exceeds `1e-13 sqrt(n)`.
 #[allow(clippy::too_many_arguments)]
 fn refine(n: usize, nrhs: usize, a: &[f64], b: &[f64], na: f64, nb: f64, x: &mut Vec<f64>,
-          inverse: bool, solve: &dyn Fn(&mut [f64]) -> bool) -> Option<f64> {
+          inverse: bool, solve: &mut dyn FnMut(&mut [f64], usize, f64) -> bool) -> Option<f64> {
     let (mut r, mut best, mut prev) = (vec![0.0; x.len()], None::<(Vec<f64>, f64)>, f64::INFINITY);
     for it in 0..=CORRECTIONS + 1 {
         r.copy_from_slice(b);
@@ -71,7 +127,7 @@ fn refine(n: usize, nrhs: usize, a: &[f64], b: &[f64], na: f64, nb: f64, x: &mut
             if res <= TARGET { return Some(res); } // already in x
             if res <= 1e-13 * (n as f64).sqrt() { best = Some((x.clone(), res)) }
         }
-        if res <= TARGET || it == CORRECTIONS + 1 || res > 0.5 * prev || !solve(&mut r) { break }
+        if res <= TARGET || it == CORRECTIONS + 1 || res > 0.5 * prev || !solve(&mut r, it, num) { break }
         prev = res;
         x.iter_mut().zip(&r).for_each(|(x, d)| *x += d);
     }
@@ -117,4 +173,18 @@ fn scaled_residual_guards() {
     assert!(invert_f64_ir(3, &[1.,0.,1.,0.,1.,1.,16777216.,1.,16777217.]).is_err());
     let (x,err,_) = solve_f64_ir(1,1,&[1e308],&[1e308]).unwrap();
     assert_eq!(x,[1.]); assert_eq!(err,0.);
+}
+
+#[test]
+fn pivoted_correction() {
+    // The swaps map rows to columns [2,0,1]. Folding these large entries into
+    // the f32 product would lose the smaller addends at the same output.
+    let a = 33554432f32;
+    let mut m = [1.,a,1.,1.,1.,a,a,1.,1.];
+    let (orig, h) = (m, 2f64.powi(-23));
+    let mut r = std::array::from_fn::<_,9,_>(|i| if i%4 == 0 { 2.*h } else { h });
+    assert!(correct(3, &mut r, 4.*h, &mut m, &[2,2,2]));
+    assert_eq!(m, orig);
+    let z = |k,j| if k == j { 2.*h*(1.+2.*h) } else { h*(1.+4.*h) };
+    for j in 0..3 { for i in 0..3 { assert_eq!(r[i+3*j], (0..3).map(|k| orig[i+3*k] as f64 * z(k,j)).sum::<f64>()); } }
 }

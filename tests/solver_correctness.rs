@@ -93,3 +93,28 @@ fn verified_refinement() {
     assert_eq!(bismuth::solve_f64_ir(3, 1, &eye(3), &bi).map(|_| ()), Err(3), "inf in B");
     an[4] = f64::NEG_INFINITY; assert_eq!(bismuth::invert_f64_ir(3, &an).map(|_| ()), Err(3), "-inf in A, inverse");
 }
+
+#[test]
+fn pivoted_inverse_refinement() {
+    // Above the explicit f32 inverse threshold, permute dominant rows in long
+    // cycles so a diagonal-only correction cannot assume trivial pivots.
+    let mut seed = 41;
+    for n in [129, 257] {
+        let mut a: Vec<_> = (0..n*n).map(|_| unit(&mut seed) / n as f64).collect();
+        for j in 0..n { a[(2*j + 11) % n + j*n] += 2.; }
+        ir(n, &a, &eye(n), true, false, "permuted rows");
+    }
+    let n = 129;
+    for (kappa, fb) in [(1e2, false), (1e10, true)] {
+        ir(n, &conditioned(n, kappa, &mut seed), &eye(n), true, fb, "explicit inverse");
+    }
+    // The final three rows are exactly dependent only in f64. The f32
+    // candidate can meet the scaled bound alone, but is not an inverse.
+    let mut a = eye(n);
+    a[n-1 + (n-3)*n] = 1.;
+    a[n-1 + (n-2)*n] = 1.;
+    a[n-3 + (n-1)*n] = 16777216.;
+    a[n-2 + (n-1)*n] = 1.;
+    a[n*n-1] = 16777217.;
+    assert_eq!(bismuth::invert_f64_ir(n, &a).unwrap_err(), n-1);
+}

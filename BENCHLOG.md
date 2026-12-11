@@ -673,6 +673,20 @@ Legacy protocol, 24 cores. Each entry gives milliseconds and Bismuth’s indepen
 | 4096 | Solve | 106.980 | 102.134, 4.989e-16 | 69.245, 6.881e-16 |
 | 4096 | Inverse from A | 483.303 | 276.687, 1.197e-15 | 1171.176, 1.107e-15 |
 
+## Row 64 (P-IR3) compensate the first mixed inverse correction and recheck in f64
+
+2026-12-12 · P-IR3 on c7355db · tested tree `08a85a285f` · load 11.12 · gate PASS 119/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.79 / 171.67. Against IR1 the 2048 and 4096 verified inverse times fell from 229.509 and 1171.176 ms to 133.241 and 729.084 ms. The two solve rows did not benefit. The unmodified solve algorithm and the pure inverse remain separate controls. IR2, using the explicit f32 inverse without compensation, did not give a meaningful overall gain. All four final IR outputs here reported no fallback, with fresh f64 residual checks. The independent three-cycle test failed when pivot order was reversed. New tests include 129 and 257 dimensions and a matrix singular only at full precision. Worker interference in the legacy benchmark can bias individual short timings.
+
+Legacy protocol, 24 cores. Each entry gives milliseconds and Bismuth’s independent normalized residual.
+
+| n | Operation | OpenBLAS f64 ms | Bismuth pure f64 ms, residual | Bismuth verified IR ms, residual |
+|---:|:---|---:|---:|---:|
+| 2048 | Solve | 18.077 | 16.827, 3.882e-16 | 14.730, 6.446e-16 |
+| 2048 | Inverse from A | 96.643 | 57.103, 8.717e-16 | 133.241, 1.491e-15 |
+| 4096 | Solve | 106.201 | 104.516, 4.989e-16 | 82.843, 6.881e-16 |
+| 4096 | Inverse from A | 468.127 | 274.453, 1.197e-15 | 729.084, 1.803e-15 |
+
 ## Killed hypotheses
 
 - (Persistent, serial 512³) Fusing A packing into the first six output columns achieved 160.31 f32 vs 163.98 GFLOP/s OpenBLAS. Pairing successive K steps in the packed kernel yielded 161.22 vs 163.39. G6a's eight-stream grouping for A and B delivered 160.98 vs 165.82 and 69.79 vs 73.24 f64. Dropped all three. SY3 groups only the short contiguous runs of six, where cache conflicts hurt transposed-B packing.
