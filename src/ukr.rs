@@ -123,20 +123,23 @@ macro_rules! direct {
         /// # Safety
         /// CPU has AVX2+FMA; `a + p*lda .. a + p*lda + 2*H` (H = 4 for f64, 8 for f32) is readable for every p < k;
         /// `b + j*ldb .. b + j*ldb + k` is readable for every j < 4; `c + j*ldc .. c + j*ldc + 2*H` is readable and
-        /// writable for every j < 4. With `beta == 0.0`, C is never read.
+        /// writable for every j < 4. With `beta == 0.0`, C is never read. With `PF`, each k-step also prefetches the
+        /// line at `a + p*lda + 2*H` (the next row strip; a prefetch never faults, so it need not be readable).
         #[inline(never)]
         #[target_feature(enable = "avx2,fma")]
-        pub unsafe fn $name(k: usize, a: *const $t, lda: usize, b: *const $t, ldb: usize,
-                            c: *mut $t, ldc: usize, alpha: $t, beta: $t) {
+        pub unsafe fn $name<const PF: bool>(k: usize, a: *const $t, lda: usize, b: *const $t, ldb: usize,
+                                            c: *mut $t, ldc: usize, alpha: $t, beta: $t) {
             let mut acc = [[$zero(); 2]; 4]; // acc[j][h]: rows h*H..h*H+H of column j
             // wrapping_add: column bases past the caller's B are never dereferenced (k == 0 reads nothing).
             let bc = [b, b.wrapping_add(ldb), b.wrapping_add(2 * ldb), b.wrapping_add(3 * ldb)];
-            for p in 0..k {
+            for p in 0..k { // PF is a constant: each instantiation has one loop, with or without the prefetch
                 // SAFETY: p < k, so a + p*lda + 0..2H and bc[j] + p (j < 4) lie in the caller's A and B (see # Safety);
                 // indexing by p never forms a pointer past the last column of A, which may end at lda*(k-1) + 2H.
+                // The prefetch address is formed with wrapping_add and never dereferenced.
                 unsafe {
                     let ap = a.add(p * lda);
                     let (a0, a1) = ($loadu(ap), $loadu(ap.add($h)));
+                    if PF { _mm_prefetch::<_MM_HINT_T0>(ap.wrapping_add(2 * $h) as *const i8) }
                     for (j, col) in acc.iter_mut().enumerate() {
                         let bj = $bcast(&*bc[j].add(p));
                         col[0] = $fmadd(a0, bj, col[0]);

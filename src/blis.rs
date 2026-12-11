@@ -56,19 +56,21 @@ fn pack_into<T: Copy + From<i8>>(dst: &mut [T], src: &[T], rows: usize, kc: usiz
 #[allow(clippy::too_many_arguments)]
 pub fn gemm_f64(ta: bool, tb: bool, m: usize, n: usize, k: usize, alpha: f64, a: &[f64], lda: usize,
                 b: &[f64], ldb: usize, beta: f64, c: &mut [f64], ldc: usize) {
-    gemm::<f64, 8, 6, 384>(bismuth_ukr_f64_8x6, bismuth_ukr_f64_8x4_direct, &BUF64, &SHB64, ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
+    gemm::<f64, 8, 6, 384>(bismuth_ukr_f64_8x6, bismuth_ukr_f64_8x4_direct::<false>, bismuth_ukr_f64_8x4_direct::<true>, &BUF64, &SHB64, ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
 }
 /// Single-precision [`gemm_f64`].
 #[allow(clippy::too_many_arguments)]
 pub fn gemm_f32(ta: bool, tb: bool, m: usize, n: usize, k: usize, alpha: f32, a: &[f32], lda: usize,
                 b: &[f32], ldb: usize, beta: f32, c: &mut [f32], ldc: usize) {
-    gemm::<f32, 16, 6, 512>(bismuth_ukr_f32_16x6, bismuth_ukr_f32_16x4_direct, &BUF32, &SHB32, ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
+    gemm::<f32, 16, 6, 512>(bismuth_ukr_f32_16x6, bismuth_ukr_f32_16x4_direct::<false>, bismuth_ukr_f32_16x4_direct::<true>, &BUF32, &SHB32, ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
 }
 /// The driver. `ukr` must be a `bismuth_ukr_*` kernel for an MR x NR tile of T (its `# Safety` contract); MR * NR <= 96.
-/// `dir` must be the direct NN kernel for an MR x 4 tile of T. KC caps the k-block (f64 384, f32 512: panels fit L1d).
+/// `dir` / `dirp` must be the direct NN kernel for an MR x 4 tile of T without / with the next-strip prefetch.
+/// KC caps the k-block (f64 384, f32 512: panels fit L1d).
 #[allow(clippy::too_many_arguments)]
 fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(ukr: unsafe fn(usize, *const T, *const T, *mut T, usize, T, T),
         dir: unsafe fn(usize, *const T, usize, *const T, usize, *mut T, usize, T, T),
+        dirp: unsafe fn(usize, *const T, usize, *const T, usize, *mut T, usize, T, T),
         buf: &'static std::thread::LocalKey<RefCell<(Vec<T>, Vec<T>)>>, shb: &'static Mutex<(Vec<T>, Vec<T>)>, ta: bool, tb: bool, m: usize, n: usize, k: usize,
         alpha: T, a: &[T], lda: usize, b: &[T], ldb: usize, beta: T, c: &mut [T], ldc: usize)
     where T: Copy + PartialEq + From<i8> + core::ops::Add<Output = T> + core::ops::Mul<Output = T> + Send + Sync {
@@ -77,16 +79,25 @@ fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(ukr: unsafe fn(usi
     if m == 0 || n == 0 || k == 0 || alpha == zero || !is_x86_feature_detected!("avx2") || !is_x86_feature_detected!("fma") {
         return crate::reference::gemm(ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc);
     }
-    if !ta && !tb && m % MR == 0 && n % 4 == 0 && k <= 128 { // small/skinny NN: no packing (large k: a page per k-step)
-        let mut tile = |ir: usize, jr: usize| {
-            // SAFETY: AVX2+FMA detected; ir + MR <= m and jr + 4 <= n, and lib.rs validated (k-1)*lda + m <= a.len(),
-            // (n-1)*ldb + k <= b.len(), (n-1)*ldc + m <= c.len(), so every address dir forms is inside a, b and c.
-            unsafe { dir(k, a[ir..].as_ptr(), lda, b[jr * ldb..].as_ptr(), ldb, c[ir + jr * ldc..].as_mut_ptr(), ldc, alpha, beta) }
+    // Small or skinny-N NN: no packing (packing A costs about as much as using it when n is small).
+    // k > 128 only when the call would not take the parallel path (same threshold as `threads` below).
+    if !ta && !tb && m % MR == 0 && n % 4 == 0
+        && (k <= 128 || (n <= 32 && k <= 1024 && (m.saturating_mul(n).saturating_mul(k) < 1 << 24 || crate::pool::threads() <= 1))) {
+        let mut tile = |ir: usize, jr: usize, p0: usize, kk: usize, bt: T, pf: bool| {
+            let f = if pf { dirp } else { dir };
+            // SAFETY: AVX2+FMA detected; ir + MR <= m, jr + 4 <= n, p0 + kk <= k, and lib.rs validated
+            // (k-1)*lda + m <= a.len(), (n-1)*ldb + k <= b.len(), (n-1)*ldc + m <= c.len(), so every address dir reads
+            // or writes (rows ir.., columns p0..p0+kk of A; rows p0..p0+kk of B) is inside a, b and c (dirp only prefetches more).
+            unsafe { f(kk, a[ir + p0 * lda..].as_ptr(), lda, b[p0 + jr * ldb..].as_ptr(), ldb, c[ir + jr * ldc..].as_mut_ptr(), ldc, alpha, bt) }
         };
-        if n <= m { // A strip reused across the inner loop
-            for ir in (0..m).step_by(MR) { for jr in (0..n).step_by(4) { tile(ir, jr) } }
+        if n <= m { // k-chunks of 64; in a chunk the strips run back to back, each MR x 64 A chunk reused across jr (L1)
+            // and the next strip's chunk prefetched just before use (p0 outermost keeps prefetch distance and TLB set small)
+            for p0 in (0..k).step_by(64) {
+                let (kk, bb) = (64.min(k - p0), if p0 == 0 { beta } else { one });
+                for ir in (0..m).step_by(MR) { for jr in (0..n).step_by(4) { tile(ir, jr, p0, kk, bb, ir + MR < m && kk >= 64) } }
+            }
         } else { // B strip reused
-            for jr in (0..n).step_by(4) { for ir in (0..m).step_by(MR) { tile(ir, jr) } }
+            for jr in (0..n).step_by(4) { for ir in (0..m).step_by(MR) { tile(ir, jr, 0, k, beta, false) } }
         }
         return;
     }
@@ -100,27 +111,43 @@ fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(ukr: unsafe fn(usi
         assert!(MT % MR == 0 && NT % NR == 0, "tiles hold whole micro-tiles except at the m/n edges");
         let (mp, np, al, mut v) = (m.div_ceil(MR), n.div_ceil(NR), 64 / size_of::<T>(), shb.lock().unwrap_or_else(|e| e.into_inner()));
         let (va, vb) = &mut *v;
-        if va.len() < mp * MR * kb + al { va.resize(mp * MR * kb + al, zero); }
-        if vb.len() < np * NR * kb + al { vb.resize(np * NR * kb + al, zero); }
+        // Two buffer sets per Vec (set 1 starts sa / sb after set 0, both 64-byte aligned): block r is packed into set r % 2.
+        let (sa, sb, blocks) = ((mp * MR * kb).next_multiple_of(al), (np * NR * kb).next_multiple_of(al), k.div_ceil(kb));
+        if va.len() < 2 * sa + al { va.resize(2 * sa + al, zero); }
+        if vb.len() < 2 * sb + al { vb.resize(2 * sb + al, zero); }
         let (oa, ob, (tm, tn), cp) = (va.as_ptr().align_offset(64), vb.as_ptr().align_offset(64), (m.div_ceil(MT), n.div_ceil(NT)), CPtr(c.as_mut_ptr()));
-        for pc in (0..k).step_by(kb) {
-            let (kc, beta_p) = (kb.min(k - pc), if pc == 0 { beta } else { one });
-            let (pa, pb) = (&mut va[oa..oa + mp * MR * kc], &mut vb[ob..ob + np * NR * kc]);
-            // Pack phase: groups of 8 micro-panels (A, then B) pulled by every participant; chunks_mut pieces are disjoint.
-            let pieces = Mutex::new(pa.chunks_mut(8 * MR * kc).enumerate().map(|(i, p)| (true, 8 * MR * i, p))
-                .chain(pb.chunks_mut(8 * NR * kc).enumerate().map(|(i, p)| (false, 8 * NR * i, p))));
-            run(threads, || while let Some((is_a, r, piece)) = { let x = pieces.lock().unwrap().next(); x } {
-                if is_a { pack_into(piece, &a[r * rsa + pc * csa..], m - r, kc, rsa, csa, MR) }
-                else { pack_into(piece, &b[pc * rsb + r * csb..], n - r, kc, csb, rsb, NR) }
-            });
-            drop(pieces);
-            // Ordering: the pack run has returned (its end is the barrier: every participant's writes happen-before
-            // it returns), so the compute run below only reads fully packed A and B; nothing writes them until it returns.
-            let (pa, pb, next) = (&*pa, &*pb, AtomicUsize::new(0));
-            // Compute phase: tiles pulled in column-major order, so concurrent tiles share B panels in cache.
+        // Step s computes the tiles of block s - 1 (none at s = 0) and packs block s (none at s = blocks), in one run.
+        for s in 0..=blocks {
+            let (a0, a1) = va[oa..oa + 2 * sa].split_at_mut(sa);
+            let (b0, b1) = vb[ob..ob + 2 * sb].split_at_mut(sb);
+            let ((wa, ra), (wb, rb)) = if s % 2 == 0 { ((a0, a1), (b0, b1)) } else { ((a1, a0), (b1, b0)) };
+            // Pack items: groups of 8 micro-panels of block s (A, then B); chunks_mut pieces are disjoint `&mut`.
+            let (pw, kw) = (s * kb, if s < blocks { kb.min(k - s * kb) } else { 0 });
+            let pieces: Vec<_> = if kw == 0 { Vec::new() } else {
+                wa[..mp * MR * kw].chunks_mut(8 * MR * kw).enumerate().map(|(i, p)| (true, 8 * MR * i, p))
+                    .chain(wb[..np * NR * kw].chunks_mut(8 * NR * kw).enumerate().map(|(i, p)| (false, 8 * NR * i, p))).collect()
+            };
+            let (pn, pieces) = (pieces.len(), Mutex::new(pieces.into_iter()));
+            // Ordering: the tiles read set (s - 1) % 2, completely packed by run s - 1 (a run's end is a barrier: every
+            // participant's writes happen-before it returns). The pack items write set s % 2, which nobody reads in this
+            // run: its last readers were the tiles of block s - 2, finished when run s - 1 returned.
+            let pc = s.saturating_sub(1) * kb;
+            let (kc, beta_p, nt) = (kb.min(k - pc), if s == 1 { beta } else { one }, if s > 0 { tm * tn } else { 0 });
+            let (pa, pb, next, nu) = (&ra[..mp * MR * kc], &rb[..np * NR * kc], AtomicUsize::new(0), nt + pn);
+            // Item u is a pack item when u * pn / nu steps (pn of them, evenly spaced); the others are the tiles in order,
+            // pulled column-major so concurrent tiles share B panels in cache.
             run(threads, || loop {
                 let u = next.fetch_add(1, Relaxed);
-                if u >= tm * tn { break; }
+                if u >= nu { break; }
+                // u128: u * pn cannot overflow (it could in usize for a huge n).
+                let (pk, pk1) = ((u as u128 * pn as u128 / nu as u128) as usize, ((u as u128 + 1) * pn as u128 / nu as u128) as usize);
+                if pk != pk1 {
+                    let (is_a, r, piece) = { let x = pieces.lock().unwrap().next(); x }.expect("exactly pn pack items");
+                    if is_a { pack_into(piece, &a[r * rsa + pw * csa..], m - r, kw, rsa, csa, MR) }
+                    else { pack_into(piece, &b[pw * rsb + r * csb..], n - r, kw, csb, rsb, NR) }
+                    continue;
+                }
+                let u = u - pk;
                 let (ic, jc) = (u % tm * MT, u / tm * NT);
                 for (jr, ir) in (jc..n.min(jc + NT)).step_by(NR).flat_map(|jr| (ic..m.min(ic + MT)).step_by(MR).map(move |ir| (jr, ir))) {
                     let (mr, nr, c0) = (MR.min(m - ir), NR.min(n - jr), jr * ldc + ir); // MT % MR == 0: m is the only edge

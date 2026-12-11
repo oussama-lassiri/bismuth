@@ -1,5 +1,6 @@
-//! Direct-path coverage: column-major NN with m % MR == 0 (MR 8 f64, 16 f32), n % 4 == 0, k <= 128, plus row-major
-//! NN shapes lib.rs maps onto it. Results only, vs OpenBLAS, with tests/correctness.rs rules and tolerance:
+//! Direct-path coverage: column-major NN with m % MR == 0 (MR 8 f64, 16 f32), n % 4 == 0, k <= 128 (n <= 32: k <= 1024
+//! in chunks of 64), plus row-major NN shapes lib.rs maps onto it; long_k_tail: k = 1024 and 65 536 (packed) tails that
+//! each chunk partial rounds away in C (audit F4). Results only, vs OpenBLAS, with tests/correctness.rs rules and tolerance:
 //! no NaN (C all-NaN when beta == 0), err <= tol, C padding bit-identical, A/B padding NaN, minimal BLAS lengths.
 #[path = "../src/ffi_openblas.rs"]
 mod ffi_openblas;
@@ -64,10 +65,47 @@ fn run<T: Copy + Into<f64>>(eps: f64, cast: fn(f64) -> T, gemm: Gemm<T>, blas: B
 fn direct_shapes_f64() {
     let col = [(8, 4, 1), (16, 16, 16), (32, 32, 32), (64, 64, 64), (16, 4096, 64), (4096, 16, 64), (48, 100, 7), (128, 4, 31), (16, 8, 128), (24, 12, 128)];
     run::<f64>(1e-12, |x| x, gemm_f64, ffi_openblas::dgemm, &col, &[(4, 16, 9), (100, 48, 128), (12, 32, 1)]);
+    // k > 128 with n <= 32 (k-chunks of 64): n <= m, then n > m; row-major swaps m and n onto the same column-major call.
+    let k_big = [(64, 8, 300), (256, 32, 1000), (8, 16, 300), (8, 32, 513)];
+    let row: Vec<Shape> = k_big.iter().map(|&(m, n, k)| (n, m, k)).collect();
+    run::<f64>(1e-12, |x| x, gemm_f64, ffi_openblas::dgemm, &k_big, &row);
 }
 
 #[test]
 fn direct_shapes_f32() {
     let col = [(16, 4, 1), (16, 16, 16), (32, 32, 32), (64, 64, 64), (16, 4096, 64), (4096, 16, 64), (32, 100, 7), (128, 4, 31), (16, 8, 128), (32, 12, 128)];
     run::<f32>(1e-4, |x| x as f32, gemm_f32, ffi_openblas::sgemm, &col, &[(4, 32, 9), (100, 64, 128), (12, 32, 1)]);
+    let k_big = [(64, 16, 513), (256, 32, 1000), (16, 32, 300)]; // as in direct_shapes_f64
+    let row: Vec<Shape> = k_big.iter().map(|&(m, n, k)| (n, m, k)).collect();
+    run::<f32>(1e-4, |x| x as f32, gemm_f32, ffi_openblas::sgemm, &k_big, &row);
+}
+
+/// Audit F4: tight NN, alpha 1, beta 0 (C NaN), A all ones, each of n = 4 B columns = k/2 ones then k/2 x `tail`.
+fn tail_case<T: Copy + Into<f64>>(eps: f64, cast: fn(f64) -> T, gemm: Gemm<T>, blas: Blas<T>, m: usize, k: usize, tail: f64) -> Option<String> {
+    let (n, a) = (4, vec![cast(1.0); m * k]);
+    let b: Vec<T> = (0..k * n).map(|i| cast(if i % k < k / 2 { 1.0 } else { tail })).collect();
+    let (mut want, mut got) = (vec![cast(0.0); m * n], vec![cast(f64::NAN); m * n]);
+    blas(false, false, false, m, n, k, cast(1.0), &a, m, &b, k, cast(0.0), &mut want, m);
+    gemm(Layout::ColMajor, NoTrans, NoTrans, m, n, k, cast(1.0), &a, m, &b, k, cast(0.0), &mut got, m);
+    let tol = eps * (k as f64).sqrt(); // |A|max = |B|max = |alpha| = 1, beta = 0
+    let mut err = 0.0f64;
+    for (i, (g, w)) in got.iter().map(|&x| x.into()).zip(want.iter().map(|&x| x.into())).enumerate() {
+        if w.is_nan() { return Some(format!("OpenBLAS NaN at {i}; harness bug")); }
+        if g.is_nan() { return Some(format!("NaN in C at {i} (beta == 0 must not read C)")); }
+        err = err.max((g - w).abs());
+    }
+    (err > tol).then(|| format!("{m}x{n}x{k} tail={tail:e}: err {err:e} > tol {tol:e} (C[0] {}, OpenBLAS {})", got[0].into(), want[0].into()))
+}
+
+#[test]
+fn long_k_tail() {
+    ffi_openblas::set_num_threads(1); // 64-term partials of the tail: half an ulp of 512 at k = 1024, of 32 768 at 65 536
+    let fails: Vec<String> = [
+        tail_case::<f32>(1e-4, |x| x as f32, gemm_f32, ffi_openblas::sgemm, 32, 1024, 2f64.powi(-21)),
+        // Not k = 65 536, tail 2^-15: OpenBLAS is 0.195 from exact there (7.6x tol), so it cannot be the reference.
+        tail_case::<f32>(1e-4, |x| x as f32, gemm_f32, ffi_openblas::sgemm, 32, 8192, 2f64.powi(-18)),
+        tail_case::<f64>(1e-12, |x| x, gemm_f64, ffi_openblas::dgemm, 16, 1024, 2f64.powi(-50)),
+        tail_case::<f64>(1e-12, |x| x, gemm_f64, ffi_openblas::dgemm, 16, 65_536, 2f64.powi(-44)),
+    ].into_iter().flatten().collect();
+    assert!(fails.is_empty(), "{} of 4 cases failed:\n{}", fails.len(), fails.join("\n"));
 }

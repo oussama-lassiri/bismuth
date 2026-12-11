@@ -243,6 +243,34 @@ Scratch finding for Priority 2 (not yet committed): a next-strip prefetch inside
 64 lifts 1024x32x1024 f64 to 51.3-51.9 and f32 to 108-110, 4096x16x64 f64 to 44.6; it cost 16x4096x64 f32 7%
 unconditionally, so ticket P2A-T1 gates it with a flag. A driver-level burst prefetch gave nothing (killed).
 
+## Row 10 (S4C2 + P2A + F1-F4): pipelined packing; streaming direct path for skinny-N shapes
+
+One commit, 138 changed lines vs the previous commit (gate `scripts/gate.sh 636`: PASS). Medians of 3 for every row
+(the gate script now repeats the full bench twice). Runs 2-3 hit external load (loadavg 0.65 -> 6.46): 24-core and
+8 P-core 2048³ f32 read 1314 / 981 there vs 1755 / 1160 in run 1; this commit does not touch the parallel rows' code,
+so those two medians are noise.
+
+| Row | OpenBLAS | S4C1 | **this** | % of OpenBLAS |
+|---|--:|--:|--:|--:|
+| 4096x16x64 f64 / f32 | 43.12 / 104.47 | 39.35 / 118.19 | **44.32 / 115.11** | 102.8% / 110.2% |
+| 1024x32x1024 f64 / f32 | 54.18 / 108.10 | 47.98 / 88.92 | **51.49 / 96.86** | 95.0% / 89.6% |
+| 32³ f64 / f32 | 59.35 / 112.80 | 74.23 / 146.20 | 74.09 / 140.97 | 124.8% / 125.0% |
+| 24-core 1024³ f64 / f32 | 533.8 / 1114.4 | 783.6 / 1586.3 | **810.3 / 1639.7** | 151.8% / 147.1% |
+| 24-core 2048³ f64 | 571.1 | 837.7 | **841.2** | 147.3% |
+
+What is in it: (S4C2) one pool run per k block computes block r while packing block r+1 into a second buffer set;
+(P2A) NN calls with n <= 32 and 128 < k <= 1024 skip packing and run the direct 8x4 / 16x4 kernels in k-chunks of 64,
+strips back to back per chunk, with a next-strip prefetch only in a const-generic `::<true>` instantiation;
+(F1) u128 interleave arithmetic, the k > 128 direct admission only when the call is not parallel, new long-k tests;
+(F2) chunk-outer loop order (the strip-outer order regressed 1024x32x1024 to 31 / 65); (F3) prefetch flag as a const
+generic (the runtime flag cost 32³ ~9%); (F4) chunked reductions capped at k <= 1024 plus `long_k_tail` tests.
+
+Audits: S4C2 clean apart from the u128 interleave (fixed in F1, reachable only with > 140 TB of slices). F3-combined:
+one BLOCKING, real: 64-wide chunks round each partial into C, so at k = 65 536 a crafted all-normal input lost the
+whole second half (f32 0.80, f64 1.86e-9 from OpenBLAS, beyond tolerance). Fixed by the k <= 1024 cap (worst case
+~31% / ~6% of tolerance) and regression tests. Note: on the auditor's f32 input OpenBLAS itself is 0.195 from exact
+(7.6x tolerance) while capped bismuth is exact; the f32 regression case therefore uses k = 8192, tail 2^-18.
+
 ## Killed hypotheses
 
 - Huge pages for the pack buffers (2 MiB-aligned, MADV_HUGEPAGE before first touch; THP is in `madvise` mode):
@@ -253,3 +281,8 @@ unconditionally, so ticket P2A-T1 gates it with a flag. A driver-level burst pre
   clock-bound (3.62 GHz under load), not L1-bound. Dropped.
 - Driver-level burst prefetch of the next A strip (64 prefetches before the strip's tiles): 4096x16x64 f64 37 vs
   44.6 with the in-kernel per-step prefetch; 1024x32x1024 f64 40 vs 51.5. Dropped; the prefetch stays in the k-loop.
+- Larger or adaptive parallel tiles (96-192 square) and tall 48x96 / 48x192 tiles: within noise or worse at 2048³
+  (144: 818, 192: 791 vs 48: 845); L3 bandwidth is not the limit. Kept 48x48.
+- 128-bit E-core kernel (same 8x6 tile from the same panels, movddup broadcasts): E-core 28.50 vs 28.72; the 256-bit
+  broadcast is not what limits Gracemont. Dropped.
+- Next-strip prefetch gated by k >= 64 inside the flag: no measurable difference; superseded by the const generic.
