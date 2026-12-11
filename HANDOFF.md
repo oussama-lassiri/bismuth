@@ -5,6 +5,29 @@ step. Newest entry first.
 
 ---
 
+## Astra follow-through · B3c
+
+The commit containing this entry includes B3c. Its gate passed. `main` tracks accepted commits on
+`astra-interim`. Recent commits before this one
+
+- cfca09b test: compare complex products with the linked OpenBLAS (B2b-final)
+- fc5cb23 feat: recursive symmetric rank-k updates in both precisions (B3b)
+
+Gate control at 2048³ on one core, in GFLOP/s. Multi-core gate samples are diagnostics only.
+
+| Precision | OpenBLAS | Bismuth |
+|---|---:|---:|
+| f64 | 76.19 | 84.35 |
+| f32 | 166.68 | 171.54 |
+
+SYRK, complex verification, the loader link fix and TRSM verification have landed. The SYRK overflow and no-op
+probes pass. Remaining bottlenecks are serial work on narrow triangular solves and the eight-core GEMM gap.
+Next are RHS parallelism, partial-pivot LU and the dedicated comparison binary. Real inversion and Cholesky
+have separate tickets. The original Stage A findings stand.
+
+Evidence in `../bismuth-coordinator/iter/B3c.out`, `.test`, `.review`. See BENCHLOG for killed attempts.
+No sweep tag. Earlier in-flight lists below are historical.
+
 ## 2026-12-11 (leg 3, in progress): Stages A-D brief ("dominance")
 
 State: `main` = `astra-interim` = 16a31b5, fast-forwarded after every gated + audited commit (brief rule). Commits

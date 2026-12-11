@@ -412,6 +412,11 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.63 / 171.79. SYRK uses our G
 2026-12-11 · B2b-final on fc5cb23 · tested tree `c2ad124038` · load 1.25 · gate PASS 102/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.74 / 172.03. The loader keeps the linked BLAS under --as-needed. Both precision suites cover 722 cases including all conjugation combinations and extreme inputs. Sign, plane-swap and fallback mutations failed. Test-only change.
 
+## Row 22 (B3c) check both triangular solves against OpenBLAS
+
+2026-12-11 · B3c on cfca09b · tested tree `9634b34eef` · load 1.60 · gate PASS 100/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.35 / 171.54. 962 TRSM cases across all flags and layouts. Order, unit-diagonal and wrong-triangle mutations failed in both precisions. Tightened the ill-conditioned residual guard to four times the OpenBLAS residual plus four squared epsilons. Test only.
+
 ## Killed hypotheses
 
 - Huge pages for the pack buffers (2 MiB-aligned, MADV_HUGEPAGE before first touch; THP is in `madvise` mode):
