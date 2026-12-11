@@ -5,29 +5,30 @@ step. Newest entry first.
 
 ---
 
-## Astra follow-through · Blevel
+## Astra follow-through · C4
 
-The commit containing this entry includes Blevel. Its gate passed. `main` tracks accepted commits on
+The commit containing this entry includes C4. Its gate passed. `main` tracks accepted commits on
 `astra-interim`. Recent commits before this one
 
+- 0a3928c bench: compare batches and concurrent callers (Bgroup)
+- fd9a737 bench: check complex GEMM, TRSM and SYRK at one and 24 cores (Blevel)
 - b1a15bd feat: factor, solve and invert positive definite systems (C3a)
 - d3f888f feat: invert partial-pivot LU with recursive triangular inversion (C1b)
 - b4bf8f1 bench: compare matched OpenBLAS and Rust calls in isolated suites (B0b)
-- 98da6be feat: partial pivot LU factorization and solves (C1a)
-- 0fea769 perf: solve independent right-hand sides in parallel (B3d)
 
 Gate control at 2048³ on one core, in GFLOP/s. Multi-core gate samples are diagnostics only.
 
 | Precision | OpenBLAS | Bismuth |
 |---|---:|---:|
-| f64 | 76.19 | 84.55 |
-| f32 | 166.15 | 171.93 |
+| f64 | 76.12 | 85.01 |
+| f32 | 166.41 | 172.27 |
 
-Real LU and Cholesky are available for both precisions. The comparison binary now covers complex, triangular
-and symmetric operations. Next are batched and nested rows, permanent residual suites and LAPACK comparisons.
-The biggest unquantified costs are moving complex planes and forming explicit inverses.
+Real LU and Cholesky, their inverses, and iterative refinement are integrated. The IR check now rescales an overflowing
+denominator. First runs on condition numbers about 100 and 1e10 passed the residual target, using the fallback on
+the latter. Next are real LAPACK timing rows and the complex/pivoted systems. The batch comparison uses a loop on
+the reference side, so its CPU utilization is naturally low. Nested calls can lose against single-thread OpenBLAS.
 
-Evidence in `../bismuth-coordinator/iter/Blevel.out`, `.test`, `.review`. See BENCHLOG for killed attempts.
+Evidence in `../bismuth-coordinator/iter/C4.out`, `.test`, `.review`. See BENCHLOG for killed attempts.
 No sweep tag. Earlier in-flight lists below are historical.
 
 ## 2026-12-11 (leg 3, in progress): Stages A-D brief ("dominance")

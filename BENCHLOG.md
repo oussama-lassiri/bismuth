@@ -452,6 +452,11 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.55 / 171.93. Test-only exten
 2026-12-11 · Bgroup on fd9a737 · tested tree `d534a1b34c` · load 5.48 · gate PASS 80/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.59 / 172.08. Tests only. The nested1 comparison runs the OpenBLAS loop at one thread per caller, with the same CPU set and caller count as the normal nested suite. Thread launch is inside both clocks.
 
+## Row 30 (C4) residual-verified mixed-precision solve and inversion
+
+2026-12-11 · C4 on 0a3928c · tested tree `ab68fa1186` · load 2.91 · gate PASS 106/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.01 / 172.27. First implementation. Up to five corrections through single-precision factors, then a verified f64 fallback. Condition numbers near 100 and 1e10 exercised both paths. A singular matrix rounded nonsingular in f32 requires the unscaled inverse residual guard. Both that probe and a 1e308 system pass.
+
 ## Killed hypotheses
 
 - Huge pages for the pack buffers (2 MiB-aligned, MADV_HUGEPAGE before first touch; THP is in `madvise` mode):
