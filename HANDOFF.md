@@ -40,8 +40,17 @@ Single-core bandwidth on CPU 4 (measured): 28.1 GB/s read, 16.9 GB/s copy. The t
 1. (done) I5 committed.
 2. **Stage 4 commit A**: `tickets/S4A-T1.md` was dispatched to a Claude builder at the end of this leg; process its
    result (gate with cap accepted+120, audit, commit), or re-dispatch the ticket if the thread is gone.
-   In flight: T3 task `node:delegated-task:command%3Amcp%3A907f1ed5-1596-4747-9062-f0bb105d564b%3Adelegate-task%3Ab899448d-8819-4bd8-a88e-cd4f7284d9cf`
-   (Claude Opus 5.5, effort high). Its uncommitted edits land in src/blis.rs of this checkout. (shared packed B, dynamic 48x256 / 96x256 C units over full
+   **Status: built and gated, NOT committed.** src/blis.rs holds the uncommitted S4A change (86 lines; tests green;
+   `scripts/gate.sh 481` PASS). Measured, median of 3 (logs in bismuth-coordinator/iter/S4A-*):
+   24-core 2048³ f64 **727** (OB 570, 128%), f32 **1420** (OB 1148, 124%); 24-core 1024³ f64 546 (OB 532),
+   f32 829 (OB 1115, 75%); 8 P-core 2048³ f64 494 (OB 586), f32 ~1093 (OB ~1196). Same gate run, 1-thread:
+   512³ f64 75.56 (beat OB 73.6) and 2048³ f32 171.79 (>= 171.0): single runs inside noise; confirm with repeats.
+   Audit in flight: T3 task `node:delegated-task:command%3Amcp%3A2a440620-2b76-4503-83d3-76f878bb7031%3Adelegate-task%3Afe215e3a-828c-4b04-b510-1a5930621d4b`
+   (GPT-6.2 Sol, max). Next: read its findings, fix blockers via a builder ticket, commit as BENCHLOG Row 6
+   (`perf: multi-threaded BLIS, shared packed B, dynamic units (S4A)`), page row i05 from S4A-gate-full.log.
+   Builder notes to act on in S4B: per-call `available_parallelism()` costs 22-38 us (cache it per process: the bench
+   runs each suite in its own child process, so a OnceLock is safe there); 2 x thread spawns per call hurt 1024³;
+   `threads.min(units)`; NU = 252 (multiple of NR); this host reports 32 threads with no affinity (tests). (shared packed B, dynamic 48x256 / 96x256 C units over full
    k, `std::thread::scope`, raw-pointer C with SAFETY). Measure median of 3 runs on `large-24t` and `large-8p`.
 3. Stage 4 commit B: persistent spin-then-park pool (removes per-call spawns; measure on 1024³ rows), then
    per-core-type KC for E-cores (KC 384 panels overflow their 32 KiB L1d: E-core 1T is 28.6 vs OpenBLAS 30.2).
