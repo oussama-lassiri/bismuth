@@ -173,19 +173,20 @@ where T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output
 #[allow(clippy::too_many_arguments)]
 pub fn syrk_f64(layout: Layout, uplo: Uplo, trans: Transpose, n: usize, k: usize, alpha: f64, a: &[f64], lda: usize,
                 beta: f64, c: &mut [f64], ldc: usize) {
-    S64.with(|s| syrk(crate::gemm_f64, &mut s.borrow_mut(), (layout, uplo, trans), n, k, [alpha, beta, 1.0], a, lda, c, ldc))
+    S64.with(|s| syrk(crate::gemm_f64, crate::blis::syrk_f64, &mut s.borrow_mut(), (layout, uplo, trans), n, k, [alpha, beta, 1.0], a, lda, c, ldc))
 }
 
 /// Single-precision SYRK. Same contract as [`syrk_f64`].
 #[allow(clippy::too_many_arguments)]
 pub fn syrk_f32(layout: Layout, uplo: Uplo, trans: Transpose, n: usize, k: usize, alpha: f32, a: &[f32], lda: usize,
                 beta: f32, c: &mut [f32], ldc: usize) {
-    S32.with(|s| syrk(crate::gemm_f32, &mut s.borrow_mut(), (layout, uplo, trans), n, k, [alpha, beta, 1.0], a, lda, c, ldc))
+    S32.with(|s| syrk(crate::gemm_f32, crate::blis::syrk_f32, &mut s.borrow_mut(), (layout, uplo, trans), n, k, [alpha, beta, 1.0], a, lda, c, ldc))
 }
 
 /// Checks like gemm, maps row-major to column-major (flip uplo and trans), handles alpha == 0 / k == 0, recurses.
 #[allow(clippy::too_many_arguments)]
-fn syrk<T>(g: Gemm<T>, s: &mut Vec<T>, (layout, uplo, trans): (Layout, Uplo, Transpose), n: usize, k: usize,
+fn syrk<T>(g: Gemm<T>, packed: fn(bool, bool, usize, usize, T, &[T], usize, T, &mut [T], usize) -> bool,
+           s: &mut Vec<T>, (layout, uplo, trans): (Layout, Uplo, Transpose), n: usize, k: usize,
            [alpha, beta, one]: [T; 3], a: &[T], lda: usize, c: &mut [T], ldc: usize)
 where T: Copy + PartialEq + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Send + Sync {
     crate::check(layout, trans, if trans == Trans { NoTrans } else { Trans }, n, n, k, a.len(), lda, a.len(), lda, c.len(), ldc);
@@ -196,6 +197,9 @@ where T: Copy + PartialEq + Add<Output = T> + Sub<Output = T> + Mul<Output = T> 
         for j in 0..n { for x in &mut c[j * ldc..][tri(lower, n, j)] { *x = if beta == zero { zero } else { beta * *x } } }
         return;
     }
+    // The diagonal leaves add beta*C after the full reduction. Adding it to an
+    // earlier K panel instead can overflow before subsequent panels cancel.
+    if beta == zero && packed(lower, tr, n, k, alpha, a, lda, beta, c, ldc) { return; }
     let (p, t) = ((lower, tr, alpha, beta, one), if n >= 256 && k >= 64 && n.saturating_mul(n).saturating_mul(k) < 1 << 35 { crate::pool::threads() } else { 1 }); // 1 inside a job
     if t > 1 { // disjoint column strips of C: each gets one serial GEMM for its rectangle, then its diagonal triangle
         let cw = (n / (3 * t)).clamp(32, 64) / 16 * 16; // strip i holds columns [i * cw, i * cw + cw.min(n - i * cw))

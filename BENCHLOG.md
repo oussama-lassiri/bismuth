@@ -624,6 +624,11 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.74 / 172.32. Published GETRF
 2026-12-11 · P-T3 on 4dfda7c · tested tree `b64fff541b` · load 2.40 · gate PASS 13/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.76 / 170.69. Six TRSM cases per suite. Geometric mean throughput rose 3.97% on one core and 4.64% on 24. At 1024 f64, 19.407 → 18.110 ms (OpenBLAS 16.283) and 3.052 → 2.714 ms (OpenBLAS 5.944). All six 1T times improved. At 24 cores f32 lost 1.1% and 1.4% at 2048 and 4096. Max errors 1.1e-15 / 4.7e-7. Multicore utilization varied across rows.
 
+## Row 56 (P-SY1s) reuse shared packed panels across the active SYRK triangle
+
+2026-12-11 · P-SY1s on 874e963 · tested tree `b3183a0a19` · load 9.09 · gate PASS 49/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.58 / 172.10. On 24 cores, 1024 / 2048 / 4096 f64 fell from 3.491 / 16.909 / 135.102 to 1.405 / 10.481 / 81.139 ms, f32 from 1.833 / 8.586 / 64.860 to 0.719 / 5.119 / 40.089. All six beat OpenBLAS by 1.56–1.95×. Repeat runs before the final beta guard showed similar Bismuth times. Nonzero beta stays on the prior path to preserve cancellation across K panels. Reproduced finite f32/f64 cancellation at n=256,513 in both triangles. Cholesky timings varied, no speedup claimed there.
+
 ## Killed hypotheses
 
 - Hsafe / Hfix. Validating squared input magnitudes missed a small entry generated inside W11. Hsafe passed six routine tests but took 191.998 vs 182.749 ms for POTRI 4096 on 24 cores. Guarding computed blocks and scaling each term separately still turns an exact cancellation into Inf − Inf on a 33×33 factor with entries 2^650 and 2^-400. The H3guard combination was faster at 4096 on one core (718.646 vs 906.398 ms) and slower on 24 (245.189 ms), and could overflow within a split dot. Rejected both policies. Evaluate cancellation before scaling in extended exponent range.

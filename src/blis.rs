@@ -103,23 +103,45 @@ pub fn gemm_f32(ta: bool, tb: bool, m: usize, n: usize, k: usize, alpha: f32, a:
 #[allow(clippy::too_many_arguments)]
 fn avx2_f64(ta: bool, tb: bool, m: usize, n: usize, k: usize, alpha: f64, a: &[f64], lda: usize,
             b: &[f64], ldb: usize, beta: f64, c: &mut [f64], ldc: usize) {
-    gemm::<f64, 8, 6, 384>(bismuth_ukr_f64_8x6, bismuth_ukr_f64_8x4_direct::<false>, bismuth_ukr_f64_8x4_direct::<true>, bismuth_ukr_f64_8x6_direct, &BUF64, &SHB64, ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
+    gemm::<f64, 8, 6, 384>(bismuth_ukr_f64_8x6, bismuth_ukr_f64_8x4_direct::<false>, bismuth_ukr_f64_8x4_direct::<true>, bismuth_ukr_f64_8x6_direct, &BUF64, &SHB64, None, ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
 }
 /// AVX2+FMA f32 backend: 16x6 packed, 16x4 direct (+prefetch), 16x6 direct. Only [`ops`] selects it, after detection.
 #[allow(clippy::too_many_arguments)]
 fn avx2_f32(ta: bool, tb: bool, m: usize, n: usize, k: usize, alpha: f32, a: &[f32], lda: usize,
             b: &[f32], ldb: usize, beta: f32, c: &mut [f32], ldc: usize) {
-    gemm::<f32, 16, 6, 512>(bismuth_ukr_f32_16x6, bismuth_ukr_f32_16x4_direct::<false>, bismuth_ukr_f32_16x4_direct::<true>, bismuth_ukr_f32_16x6_direct, &BUF32, &SHB32, ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
+    gemm::<f32, 16, 6, 512>(bismuth_ukr_f32_16x6, bismuth_ukr_f32_16x4_direct::<false>, bismuth_ukr_f32_16x4_direct::<true>, bismuth_ukr_f32_16x6_direct, &BUF32, &SHB32, None, ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
+}
+/// Column-major SYRK triangle `C <- alpha*op(A)*op(A)^T + beta*C` (op(A) = A^T when `tr`) on gemm's packed parallel
+/// path, only the `lower` / upper triangle read or written. Sizes validated by the caller. Returns false, touching
+/// nothing, unless AVX2+FMA, pool threads > 1, n >= 256, n*n*k >= 2^24 and alpha != 0, k > 0 (that path is then certain).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn syrk_f64(lower: bool, tr: bool, n: usize, k: usize, alpha: f64, a: &[f64], lda: usize, beta: f64, c: &mut [f64], ldc: usize) -> bool {
+    if !syrk_ok(n, k, alpha == 0.0) { return false; }
+    gemm::<f64, 8, 6, 384>(bismuth_ukr_f64_8x6, bismuth_ukr_f64_8x4_direct::<false>, bismuth_ukr_f64_8x4_direct::<true>, bismuth_ukr_f64_8x6_direct, &BUF64, &SHB64, Some(lower), tr, !tr, n, n, k, alpha, a, lda, a, lda, beta, c, ldc);
+    true
+}
+/// Single-precision [`syrk_f64`].
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn syrk_f32(lower: bool, tr: bool, n: usize, k: usize, alpha: f32, a: &[f32], lda: usize, beta: f32, c: &mut [f32], ldc: usize) -> bool {
+    if !syrk_ok(n, k, alpha == 0.0) { return false; }
+    gemm::<f32, 16, 6, 512>(bismuth_ukr_f32_16x6, bismuth_ukr_f32_16x4_direct::<false>, bismuth_ukr_f32_16x4_direct::<true>, bismuth_ukr_f32_16x6_direct, &BUF32, &SHB32, Some(lower), tr, !tr, n, n, k, alpha, a, lda, a, lda, beta, c, ldc);
+    true
+}
+/// The syrk_* preconditions: with them gemm (ta != tb, so never direct) takes the parallel path, blocking on the buffer.
+fn syrk_ok(n: usize, k: usize, alpha_zero: bool) -> bool {
+    !alpha_zero && k > 0 && n >= 256 && n.saturating_mul(n).saturating_mul(k) >= 1 << 24 && crate::pool::threads() > 1
+        && std::ptr::eq(ops(), &AVX2_FMA)
 }
 /// The driver. `ukr` must be a `bismuth_ukr_*` kernel for an MR x NR tile of T (its `# Safety` contract); MR * NR <= 96.
 /// `dir` / `dirp` / `dir6` must be the direct NN kernel for an MR x 4 tile of T without / with the next-strip prefetch / MR x 6.
 /// KC caps the k-block (f64 384, f32 512: panels fit L1d). Caller: an AVX2+FMA backend, so AVX2 and FMA are detected.
+/// `tri` = Some(lower): only that triangle of the m x m C is read or written (syrk_*: always the parallel path).
 #[allow(clippy::too_many_arguments)]
 fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(ukr: unsafe fn(usize, *const T, *const T, *mut T, usize, T, T),
         dir: unsafe fn(usize, *const T, usize, *const T, usize, *mut T, usize, T, T),
         dirp: unsafe fn(usize, *const T, usize, *const T, usize, *mut T, usize, T, T),
         dir6: unsafe fn(usize, *const T, usize, *const T, usize, *mut T, usize, T, T),
-        buf: &'static std::thread::LocalKey<RefCell<(Vec<T>, Vec<T>)>>, shb: &'static Mutex<(Vec<T>, Vec<T>)>, ta: bool, tb: bool, m: usize, n: usize, k: usize,
+        buf: &'static std::thread::LocalKey<RefCell<(Vec<T>, Vec<T>)>>, shb: &'static Mutex<(Vec<T>, Vec<T>)>, tri: Option<bool>, ta: bool, tb: bool, m: usize, n: usize, k: usize,
         alpha: T, a: &[T], lda: usize, b: &[T], ldb: usize, beta: T, c: &mut [T], ldc: usize)
     where T: Copy + PartialEq + From<i8> + core::ops::Add<Output = T> + core::ops::Mul<Output = T> + Send + Sync {
     let (zero, one) = (T::from(0), T::from(1));
@@ -161,7 +183,7 @@ fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(ukr: unsafe fn(usi
     let work = m.saturating_mul(n).saturating_mul(k);
     let threads = if work >= 1 << 24 { crate::pool::threads() } else { 1 };
     // Below 2^26 queueing on a busy shared buffer costs more than running serially, so only take it if free.
-    let guard = if threads <= 1 { None } else if work < 1 << 26 {
+    let guard = if threads <= 1 { None } else if work < 1 << 26 && tri.is_none() {
         match shb.try_lock() { Ok(g) => Some(g), Err(TryLockError::Poisoned(e)) => Some(e.into_inner()), Err(TryLockError::WouldBlock) => None }
     } else { Some(shb.lock().unwrap_or_else(|e| e.into_inner())) };
     if let Some(mut v) = guard {
@@ -209,10 +231,15 @@ fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(ukr: unsafe fn(usi
                 }
                 let u = u - pk;
                 let (ic, jc) = (u % tm * MT, u / tm * NT);
+                if tri.is_some_and(|lo| if lo { ic + MT <= jc } else { ic >= jc + NT }) { continue; } // tile outside triangle
                 for (jr, ir) in (jc..n.min(jc + NT)).step_by(NR).flat_map(|jr| (ic..m.min(ic + MT)).step_by(MR).map(move |ir| (jr, ir))) {
                     let (mr, nr, c0) = (MR.min(m - ir), NR.min(n - jr), jr * ldc + ir); // MT % MR == 0: m is the only edge
                     let (ap, bp) = (pa[ir * kc..(ir + MR) * kc].as_ptr(), pb[jr * kc..(jr + NR) * kc].as_ptr());
-                    if mr == MR && nr == NR {
+                    // act(i, j): C(ir+i, jr+j) is written; i - j is extreme at the corners (mr-1, 0) and (0, nr-1).
+                    let act = |i: usize, j: usize| tri.is_none_or(|lo| if lo { ir + i >= jr + j } else { ir + i <= jr + j });
+                    let (lc, uc) = (act(mr - 1, 0), act(0, nr - 1));
+                    if !lc && !uc { continue; }
+                    if mr == MR && nr == NR && lc && uc {
                         // SAFETY: AVX2+FMA detected; ukr is MR x NR; ap/bp hold MR*kc / NR*kc; the tile's last element
                         // (jr+NR-1)*ldc+ir+MR-1 <= ldc*(n-1)+m-1, and C tiles (so micro-tiles) are disjoint across workers.
                         unsafe { ukr(kc, ap, bp, cp.at(c0), ldc, alpha, beta_p) }
@@ -220,7 +247,7 @@ fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(ukr: unsafe fn(usi
                         let mut t = [zero; 96];
                         // SAFETY: AVX2+FMA detected; ap/bp as above; t holds MR rows x NR columns at ldc = MR (MR*NR <= 96).
                         unsafe { ukr(kc, ap, bp, t.as_mut_ptr(), MR, alpha, zero) }
-                        for (j, i) in (0..nr).flat_map(|j| (0..mr).map(move |i| (j, i))) {
+                        for (j, i) in (0..nr).flat_map(|j| (0..mr).map(move |i| (j, i))).filter(|&(j, i)| act(i, j)) {
                             // SAFETY: c0+j*ldc+i is inside this worker's tile (i < mr, j < nr), so inside the validated
                             // C length, and no other worker touches it; beta_p == 0.0 never reads C (may be NaN).
                             unsafe { let x = cp.at(c0 + j * ldc + i); *x = if beta_p == zero { t[j * MR + i] } else { t[j * MR + i] + beta_p * *x }; }
