@@ -32,11 +32,13 @@ fn pack<T: Copy + From<i8>>(dst: &mut Vec<T>, src: &[T], rows: usize, kc: usize,
 /// Packs x(r, p) = src[r*rs + p*cs] (r < rows, p < kc) into the whole w-lane panels of dst, (r, p) at
 /// [(r/w)*w*kc + w*p + r%w], pads 0.0.
 fn pack_into<T: Copy + From<i8>>(dst: &mut [T], src: &[T], rows: usize, kc: usize, rs: usize, cs: usize, w: usize) {
-    for (q, panel) in dst.chunks_exact_mut(w * kc).enumerate() {
-        if q * w + w <= rows && rs == 1 { // full panel, lanes contiguous: one w-wide copy per p
-            for p in 0..kc { panel[w * p..w * p + w].copy_from_slice(&src[q * w + p * cs..q * w + p * cs + w]); }
-            continue;
-        }
+    // Full panels, lanes contiguous: sweep each source column once, scattering w-wide runs into the panels (one stream).
+    let full = if rs == 1 { (rows / w).min(dst.len() / (w * kc)) } else { 0 };
+    for p in (0..kc).filter(|_| full > 0) {
+        let col = &src[p * cs..p * cs + full * w];
+        for q in 0..full { dst[q * w * kc + w * p..q * w * kc + w * p + w].copy_from_slice(&col[q * w..q * w + w]); }
+    }
+    for (q, panel) in dst.chunks_exact_mut(w * kc).enumerate().skip(full) {
         if q * w + w <= rows && cs == 1 { // full panel, k contiguous: walk each lane's run of kc values
             for l in 0..w {
                 for (p, &v) in src[(q * w + l) * rs..(q * w + l) * rs + kc].iter().enumerate() { panel[w * p + l] = v; }
@@ -94,7 +96,7 @@ fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(ukr: unsafe fn(usi
     if threads > 1 {
         // Per k block: pack A (m x kc, MR-row panels) and B (kc x n, NR-column panels) once, shared by all participants,
         // then compute MT x NT tiles of C (edge tiles smaller). Panel ir/MR of A starts at ir*kc, panel jr/NR of B at jr*kc.
-        const MT: usize = 96; const NT: usize = 96;
+        const MT: usize = 48; const NT: usize = 48;
         assert!(MT % MR == 0 && NT % NR == 0, "tiles hold whole micro-tiles except at the m/n edges");
         let (mp, np, al, mut v) = (m.div_ceil(MR), n.div_ceil(NR), 64 / size_of::<T>(), shb.lock().unwrap_or_else(|e| e.into_inner()));
         let (va, vb) = &mut *v;
