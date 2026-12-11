@@ -181,6 +181,27 @@ Advice taken into S4B: two thread launches per call and coarse units (24-core 10
 Runs: gate run + 2 repeats of `large-24t large-8p` (logs kept in the coordinator folder, iter/S4A-*).
 The same gate run's 1-thread rows: 512³ f64 75.56 and 2048³ f32 171.79 (single runs, within noise of their targets).
 
+## Row 7 (S4B1): persistent spin-then-park worker pool, per-process thread count
+
+Date 2026-12-11. Commit `d6c411b`. 83 lines (src/pool.rs 78 new). Gate PASS (`scripts/gate.sh 551`). Hot dispatch
+~3.5 us per run (builder scratch); waking parked workers after >100 us idle ~220 us.
+
+| Row (median of 3) | OpenBLAS | S4A | **S4B1** | % of OpenBLAS |
+|---|--:|--:|--:|--:|
+| 24-core 1024³ f32 | 1114.0 | 829.2 | **1155.5** | 103.7% |
+| 24-core 1024³ f64 | 530.6 | 546.4 | **633.1** | 119.3% |
+| 24-core 2048³ f64 | 570.8 | 727.0 | **738.3** | 129.3% |
+| 24-core 2048³ f32 | 1151.8 | 1419.6 | **1520.3** | 132.0% |
+| 8 P-core 2048³ f64 | 585.6 | 494.1 | 504.8 | 86.2% |
+| 8 P-core 2048³ f32 | 1197.5 | 1093.1 | 923.7 (runs 924/1086/920) | 77.1% |
+
+8 P-core rows: bimodal run to run; their fix (pack A once per k block) is 4B-2.
+Audit (Sol): two BLOCKING claims, both needing a panic payload whose destructor itself panics (reproduced with
+synthetic `panic_any` closures). Ruled ADVICE: `pool::run` is crate-private and only runs bismuth's GEMM closures,
+whose only possible panics carry std String payloads with non-panicking destructors; no input `check()` accepts
+reaches it. Advice queued for cleanup: delete the forwarding `run` wrapper and the unused `CPtr: Send` impl.
+Committed from the audited snapshot tree (22035f8) so the in-progress 4B-2 edits in the checkout were untouched.
+
 ## Killed hypotheses
 
 - Huge pages for the pack buffers (2 MiB-aligned, MADV_HUGEPAGE before first touch; THP is in `madvise` mode):
