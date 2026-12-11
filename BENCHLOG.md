@@ -477,6 +477,11 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.60 / 171.66. Both libraries 
 2026-12-11 · C2 on 61fba1a · tested tree `f555c5d340` · load 4.94 · gate PASS 94/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.93 / 172.40. A new operation with a delayed block of 32 updates. The scratch reconstruction sweep covered 67 matrices through n=400, with worst normalized error 0.08 against a limit of 50. Not an exact global-maximum search.
 
+## Row 35 (Cpivot) compare rook and global pivoting with separate residuals
+
+2026-12-11 · Cpivot on 606d354 · tested tree `b151514b00` · load 5.66 · gate PASS 26/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.57 / 172.00. Both paths must reconstruct permuted dense random inputs, with the pivot rule stated on the row.
+
 ## Killed hypotheses
 
 - Huge pages for the pack buffers (2 MiB-aligned, MADV_HUGEPAGE before first touch; THP is in `madvise` mode):
