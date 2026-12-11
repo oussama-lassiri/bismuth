@@ -5,28 +5,51 @@ step. Newest entry first.
 
 ---
 
-## Astra follow-through · B2final
+## Astra follow-through · 2026-12-11 · verified local results
 
-The commit containing this entry includes B2final. Its gate passed. `main` tracks accepted commits on
-`astra-interim`. Recent commits before this one
+**Source and test commit `7005bcf`.** The documentation commit containing this entry adds the final
+[scoreboard](DOMINANCE.md) and [26-row GEMM log](BENCHLOG.md#final-gemm-throughput-median-of-three-in-gflops).
+`main` tracks `astra-interim` locally. No sweep tag, publication or remote run. Historical in-flight notes
+below this entry are superseded.
 
-- 3b9be95 test: exercise complex solves and rook pivots (Cztest)
-- 303932d test: check Cholesky and both refinement routes (Cother)
-- 859b44d fix: validate LU pivots before mutating the right-hand side (pivots)
-- dc57ea4 perf: distribute moderate symmetric updates across the pool (SY-cut)
-- b0a7b4e test: verify LU factors, solves and inverses (Ctest)
+- The frozen gate passed. Release tests passed 28/28 and no-default-feature tests 22/22. Phase 0 locked
+  files and Cargo.toml are unchanged. The largest of the 29 follow-through code commits changed 114 lines.
+  The pure consumer loaded no BLAS or LAPACK library. Assembly and executable scans covered eight kernel
+  instantiations with no vector stack transfers. Forced scalar dispatch passed both GEMM suites and 96
+  additional transpose, padding and beta combinations.
+- The separate throughput suite led on 22/26. The four misses are 512³ f32 on one core, both 1024³ types
+  on eight P-cores, and 2048³ f32 on eight P-cores. The apparent eight-core 2048³ f64 win was unstable.
+  The 24-core 2048³ throughput medians were 837.11 and 1750.49 GFLOP/s for f64 and f32.
+- All 110 timed operations met their numerical limits, with 43 wins and 47 low-utilization flags. All
+  batches and complex products won. The one-core mixed solves improved on DGESV by 1.30× and 1.47×.
+  Mixed inverse, Cholesky and ordinary LU remain slower. For 24-core f64 GEMM report the two independent
+  1.48× repeats alongside the original 4.99× outlier. Rook search differs from GETC2 complete pivoting.
+- Accepted work includes bounded 3M planes, moderate concurrent fallback, SYRK strips, both real precisions
+  for LU and Cholesky, complex double LU and inverses, and residual-checked iterative refinement. Long
+  scalar GEMMs use 512-term sums without modifying the original reference. `ArchOps` dispatches once.
+  No AVX-512 code was added. Large external GEMMs may still wait for shared packing buffers.
+- Both LU and Cholesky panel-overlap attempts missed the 4096 target twice. All experiments and the
+  reservation helper were reverted. See the [killed hypotheses](BENCHLOG.md#killed-hypotheses).
+  Do not repeat the prior static bands, four-wide packed edge or panel experiments without new evidence.
+  The clearest software opportunity is the low CPU utilization of recursive solves and right-side TRSM.
 
-Gate control at 2048³ on one core, in GFLOP/s. Multi-core gate samples are diagnostics only.
+### Local evidence and reproduction
 
-| Precision | OpenBLAS | Bismuth |
-|---|---:|---:|
-| f64 | 76.29 | 84.96 |
-| f32 | 167.15 | 172.15 |
+The coordinator directory is `/home/oussama/.t3/scratch/bismuth-coordinator`. The current interactive
+dashboard is `dash/bismuth.html`, with the 15-target history entry in `dash/run12.json`. The historical
+hosted artifact was not updated. The table and reproduction commands in DOMINANCE.md travel with the repo.
 
-The new solver and pivot tests reject a planted non-finite error. Ill-conditioned f64 solve and inverse trigger fallback and both reach 1e-14 independently checked residuals. The complex product now bounds plane scratch by tiling and defers scaling to the end of long reductions. The panel experiments are recorded as rejected. Next verify concurrent packing, dispatch, and full medians.
+- `iter/Final.out`, `iter/Final-gate.log`, `iter/Final-bench1.log`, `iter/Final-mt2.log`, `iter/Final-mt3.log`
+  give gate results and the three measured throughput runs.
+- `iter/final.rows`, `iter/final.err`, `iter/final.load`, `iter/final-confirm.rows`, `iter/final-loaded.rows`
+  and `iter/dispatch-control/summary` retain the complete comparison, CPU controls and repeat medians.
+- `iter/final/` holds test logs, build evidence and `pure.ldd`. `iter/arch/` holds the compiler output,
+  executable disassembly, stack scan and forced fallback runs. Earlier panel probes are in `iter/panels/`.
 
-Evidence in `../bismuth-coordinator/iter/B2final.out`, `.test`, `.review`. See BENCHLOG for killed attempts.
-No sweep tag. Earlier in-flight lists below are historical.
+A future BUW / PLEIADES run needs a fresh topology and library audit, an allocated compute node, and
+validation of the masks before timing. No supercomputer session was opened.
+
+---
 
 ## 2026-12-11 (leg 3, in progress): Stages A-D brief ("dominance")
 

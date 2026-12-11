@@ -547,6 +547,48 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.73 / 172.19. Gate MT, three 
 2026-12-11 · Final on 0680cc7 · tested tree `cbf206bb3a` · load 3.73 · gate PASS 16/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.11 / 172.30. Dynamically loaded dpotrs with both triangle orientations and two RHS. The locked gate and the complete 26-row median throughput run used the final source and test tree. See DOMINANCE.md for measured wins and misses.
 
+### Final GEMM throughput, median of three in GFLOP/s
+
+The gate and two consecutive additional runs used the final source and test tree. See the separate
+[operation scoreboard](DOMINANCE.md) for wall times and independently checked errors.
+
+| Suite | m × n × k | Type | OpenBLAS | Bismuth | Ratio |
+|:---|:---|:---|---:|---:|---:|
+| Small (1T) | 16×16×16 | f64 | 42.96 | 62.30 | 1.450× |
+| Small (1T) | 16×16×16 | f32 | 70.43 | 111.78 | 1.587× |
+| Small (1T) | 32×32×32 | f64 | 59.18 | 81.42 | 1.376× |
+| Small (1T) | 32×32×32 | f32 | 112.81 | 140.09 | 1.242× |
+| Small (1T) | 64×64×64 | f64 | 62.94 | 76.57 | 1.217× |
+| Small (1T) | 64×64×64 | f32 | 132.53 | 149.99 | 1.132× |
+| Skinny (1T) | 4096×16×64 | f64 | 43.20 | 59.11 | 1.368× |
+| Skinny (1T) | 4096×16×64 | f32 | 104.22 | 128.18 | 1.230× |
+| Skinny (1T) | 16×4096×64 | f64 | 36.34 | 45.74 | 1.259× |
+| Skinny (1T) | 16×4096×64 | f32 | 104.82 | 147.84 | 1.410× |
+| Skinny (1T) | 1024×32×1024 | f64 | 54.26 | 58.23 | 1.073× |
+| Skinny (1T) | 1024×32×1024 | f32 | 108.25 | 118.96 | 1.099× |
+| Large (1T) | 512×512×512 | f64 | 73.82 | 74.43 | 1.008× |
+| Large (1T) | 512×512×512 | f32 | 165.77 | 161.22 | 0.973× |
+| Large (1T) | 1024×1024×1024 | f64 | 75.62 | 83.85 | 1.109× |
+| Large (1T) | 1024×1024×1024 | f32 | 166.45 | 167.31 | 1.005× |
+| Large (1T) | 2048×2048×2048 | f64 | 76.25 | 84.97 | 1.114× |
+| Large (1T) | 2048×2048×2048 | f32 | 166.99 | 172.38 | 1.032× |
+| Large (24 cores, 8P+16E) | 1024×1024×1024 | f64 | 534.67 | 808.35 | 1.512× |
+| Large (24 cores, 8P+16E) | 1024×1024×1024 | f32 | 1112.24 | 1222.99 | 1.100× |
+| Large (24 cores, 8P+16E) | 2048×2048×2048 | f64 | 573.03 | 837.11 | 1.461× |
+| Large (24 cores, 8P+16E) | 2048×2048×2048 | f32 | 1140.06 | 1750.49 | 1.535× |
+| Large (8 P-cores) | 1024×1024×1024 | f64 | 541.03 | 533.07 | 0.985× |
+| Large (8 P-cores) | 1024×1024×1024 | f32 | 1142.91 | 942.41 | 0.825× |
+| Large (8 P-cores) | 2048×2048×2048 | f64 | 505.85 | 552.80 | 1.093× |
+| Large (8 P-cores) | 2048×2048×2048 | f32 | 1195.02 | 1128.65 | 0.944× |
+
+On 2026-12-11, the full comparison on `7005bcf` started at a one-minute load of 5.49 with zero busy
+logical CPUs in the preflight sample. All 110 rows passed numerical checks. Bismuth led on 43.
+The 24-core f64 GEMM result of 4.99× was an outlier. Two independent medians measured 1.48×.
+The 24-core f32 control measured 1.54× both times. All 47 low-utilization rows remain visible.
+The [full scoreboard and controls](DOMINANCE.md) include all times, speed ratios and residuals.
+The pre-dispatch and final builds both showed intermittent 1024³ f32 slowdowns. See
+`bismuth-coordinator/iter/dispatch-control/summary` in the adjacent evidence directory.
+
 ## Killed hypotheses
 
 - 2026-12-11, overlap the next Cholesky diagonal with trailing GEMM/SYRK, 24 cores, three-sample medians.
