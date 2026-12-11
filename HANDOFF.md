@@ -5,6 +5,31 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-11 (leg 2, close): final state of this leg
+
+**State.** HEAD `54623b4` (F5, loop order by shape), clean tree. The entry below ("Stage 4 + Priority 2 landed") holds
+the full scoreboard, the three hardware walls with evidence, and every spent hypothesis; F5 updated these rows
+(medians of 3): 16³ 61.9 / 109.8 (OB 43.1 / 69.9; targets 65 / 125), 32³ 81.2 / 139.8, 64³ 76.3 / 149.9 (target f32
+152.5: 1.7% short), 4096x16x64 f64 50.3.
+
+**Operative targets met:** 2048³ f64 1T (84.8), 1024³ and 512³ f64 1T beat OpenBLAS, 2048³ f32 1T (172.2 median),
+32³ f64 and f32, 64³ f64. **Rows ahead of OpenBLAS:** every 1T row except 512³ f32 (97.2%) and 1024x32x1024 (96.3% /
+99.6%); both 24-core rows by 46-55%.
+
+**Open, with the reason:**
+- 24-core 2048³ >= 950 / 1900 (now ~842 / ~1766): power-limited ceiling (~944 / ~1941 compute capacity at 4.9 / 3.62 GHz).
+- 16³ >= 65 / 125: bench-harness bound (~28 / ~12 ns per call added for both libraries; f64 cap ~69 with zero C cost).
+- 16x4096x64 / 4096x16x64 >= 68 / 70: single-core DRAM roofline ~65.
+- 64³ f32 (1.7% short), 1024x32x1024 f64 >= 76 (52.1), 512³ f32 and the 8 P-core rows behind OpenBLAS by 2-6%: not
+  hardware walls (OpenBLAS is faster there); 2-7 measured hypotheses each are spent (BENCHLOG "Killed hypotheses").
+
+**If someone resumes:** the most promising unexplored lever for the 8 P-core rows is a different parallel structure that
+keeps B panels L1-resident per worker without the per-block barrier (e.g. per-thread B sub-panels with private A, as
+GotoBLAS does for homogeneous cores) - only worth it if the hybrid 24-core lead is kept; for 512³ f32 an NR = 4 packed
+edge kernel (n = 512 = 85x6 + 2).
+
+---
+
 ## 2026-12-11 (leg 2, later): Stage 4 + Priority 2 landed; remaining gaps and walls
 
 **State.** `astra-interim` HEAD `14500ff` (clean). Commits this leg: `d6c411b` pool, `4ca1a27` pack A/B once per k block,
