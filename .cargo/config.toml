@@ -1,0 +1,7 @@
+# Align every LLVM-emitted function entry to at least 64 bytes (-align-all-functions=6), so a function's internal
+# code alignment no longer depends on whatever code precedes it (edits inside a function still move its own code).
+# Measured (BENCHLOG Row 13): without it, an edit that never runs on a path moved 512³ f64 between 71 and 78 GFLOP/s
+# and 32³ f64 between 71 and 81, build to build; with it both builds measured ~78 / ~81. Hand-written BLAS kernels
+# pin the same thing with .align directives.
+[build]
+rustflags = ["-C", "llvm-args=-align-all-functions=6"]

@@ -301,6 +301,22 @@ are noise; this commit does not touch the parallel path.
 | 64³ f64 / f32 | 62.83 / 132.39 | 73.57 / 147.29 | **76.30 / 149.91** | 121.4% / 113.2% | met / 152.5 |
 | 4096x16x64 f64 | 43.01 | 49.63 | **50.29** | 116.9% | - |
 
+## Row 13 (AL): 64-byte function alignment (build config only)
+
+Date 2026-12-11. `.cargo/config.toml`: `-C llvm-args=-align-all-functions=6`. Gate PASS (loc 6/120), medians of 3
+(`iter/AL-mt.out`). Why: same sources, four builds alternated 3x on the 1T suite: an A1 edit that never runs on the
+packed path moved 512³ f64 from 76.3 (old build) to 72.5, and an LLVM loop-alignment flag only reshuffled which build
+lost (71.0 / 76.3); with 64-byte function entries both builds measured 77-78 at 512³ and 81.2 at 32³. The packed
+kernel's own loop sat at the same offset in fast and slow builds, so the cause was placement of driver code. 24-core
+rows alternated old vs new in quiet windows (`quiet.sh`), medians: 1024³ 809 / 812 f64, 2048³ 836 / 830 f64,
+1766 vs 1751 f32 - unchanged (the gate's 786 at 2048³ f64 was my own helpers on CPUs 24-31).
+
+| Row | OB | Row 12 | Row 13 |
+|---|--:|--:|--:|
+| 512³ f64 1T | 73.7 | 75.5 | 77.9 |
+| 32³ f64 | 59.1 | 81.2 | 81.2 |
+| others | | | unchanged within noise |
+
 ## Killed hypotheses
 
 - Huge pages for the pack buffers (2 MiB-aligned, MADV_HUGEPAGE before first touch; THP is in `madvise` mode):
