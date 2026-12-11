@@ -287,6 +287,20 @@ allows asm after a spill intrinsics cannot remove). Audit (Sol): no blocking fin
 | 1024x32x1024 f64 / f32 | 54.13 / 107.97 | 51.49 / 96.86 | **52.12 / 107.73** | 96.3% / 99.8% | 76 |
 | 16³ f64 / f32 | 42.96 / 69.67 | 59.74 / 109.78 | 59.33 / 107.93 | 138.1% / 154.9% | 65 / 125 |
 
+## Row 12 (F5): direct-path loop order by shape
+
+4 changed lines. Gate PASS (`scripts/gate.sh 767`), medians of 3. Audit waived and logged: a 2-line branch condition
+choosing between two already-audited, test-covered branches (tests/direct.rs has shapes on both sides); no kernel change.
+Runs 2-3 hit external load (loadavg up to 2.8): two MT medians (24-core 1024³ f32 1221, OpenBLAS 24-core 2048³ f64 470)
+are noise; this commit does not touch the parallel path.
+
+| Row (median of 3) | OpenBLAS | P2B | **F5** | % of OpenBLAS | target |
+|---|--:|--:|--:|--:|---|
+| 16³ f64 / f32 | 43.09 / 69.88 | 59.33 / 107.93 | **61.92 / 109.76** | 143.7% / 157.1% | 65 / 125 |
+| 32³ f64 / f32 | 59.23 / 112.83 | 78.08 / 136.26 | **81.20 / 139.77** | 137.1% / 123.9% | met |
+| 64³ f64 / f32 | 62.83 / 132.39 | 73.57 / 147.29 | **76.30 / 149.91** | 121.4% / 113.2% | met / 152.5 |
+| 4096x16x64 f64 | 43.01 | 49.63 | **50.29** | 116.9% | - |
+
 ## Killed hypotheses
 
 - Huge pages for the pack buffers (2 MiB-aligned, MADV_HUGEPAGE before first touch; THP is in `madvise` mode):
@@ -303,3 +317,9 @@ allows asm after a spill intrinsics cannot remove). Audit (Sol): no blocking fin
   broadcast is not what limits Gracemont. Dropped.
 - Next-strip prefetch gated by k >= 64 inside the flag: no measurable difference; superseded by the const generic.
 - Next-strip prefetch in the 6-wide direct kernels: 64³ f32 147.7 both ways, 1024x32x1024 f64 50.0 vs 51.1. Dropped.
+- 8 P-core rows, all measured on 2048³/1024³: big row tiles 192x252 / 192x504 / 288x504 (best 563 vs 48x48's 548, OB 584;
+  1024³ worse), B-panel prefetch in the packed kernels (545-548 vs 546-547; 1T 512³ f64 -3%), parallel k-block depth
+  192/256/512/768 (none better than 384/512), GotoBLAS-style static row bands with packing after the bands (520-524 vs
+  548-554), and power: refuted - under 8 P-core load bismuth runs at 5.14-5.20 GHz vs OpenBLAS 5.02 GHz but reaches
+  83.5% vs 90.9% of its clock peak. The dynamic shared-buffer design trades 2-5% here for the hybrid 24-core lead.
+- 512³ f32: MC 128/192/288/384/512/576 all ~161 (OB 165.8).

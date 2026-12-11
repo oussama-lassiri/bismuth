@@ -95,13 +95,13 @@ fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(ukr: unsafe fn(usi
             // or writes (rows ir.., columns p0..p0+kk of A; rows p0..p0+kk of B) is inside a, b and c (dirp only prefetches more).
             unsafe { f(kk, a[ir + p0 * lda..].as_ptr(), lda, b[p0 + jr * ldb..].as_ptr(), ldb, c[ir + jr * ldc..].as_mut_ptr(), ldc, alpha, bt) }
         };
-        if n <= m { // k-chunks of 64; in a chunk the strips run back to back, each MR x 64 A chunk reused across jr (L1)
+        if n <= m && (k > 64 || m > 256) { // k-chunks of 64; in a chunk the strips run back to back, each MR x 64 A chunk reused across jr (L1)
             // and the next strip's chunk prefetched just before use (p0 outermost keeps prefetch distance and TLB set small)
             for p0 in (0..k).step_by(64) {
                 let (kk, bb) = (64.min(k - p0), if p0 == 0 { beta } else { one });
                 for ir in (0..m).step_by(MR) { for jr in cols() { tile(ir, jr, p0, kk, bb, ir + MR < m && kk >= 64) } }
             }
-        } else { // B strip reused
+        } else { // B strip reused; small square shapes with short k run faster this way (tall or long-k keep strips outer)
             for jr in cols() { for ir in (0..m).step_by(MR) { tile(ir, jr, 0, k, beta, false) } }
         }
         return;
