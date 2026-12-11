@@ -502,6 +502,11 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.86 / 172.28. The correctness
 2026-12-11 · B3e on de1729c · tested tree `a876a98bda` · load 1.46 · gate PASS 100/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.27 / 172.36. Numerical regression suite in tests/level3_correctness.rs. No change to production code.
 
+## Row 40 (Ctest) verify LU factors, solves and inverses
+
+2026-12-11 · Ctest on 2389e3f · tested tree `f543f0c192` · load 2.57 · gate PASS 107/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.04 / 172.21. Numerical regression suite in tests/lapack_correctness.rs. No change to production code.
+
 ## Killed hypotheses
 
 - Huge pages for the pack buffers (2 MiB-aligned, MADV_HUGEPAGE before first touch; THP is in `madvise` mode):

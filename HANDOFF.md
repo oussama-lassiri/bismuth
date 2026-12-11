@@ -5,27 +5,30 @@ step. Newest entry first.
 
 ---
 
-## Astra follow-through · Cz
+## Astra follow-through · Ctest
 
-The commit containing this entry includes Cz. Its gate passed. `main` tracks accepted commits on
+The commit containing this entry includes Ctest. Its gate passed. `main` tracks accepted commits on
 `astra-interim`. Recent commits before this one
 
+- 2389e3f test: cover SYRK triangles and both batch interfaces (B3e)
+- de1729c bench: verify complex factorization and inverse against LAPACK (Cz)
 - 57e3f06 feat: invert complex LU factors (C1zi)
 - fe21311 feat: complex LU and triangular solves (C1z)
 - d3e7e3d bench: compare rook and global pivoting with separate residuals (Cpivot)
-- 606d354 feat: blocked LU with rook pivoting (C2)
-- 61fba1a bench: verify and time Cholesky factorization and inversion (Cspd)
 
 Gate control at 2048³ on one core, in GFLOP/s. Multi-core gate samples are diagnostics only.
 
 | Precision | OpenBLAS | Bismuth |
 |---|---:|---:|
-| f64 | 76.26 | 84.86 |
-| f32 | 166.63 | 172.28 |
+| f64 | 76.28 | 85.04 |
+| f32 | 167.01 | 172.21 |
 
-All comparison categories are wired. Complex inversion handles the extreme 1e308 single-entry regression. Next are permanent tests, parallel panel overlap and dispatch, followed by final measurements. The outstanding risks are poor parallel utilization and packing bandwidth.
+Real solver tests now include random, dominant and nearly singular matrices through 2048, pivot checks and
+the system LAPACK comparison. SYRK and batch checks are in the default suite. Next compare the proposed SYRK
+column strips and LU/Cholesky overlaps against the original binary. At 2048, SYRK used around 12 of 24 cores,
+while Cholesky took 26.588 ms and LU took 28.481 ms. Keep low-utilization and load caveats in the final report.
 
-Evidence in `../bismuth-coordinator/iter/Cz.out`, `.test`, `.review`. See BENCHLOG for killed attempts.
+Evidence in `../bismuth-coordinator/iter/Ctest.out`, `.test`, `.review`. See BENCHLOG for killed attempts.
 No sweep tag. Earlier in-flight lists below are historical.
 
 ## 2026-12-11 (leg 3, in progress): Stages A-D brief ("dominance")
