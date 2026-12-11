@@ -589,7 +589,18 @@ The [full scoreboard and controls](DOMINANCE.md) include all times, speed ratios
 The pre-dispatch and final builds both showed intermittent 1024³ f32 slowdowns. See
 `bismuth-coordinator/iter/dispatch-control/summary` in the adjacent evidence directory.
 
+## Row 49 (P-H1) exploit triangular structure in the Cholesky inverse product
+
+2026-12-11 · P-H1 on 93ac04b · tested tree `6cbcad691b` · load 6.37 · gate PASS 29/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 83.93 / 171.88. POTRI f64 medians at 2048 / 4096 on the same host went from 191.465 / 1438.650 to 125.868 / 906.398 ms on one core and from 52.458 / 289.751 to 36.363 / 186.113 ms on 24. OpenBLAS took 89.962 / 674.410 and 17.572 / 110.118 ms respectively. Both triangles passed minimal-stride tests and extra padded 513 and 1025 cases. The new split changes the order of sums. The worst measured residual was 1.3e-15, and multicore utilization remains low.
+
 ## Killed hypotheses
+
+- 2026-12-11, P-L1 on 93ac04b, cache pivot magnitude, skip identity swaps, disjoint rank-one slices and no scratch zero fill.
+  Gate passed at 17 changed lines. A promising first 24-core GETRF 2048 result of 30.989 → 27.759 ms was unstable.
+  In two reversed-order comparisons the controls were 26.518 and 31.608 ms against 28.104 and 27.225 ms.
+  Both 4096 repeats slowed (135.193 → 137.421 and 135.094 → 149.450 ms). 1T 2048 went 91.067 → 95.207.
+  Reverted the candidate after this first implementation. Profiled the update and triangular solve costs separately.
 
 - 2026-12-11, overlap the next Cholesky diagonal with trailing GEMM/SYRK, 24 cores, three-sample medians.
   On dc57ea4 the 4096² control was 96.358 ms. Recursive half splits gave 94.946 ms (+1.5% throughput),

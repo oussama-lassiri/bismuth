@@ -27,7 +27,7 @@ pub fn potrs_f32(uplo: Uplo, n: usize, nrhs: usize, a: &[f32], lda: usize, b: &m
     potrs(&F32, uplo, n, nrhs, a, lda, b, ldb)
 }
 /// Overwrites the factor from [`potrf_f64`] with that triangle of `A^-1`; `Err(j)`, nothing written, on a bad factor
-/// diagonal. Cost: out-of-place TRTRI on GEMM (~n^3/3 FMA) + dense SYRK (~n^3/2) and n^2 scratch, vs LAPACK's n^3/3.
+/// diagonal. Cost: out-of-place TRTRI on GEMM (~n^3/3 FMA) + recursive LAUUM (~n^3/6) and n^2 scratch, vs LAPACK's n^3/3.
 pub fn potri_f64(uplo: Uplo, n: usize, a: &mut [f64], lda: usize) -> Result<(), usize> { potri(&F64, uplo, n, a, lda) }
 /// Single-precision [`potri_f64`].
 pub fn potri_f32(uplo: Uplo, n: usize, a: &mut [f32], lda: usize) -> Result<(), usize> { potri(&F32, uplo, n, a, lda) }
@@ -77,7 +77,32 @@ where T: Copy + PartialOrd + Add<Output = T> + Sub<Output = T> + Mul<Output = T>
     // W = L^-1 (dense, zero above the diagonal); A^-1 = L^-T L^-1 = U^-1 U^-T = W^T W, either triangle.
     let mut w = vec![zero; n * n];
     trtri(o, uplo == Uplo::Lower, n, a, lda, &mut w, n);
-    (o.1)(ColMajor, uplo, Trans, n, n, o.4, &w, n, zero, a, lda); Ok(())
+    lauum(o, uplo == Uplo::Lower, n, &w, n, a, lda); Ok(())
+}
+/// The `l` triangle of `C <- W^T W`, `W = [X 0; Y Z]` lower in owned zero-padded scratch: C11 = X^T X + Y^T Y,
+/// C21 = Z^T Y (upper: C12 = Y^T Z), C22 = Z^T Z. Split reductions change the rounding order.
+fn lauum<T: Copy + Sub<Output = T>>(o: &Ops<T>, l: bool, n: usize, w: &[T], ldw: usize, c: &mut [T], ldc: usize) {
+    let (one, zero, uplo) = (o.4, o.4 - o.4, if l { Uplo::Lower } else { Uplo::Upper });
+    if n <= 64 { return (o.1)(ColMajor, uplo, Trans, n, n, one, w, ldw, zero, c, ldc) }
+    let (n1, n2) = (n / 2 / 16 * 16, n - n / 2 / 16 * 16);
+    lauum(o, l, n1, w, ldw, c, ldc);
+    (o.1)(ColMajor, uplo, Trans, n1, n2, one, &w[n1..], ldw, one, c, ldc);
+    trmm(o, l, n2, n1, &w[n1 + n1 * ldw..], ldw, &w[n1..], ldw, &mut c[if l { n1 } else { n1 * ldc }..], ldc);
+    lauum(o, l, n2, &w[n1 + n1 * ldw..], ldw, &mut c[n1 + n1 * ldc..], ldc);
+}
+/// `C <- Z^T Y` (`m x k`; `!l`: `C <- Y^T Z`, `k x m`), `Z` `m x m` lower zero-padded: split Z, GEMM the rectangle.
+#[allow(clippy::too_many_arguments)]
+fn trmm<T: Copy + Sub<Output = T>>(o: &Ops<T>, l: bool, m: usize, k: usize, z: &[T], ldz: usize, y: &[T], ldy: usize,
+                                   c: &mut [T], ldc: usize) {
+    let (one, zero) = (o.4, o.4 - o.4);
+    let g = |m: usize, kk: usize, z: &[T], y: &[T], beta: T, c: &mut [T]| if l {
+        (o.2)(ColMajor, Trans, NoTrans, m, k, kk, one, z, ldz, y, ldy, beta, c, ldc)
+    } else { (o.2)(ColMajor, Trans, NoTrans, k, m, kk, one, y, ldy, z, ldz, beta, c, ldc) };
+    if m <= 128 { return g(m, m, z, y, zero, c) }
+    let (m1, m2) = (m / 2 / 16 * 16, m - m / 2 / 16 * 16);
+    trmm(o, l, m1, k, z, ldz, y, ldy, c, ldc); // Z11^T Y1, then + Z21^T Y2
+    g(m1, m2, &z[m1..], &y[m1..], one, c);
+    trmm(o, l, m2, k, &z[m1 + m1 * ldz..], ldz, &y[m1..], ldy, &mut c[if l { m1 } else { m1 * ldc }..], ldc);
 }
 /// `W <- L^-1` out of place: invert L11 and L22, then W21 = -X22 (L21 X11) by two GEMMs.
 fn trtri<T>(o: &Ops<T>, l: bool, n: usize, a: &[T], lda: usize, w: &mut [T], ldw: usize)
