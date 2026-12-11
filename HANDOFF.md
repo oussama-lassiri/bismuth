@@ -40,7 +40,7 @@ Single-core bandwidth on CPU 4 (measured): 28.1 GB/s read, 16.9 GB/s copy. The t
 1. (done) I5 committed.
 2. **Stage 4 commit A**: `tickets/S4A-T1.md` was dispatched to a Claude builder at the end of this leg; process its
    result (gate with cap accepted+120, audit, commit), or re-dispatch the ticket if the thread is gone.
-   **Status: built and gated, NOT committed.** src/blis.rs holds the uncommitted S4A change (86 lines; tests green;
+   **Status: committed after a clean audit (BENCHLOG Row 6, page row i05).** Was: src/blis.rs holds the uncommitted S4A change (86 lines; tests green;
    `scripts/gate.sh 481` PASS). Measured, median of 3 (logs in bismuth-coordinator/iter/S4A-*):
    24-core 2048³ f64 **727** (OB 570, 128%), f32 **1420** (OB 1148, 124%); 24-core 1024³ f64 546 (OB 532),
    f32 829 (OB 1115, 75%); 8 P-core 2048³ f64 494 (OB 586), f32 ~1093 (OB ~1196). Same gate run, 1-thread:

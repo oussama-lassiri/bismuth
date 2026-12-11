@@ -1,15 +1,38 @@
 //! BLIS 5-loop driver (SPEC.md section 6), generic over f64/f32: packs A and B, feeds one MR x NR micro-kernel tile at a time.
 use crate::ukr::{bismuth_ukr_f32_16x4_direct, bismuth_ukr_f32_16x6, bismuth_ukr_f64_8x4_direct, bismuth_ukr_f64_8x6};
 use std::cell::RefCell;
+use std::sync::{atomic::{AtomicUsize, Ordering::Relaxed}, Mutex};
 const MC: usize = 288; const NC: usize = 4080;
 thread_local!(static BUF64: RefCell<(Vec<f64>, Vec<f64>)> = const { RefCell::new((Vec::new(), Vec::new())) };
               static BUF32: RefCell<(Vec<f32>, Vec<f32>)> = const { RefCell::new((Vec::new(), Vec::new())) });
-/// Packs x(r, p) = src[r*rs + p*cs] (r < rows, p < kc) into w-lane panels, (r, p) at [(r/w)*w*kc + w*p + r%w], pads 0.0.
+static SHB64: Mutex<Vec<f64>> = Mutex::new(Vec::new()); // shared packed B of the parallel path, grow-only
+static SHB32: Mutex<Vec<f32>> = Mutex::new(Vec::new());
+/// C shared by the parallel workers as a raw pointer: they write disjoint tiles, so no `&mut` slices may overlap.
+struct CPtr<T>(*mut T);
+// SAFETY: workers only write disjoint C tiles through the pointer, and the scope ends before `c` is used again.
+unsafe impl<T: Send> Send for CPtr<T> {}
+// SAFETY: as for Send; no two workers ever touch the same element.
+unsafe impl<T: Send> Sync for CPtr<T> {}
+impl<T> CPtr<T> {
+    /// # Safety: i must lie inside the validated C length ldc * (n - 1) + m.
+    unsafe fn at(&self, i: usize) -> *mut T { unsafe { self.0.add(i) } }
+}
+/// Runs f on `threads` scoped threads; the one spawn site (a persistent pool replaces it). Panics propagate at join.
+fn run(threads: usize, f: impl Fn() + Sync) {
+    std::thread::scope(|s| for _ in 0..threads { s.spawn(&f); });
+}
+/// [`pack_into`] a grow-only Vec; returns off: the rows.div_ceil(w) panels start at dst[off], 64-byte aligned.
 fn pack<T: Copy + From<i8>>(dst: &mut Vec<T>, src: &[T], rows: usize, kc: usize, rs: usize, cs: usize, w: usize) -> usize {
     let len = rows.div_ceil(w) * w * kc; // grow-only: dst.len() >= whole panels for this block
     if dst.len() < len + 64 / size_of::<T>() { dst.resize(len + 64 / size_of::<T>(), T::from(0)); }
-    let off = dst.as_ptr().align_offset(64); // returned: panels start at dst[off], 64-byte aligned (off < 64 / size_of::<T>())
-    for (q, panel) in dst[off..off + len].chunks_exact_mut(w * kc).enumerate() {
+    let off = dst.as_ptr().align_offset(64); // off < 64 / size_of::<T>()
+    pack_into(&mut dst[off..off + len], src, rows, kc, rs, cs, w);
+    off
+}
+/// Packs x(r, p) = src[r*rs + p*cs] (r < rows, p < kc) into the whole w-lane panels of dst, (r, p) at
+/// [(r/w)*w*kc + w*p + r%w], pads 0.0.
+fn pack_into<T: Copy + From<i8>>(dst: &mut [T], src: &[T], rows: usize, kc: usize, rs: usize, cs: usize, w: usize) {
+    for (q, panel) in dst.chunks_exact_mut(w * kc).enumerate() {
         if q * w + w <= rows && rs == 1 { // full panel, lanes contiguous: one w-wide copy per p
             for p in 0..kc { panel[w * p..w * p + w].copy_from_slice(&src[q * w + p * cs..q * w + p * cs + w]); }
             continue;
@@ -26,28 +49,27 @@ fn pack<T: Copy + From<i8>>(dst: &mut Vec<T>, src: &[T], rows: usize, kc: usize,
             }
         }
     }
-    off
 }
 /// Column-major C <- alpha*op(A)*op(B) + beta*C. Arguments are already validated by lib.rs.
 #[allow(clippy::too_many_arguments)]
 pub fn gemm_f64(ta: bool, tb: bool, m: usize, n: usize, k: usize, alpha: f64, a: &[f64], lda: usize,
                 b: &[f64], ldb: usize, beta: f64, c: &mut [f64], ldc: usize) {
-    gemm::<f64, 8, 6, 384>(bismuth_ukr_f64_8x6, bismuth_ukr_f64_8x4_direct, &BUF64, ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
+    gemm::<f64, 8, 6, 384>(bismuth_ukr_f64_8x6, bismuth_ukr_f64_8x4_direct, &BUF64, &SHB64, ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
 }
 /// Single-precision [`gemm_f64`].
 #[allow(clippy::too_many_arguments)]
 pub fn gemm_f32(ta: bool, tb: bool, m: usize, n: usize, k: usize, alpha: f32, a: &[f32], lda: usize,
                 b: &[f32], ldb: usize, beta: f32, c: &mut [f32], ldc: usize) {
-    gemm::<f32, 16, 6, 512>(bismuth_ukr_f32_16x6, bismuth_ukr_f32_16x4_direct, &BUF32, ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
+    gemm::<f32, 16, 6, 512>(bismuth_ukr_f32_16x6, bismuth_ukr_f32_16x4_direct, &BUF32, &SHB32, ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
 }
 /// The driver. `ukr` must be a `bismuth_ukr_*` kernel for an MR x NR tile of T (its `# Safety` contract); MR * NR <= 96.
 /// `dir` must be the direct NN kernel for an MR x 4 tile of T. KC caps the k-block (f64 384, f32 512: panels fit L1d).
 #[allow(clippy::too_many_arguments)]
 fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(ukr: unsafe fn(usize, *const T, *const T, *mut T, usize, T, T),
         dir: unsafe fn(usize, *const T, usize, *const T, usize, *mut T, usize, T, T),
-        buf: &'static std::thread::LocalKey<RefCell<(Vec<T>, Vec<T>)>>, ta: bool, tb: bool, m: usize, n: usize, k: usize,
+        buf: &'static std::thread::LocalKey<RefCell<(Vec<T>, Vec<T>)>>, shb: &'static Mutex<Vec<T>>, ta: bool, tb: bool, m: usize, n: usize, k: usize,
         alpha: T, a: &[T], lda: usize, b: &[T], ldb: usize, beta: T, c: &mut [T], ldc: usize)
-    where T: Copy + PartialEq + From<i8> + core::ops::Add<Output = T> + core::ops::Mul<Output = T> {
+    where T: Copy + PartialEq + From<i8> + core::ops::Add<Output = T> + core::ops::Mul<Output = T> + Send + Sync {
     let (zero, one) = (T::from(0), T::from(1));
     assert!(MR * NR <= 96, "edge tile t holds 96 values");
     if m == 0 || n == 0 || k == 0 || alpha == zero || !is_x86_feature_detected!("avx2") || !is_x86_feature_detected!("fma") {
@@ -68,6 +90,54 @@ fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(ukr: unsafe fn(usi
     }
     let ((rsa, csa), (rsb, csb)) = (if ta { (lda, 1) } else { (1, lda) }, if tb { (ldb, 1) } else { (1, ldb) });
     let (kb, mb) = (k.div_ceil(k.div_ceil(KC)), m.div_ceil(m.div_ceil(MC)).next_multiple_of(MR)); // even blocks; mb < MC + MR
+    let threads = if m.saturating_mul(n).saturating_mul(k) >= 1 << 24 { std::thread::available_parallelism().map_or(1, |t| t.get()) } else { 1 };
+    if threads > 1 {
+        // Phase 1: pack all of B once. Micro-panel g = (pc / kb) * np + jr / NR sits at g * NR * kb (NR * kc used).
+        let (np, mut v) = (n.div_ceil(NR), shb.lock().unwrap_or_else(|e| e.into_inner()));
+        let len = k.div_ceil(kb) * np * NR * kb;
+        if v.len() < len + 64 / size_of::<T>() { v.resize(len + 64 / size_of::<T>(), zero); }
+        let off = v.as_ptr().align_offset(64);
+        let pieces = Mutex::new(v[off..off + len].chunks_mut(8 * NR * kb).enumerate()); // 8 panels per pull
+        run(threads, || while let Some((i, piece)) = { let x = pieces.lock().unwrap().next(); x } {
+            for (g, panel) in piece.chunks_mut(NR * kb).enumerate().map(|(j, p)| (8 * i + j, p)) {
+                let (pc, jr) = (g / np * kb, g % np * NR);
+                let kc = kb.min(k - pc);
+                pack_into(&mut panel[..NR * kc], &b[pc * rsb + jr * csb..], n - jr, kc, csb, rsb, NR);
+            }
+        });
+        // Phase 2: MU x NU units of C over the full k, pulled column-chunk-major so concurrent units share B in L3.
+        let (bb, (mu, nu), next, cp) = (&v[off..off + len], (6 * MR, 256 / NR * NR), AtomicUsize::new(0), CPtr(c.as_mut_ptr()));
+        let n_ic = m.div_ceil(mu);
+        run(threads, || buf.with_borrow_mut(|(pa, _)| loop {
+            let u = next.fetch_add(1, Relaxed);
+            if u >= n_ic * n.div_ceil(nu) { break; }
+            let (ic, jc) = (u % n_ic * mu, u / n_ic * nu);
+            let (mc, nc) = (mu.min(m - ic), nu.min(n - jc));
+            for pc in (0..k).step_by(kb) {
+                let (kc, beta_p) = (kb.min(k - pc), if pc == 0 { beta } else { one });
+                let oa = pack(pa, &a[ic * rsa + pc * csa..], mc, kc, rsa, csa, MR);
+                for (jr, ir) in (0..nc).step_by(NR).flat_map(|jr| (0..mc).step_by(MR).map(move |ir| (jr, ir))) {
+                    let (mr, nr, c0, g) = (MR.min(mc - ir), NR.min(nc - jr), (jc + jr) * ldc + ic + ir, pc / kb * np + (jc + jr) / NR);
+                    let (ap, bp) = (pa[oa + ir * kc..oa + (ir + MR) * kc].as_ptr(), bb[g * NR * kb..g * NR * kb + NR * kc].as_ptr());
+                    if mr == MR && nr == NR {
+                        // SAFETY: AVX2+FMA detected; ukr is MR x NR; ap/bp hold MR*kc / NR*kc; the tile's last element
+                        // (jc+jr+NR-1)*ldc+ic+ir+MR-1 <= ldc*(n-1)+m-1, and units (so tiles) are disjoint across workers.
+                        unsafe { ukr(kc, ap, bp, cp.at(c0), ldc, alpha, beta_p) }
+                    } else {
+                        let mut t = [zero; 96];
+                        // SAFETY: AVX2+FMA detected; ap/bp as above; t holds MR rows x NR columns at ldc = MR (MR*NR <= 96).
+                        unsafe { ukr(kc, ap, bp, t.as_mut_ptr(), MR, alpha, zero) }
+                        for (j, i) in (0..nr).flat_map(|j| (0..mr).map(move |i| (j, i))) {
+                            // SAFETY: c0+j*ldc+i is inside this worker's unit (i < mr, j < nr), so inside the validated
+                            // C length, and no other worker touches it; beta_p == 0.0 never reads C (may be NaN).
+                            unsafe { let x = cp.at(c0 + j * ldc + i); *x = if beta_p == zero { t[j * MR + i] } else { t[j * MR + i] + beta_p * *x }; }
+                        }
+                    }
+                }
+            }
+        }));
+        return;
+    }
     buf.with_borrow_mut(|(pa, pb)| for jc in (0..n).step_by(NC) {
         let nc = NC.min(n - jc);
         for pc in (0..k).step_by(kb) {

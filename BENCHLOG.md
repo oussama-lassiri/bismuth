@@ -161,6 +161,26 @@ findings; 4 cosmetic advice items not taken.
 Memory roofline for the k = 64 skinny shapes: single-core bandwidth on CPU 4 measured 28.1 GB/s read and
 16.9 GB/s copy; each shape moves ~2.5 MB of cold reads and 0.5 MB of writes, about 130 us, so ~65 GFLOP/s.
 
+## Row 6 (S4A): multi-threaded BLIS (shared packed B, dynamic C units, std::thread::scope)
+
+Date 2026-12-11. Commit: `perf: multi-threaded BLIS, shared packed B, dynamic units (S4A)`. 86 lines.
+Gate: PASS (`scripts/gate.sh 481`: 431 vs main). Audit (Sol, max): no blocking findings; C ownership disjoint,
+shared B fully packed before compute, short k blocks and beta rule correct, concurrent callers safe.
+Advice taken into S4B: two thread launches per call and coarse units (24-core 1024³ f32), repeated A packing
+(8 P-core rows), redundant `Send` impl.
+
+| Row | OpenBLAS (median of 3) | before (1 thread) | **S4A** (median of 3) | % of OpenBLAS | target |
+|---|--:|--:|--:|--:|---|
+| 24-core 2048³ f64 | 570.4 | 85.7 | **727.0** | 127.5% | 950 |
+| 24-core 2048³ f32 | 1147.6 | 171.9 | **1419.6** | 123.7% | 1900 |
+| 24-core 1024³ f64 | 531.7 | 83.2 | **546.4** | 102.8% | - |
+| 24-core 1024³ f32 | 1115.3 | 166.7 | **829.2** | 74.4% | - |
+| 8 P-core 2048³ f64 | 586.4 | 85.8 | **494.1** | 84.3% | - |
+| 8 P-core 2048³ f32 | 1196.4 | 176.1 | **1093.1** | 91.4% | - |
+
+Runs: gate run + 2 repeats of `large-24t large-8p` (logs kept in the coordinator folder, iter/S4A-*).
+The same gate run's 1-thread rows: 512³ f64 75.56 and 2048³ f32 171.79 (single runs, within noise of their targets).
+
 ## Killed hypotheses
 
 - Huge pages for the pack buffers (2 MiB-aligned, MADV_HUGEPAGE before first touch; THP is in `madvise` mode):
