@@ -51,12 +51,29 @@ fn trs(scratch: &mut Vec<C>, lower: bool, unit: bool, t: CTranspose, n: usize, n
         let get = |i: usize, j: usize| match t { NoTrans => a[i + j * lda], Trans => a[j + i * lda],
                                                  ConjTrans => [a[j + i * lda][0], -a[j + i * lda][1]] };
         let w = if nrhs >= 128 && n >= 8 { 16 } else { nrhs };
-        columns(b, ldb, nrhs, w, |cols, b| for col in b.chunks_mut(ldb).take(cols) {
-            let x = &mut col[..n];
-            for s in 0..n {
-                let (i, mut v) = if fwd { (s, x[s]) } else { (n - 1 - s, x[n - 1 - s]) };
-                for j in if fwd { 0..i } else { i + 1..n } { v = sub(v, mul(get(i, j), x[j])) }
-                x[i] = if unit { v } else { div(v, get(i, i)) };
+        columns(b, ldb, nrhs, w, |cols, b| {
+            let mut cols = b.chunks_mut(ldb).take(cols);
+            // Load one triangle element for four independent recurrences. The order
+            // of subtractions and each RHS's Smith scaling remain unchanged.
+            while cols.len() >= 4 {
+                let x = std::array::from_fn::<_, 4, _>(|_| &mut cols.next().unwrap()[..n]);
+                for s in 0..n {
+                    let i = if fwd { s } else { n - 1 - s };
+                    let mut v = x.each_ref().map(|col| col[i]);
+                    for j in if fwd { 0..i } else { i + 1..n } {
+                        let f = get(i, j);
+                        for q in 0..4 { v[q] = sub(v[q], mul(f, x[q][j])) }
+                    }
+                    for q in 0..4 { x[q][i] = if unit { v[q] } else { div(v[q], get(i, i)) } }
+                }
+            }
+            for col in cols {
+                let x = &mut col[..n];
+                for s in 0..n {
+                    let (i, mut v) = if fwd { (s, x[s]) } else { (n - 1 - s, x[n - 1 - s]) };
+                    for j in if fwd { 0..i } else { i + 1..n } { v = sub(v, mul(get(i, j), x[j])) }
+                    x[i] = if unit { v } else { div(v, get(i, i)) };
+                }
             }
         });
         return;
@@ -277,6 +294,21 @@ fn padded_parallel_solves_keep_the_full_update_range() {
     trsm_rlu(cols, n, &mut x, cols + 1, &a, ld);
     assert_eq!(x[0], [-1., -e]);
     assert_eq!(x[cols - 1], [-h, 0.]);
+}
+
+#[test]
+fn grouped_and_scalar_columns_agree() {
+    let (n, cols, ld) = (15, 131, 18);
+    let mut a = vec![[-0.03125, 0.1]; ld * (n - 1) + n];
+    for i in 0..n { a[i * (ld + 1)] = [1., -0.75] }
+    let piv = vec![n - 1; n];
+    for op in [NoTrans, Trans, ConjTrans] {
+        let mut b: Vec<_> = (0..ld * (cols - 1) + n).map(|i| [i as f64, 0.3]).collect();
+        let mut single = b.clone();
+        for col in single.chunks_mut(ld) { zgetrs(op, n, 1, &a, ld, &piv, col, ld) }
+        zgetrs(op, n, cols, &a, ld, &piv, &mut b, ld);
+        assert!(b == single);
+    }
 }
 
 #[test]

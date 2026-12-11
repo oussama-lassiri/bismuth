@@ -164,8 +164,11 @@ fn gemm3m<T>(real: Real<T>, scratch: &'static std::thread::LocalKey<RefCell<Vec<
     let work = m.saturating_mul(n).saturating_mul(k);
     // The real NN direct path is serial, as are sub-threshold packed products. Queue
     // independent column ranges of all three planes *after* the full range check.
+    let by_rows = k <= 128 && n <= 64 && m >= 512 && m % 64 == 0;
+    let by_cols = k <= 64 && m <= 128 && n >= 256;
     let spread = prod && ta == CTranspose::NoTrans && tb == CTranspose::NoTrans && n % 4 == 0
-        && work >= 1 << 18 && (k <= 128 || work < 1 << 24) && crate::pool::threads() > 1;
+        && (work >= 1 << 18 || ((by_rows || by_cols) && work >= 1 << 16))
+        && (k <= 128 || work < 1 << 24) && crate::pool::threads() > 1;
     let big = (work >= 1 << 24 || spread) && crate::pool::threads() > 1;
     let cw = |cols: usize, len: usize| if big && len >= 16384 { cols.div_ceil(4 * crate::pool::threads()) } else { cols }; // columns per chunk
     let (sa, sb, mn, cn) = (ar * ac, br * bc, m * n, cw(n, m * n));
@@ -177,6 +180,41 @@ fn gemm3m<T>(real: Real<T>, scratch: &'static std::thread::LocalKey<RefCell<Vec<
         let slow = prod && !(split(big && sa >= 16384, cw(ac, sa), a, lda, ar, ac, ta == CTranspose::ConjTrans, pa)
             * split(big && sb >= 16384, cw(bc, sb), b, ldb, br, bc, tb == CTranspose::ConjTrans, pb) * kf <= lim);
         if slow { return scalar(c) }
+        if spread && (by_rows || by_cols) {
+            // Own all three products of one output rectangle and combine immediately.
+            // A 64-row rectangle always stays at least as tall as n. Column pieces
+            // have k <= 64, so either direct loop uses one continuous reduction.
+            let product = |r: usize, j: usize, h: usize, w: usize, tmp: &mut [T]| {
+                for (p, plane) in tmp.chunks_mut(h * w).enumerate() {
+                    real(Layout::ColMajor, rt(ta), rt(tb), h, w, k, one, &pa[p * sa + r..][..(k - 1) * ar + h], ar,
+                        &pb[p * sb + j * br..][..w * br], br, zero, plane, h);
+                }
+            };
+            let combine = |col: &mut [[T; 2]], j: usize, tmp: &[T]| {
+                let (off, len, h) = (j * col.len(), tmp.len() / 3, col.len());
+                let (r, i, s) = (&tmp[off..][..h], &tmp[len + off..][..h], &tmp[2 * len + off..][..h]);
+                for (((x, &r), &i), &s) in col.iter_mut().zip(r).zip(i).zip(s) { *x = ax(prior(x), r - i, s - r - i) }
+            };
+            if by_rows {
+                let mut cols: Vec<_> = c.chunks_mut(ldc).take(n).map(|col| col[..m].chunks_mut(64)).collect();
+                let jobs = pc.chunks_mut(3 * 64 * n).map(move |tmp| {
+                    let rows = std::array::from_fn::<_, 64, _>(|j| cols.get_mut(j).and_then(Iterator::next).unwrap_or_default());
+                    (tmp, rows)
+                });
+                each(true, jobs, |q, (tmp, rows)| {
+                    product(q * 64, 0, 64, n, tmp);
+                    for (j, col) in rows.into_iter().take(n).enumerate() { combine(col, j, tmp) }
+                });
+            } else {
+                let w = n.div_ceil(crate::pool::threads()).next_multiple_of(4);
+                each(true, pc.chunks_mut(3 * m * w).zip(c.chunks_mut(w * ldc)), |q, (tmp, out)| {
+                    let width = tmp.len() / (3 * m);
+                    product(0, q * w, m, width, tmp);
+                    for (j, col) in out.chunks_mut(ldc).take(width).enumerate() { combine(&mut col[..m], j, tmp) }
+                });
+            }
+            return;
+        }
         if spread {
             // Preserve blis::gemm's reduction boundaries. For k=65..128 a wide direct
             // product must stay wider than m (otherwise direct uses 64-term chunks).
@@ -228,7 +266,7 @@ fn full_range_and_real_reduction_boundaries() {
     use CTranspose::NoTrans;
     // A partial last slab, two 64-wide partials versus a continuous sum, and a
     // packed product that must not turn into the n <= 32 direct case.
-    for (m, n, k) in [(128, 524, 128), (256, 124, 128), (128, 132, 256), (129, 260, 96)] {
+    for (m, n, k) in [(128, 524, 128), (256, 124, 128), (128, 132, 256), (129, 260, 96), (576, 60, 128)] {
         let (a, mut b) = (vec![[1., 0.]; m * k], vec![[0., 0.]; n * k]);
         for (j, col) in b.chunks_mut(k).enumerate() {
             let h = 2f64.powi(55);
@@ -303,4 +341,19 @@ fn split_peak_covers_each_lane_and_tail() {
             x[ld * 2 + i] = [1., -2.];
         }
     }
+}
+
+#[test]
+fn short_wide_update_with_a_final_partial_job() {
+    use CTranspose::NoTrans;
+    let (m, n, k) = (32, 548, 16);
+    let b: Vec<_> = (0..n * k).map(|i| [i as f64, 0.125]).collect();
+    let eval = || {
+        let mut c = vec![[1., 2.]; n * (m + 3) - 3];
+        zgemm(Layout::ColMajor, NoTrans, NoTrans, m, n, k, [-1., 0.],
+            &vec![[1., -2.]; m * k], m, &b, k, [1., 0.], &mut c, m + 3);
+        c
+    };
+    let result = eval();
+    crate::pool::run(1, &|| assert!(eval() == result));
 }

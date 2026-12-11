@@ -726,6 +726,13 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.79 / 172.35. Range detection
 ZGETRF c64 at 1024 / 2048 / 4096, ms — before 19.122 / 79.598 / 420.514, after 18.130 / 78.514 / 418.213, OpenBLAS 9.933 / 48.677 / 342.446. Largest reported error 1.52e-13.
 ZGETRI c64 at 1024 / 2048 / 4096, ms — before 28.857 / 145.045 / 798.847, after 28.294 / 135.012 / 788.697, OpenBLAS 17.200 / 107.523 / 848.352. Largest reported error 7.41e-15.
 
+## Row 71 (P-Z910) reuse complex solve coefficients and fuse independent short products
+
+2026-12-12 · P-Z910 on 2157d8d · tested tree `dbac0286d8` · load 5.04 · gate PASS 101/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.31 / 172.28. On 24 cores, the first pass improved 2.34%. Reversing the timing order exposed substantial short-call noise. Both binaries ran twice with unchanged three-sample timings per row. The largest ZGETRI lost 1.7% across both runs. The combined result clears the tax even against the previous recorded P-Z7 run alone (Paired controls P-Z7-24c against P-Z910-24c,P-Z910b-24c. Geometric mean throughput change +3.82% across 6 shapes. All measurements retained.). Source review found no new unsafe code. Paired controls P-Z7-24c,P-Z7b-24c against P-Z910-24c,P-Z910b-24c. Geometric mean throughput change +6.17% across 6 shapes. All measurements retained.
+ZGETRF c64, 24 (24c) at 1024 / 2048 / 4096 (+4.41%). Median ms before 18.341 / 77.392 / 419.823, after 17.591 / 73.052 / 407.471, OpenBLAS 9.596 / 48.335 / 343.257. Largest reported error 1.52e-13.
+ZGETRI c64, 24 (24c) at 1024 / 2048 / 4096 (+7.97%). Median ms before 32.109 / 136.882 / 783.388, after 26.142 / 131.358 / 796.551, OpenBLAS 18.279 / 107.673 / 801.681. Largest reported error 7.41e-15.
+
 ## Killed hypotheses
 
 - (Persistent, serial 512³) Fusing A packing into the first six output columns achieved 160.31 f32 vs 163.98 GFLOP/s OpenBLAS. Pairing successive K steps in the packed kernel yielded 161.22 vs 163.39. G6a's eight-stream grouping for A and B delivered 160.98 vs 165.82 and 69.79 vs 73.24 f64. Dropped all three. SY3 groups only the short contiguous runs of six, where cache conflicts hurt transposed-B packing.
