@@ -85,6 +85,9 @@ fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(ukr: unsafe fn(usi
     // bounds the (k/64)-step rounding of 64-wide partials into C to ~31% (f32) / ~6% (f64) of the correctness tolerance.
     if !ta && !tb && m % MR == 0 && n % 4 == 0
         && (k <= 128 || (n <= 32 && k <= 1024 && (m.saturating_mul(n).saturating_mul(k) < 1 << 24 || crate::pool::threads() <= 1))) {
+        if lda % (64 / size_of::<T>()) == 0 && m >= 32 * MR && n <= m && (k > 64 || m > 256) && a.as_ptr() as usize % 64 != 0 { // A misaligned, same in every column
+            return direct_aligned::<T, MR>(dir, dirp, dir6, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc);
+        }
         // Column groups wd(jr) of width 6 (dir6), else 4; n % 4 == 0 ends exactly (16 = 6+6+4, 64 = 10x6 + 4).
         let wd = |jr: usize| if n - jr >= 10 || n - jr == 6 { 6 } else { 4 }; // jr <= n
         let cols = || core::iter::successors(Some(0), move |&jr| Some(jr + wd(jr))).take_while(move |&jr| jr < n);
@@ -205,4 +208,41 @@ fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(ukr: unsafe fn(usi
             }
         }
     });
+}
+/// gemm's k-chunked direct path when every column of A starts r0 = (64 - a % 64) / size_of::<T>() elements before a
+/// 64-byte boundary: strips start at rows r0, r0 + MR, ..., so their MR-row A loads never split a cache line; rows
+/// 0..r0 (head) and m-MR+r0..m (tail) go through a local tile. Caller: gemm's k-chunked direct loop, m >= 32*MR.
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn direct_aligned<T, const MR: usize>(dir: unsafe fn(usize, *const T, usize, *const T, usize, *mut T, usize, T, T),
+        dirp: unsafe fn(usize, *const T, usize, *const T, usize, *mut T, usize, T, T),
+        dir6: unsafe fn(usize, *const T, usize, *const T, usize, *mut T, usize, T, T),
+        m: usize, n: usize, k: usize, alpha: T, a: &[T], lda: usize, b: &[T], ldb: usize, beta: T, c: &mut [T], ldc: usize)
+    where T: Copy + PartialEq + From<i8> + core::ops::Add<Output = T> + core::ops::Mul<Output = T> {
+    let (zero, one, r0) = (T::from(0), T::from(1), (64 - a.as_ptr() as usize % 64) / size_of::<T>()); // 1 <= r0 < MR
+    let wd = |jr: usize| if n - jr >= 10 || n - jr == 6 { 6 } else { 4 }; // as in gemm's direct block
+    let cols = || core::iter::successors(Some(0), move |&jr| Some(jr + wd(jr))).take_while(move |&jr| jr < n);
+    for p0 in (0..k).step_by(64) {
+        let (kk, bb) = (64.min(k - p0), if p0 == 0 { beta } else { one });
+        let strips = core::iter::once((0, 0, r0)).chain((r0..m - MR).step_by(MR).map(|ir| (ir, 0, MR))).chain(core::iter::once((m - MR, r0, MR)));
+        for ((ir, lo, hi), jr) in strips.flat_map(|s| cols().map(move |jr| (s, jr))) {
+            let (w, ap, bp) = (wd(jr), a[ir + p0 * lda..].as_ptr(), b[p0 + jr * ldb..].as_ptr());
+            if hi - lo == MR {
+                let f = if w == 6 { dir6 } else if kk >= 64 { dirp } else { dir };
+                // SAFETY: AVX2+FMA detected by gemm; ir + MR < m, jr + w <= n, p0 + kk <= k, and lib.rs validated the a, b, c
+                // lengths, so every address f reads or writes is inside a, b and c (dirp's prefetch is a never-faulting hint).
+                unsafe { f(kk, ap, lda, bp, ldb, c[ir + jr * ldc..].as_mut_ptr(), ldc, alpha, bb) }
+            } else {
+                let mut t = [zero; 96];
+                if bb != zero { for (j, i) in (0..w).flat_map(|j| (lo..hi).map(move |i| (j, i))) { t[j * MR + i] = c[ir + i + (jr + j) * ldc] } }
+                // SAFETY: as above for A and B (ir + MR <= m); t holds MR x w at ldc = MR (MR * 6 <= 96) with C's
+                // rows lo..hi when bb != 0, so the kernel fuses bb as in place; bb == 0: t never read.
+                unsafe { (if w == 6 { dir6 } else { dir })(kk, ap, lda, bp, ldb, t.as_mut_ptr(), MR, alpha, bb) }
+                for (j, i) in (0..w).flat_map(|j| (lo..hi).map(move |i| (j, i))) {
+                    let x = &mut c[ir + i + (jr + j) * ldc]; // bb == 0: C is never read (may be NaN)
+                    *x = t[j * MR + i];
+                }
+            }
+        }
+    }
 }

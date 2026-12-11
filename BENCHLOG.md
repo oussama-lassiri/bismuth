@@ -317,6 +317,25 @@ rows alternated old vs new in quiet windows (`quiet.sh`), medians: 1024³ 809 / 
 | 32³ f64 | 59.1 | 81.2 | 81.2 |
 | others | | | unchanged within noise |
 
+## Row 14 (A1): 64-byte-aligned row strips in the direct path when A is misaligned
+
+Date 2026-12-11. Gate PASS (loc 81/120), medians of 3 (`iter/A1b-mt.out`), audit 2 rounds (round 1: an lda
+overflow and a split beta rounding in the head/tail rows, both fixed and re-verified). Why: default allocators return
+buffers 16 bytes past a 64-byte boundary (the bench's A sat at 16 mod 64), so every MR-row A load of the zero-pack
+path straddled two cache lines; the same binary ran 1024x32x1024 f64 at 51 with A at 16 mod 64 and 56.8 aligned.
+Strips now start on 64-byte boundaries, a head and a tail strip go through a tile. 24-core rows re-measured in
+quiet windows against Row 13's binary (2048³ f64 medians 840 vs 837; the gate's 748 was external load, OpenBLAS
+swung 286-572 in the same minutes).
+
+| Row | OB | Row 13 | Row 14 |
+|---|--:|--:|--:|
+| 1024x32x1024 f64 | 54.2 | 50.7 | 58.1 (107%) |
+| 1024x32x1024 f32 | 108.1 | 106.3 | 118.7 (110%) |
+| 4096x16x64 f64 | 43.4 | 49.4 | 58.9 (136%) |
+| 4096x16x64 f32 | 104.4 | 125.1 | 127.3 |
+| 512³ f64 | 73.8 | 77.9 | 76.0 |
+| others | | | unchanged within noise |
+
 ## Killed hypotheses
 
 - Huge pages for the pack buffers (2 MiB-aligned, MADV_HUGEPAGE before first touch; THP is in `madvise` mode):
@@ -339,3 +358,20 @@ rows alternated old vs new in quiet windows (`quiet.sh`), medians: 1024³ 809 / 
   548-554), and power: refuted - under 8 P-core load bismuth runs at 5.14-5.20 GHz vs OpenBLAS 5.02 GHz but reaches
   83.5% vs 90.9% of its clock peak. The dynamic shared-buffer design trades 2-5% here for the hybrid 24-core lead.
 - 512³ f32: MC 128/192/288/384/512/576 all ~161 (OB 165.8).
+- (Leg 3, Stage A) 4-wide packed edge kernels + `4+4` column split (brief A1-A2), killed before building by its bound:
+  removing the 512³ f32 column remainder entirely (n = 510 = 85x6) gives 162.3 vs 161.1 at n = 512 (OB 164-167),
+  +0.7%, so no edge kernel can flip the row; the other two named rows already use a 6+...+4+4 split (direct path:
+  64 = 10x6 + 4, 32 = 4x6 + 4 + 4), and the packed path without edge waste is slower there (1024x30x1024 f64 53.2,
+  1024x36x1024 54.4 vs direct 56.5 aligned). Packing is not the 512³ f32 cost either: skipping the A or the B pack
+  entirely (reusing stale panels) measures 158-161, unchanged.
+- (Leg 3, Stage A) Homogeneous static-row-band path for 8 P-cores (brief A3-A4; strike 2 for static bands after the
+  leg-2 "packing after the bands" attempt): shared B packed cooperatively once per k block, each thread packs its own
+  A band privately into its L2 and sweeps all columns, no tile queue. Medians of 3 with OpenBLAS in the same runs:
+  1024³ f64 547.3 vs current 541.7 (OB 545.5), f32 1115 vs 1101 (OB 1148); 2048³ f64 553.7 vs 553 (OB ~580),
+  f32 1178 vs 1154 (OB 1195). +1-2% on f32, 0 on f64: below the Complexity Tax bar and no row flips. Two parallel
+  structures (dynamic 48x48 tiles, static bands) both land at 94-96% on 2048³ f64, while the same kernel reaches 93%
+  of clock peak single-threaded: the 8-core gap is per-core kernel efficiency under the 8-core load, not structure.
+- (Leg 3, Stage B) Serial fallback for concurrent large callers (shared-buffer `try_lock`, run the serial path when
+  busy): 8 user threads x 512³ f64 concurrently, median wall 4.3 ms (current: callers queue, each runs on all cores)
+  vs 10.9 ms with the fallback (one caller gets the pool, seven run single-threaded beside its workers). Kept the
+  queueing; the nested-call guard (a GEMM inside a pool job runs serially) landed separately.

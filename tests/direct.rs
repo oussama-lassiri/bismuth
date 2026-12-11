@@ -2,6 +2,7 @@
 //! in chunks of 64), plus row-major NN shapes lib.rs maps onto it; long_k_tail: k = 1024 and 65 536 (packed) tails that
 //! each chunk partial rounds away in C (audit F4). Results only, vs OpenBLAS, with tests/correctness.rs rules and tolerance:
 //! no NaN (C all-NaN when beta == 0), err <= tol, C padding bit-identical, A/B padding NaN, minimal BLAS lengths.
+//! misaligned_a: A starting o in {0, 1, 2, MR/2, MR-1} elements past a 64-byte boundary (A1 shifted row strips), C padded.
 #[path = "../src/ffi_openblas.rs"]
 mod ffi_openblas;
 
@@ -108,4 +109,44 @@ fn long_k_tail() {
         tail_case::<f64>(1e-12, |x| x, gemm_f64, ffi_openblas::dgemm, 16, 65_536, 2f64.powi(-44)),
     ].into_iter().flatten().collect();
     assert!(fails.is_empty(), "{} of 4 cases failed:\n{}", fails.len(), fails.join("\n"));
+}
+
+/// A1: A starts `o` elements past 64 bytes (NaN around it); lda m, m + MR, once m + 1; alpha 1.25, beta 0 / 0.5; `run`'s rules.
+fn misaligned_case<T: Copy + Into<f64>>(eps: f64, cast: fn(f64) -> T, gemm: Gemm<T>, blas: Blas<T>, mr: usize, big: Shape) -> Vec<String> {
+    let (mut fails, mut seed) = (Vec::new(), 0xA1_7200u64);
+    let lds = [(32 * mr, 8, 70), (32 * mr, 12, 64), big, (64 * mr, 4, 130)].into_iter().flat_map(|s| [(s, 0), (s, mr)]).chain([((32 * mr, 8, 70), 1)]);
+    for (((m, n, k), pad), o, beta) in lds.flat_map(|l| [0, 1, 2, mr / 2, mr - 1].into_iter().flat_map(move |o| [0.0, 0.5].map(|b| (l, o, b)))) {
+        let (lda, ldc) = (m + pad, m + 7);
+        let mut v = vec![cast(f64::NAN); lda * k + 64];
+        let a0 = v.as_ptr().align_offset(64) + o;
+        let a = &mut v[a0..a0 + lda * (k - 1) + m];
+        assert_eq!(a.as_ptr() as usize % 64, o * size_of::<T>(), "A not o elements past a 64-byte boundary");
+        a.iter_mut().enumerate().filter(|(i, _)| i % lda < m).for_each(|(_, x)| *x = cast(unit(&mut seed)));
+        let b: Vec<T> = (0..k * n).map(|_| cast(unit(&mut seed))).collect();
+        let c0: Vec<T> = (0..ldc * n).map(|i| cast(if i % ldc >= m { C_SENTINEL } else { unit(&mut seed) })).collect();
+        let init = |v: f64| -> Vec<T> { (0..c0.len()).map(|i| if i % ldc < m && beta == 0.0 { cast(v) } else { c0[i] }).collect() };
+        let (mut want, mut got) = (init(0.0), init(f64::NAN));
+        blas(false, false, false, m, n, k, cast(1.25), a, lda, &b, k, cast(beta), &mut want, ldc);
+        gemm(Layout::ColMajor, NoTrans, NoTrans, m, n, k, cast(1.25), a, lda, &b, k, cast(beta), &mut got, ldc);
+        let amax = |v: &[T], ld: usize| v.iter().enumerate().filter(|(i, _)| i % ld < m).fold(0.0f64, |x, (_, &y)| x.max(y.into().abs()));
+        let tol = eps * (k as f64).sqrt() * (amax(a, lda) * amax(&b, k) * 1.25 + if beta == 0.0 { 0.0 } else { amax(&c0, ldc) * beta });
+        let err = got.iter().zip(&want).enumerate().try_fold(0.0f64, |e, (i, (&g, &w))| match (i % ldc < m, g.into(), w.into()) {
+            (false, g, _) if g.to_bits() != C_SENTINEL.to_bits() => Err(format!("C padding modified at {i}: {g}")),
+            (false, ..) => Ok(e),
+            (_, _, w) if w.is_nan() => Err(format!("OpenBLAS NaN at {i}; harness bug")),
+            (_, g, _) if g.is_nan() => Err(format!("NaN in C at {i} (beta == 0 must not read C)")),
+            (_, g, w) => Ok(e.max((g - w).abs())),
+        });
+        let why = match err { Ok(e) if e <= tol => continue, Ok(e) => format!("err {e:e} > tol {tol:e}"), Err(w) => w };
+        fails.push(format!("{m}x{n}x{k} lda={lda} o={o} b={beta}: {why}"));
+    }
+    fails
+}
+
+#[test]
+fn misaligned_a() {
+    ffi_openblas::set_num_threads(1);
+    let mut fails = misaligned_case::<f64>(1e-12, |x| x, gemm_f64, ffi_openblas::dgemm, 8, (1024, 32, 500));
+    fails.extend(misaligned_case::<f32>(1e-4, |x| x as f32, gemm_f32, ffi_openblas::sgemm, 16, (512, 32, 1000)));
+    assert!(fails.is_empty(), "{} of 180 cases failed:\n{}", fails.len(), fails[..fails.len().min(10)].join("\n"));
 }
