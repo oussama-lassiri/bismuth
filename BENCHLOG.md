@@ -527,6 +527,11 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.01 / 172.48. Numerical regre
 2026-12-11 · Cztest on 303932d · tested tree `c57b363788` · load 4.75 · gate PASS 100/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.97 / 172.50. Numerical regression suite in tests/pivot_correctness.rs. No change to production code.
 
+## Row 45 (B2final) bound complex GEMM workspace and scale each output once
+
+2026-12-11 · B2final on 3b9be95 · tested tree `3e162f7ddf` · load 3.31 · gate PASS 80/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.96 / 172.15. Plane length capped at 9 × 2048² scalars, with one extra tile of unscaled complex sums for longer reductions. Both precisions passed the 13-wide forced tiling sweep and 145 real boundary cases each against OpenBLAS. MAX times two cancelling partial sums now gives zero. Workspace safety change, no speed claim.
+
 ## Killed hypotheses
 
 - 2026-12-11, overlap the next Cholesky diagonal with trailing GEMM/SYRK, 24 cores, three-sample medians.

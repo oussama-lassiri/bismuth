@@ -5,27 +5,27 @@ step. Newest entry first.
 
 ---
 
-## Astra follow-through · pivots
+## Astra follow-through · B2final
 
-The commit containing this entry includes pivots. Its gate passed. `main` tracks accepted commits on
+The commit containing this entry includes B2final. Its gate passed. `main` tracks accepted commits on
 `astra-interim`. Recent commits before this one
 
+- 3b9be95 test: exercise complex solves and rook pivots (Cztest)
+- 303932d test: check Cholesky and both refinement routes (Cother)
+- 859b44d fix: validate LU pivots before mutating the right-hand side (pivots)
 - dc57ea4 perf: distribute moderate symmetric updates across the pool (SY-cut)
 - b0a7b4e test: verify LU factors, solves and inverses (Ctest)
-- 2389e3f test: cover SYRK triangles and both batch interfaces (B3e)
-- de1729c bench: verify complex factorization and inverse against LAPACK (Cz)
-- 57e3f06 feat: invert complex LU factors (C1zi)
 
 Gate control at 2048³ on one core, in GFLOP/s. Multi-core gate samples are diagnostics only.
 
 | Precision | OpenBLAS | Bismuth |
 |---|---:|---:|
-| f64 | 76.24 | 84.99 |
-| f32 | 167.04 | 172.15 |
+| f64 | 76.29 | 84.96 |
+| f32 | 167.15 | 172.15 |
 
-The two 4096 lookahead experiments for each factorization missed their goals. See BENCHLOG for all four medians. Neither experimental parallel algorithm is in the library. Successful SYRK work remains. CPU affinity, numerical guards and padding were checked in scratch. Next integrate the remaining tests, measure nested calls, and verify kernel selection.
+The new solver and pivot tests reject a planted non-finite error. Ill-conditioned f64 solve and inverse trigger fallback and both reach 1e-14 independently checked residuals. The complex product now bounds plane scratch by tiling and defers scaling to the end of long reductions. The panel experiments are recorded as rejected. Next verify concurrent packing, dispatch, and full medians.
 
-Evidence in `../bismuth-coordinator/iter/pivots.out`, `.test`, `.review`. See BENCHLOG for killed attempts.
+Evidence in `../bismuth-coordinator/iter/B2final.out`, `.test`, `.review`. See BENCHLOG for killed attempts.
 No sweep tag. Earlier in-flight lists below are historical.
 
 ## 2026-12-11 (leg 3, in progress): Stages A-D brief ("dominance")
