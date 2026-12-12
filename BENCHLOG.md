@@ -1014,7 +1014,16 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 86.11 / 174.96. Reuses the safe
 POTRF f64, 1 (1t) at 1024 / 2048 / 4096 (+5.72%). Median ms before 6.661 / 44.966 / 326.012, after 6.231 / 42.930 / 308.937, OpenBLAS 5.721 / 42.027 / 317.323. Largest reported error 4.89e-16.
 POTRI f64, 1 (1t) at 1024 / 2048 / 4096 (+2.48%). Median ms before 13.079 / 90.684 / 634.251, after 12.653 / 88.613 / 623.416, OpenBLAS 13.512 / 90.139 / 666.566. Largest reported error 1.72e-15.
 
+## Row 112 (P-Zprobe) cover odd interleaved LU updates in the disassembly gate
+
+2026-12-12 · P-Zprobe on a056927 · tested tree `8764bd3cb0` · load 4.31 · gate PASS 9/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 86.11 / 175.11. The untimed parent now checks a tall rank-one update with an odd number of rows after the first pivot, including its scalar tail. The row count is made opaque to code generation so the linked kernel will retain its general loop. All timed benchmark children, inputs, schedules, and measurement code are unchanged.
+
 ## Killed hypotheses
+
+- T24 streamed large solved RHS blocks without a copy, keeping A in 512-row panels. All 176 comparisons per worker count matched. The six 1T TRSM rows changed by −0.65%, including −2.28% on f64 (+1.00% f32). Kept the prior large TRSM path.
+- Qsnake revisited the most recent A panel first on alternating 8P column groups. The four medians changed +0.28% vs P-Qstrip but fell behind in three pairs. At 2048³ the measured f64 / f32 rates were 571.25 / 1180.74 vs OpenBLAS 578.41 / 1195.53. Discarded.
+- P8 reused B in one trapezoidal packed Cholesky update. Exact output in 152 cases, but −0.34% on the three single-core POTRF rows. P9 used the full contiguous group packer for six-row transposed B panels, for −0.13% across six 1T Cholesky rows. Both dropped.
 
 - Z25x/y, cache-local 3M planes for narrow complex LU updates. Supporting short row groups restored 84/196/420 eligible calls at 1024/2048/4096, with exact factors and pivots. 24c ZGETRF started at 14.061/59.846 ms for 1024/2048. Z25x gave 13.540/56.443/314.012 ms (+4.93% on the smaller two, +4.95% overall), Z25y gave 14.565/57.872/318.355 ms (+1.12% overall). Both missed 5%. Discarded both variants and their additional scratch requirements.
 - Tnorm, detecting exact ones along stored nonunit diagonals, lost 0.38% over six 1T TRSM rows despite all-ones benchmark diagonals. Discarded. Nonunit continues to divide by each stored pivot.

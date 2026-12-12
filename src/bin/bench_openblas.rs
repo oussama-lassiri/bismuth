@@ -243,6 +243,15 @@ fn main() {
     }
 
     check_host();
+    // Check an interleaved LU panel with one scalar tail before spawning the timed children.
+    let mut z = [[0.25,-0.25]; 68];
+    z[0] = [1.,0.];
+    z[34..].fill([0.75,-0.25]);
+    z[34] = [2.,1.];
+    z[35] = [1.75,-0.25];
+    bismuth::zgetrf(std::hint::black_box(34), 2, std::hint::black_box(&mut z), 34, &mut [0;2]).unwrap();
+    assert_eq!(z[35], [1.,0.]);
+    assert!(z[36..].iter().all(|&v| v == [0.,0.]));
     // Untimed parent check. Reach both directions of the triangular kernel so the
     // disassembly gate covers substitution as well as GEMM. Timed runs are children.
     for uplo in [bismuth::Uplo::Upper, bismuth::Uplo::Lower] {
