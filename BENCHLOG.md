@@ -1691,6 +1691,91 @@ With the LU correction
 
 These two fixes prevent nonfinite factors or solves on finite cancellation cases. The 15-row time comparison is a regression check. All 11 ordinary f64 medians and both mixed solve medians led the reference. The mixed inverse lost twice, with a notable 4096 slowdown retained in the table.
 
+## Row 154 (P-CK3) skip redundant writes and validation passes on inverse seeds
+
+2026-12-12 · P-CK3 on 42f0c79 · tested tree `d348ba6e16` · load 3.14 · gate PASS 26/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.98 / 174.62. The first inverse iteration starts with zeroed storage. An explicit GETRI seed overwrites all of it, so only the GETRS route builds the identity first. The checked f64 inverse uses its mandatory infinity norm to detect nonfinite output before multiplying by A. LU factor checks remain in place. Every subsequent candidate still requires a fresh f64 residual against the original matrix, including the unscaled inverse guard. No tolerance, solver selection, allocation policy, input or timing boundary changed.
+
+Sol reviewed both initial seed routes, corrections, retained iterates and fallback. The release library, solver and LAPACK tests passed with the two width fixes. The independent probes matched all 99 inverse comparisons with P-L11 at each of one and eight workers, including 57 mixed results and 28 rejections. The finite-input overflow, failed-correction and raw-residual examples still reject or restore the saved answer as required. Net change +16 lines.
+
+Below, the checked f64 inverse includes allocation, factorization, inversion and verification. Each OpenBLAS inverse time is the unverified DGETRF + DGETRI from the same A, with input reset outside timing. Only the four checked inverse rows are the target. The pure and mixed rows give controls on those inputs. Each table uses three runs on 24 physical cores. The optional benchmark is separate from the 110 standard comparisons.
+
+Paired controls CK3fBase1-24c,CK3fBase2-24c,CK3fBase3-24c against P-CK3-24c,CK3fTrial2-24c,CK3fTrial3-24c. Geometric mean throughput change +1.31% across 4 shapes. All measurements retained.
+INVERSE_CHECKED_PERM f64, 24 (24c) at 2048 / 4096 (+1.88%). Median ms before 63.564 / 405.300, after 62.099 / 399.690, OpenBLAS 69.536 / 483.656. Largest reported error 1.2e-15.
+INVERSE_CHECKED_DENSE f64, 24 (24c) at 2048 / 4096 (+0.73%). Median ms before 62.997 / 410.469, after 61.231 / 416.179, OpenBLAS 64.678 / 457.131. Largest reported error 7.81e-17.
+
+The earlier P-Checked controls predate the LU panel changes. The alternating comparison above isolates this revision more closely.
+
+Paired controls P-Checked-24c,Checkedb-24c,Checkedc-24c against P-CK3-24c,CK3fTrial2-24c,CK3fTrial3-24c. Geometric mean throughput change +6.96% across 4 shapes. All measurements retained.
+INVERSE_CHECKED_PERM f64, 24 (24c) at 2048 / 4096 (+3.74%). Median ms before 64.353 / 415.111, after 62.099 / 399.690, OpenBLAS 69.536 / 483.656. Largest reported error 1.2e-15.
+INVERSE_CHECKED_DENSE f64, 24 (24c) at 2048 / 4096 (+10.28%). Median ms before 64.351 / 481.603, after 61.231 / 416.179, OpenBLAS 64.678 / 457.131. Largest reported error 7.81e-17.
+
+Before, at P-L11
+
+24 CPUs, 3 runs. Verified mixed outputs using the f64 fallback, 0 of 24. † marks low utilization in any repeat.
+
+| Matrix | n | Operation | OpenBLAS ms | Bismuth ms | Speedup | OB max residual | BI max residual |
+|---|---:|:---|---:|---:|---:|---:|---:|
+| Permuted dominant | 2048 | Solve f64 | 17.021 | 13.003 | 1.309× | 1.05e-15 | 3.881e-16 |
+| Permuted dominant | 2048 | Solve mixed IR † | 17.021 | 10.814 | 1.574× | 1.05e-15 | 6.534e-16 |
+| Permuted dominant | 2048 | GETRI given LU † | 52.446 | 20.725 | 2.531× | 9.579e-16 | 9.471e-16 |
+| Permuted dominant | 2048 | Inverse f64 from A | 69.506 | 32.760 | 2.122× | 9.579e-16 | 8.718e-16 |
+| Permuted dominant | 2048 | Inverse mixed IR from A † | 69.506 | 99.755 | 0.697× | 9.579e-16 | 1.413e-15 |
+| Permuted dominant | 2048 | Inverse checked f64 from A † | 69.506 | 63.564 | 1.093× | 9.579e-16 | 8.718e-16 |
+| Permuted dominant | 4096 | Solve f64 † | 115.228 | 88.203 | 1.306× | 1.526e-15 | 4.989e-16 |
+| Permuted dominant | 4096 | Solve mixed IR † | 115.228 | 55.367 | 2.081× | 1.526e-15 | 7.081e-16 |
+| Permuted dominant | 4096 | GETRI given LU † | 364.245 | 151.114 | 2.410× | 1.172e-15 | 1.196e-15 |
+| Permuted dominant | 4096 | Inverse f64 from A † | 470.322 | 227.828 | 2.064× | 1.172e-15 | 1.197e-15 |
+| Permuted dominant | 4096 | Inverse mixed IR from A | 470.322 | 585.426 | 0.803× | 1.172e-15 | 1.63e-15 |
+| Permuted dominant | 4096 | Inverse checked f64 from A | 470.322 | 405.300 | 1.160× | 1.172e-15 | 1.197e-15 |
+| General dense | 2048 | Solve f64 † | 17.441 | 15.983 | 1.091× | 2.053e-16 | 9.568e-17 |
+| General dense | 2048 | Solve mixed IR † | 17.441 | 18.855 | 0.925× | 2.053e-16 | 9.154e-15 |
+| General dense | 2048 | GETRI given LU † | 47.999 | 20.026 | 2.397× | 1.308e-16 | 1.313e-16 |
+| General dense | 2048 | Inverse f64 from A † | 64.388 | 34.237 | 1.881× | 1.308e-16 | 7.815e-17 |
+| General dense | 2048 | Inverse mixed IR from A † | 64.388 | 97.811 | 0.658× | 1.308e-16 | 4.549e-15 |
+| General dense | 2048 | Inverse checked f64 from A † | 64.388 | 62.997 | 1.022× | 1.308e-16 | 7.815e-17 |
+| General dense | 4096 | Solve f64 † | 108.540 | 91.185 | 1.190× | 2.256e-16 | 6.189e-17 |
+| General dense | 4096 | Solve mixed IR † | 108.540 | 93.011 | 1.167× | 2.256e-16 | 1.042e-16 |
+| General dense | 4096 | GETRI given LU † | 355.087 | 145.775 | 2.436× | 1.347e-16 | 1.337e-16 |
+| General dense | 4096 | Inverse f64 from A † | 454.460 | 231.409 | 1.964× | 1.347e-16 | 6.539e-17 |
+| General dense | 4096 | Inverse mixed IR from A † | 454.460 | 884.128 | 0.514× | 1.347e-16 | 6.373e-17 |
+| General dense | 4096 | Inverse checked f64 from A † | 454.460 | 410.469 | 1.107× | 1.347e-16 | 6.539e-17 |
+
+
+With initial identity writes removed for explicit seeds
+
+24 CPUs, 3 runs. Verified mixed outputs using the f64 fallback, 0 of 24. † marks low utilization in any repeat.
+
+| Matrix | n | Operation | OpenBLAS ms | Bismuth ms | Speedup | OB max residual | BI max residual |
+|---|---:|:---|---:|---:|---:|---:|---:|
+| Permuted dominant | 2048 | Solve f64 † | 17.033 | 13.364 | 1.275× | 1.05e-15 | 3.881e-16 |
+| Permuted dominant | 2048 | Solve mixed IR † | 17.033 | 10.702 | 1.592× | 1.05e-15 | 6.534e-16 |
+| Permuted dominant | 2048 | GETRI given LU † | 52.629 | 20.614 | 2.553× | 9.579e-16 | 9.471e-16 |
+| Permuted dominant | 2048 | Inverse f64 from A | 69.536 | 32.905 | 2.113× | 9.579e-16 | 8.718e-16 |
+| Permuted dominant | 2048 | Inverse mixed IR from A | 69.536 | 94.541 | 0.736× | 9.579e-16 | 1.413e-15 |
+| Permuted dominant | 2048 | Inverse checked f64 from A † | 69.536 | 62.099 | 1.120× | 9.579e-16 | 8.718e-16 |
+| Permuted dominant | 4096 | Solve f64 † | 112.744 | 81.639 | 1.381× | 1.526e-15 | 4.989e-16 |
+| Permuted dominant | 4096 | Solve mixed IR † | 112.744 | 54.648 | 2.063× | 1.526e-15 | 7.081e-16 |
+| Permuted dominant | 4096 | GETRI given LU † | 364.274 | 150.222 | 2.425× | 1.172e-15 | 1.196e-15 |
+| Permuted dominant | 4096 | Inverse f64 from A † | 483.656 | 226.908 | 2.132× | 1.172e-15 | 1.197e-15 |
+| Permuted dominant | 4096 | Inverse mixed IR from A | 483.656 | 552.764 | 0.875× | 1.172e-15 | 1.63e-15 |
+| Permuted dominant | 4096 | Inverse checked f64 from A | 483.656 | 399.690 | 1.210× | 1.172e-15 | 1.197e-15 |
+| General dense | 2048 | Solve f64 † | 17.051 | 16.227 | 1.051× | 2.053e-16 | 9.568e-17 |
+| General dense | 2048 | Solve mixed IR † | 17.051 | 18.825 | 0.906× | 2.053e-16 | 9.154e-15 |
+| General dense | 2048 | GETRI given LU † | 47.729 | 19.721 | 2.420× | 1.308e-16 | 1.313e-16 |
+| General dense | 2048 | Inverse f64 from A † | 64.678 | 34.773 | 1.860× | 1.308e-16 | 7.815e-17 |
+| General dense | 2048 | Inverse mixed IR from A † | 64.678 | 95.094 | 0.680× | 1.308e-16 | 4.549e-15 |
+| General dense | 2048 | Inverse checked f64 from A † | 64.678 | 61.231 | 1.056× | 1.308e-16 | 7.815e-17 |
+| General dense | 4096 | Solve f64 † | 112.693 | 91.311 | 1.234× | 2.256e-16 | 6.189e-17 |
+| General dense | 4096 | Solve mixed IR † | 112.693 | 93.889 | 1.200× | 2.256e-16 | 1.042e-16 |
+| General dense | 4096 | GETRI given LU † | 371.087 | 145.980 | 2.542× | 1.347e-16 | 1.337e-16 |
+| General dense | 4096 | Inverse f64 from A † | 457.131 | 235.438 | 1.942× | 1.347e-16 | 6.539e-17 |
+| General dense | 4096 | Inverse mixed IR from A † | 457.131 | 888.372 | 0.515× | 1.347e-16 | 6.373e-17 |
+| General dense | 4096 | Inverse checked f64 from A † | 457.131 | 416.179 | 1.098× | 1.347e-16 | 6.539e-17 |
+
+
+The paired four-case throughput change was +1.31%. General dense at 4096 moved from 410.469 to 416.179 ms, a 1.37% throughput loss. All four checked medians remained ahead of the unverified comparison, and three had at least one utilization warning.
+
 ## Killed hypotheses
 
 - Z62 converted only the shared-row update that writes beneath a solved panel. Its first single-core ZGETRF run at 1024 took 42.951 ms versus the earlier 41.021 ms. The same candidate reduced the measured time to recombine three planes in an instrumented build, so three alternating pairs were run without instrumentation. ZGETRF throughput improved 3.26% over 1024 / 2048 / 4096, with the 1024 median moving from 40.902 to 39.021 ms. ZGETRI changed −0.15% across these sizes. This prototype duplicated the three-product driver and covered a smaller set of calls than Z63.

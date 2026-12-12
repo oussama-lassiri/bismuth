@@ -231,6 +231,7 @@ fn solve(n: usize, nrhs: usize, a: &[f64], b: &[f64], inverse: bool) -> Result<(
                     ok
                 });
             } else {
+                if inverse && it == 0 { set_diagonal(n,r); }
                 let s = r.iter().fold(0.0f64, |m, v| m.max(v.abs()));
                 let mut r32 = vec![0.0f32; r.len()];
                 if !(s > 0.0 && s.is_finite()) || !down(r, 1.0 / s, &mut r32) { return false }
@@ -251,7 +252,11 @@ fn solve(n: usize, nrhs: usize, a: &[f64], b: &[f64], inverse: bool) -> Result<(
     let mut lu = a.to_vec(); // fallback: f64 LU; its singular pivot is the real one
     getrf_f64(n, n, &mut lu, n, &mut ipiv)?;
     x.fill(0.0);
-    let mut solve = |r: &mut [f64], _: usize, _: f64| { getrs_f64(NoTrans, n, nrhs, &lu, n, &ipiv, r, n); r.iter().all(|v| v.is_finite()) };
+    let mut solve = |r: &mut [f64], it: usize, _: f64| {
+        if inverse && it == 0 { set_diagonal(n,r); }
+        getrs_f64(NoTrans, n, nrhs, &lu, n, &ipiv, r, n);
+        r.iter().all(|v| v.is_finite())
+    };
     refine(n, nrhs, a, b, na, nbn, &mut x, inverse, &mut solve).map(|res| (x, res, true)).ok_or(n)
 }
 /// M is the f32 inverse. With R=I−AM and H=diag(R), use M Z with
@@ -339,6 +344,7 @@ pub fn invert_f64_checked(n: usize, a: &[f64]) -> Result<(Vec<f64>, f64), usize>
             if let Err(k) = getrf_f64(n,n,r,n,&mut piv) { fail = k; return false }
             if !strips(r, |_, p| p.iter().all(|v| v.is_finite())) { return false }
             if let Err(k) = crate::getri_f64(n,r,n,&piv) { fail = k; return false }
+            return true // The next norm detects nonfinite entries before any use of X.
         } else {
             // GETRI overwrote the factors. Rebuild them only for a correction.
             if lu.is_empty() {
@@ -376,6 +382,12 @@ fn strips(x: &mut [f64], f: impl Fn(usize, &mut [f64]) -> bool + Sync) -> bool {
     });
     ok.into_inner()
 }
+// Set the diagonal of an otherwise zero matrix.
+fn set_diagonal(n: usize, r: &mut [f64]) {
+    for v in r.iter_mut().step_by(n+1) { *v=1.; }
+}
+/// An initial inverse callback receives zeroed storage. Only GETRS needs to set the
+/// diagonal before use. Explicit inverse seeds overwrite the entire matrix.
 /// From `x = 0`: one initial solve plus up to [`CORRECTIONS`], each a `solve` of the f64 residual. Keeps the best
 /// iterate; stops at [`TARGET`], on a non-finite value, a zero denominator, or stagnation (residual not halved).
 /// Returns the verified residual of the `x` it leaves, or `None` when that residual exceeds `1e-13 sqrt(n)`.
@@ -384,13 +396,17 @@ fn refine(n: usize, nrhs: usize, a: &[f64], b: &[f64], na: f64, nb: f64, x: &mut
           inverse: bool, solve: &mut dyn FnMut(&mut [f64], usize, f64) -> bool) -> Option<f64> {
     let (mut r, mut best, mut prev) = (vec![0.0; x.len()], None::<(Vec<f64>, f64)>, f64::INFINITY);
     for it in 0..=CORRECTIONS + 1 {
+        let nx = if it == 0 { 0. } else { ninf(x, n, nrhs) };
+        if !nx.is_finite() { break }
         if inverse {
-            if it != 0 { strips(&mut r, |_, part| { part.fill(0.); true }); }
-            for i in 0..n { r[i*(n+1)] = 1.; }
+            if it != 0 {
+                strips(&mut r, |_, part| { part.fill(0.); true });
+                set_diagonal(n,&mut r);
+            }
         } else { r.copy_from_slice(b); }
         if it > 0 { gemm_f64(ColMajor, NoTrans, NoTrans, n, nrhs, n, -1.0, a, n, x, n, 1.0, &mut r, n); } // x is exactly zero before the first solve.
-        let (mut num, nx) = if it == 0 { (nb, 0.) } else { (ninf(&r, n, nrhs), ninf(x, n, nrhs)) };
-        if !num.is_finite() || !nx.is_finite() { break }
+        let mut num = if it == 0 { nb } else { ninf(&r, n, nrhs) };
+        if !num.is_finite() { break }
         let mut den = na * nx + nb;
         // A subnormal residual can vanish before convergence. Evaluate sB − A(sX)
         // and undo s on the correction. Never amplify A or change the LU factors.
