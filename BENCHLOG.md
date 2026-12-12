@@ -913,6 +913,13 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.16 / 172.07. The three real 
 ZGETRF c64, 24 (24c) at 1024 / 2048 / 4096 (+2.89%). Median ms before 15.293 / 66.140 / 374.314, after 14.061 / 60.290 / 410.010, OpenBLAS 9.764 / 49.124 / 367.989. Largest reported error 1.54e-13.
 ZGETRI c64, 24 (24c) at 1024 / 2048 / 4096 (+1.88%). Median ms before 24.745 / 125.834 / 728.820, after 24.392 / 124.007 / 709.557, OpenBLAS 17.491 / 109.762 / 804.407. Largest reported error 7.25e-15.
 
+## Row 96 (P-Z1618) reduce complex pivot maxima in lanes and split wide inverse leaves
+
+2026-12-12 · P-Z1618 on 7a92ed0 · tested tree `0f1eaec3c6` · load 7.06 · gate PASS 40/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.93 / 172.44. An eight-lane maximum still selects the first pivot. Nonfinite columns fall back to the ordered scan. A 4,000-case pivot probe matched all factor and pivot bits, including subnormals, ties, NaNs, infinity and magnitudes whose sum overflows. The new n=513 regression includes minimum storage with a padded stride, all solve variants and a one-row final strip for right-side substitution. OpenBLAS also varied at 4096, with a much faster 343.364 ms factorization in the separate pilot, against 328.626 ms for this code. Paired controls P-Z17-24c,P-Z17b-24c,P-Z17c-24c against P-Z1618-24c. Geometric mean throughput change +7.61% across 6 shapes. All measurements retained.
+ZGETRF c64, 24 (24c) at 1024 / 2048 / 4096 (+7.96%). Median ms before 14.061 / 60.290 / 410.010, after 14.249 / 59.058 / 328.219, OpenBLAS 9.720 / 48.296 / 425.085. Largest reported error 1.54e-13.
+ZGETRI c64, 24 (24c) at 1024 / 2048 / 4096 (+7.26%). Median ms before 24.392 / 124.007 / 709.557, after 22.824 / 113.122 / 673.719, OpenBLAS 18.907 / 108.621 / 796.994. Largest reported error 7.25e-15.
+
 ## Killed hypotheses
 
 - Qridge tried 128×18 compute tiles instead of 48×48 to improve B reuse. The geometric mean of the four 8P rows fell 1.24% over three runs. At 2048³ the f64 and f32 medians were 559.72 and 1,162.93 GFLOP/s against 571.53 and 1,192.97 for OpenBLAS.

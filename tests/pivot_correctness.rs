@@ -95,6 +95,7 @@ fn cz(n: usize, lda: usize, zc: Option<usize>, s: &mut u64) {
 fn complex_factors_and_inverse() {
     let s = &mut 0xc0ffee;
     for n in [1, 2, 3, 9, 17, 33, 65, 129, 257] { for lda in [n, n + 2] { cz(n, lda, None, s) } }
+    cz(513, 516, None, s); // Eight-column right solves and a one-row final worker strip.
     cz(17, 19, Some(5), s); // singular: exact zero pivot at column 5, zgetri leaves A unchanged
     cz(65, 65, Some(64), s);
 }

@@ -128,8 +128,22 @@ fn rec(s: &mut Vec<C>, m: usize, n: usize, a: &mut [C], lda: usize, ipiv: &mut [
         for j in 0..k {
             let col = &a[j * lda..][..m];
             let (mut p, mut best) = (j, cabs1(col[j]));
-            let mut finite = best.is_finite();
-            for (i, &v) in col.iter().enumerate().skip(j + 1) {
+            // Long columns: 8 independent max lanes, then the first entry equal to the maximum. z sums x - x, so it
+            // stays 0 only when every magnitude is finite; otherwise (inf, overflow, NaN) the serial scan below runs.
+            let mut z = f64::NAN;
+            if m - j >= 32 {
+                let (mut v, mut s, w) = ([best; 8], [0.; 8], col[j..].chunks_exact(8));
+                let r = w.remainder(); // folded in after the lanes, so all eight lanes stay packed in the loop
+                for w in w {
+                    for l in 0..8 { let x = cabs1(w[l]); v[l] = if x > v[l] { x } else { v[l] }; s[l] += x - x }
+                }
+                let r = r.iter().map(|&x| cabs1(x));
+                let mx = v.into_iter().chain(r.clone()).fold(v[0], |m, x| if x > m { x } else { m });
+                z = s.into_iter().chain(r.map(|x| x - x)).sum();
+                if z == 0. { best = mx; p = col.iter().skip(j).position(|&x| cabs1(x) == mx).unwrap() + j }
+            }
+            let mut finite = z == 0. || best.is_finite();
+            for (i, &v) in col.iter().enumerate().skip(if z == 0. { m } else { j + 1 }) {
                 let mag = cabs1(v);
                 finite &= mag.is_finite();
                 if mag > best || (best.is_infinite() && mag.is_infinite()
@@ -231,6 +245,27 @@ pub fn zgetri(n: usize, a: &mut [[f64; 2]], lda: usize, ipiv: &[usize]) -> Resul
 /// Solves `X T = B` in place, `X`/`B` `m x n` in `x`, `T` the unit lower `n x n` triangle of `t` (strict part read).
 /// Recursion: solve the right half, subtract `X2 T21` from the left half by [`zgemm`], solve the left half.
 fn trsm_rlu(m: usize, n: usize, x: &mut [C], ldx: usize, t: &[C], ldt: usize) {
+    if n == 8 && m >= 512 && crate::pool::threads() > 1 {
+        // Columns are sequential in a right solve, but each row is independent.
+        // Hand out whole groups of eight short column slices, preserving the
+        // scalar recurrence and keeping all eight columns resident in L1.
+        let mut cols = x.chunks_mut(ldx);
+        let chunks = std::array::from_fn::<_,8,_>(|_| cols.next().unwrap()[..m].chunks_mut(128));
+        let jobs = std::sync::Mutex::new(chunks);
+        return crate::pool::run(m.div_ceil(128).min(crate::pool::threads()), &|| loop {
+            let mut rows = {
+                let mut lock = jobs.lock().unwrap();
+                if lock[0].len() == 0 { break }
+                lock.each_mut().map(|col| col.next().unwrap())
+            };
+            for c in (0..7).rev() {
+                let (l,r) = rows.split_at_mut(c+1);
+                for (col,&f) in r.iter().zip(&t[c*ldt+c+1..][..7-c]) {
+                    for (y,&v) in l[c].iter_mut().zip(col.iter()) { *y = sub(*y,mul(v,f)); }
+                }
+            }
+        });
+    }
     if n <= 8 { // X[:, c] -= sum_{k > c} X[:, k] T[k, c], columns as disjoint contiguous slices
         for c in (0..n.saturating_sub(1)).rev() { let (lo, hi) = x.split_at_mut((c + 1) * ldx);
             let xc = &mut lo[c * ldx..][..m];
