@@ -2,7 +2,7 @@
 
 Bismuth is a dense linear algebra library for Rust. It implements real and complex matrix operations, factorizations, solves, and inversion with zero runtime dependencies. The optimized backend uses AVX2 and FMA on x86-64. The public interface uses Rust slices and explicit leading dimensions.
 
-The [measured comparison with OpenBLAS](DOMINANCE.md) includes losses, residuals, and thread counts. The [experiment log](BENCHLOG.md) records accepted changes and failed hypotheses. Speed depends on the operation, shape, precision, and hardware.
+Speed depends on the calculation, matrix dimensions, number format and CPU. The [standard comparison with OpenBLAS](DOMINANCE.md) includes times, accuracy and thread counts. The [broader comparison](BREADTH.md) shows how the results changed on new matrix sizes and layouts, including what happened when each library ran first. The [experiment log](BENCHLOG.md) records accepted changes and unsuccessful attempts.
 
 ## Multiply two matrices
 

@@ -5,6 +5,57 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-12 · Verification on standard and additional inputs
+
+The measured Rust revision is [`d168407`](https://github.com/oussama-lassiri/bismuth/commit/d168407b9f62e3b6ab08caab2675d713f428e2c5). It is on private `main`. The report follows in a documentation-only commit. Use [DOMINANCE.md](DOMINANCE.md) for all operations, residuals and timing rules. [BENCHLOG.md](BENCHLOG.md) retains the gate data, the three individual measurements for each pair and rejected experiments.
+
+The [broader comparison](BREADTH.md) separates development results from fresh inputs. On the first 132 extra tests, multiplication wins went from **29/54** to **30/54**. Other wins went from **51/78** to **54/78**. On the fresh tests, Bismuth led in **44/64** multiplications with either library timed first and in **54/78** other calculations. Counts describe the chosen tests on this CPU.
+
+### Results on the i9-14900KF
+
+The full comparison produced **100/110** Bismuth wins using separate medians of both libraries' times. The three runs gave 99, 99, 98 wins respectively, with 91 leads in all three. Bismuth led in 43/49 cases on one core, 2/2 on eight P-cores and 55/59 on 24 physical cores. The earlier `93ac04b` code won 44/110 in one run with the same worker-isolation method.
+
+Excluding the unequal-budget nested control and rook versus complete pivot search gives 94/104. Also excluding mixed precision gives 90/96. Rows with low CPU utilization and exceptional clock drops remain in the comparison. The opt-in adaptive solve and checked inverse are separate.
+
+- **A · GEMM.** The independent three-run throughput gate gave 23/26 leads. The rows without a throughput lead were Large (8 P-cores) 1024×1024×1024 f32, Large (8 P-cores) 2048×2048×2048 f64, Large (8 P-cores) 2048×2048×2048 f32. The condition for `v0.1-gemm-sweep` was not met, so the tag was withheld. The direct four-column tails cover 32 and 64. Removing the packed tail entirely in the 512 control gained only 0.7%. Static row bands missed their required gain. Both investigations are in the killed-hypotheses log. The eight-core clock diagnostics in the report explain why small margins deserve caution.
+- **B · BLAS.** The matched batch and simultaneous calls led in 8/8, complex products in 12/12, TRSM in 8/12 and SYRK in 12/12. The pool joins jobs before propagating panics. Real triangular solves preserve reduction boundaries across worker strips. Complex updates retain a full-operand range decision. The standard TRSM inputs have explicit unit-valued diagonals. Results on arbitrary pivots can differ.
+- **C · Factorization and verification.** The ordinary f64 LU, solve, inverse and Cholesky rows led in 32/34, complex LU and inversion in 12/12, mixed solves in 4/4 and mixed inverses in 0/4. The real LU driver can verify predicted pivots on strictly dominant inputs. Cholesky reuses packed solved rows. Mixed precision still verifies the full f64 residual and falls back to double precision when needed. For a single RHS, `solve_f64_auto` also checks whether Jacobi is suitable. `invert_f64_checked` offers full double-precision verification from A. These are opt-in APIs.
+- **D · Portability.** The two `ArchOps` entries dispatch the real GEMM backend once. The report lists the packed and direct signatures. Zero runtime dependencies. The scalar adapter retains the frozen reference and guards tiny and overflowing products. No AVX-512 code was added. Native testing on other architectures remains open.
+
+### Performance targets
+
+These thresholds are the lower ends of the requested speedup ranges. We count a result before rounding its ratio, using the same median times as the operation scoreboard. A win at 1.01× still misses a 1.5× goal. The optional solvers are excluded.
+
+| Operation | Target | Observed range | At or above target |
+|:---|---:|---:|---:|
+| Small batches | 5× | 8.292–14.808× | 6/6 |
+| Simultaneous calls, equal budgets | 5× | 5.036–8.226× | 2/2 |
+| Complex products | 1.5× | 1.099–1.702× | 3/12 |
+| Triangular solves | 1.5× | 0.961–1.184× | 0/12 |
+| Symmetric updates | 1.5× | 1.045–1.704× | 6/12 |
+| Standard LU and Cholesky operations | 2.5× | 0.982–2.495× | 0/46 |
+| Rook versus complete pivoting¹ | 15× | 26.705–82.376× | 4/4 |
+| Mixed solve | 4× | 1.553–2.042× | 0/4 |
+| Mixed inverse | 4× | 0.403–0.958× | 0/4 |
+
+¹ Rook pivoting and LAPACK complete pivoting perform different searches. This is a workload comparison. The rook result cannot substitute for a guaranteed global pivot maximum.
+
+### Verification and evidence
+
+- The gate, three-run wrapper and register-spill checks passed. The ledger matched all 127 accepted changes after `93ac04b` to their gate records, with a maximum of 120 changed code lines. The six frozen files, `Cargo.toml` and `src/reference.rs` match `8e71ccc`.
+- All 83 release tests, all 77 without default features and all four README examples passed. The independent Rust binaries link without BLAS or LAPACK. Documentation built with warnings denied.
+- AddressSanitizer passed 83 tests in split suites and all 51 library tests on one CPU. Its LU check excluded the incompatible external `RTLD_DEEPBIND` loader. The full ordinary release suite used it.
+- A separate build forced AVX2 and FMA detection off. All 83 tests and 2,448 additional cases passed. The source and build files matched the measured revision after that feature substitution. Independent compensated residuals on controlled spectra with κ near 10² and 10¹⁰ all stayed below 10⁻¹⁴. The verification table reports how often each precision needed fallback.
+- On the original host, evidence lives under `/home/oussama/.t3/scratch/bismuth-coordinator`. The throughput logs are `iter/P-R2Gate.out`, `iter/P-R2Gate-bench1.log`, `iter/P-R2Gate-mt2.log` and `iter/P-R2Gate-mt3.log`. Run `python3 scripts/score_dominance.py` on `iter/Round21.rows`, `iter/Round22.rows` and `iter/Round23.rows` in that order. The standalone dashboard is `persistent/dash2/bismuth.html`. The checks are under `persistent/out/Round2QA`, `Round2ASAN`, `Round2Portable` and `Round2Accuracy`. A local archive named `persistent/bismuth-d168407-evidence.zip` contains the reports and input logs.
+
+### Open work
+
+Investigate the 24-core slowdowns for the 4096 double-precision solve and 2048 Cholesky factorization first. Both reached 5% again in the [paired recheck](BENCHLOG.md#paired-recheck-of-the-slower-cases). The timings identify affected cases but cannot isolate a particular change. Keep the new sizes in [BREADTH.md](BREADTH.md) separate from tuning and select fresh inputs for a future release.
+
+Start a new host comparison on a quiet machine with thermal headroom. Keep library order visible, distinguish equal thread budgets, and use fresh three-run controls before accepting any narrow win. The normalized residual controls backward error. On ill-conditioned inputs, verify forward accuracy separately if the application requires it. Previous entries below describe earlier revisions and are retained for provenance.
+
+---
+
 ## 2026-12-12 · Verified OpenBLAS comparison
 
 The measured Rust revision is [`5159eb7`](https://github.com/oussama-lassiri/bismuth/commit/5159eb70fbb07148af81638bf7987d2f4086a774). It is on private `main`. The report follows in a documentation-only commit. Use [DOMINANCE.md](DOMINANCE.md) for all operations, residuals and timing rules. [BENCHLOG.md](BENCHLOG.md) retains the gate data, the three individual measurements for each pair and rejected experiments.
