@@ -1169,7 +1169,49 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.95 / 175.03. No speed claim.
 POTRF f64, 1 (1t) at 1024 / 2048 / 4096 (-0.66%). Median ms before 6.155 / 42.960 / 311.221, after 6.177 / 43.164 / 314.835, OpenBLAS 5.738 / 41.833 / 317.317. Largest reported error 4.89e-16.
 POTRI f64, 1 (1t) at 1024 / 2048 / 4096 (+0.64%). Median ms before 12.645 / 88.687 / 623.598, after 12.524 / 88.275 / 620.487, OpenBLAS 13.526 / 89.954 / 671.392. Largest reported error 1.72e-15.
 
+## Row 128 (P-I4) parallelize real inverse panel extraction and reverse pivot swaps
+
+2026-12-12 · P-I4 on e84e4d3 · tested tree `97d284b9e1` · load 6.70 · gate PASS 39/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 86.13 / 175.09. One and eight workers reproduced 36 exact outputs per precision, including singular errors and minimum pitched lengths. All reverse swaps stay in order inside each disjoint row strip. The main target is inversion from supplied LU factors.
+
+Paired controls IR7ctl-24c,IR7ctlb-24c,IR7ctlc-24c against I4-24c,I4b-24c,I4c-24c. Geometric mean throughput change +6.92% across 7 shapes. All measurements retained.
+GETRI f64, 24 (24c) at 1024 / 2048 / 4096 (+15.74%). Median ms before 5.506 / 24.779 / 163.486, after 4.261 / 21.860 / 154.448, OpenBLAS 8.652 / 52.945 / 366.355. Largest reported error 1.25e-15.
+INVERSE f64, 24 (24c) at 2048 / 4096 (+5.86%). Median ms before 39.682 / 240.432, after 35.720 / 238.361, OpenBLAS 69.699 / 470.012. Largest reported error 1.2e-15.
+INVERSE_IR f64, 24 (24c) at 2048 / 4096 (-4.11%). Median ms before 99.777 / 567.090, after 98.303 / 625.989, OpenBLAS 69.699 / 470.012. Largest reported error 1.8e-15.
+
+The pilot lost ground in the mixed inverse at 4096. Separate diagnostic phase timings put f32 GETRI at 80.82 → 73.28 ms at 4096, and 16.33 → 13.22 at 2048. Both precisions retained the change. There is no claim of an end-to-end IR gain.
+
+Median of 3 runs on 24 (24c), with maximum independently checked Bismuth residuals.
+
+| n | Operation | OpenBLAS f64 ms | Bismuth pure f64 ms, residual | Bismuth verified IR ms, residual |
+|---:|:---|---:|---:|---:|
+| 2048 | Solve | 16.870 | 14.896, 3.88e-16 | 12.240, 6.45e-16 |
+| 2048 | Inverse from A | 69.699 | 35.720, 8.72e-16 | 98.303, 1.49e-15 |
+| 4096 | Solve | 114.791 | 86.181, 4.99e-16 | 60.487, 6.88e-16 |
+| 4096 | Inverse from A | 470.012 | 238.361, 1.20e-15 | 625.989, 1.80e-15 |
+
+Integrated build
+
+Paired controls IR7ctl-24c,IR7ctlb-24c,IR7ctlc-24c against P-I4-24c. Geometric mean throughput change +15.50% across 3 shapes. All measurements retained.
+GETRI f64, 24 (24c) at 1024 / 2048 / 4096 (+15.50%). Median ms before 5.506 / 24.779 / 163.486, after 4.163 / 22.305 / 155.902, OpenBLAS 8.713 / 53.158 / 368.666. Largest reported error 1.25e-15.
+
+Isolated timing protocol, 24 cores. Each entry gives milliseconds and Bismuth’s independent normalized residual.
+
+| n | Operation | OpenBLAS f64 ms | Bismuth pure f64 ms, residual | Bismuth verified IR ms, residual |
+|---:|:---|---:|---:|---:|
+| 2048 | Solve | 17.200 | 14.893, 3.882e-16 | 12.755, 6.446e-16 |
+| 2048 | Inverse from A | 79.106 | 36.381, 8.717e-16 | 98.554, 1.491e-15 |
+| 4096 | Solve | 116.121 | 85.253, 4.989e-16 | 59.908, 6.881e-16 |
+| 4096 | Inverse from A | 563.607 | 236.329, 1.197e-15 | 571.591, 1.803e-15 |
+
 ## Killed hypotheses
+
+- P14 moved right-hand sides into an aligned workspace with one extra cache line between columns at page strides. All 152 cases matched bit for bit. Single-worker POTRF took 6.474 / 43.386 / 315.566 ms at 1024 / 2048 / 4096. Against the revised P-P13c control of 6.177 / 43.164 / 314.835 ms this lost 1.80% geometrically and needed up to 396 KiB more scratch.
+- T34 tried grouping 384 columns for one-worker f32 solves at 256–512 rows. The right-hand side stayed within the same K partition on all 160 cases per precision and worker count. Times rose to 7.995 / 55.099 / 429.194 ms from 7.535 / 55.008 / 425.933. This and T22 close the second level of column grouping.
+- Z33 distributed complete 128-row complex unit-lower solves in 32-column groups. It matched 1,117 cases on both one and eight workers. The three 24-core ZGETRF times of 13.015 / 54.718 / 321.792 ms were slower than P-Z29t at 11.492 / 52.587 / 309.366 ms. Rejected.
+- T32 and T33 kept the eight-term triangular update in four and eight accumulators. The 1T f32 TRSM baseline was 7.541 / 55.423 / 425.933 ms. T32 gave 7.519 / 55.708 / 424.728 ms (+0.02% across three runs), T33 7.686 / 57.212 / 427.727 ms (−2.09%). Both matched 96 outputs per precision and worker count. T35 separately interleaved six solved columns for the packed f32 kernel. All 160 cases per precision matched, but it took 7.550 / 56.917 / 426.801 ms (−1.26% against the first T30 control).
+- Z36 widened short complex LU updates through K and N of 64. Despite a 1024 gain it yielded 11.198 / 54.399 / 315.897 ms versus 11.552 / 53.864 / 307.716 (−0.17% overall, 1,117 exact comparisons at each worker count).
+- Qwindow and Qwindowb streamed eight A panels with eight K steps at a time, then hoisted the destination views. Interleaved 8P controls, 1024 f64/f32 then 2048 f64/f32, gave +0.70 / +1.24 / +0.17 / +0.74% for the first layout and −0.17 / +0.48 / −0.35 / −12.26% for the second. The last row included two clock-sensitive slow trials. Neither showed repeatable gains across the primary rows. Both rejected.
 
 - IR7 fused the first inverse correction with resetting the identity. The three-run median at 2048 improved by 0.6%, but 4096 took 8.0% longer. The two-size geometric mean throughput change was −3.47%. Rejected despite 98 exact cases with one and eight workers. Alternating controls and candidates are included below.
 

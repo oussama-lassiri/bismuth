@@ -177,7 +177,7 @@ pub fn getri_f32(n: usize, a: &mut [f32], lda: usize, ipiv: &[usize]) -> Result<
     getri(O32, n, a, lda, ipiv)
 }
 fn getri<T>(o: Ops<T>, n: usize, a: &mut [T], lda: usize, ipiv: &[usize]) -> Result<(), usize>
-where T: Copy + Into<f64> + PartialOrd + Sub<Output = T> + Mul<Output = T> + Div<Output = T> {
+where T: Copy + Send + Sync + Into<f64> + PartialOrd + Sub<Output = T> + Mul<Output = T> + Div<Output = T> {
     chk("getri", "a", a.len(), lda, n, n);
     assert!(ipiv.len() >= n, "bismuth::getri: ipiv has {} elements, needs {n}", ipiv.len());
     if let Some(i) = (0..n).find(|&i| ipiv[i] < i || ipiv[i] >= n) { panic!("bismuth::getri: ipiv[{i}]={} outside {i}..{n}", ipiv[i]) }
@@ -193,7 +193,22 @@ where T: Copy + Into<f64> + PartialOrd + Sub<Output = T> + Mul<Output = T> + Div
         let mut j = (n - 1) / nb * nb;
         loop { // X[:, j..j+jb] = (U^-1[:, j..j+jb] - X[:, j+jb..] L[j+jb.., j..j+jb]) L[j..j+jb, j..j+jb]^-1
             let jb = nb.min(n - j);
-            for c in 0..jb { for i in j + c + 1..n { s[i + c * n] = a[i + (j + c) * lda]; a[i + (j + c) * lda] = zero } }
+            // Move each panel's strict lower triangle into scratch and
+            // clear the entries of U^-1 below the diagonal.
+            if (n-j)*jb >= 1<<17 && crate::pool::threads() > 1 {
+                let jobs = std::sync::Mutex::new(a[j * lda..].chunks_mut(8 * lda)
+                    .zip(s[..n*jb].chunks_mut(8*n)).enumerate());
+                crate::pool::run(jb.div_ceil(8).min(crate::pool::threads()), &|| loop {
+                    let Some((q,(cols, buf))) = jobs.lock().unwrap().next() else { break };
+                    for (h,(col,dst)) in cols.chunks_mut(lda).zip(buf.chunks_mut(n)).enumerate() {
+                        let i = j + 8*q + h + 1;
+                        dst[i..].copy_from_slice(&col[i..n]);
+                        col[i..n].fill(zero);
+                    }
+                });
+            } else {
+                for c in 0..jb { for i in j + c + 1..n { s[i + c * n] = a[i + (j + c) * lda]; a[i + (j + c) * lda] = zero } }
+            }
             let (l, r) = a.split_at_mut(if j + jb == n { a.len() } else { (j + jb) * lda });
             if j + jb < n { gemm(ColMajor, NoTrans, NoTrans, n, jb, n - j - jb, zero - one, r, lda, &s[j + jb..], n, one, &mut l[j * lda..], lda) }
             trsm(ColMajor, crate::Side::Right, Uplo::Lower, NoTrans, Diag::Unit, n, jb, one, &s[j..], n, &mut l[j * lda..], lda);
@@ -201,7 +216,25 @@ where T: Copy + Into<f64> + PartialOrd + Sub<Output = T> + Mul<Output = T> + Div
             j -= nb;
         }
     });
-    for j in (0..n - 1).rev() { let p = ipiv[j]; if p != j { for i in 0..n { a.swap(i + j * lda, i + p * lda) } } }
+    if n >= 512 && crate::pool::threads() > 1 && (0..n-1).any(|j| ipiv[j] != j) {
+        // Each row strip replays every pivot in reverse order. A strip may
+        // end at the last logical row of a minimally stored final column.
+        let rows = std::sync::Mutex::new(a.chunks_mut(lda).take(n)
+            .map(|c| c[..n].chunks_mut(128)).collect::<Vec<_>>());
+        crate::pool::run(n.div_ceil(128).min(crate::pool::threads()), &|| loop {
+            let mut strip: Vec<_> = rows.lock().unwrap().iter_mut().map_while(Iterator::next).collect();
+            if strip.is_empty() { break }
+            for j in (0..n - 1).rev() {
+                let p = ipiv[j];
+                if p != j {
+                    let (lo, hi) = strip.split_at_mut(p);
+                    lo[j].swap_with_slice(hi[0]);
+                }
+            }
+        });
+    } else {
+        for j in (0..n - 1).rev() { let p = ipiv[j]; if p != j { for i in 0..n { a.swap(i + j * lda, i + p * lda) } } }
+    }
     Ok(())
 }
 /// Inverts the upper triangle of the `n x n` block in place (non-unit, LAPACK `trtri`); the strict lower part stays.
