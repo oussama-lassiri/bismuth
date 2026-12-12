@@ -49,7 +49,8 @@ fn compare(th: &str, n: usize, a: Vec<f64>, kind: Option<&str>) {
         assert!(res.is_finite() && res <= tol/10. && err < tol/10.);
         report(&label("solve_ir"),n,"f64",th,ot,times,[xe,err],tol);
         let (times,(out,res,path)) = measure(|| bismuth::solve_f64_auto(n,1,&a,rhs).unwrap());
-        assert_eq!(matches!(path,bismuth::SolvePath::Jacobi { .. }),kind == Some("dominant"));
+        let cap = if kind == Some("dominant") { 12 } else { 32 };
+        assert!(matches!(path,bismuth::SolvePath::Jacobi { steps } if (1..=cap).contains(&steps)));
         println!("{} {n}: internal {res:e}, path {path:?}", label("solve_auto"));
         let err = solve_err(&out);
         assert!(res.is_finite() && res <= tol/10. && err < tol/10.);

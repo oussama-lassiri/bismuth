@@ -39,7 +39,7 @@ fn main() {
 
 ### Let the solver pick a method
 
-For a single right-hand side, `solve_f64_auto` looks for one strong pivot per row in distinct columns. It accepts permuted Jacobi iteration only if a fresh double-precision residual passes. A skipped or stalled iteration falls back to the verified LU solver. The returned `SolvePath` identifies the method that produced the solution.
+For one right-hand side, `solve_f64_auto` tries up to 12 Jacobi steps when each row has a distinct strong pivot. Above 128 rows it can also try up to 32 steps when the positive diagonal entries are the selected row maxima, then check positive definiteness of the symmetric part by a shifted Cholesky factorization. Both paths require a fresh double-precision residual. A failed check or stalled iteration falls back to the verified LU solver. The returned `SolvePath` identifies the method that produced the solution.
 
 ```rust
 use bismuth::{solve_f64_auto, SolvePath};

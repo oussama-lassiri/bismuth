@@ -9,7 +9,7 @@ const CORRECTIONS: usize = 5; // after the initial solve
 /// Method that produced a verified solution in [`solve_f64_auto`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SolvePath {
-    /// Jacobi iteration after assigning each row to a distinct dominant column.
+    /// Jacobi iteration with distinct pivots and a verified residual.
     Jacobi { steps: usize },
     /// Single-precision LU with double-precision residuals and corrections.
     F32Lu,
@@ -18,10 +18,13 @@ pub enum SolvePath {
 }
 
 /// Solve a packed column-major system with the same checks, residual and errors as
-/// [`solve_f64_ir`]. For one RHS, first try permuted Jacobi if each dominant
-/// entry exceeds the sum of the others by a factor of at least 4/3.
-/// At most 12 iterations run. A fresh double-precision residual must pass
-/// the same normwise backward-error bound. This does not bound forward error.
+/// [`solve_f64_ir`]. For one RHS, allow 12 Jacobi steps if each pivot exceeds
+/// the sum of the other entries in its row by a factor of at least 4/3.
+/// Above 128 rows, also try up to 32 steps when the positive diagonal entries
+/// are the largest magnitudes selected in their respective rows.
+/// This second path checks the symmetric part for positive definiteness
+/// before accepting. A fresh double-precision residual must always pass
+/// the backward-error bound. This does not bound forward error.
 /// Unqualified or slow systems and multiple RHS use the usual verified LU path.
 pub fn solve_f64_auto(n: usize, nrhs: usize, a: &[f64], b: &[f64]) -> Result<(Vec<f64>, f64, SolvePath), usize> {
     if n > 0 && nrhs == 1 {
@@ -47,16 +50,22 @@ fn jacobi(n: usize, a: &[f64], b: &[f64]) -> Option<(Vec<f64>, f64, SolvePath)> 
             }
         }
     });
-    // With distinct pivots the permuted iteration contracts in infinity norm.
+    // With distinct dominant pivots the permuted iteration contracts in infinity norm.
+    let mut dominant = true;
     let mut seen = vec![false;n];
     for i in 0..n {
-        if !sums[i].is_finite() || !max[i].is_normal() || sums[i]/max[i] > 1.75 || seen[piv[i]] { return None }
+        if !sums[i].is_finite() || !max[i].is_normal() || seen[piv[i]] { return None }
+        dominant &= sums[i]/max[i] <= 1.75;
         seen[piv[i]] = true;
     }
+    // A positive definite symmetric part guarantees a unique solution.
+    // It does not imply convergence. Try cheap steps first and only pay
+    // for the certificate after the residual has converged.
+    if !dominant && (n <= 128 || (0..n).any(|i| piv[i] != i || a[i*(n+1)] <= 0.)) { return None }
     let (na, nb) = (sums.into_iter().fold(0., f64::max), ninf(b,n,1));
     if !nb.is_finite() || (nb > 0. && nb < n as f64 * f64::MIN_POSITIVE) { return None }
     let (mut x, mut r, mut prev) = (vec![0.;n], b.to_vec(), f64::INFINITY);
-    for steps in 1..=12 {
+    for steps in 1..=if dominant { 12 } else { 32 } {
         for (i,&j) in piv.iter().enumerate() { x[j] += r[i]/a[i+j*n]; }
         r.copy_from_slice(b);
         gemm_f64(ColMajor, NoTrans, NoTrans, n, 1, n, -1., a, n, &x, n, 1., &mut r, n);
@@ -65,6 +74,7 @@ fn jacobi(n: usize, a: &[f64], b: &[f64]) -> Option<(Vec<f64>, f64, SolvePath)> 
         if !num.is_finite() || !den.is_finite() { return None }
         let rel = if num == 0. { 0. } else { num / den };
         if rel <= 2e-15 && (0..n).all(|i| r[i].abs() <= TARGET * (max[i]*nx + b[i].abs())) {
+            if !dominant && !positive_part(n,a) { return None }
             return Some((x, rel, SolvePath::Jacobi { steps }))
         }
         if num >= prev { break }
@@ -486,4 +496,42 @@ fn shifted_symmetric_part() {
         b[k] = 1.; b[k+1] = 0.75;
         assert_eq!(solve_f64_ir(n,1,&a,&b),Err(n-1));
     }
+}
+
+#[test]
+fn positive_jacobi_and_fallback() {
+    // A = I + S, where the skew blocks of S are scaled Hadamard matrices.
+    // S² = -I/32. The iteration converges despite a row sum of 3.
+    let n = 256usize;
+    let mut a = vec![0.;n*n];
+    for i in 0..n { a[i*(n+1)] = 1.; }
+    for i in 0usize..128 {
+        for j in 0..128 {
+            let v = if (i & j).count_ones() % 2 == 0 { 1./64. } else { -1./64. };
+            a[i+(128+j)*n] = v;
+            a[128+j+i*n] = -v;
+        }
+    }
+    let want: Vec<_> = (0..n).map(|i| (i%3) as f64 - 1.).collect();
+    let b: Vec<_> = (0..n).map(|i| (0..n).map(|j| a[i+j*n]*want[j]).sum()).collect();
+    let (x,err,path) = solve_f64_auto(n,1,&a,&b).unwrap();
+    assert!(matches!(path,SolvePath::Jacobi { steps: 13..=32 }));
+    assert!((0.0..=2e-15).contains(&err));
+    assert!(x.iter().zip(want).all(|(v,w)| (*v-w).abs() <= 1e-13));
+
+    // The final four rows have distinct maximum entries. A consistent
+    // RHS solves exactly on step one, but the last LU pivot is zero.
+    a.fill(0.);
+    for i in 0..n { a[i*(n+1)] = 1.; }
+    let mut b = vec![0.;n];
+    b[n-4] = 1.; b[n-3] = -1.;
+    for i in n-4..n-2 { for j in n-2..n { a[i+j*n] = -0.5; a[j+i*n] = -0.5; } }
+    assert_eq!(solve_f64_auto(n,1,&a,&b),Err(n-1));
+    // With spectral radius 7/8 this RHS still needs work at step 32.
+    for i in n-4..n-2 { for j in n-2..n { a[i+j*n] = -0.4375; a[j+i*n] = -0.4375; } }
+    b[n-4..].fill(1.);
+    let (x,err,path) = solve_f64_auto(n,1,&a,&b).unwrap();
+    assert!(matches!(path,SolvePath::F32Lu | SolvePath::F64Lu));
+    assert!(x[n-4..].iter().all(|v| (*v-8.).abs() <= 1e-12));
+    assert!((0.0..=1e-14).contains(&err));
 }

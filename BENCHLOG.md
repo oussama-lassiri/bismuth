@@ -1075,7 +1075,32 @@ The three general solves on 24 physical cores gained 78.15% geometric throughput
 | P-IRshift-24c | Bismuth f64 | 3.140 / 1.101e-16 † | 14.695 / 9.602e-17 † | 85.217 / 5.345e-17 † |
 | P-IRshift-24c | Verified IR | 3.688 / 7.807e-15 † | 18.327 / 1.285e-16 † | 87.797 / 1.217e-16 † |
 
+## Row 118 (P-Apos) certify adaptive solves on non-dominant positive systems
+
+2026-12-12 · P-Apos on 902da4d · tested tree `a26e920132` · load 2.46 · gate PASS 67/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 86.17 / 174.74. An opt-in single-RHS solve can now try 32 Jacobi steps on large systems with positive, row-maximal diagonal pivots. A converged candidate still needs the shifted symmetric-part certificate. The 12-step permuted dominant path is unchanged. The new tests exercise a dense Hadamard coupling, a consistent singular RHS solved exactly at step one, and fallback at the step cap. A failed trial can add up to 32 matrix-vector products and another rank check before LU.
+
+The general-system adaptive path gained 38.17% throughput over P-IRshift on 24 cores. All 12 adaptive solves beat OpenBLAS on these two input families. The general family uses 2I plus uniform dense noise scaled by 1/√n. LU and adaptive iteration are different algorithms and the optional suite stays separate from the 110 standard comparisons. Same input and independent f64 residual check. Each cell gives median ms and relative residual on the final timed output. IR and adaptive include allocation, rank checks and any fallback. LU inputs reset outside timing. Fifteen of the 18 multicore pairs, including the two largest general adaptive rows, were flagged for low average CPU utilization. No rows were removed.
+
+| Cores | Family | n | OpenBLAS f64 | Bismuth f64 LU | Verified IR | Adaptive | Path | Adaptive vs OB |
+|---:|:---|---:|---:|---:|---:|---:|:---|---:|
+| 1 | dominant | 1024 | 11.992 ms, 6.8119e-16 | 11.422 ms, 3.088e-16 | 7.836 ms, 6.868e-16 | 1.988 ms, 9.467e-16 | Jacobi × 9 | 6.03× |
+| 1 | dominant | 2048 | 85.546 ms, 1.0497e-15 | 84.077 ms, 3.878e-16 | 52.334 ms, 7.320e-16 | 9.998 ms, 1.025e-15 | Jacobi × 8 | 8.56× |
+| 1 | dominant | 4096 | 647.799 ms, 1.4961e-15 | 613.356 ms, 5.060e-16 | 363.538 ms, 7.513e-16 | 61.896 ms, 7.079e-16 | Jacobi × 8 | 10.47× |
+| 1 | general | 1024 | 11.606 ms, 1.9360e-16 | 11.062 ms, 9.434e-17 | 11.889 ms, 1.554e-16 | 8.760 ms, 1.112e-15 | Jacobi × 26 | 1.32× |
+| 1 | general | 2048 | 84.587 ms, 2.0103e-16 | 81.186 ms, 9.395e-17 | 77.857 ms, 8.070e-15 | 54.629 ms, 3.164e-16 | Jacobi × 27 | 1.55× |
+| 1 | general | 4096 | 642.137 ms, 2.1137e-16 | 624.189 ms, 5.524e-17 | 563.443 ms, 1.123e-16 | 377.326 ms, 2.242e-16 | Jacobi × 27 | 1.70× |
+| 24 | dominant | 1024 | 3.898 ms, 6.7709e-16 | 3.477 ms, 3.285e-16 | 3.926 ms, 6.867e-16 | 0.644 ms, 9.467e-16 | Jacobi × 9 | 6.05× |
+| 24 | dominant | 2048 | 16.966 ms, 1.0503e-15 | 14.878 ms, 3.882e-16 | 11.401 ms, 6.446e-16 | 2.166 ms, 1.025e-15 | Jacobi × 8 | 7.83× |
+| 24 | dominant | 4096 | 114.302 ms, 1.5256e-15 | 86.494 ms, 4.989e-16 | 60.340 ms, 6.881e-16 | 17.747 ms, 7.079e-16 | Jacobi × 8 | 6.44× |
+| 24 | general | 1024 | 3.534 ms, 2.0441e-16 | 3.120 ms, 1.101e-16 | 3.865 ms, 7.807e-15 | 2.727 ms, 1.112e-15 | Jacobi × 26 | 1.30× |
+| 24 | general | 2048 | 16.682 ms, 2.0535e-16 | 14.371 ms, 9.602e-17 | 17.556 ms, 1.285e-16 | 11.007 ms, 3.164e-16 | Jacobi × 27 | 1.52× |
+| 24 | general | 4096 | 113.310 ms, 2.2556e-16 | 85.716 ms, 5.345e-17 | 86.558 ms, 1.217e-16 | 82.377 ms, 2.242e-16 | Jacobi × 27 | 1.38× |
+
 ## Killed hypotheses
+
+- Repacking B as contiguous columns with a cache-line offset and using the direct six-column kernel (Qcols) was bit-exact for 96 cases per precision on one and eight workers. 8P geometric throughput fell 3.72%. The 2048³ medians were 550.18 / 1128.98 against 571.37 / 1193.20 GFLOP/s. The earlier unbuffered direct-B strips (QD) also lost. Keep the existing shared interleaved B panels.
+- Skewing a whole 128-row RHS strip in scratch (T26) gave −0.43% geometric throughput on 1T f32 TRSM. The 1024, 2048 and 4096 times were 7.930, 57.625 and 428.090 ms after versus 7.838, 57.761 and 426.562 ms before. The 96 f32 and 96 f64 full-buffer comparisons per worker count agreed exactly.
 
 - Reusing the complex rank-one kernel in the right solve (Z27) moved ZGETRI throughput by −0.75% across the three 24-core sizes, with 19.626 / 99.140 / 593.372 ms against 19.365 / 97.776 / 596.157. Dropped.
 - Isolating the worker completion counter on a separate cache line (WS2) appeared to improve a single 15-case comparison by 6.94%. Three interleaved comparisons per version reduced the geometric gain to 0.85%, with POTRF −3.37% and ZGETRI −2.87%. Along with the earlier private counters (WS1r, −2.49%), this ends the completion-counter experiments. The panic recovery fix remains.
