@@ -900,7 +900,18 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.94 / 172.29. Large tall, wid
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.03 / 171.69. A full-input range check precedes shortening. Each remaining product preserves the original real K block boundaries. Scratch for high-aspect shapes can grow. Scope is inversion from existing LU factors. The extra code clears the 3% threshold. Paired controls P-Z11-1t against P-Z14s-1t. Geometric mean throughput change +5.20% across 3 shapes. All measurements retained.
 ZGETRI c64, 1 (1t) at 1024 / 2048 / 4096 (+5.20%). Median ms before 93.659 / 617.428 / 4448.726, after 92.122 / 583.007 / 4114.541, OpenBLAS 86.756 / 653.263 / 5085.424. Largest reported error 7.27e-15.
 
+## Row 94 (P-N4b) let competing GEMM callers share the CPU budget
+
+2026-12-12 · P-N4b on 9f30f85 · tested tree `9c2b07704c` · load 6.28 · gate PASS 76/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.11 / 171.94. For moderate parallel products the caller packs the first panel locally. Subsequent scheduling checks a per-precision workspace conflict counter. Counters do not guard data or change the arithmetic. Includes regression tests with a held workspace and eight callers using minimal buffers. In the 16-caller 256³ case the preceding scheduling policy needed 2.454 ms and this build needed 1.634 ms, close to the 1.641 ms OpenBLAS control. Low utilization is marked in the raw rows, which include thread creation. Both use the same 24 CPU mask. OpenBLAS uses one thread per caller, Bismuth can share its existing pool. Paired controls P-H10N4bFa-24c against P-N4b-24c. Geometric mean throughput change +22.86% across 2 shapes. All measurements retained.
+NESTED1 f64, 24 CPUs, OB 1 per caller, BI pool 24 at 8 x 512^3 / 16 x 256^3 (+22.86%). Median ms before 3.899 / 2.454, after 3.879 / 1.634, OpenBLAS 10.502 / 1.641. Largest reported error 0.
+
 ## Killed hypotheses
+
+- On eight performance cores, shrinking A packing jobs from eight to four (Qap) moved the four-row geometric mean by +0.98%, but the 2048³ f32 reference fell to 1042.54 GFLOP/s. Combined with delayed C prefetch, the change was +0.68% vs +1.06% for prefetch alone. Kept the original packing jobs.
+- Qskew added a line of separation between even-depth A panels. Geometric 8P throughput fell 3.81%, with unstable runs, including 499.45 GFLOP/s in 2048³ f64. Qthin's single-MR task shape lost 7.73%.
+- Qav and Qshift depended on unsafe packing dispatch outside SPEC §6.1 for exploratory gains of +0.61% and +0.74%. Q6s and Q6v had the same issue for +0.56% and +1.15%. Q6safe still used unsafe dispatch and lost 3.07% with 56 net lines. Dropped all these variants.
+- P-Qlate tried prefetching C in the last 32 steps of each K panel. The separate screen at eight cores gained 1.06%, but the merged-build gate failed to reproduce the gain at 2048³. The two 8P medians were 568.33 / 1188.03 versus 570.07 / 1191.38. The 24-core f32 median also fell from 1788.93 to 1359.88 during a variable run. The two assembly forms passed, but the code added a second loop and never closed the gaps. Dropped.
 
 - Z8n, replacing smaller complex 3M operations with parallel direct complex arithmetic after Z10, missed the complexity threshold. Against the paired 24-core Z8ctrl, geometric throughput fell 6.59% in complex LU and 2.57% in complex inversion. The latter went from 24.503 / 117.576 / 718.283 ms to 20.747 / 147.956 / 728.926.
 - Z15r, wider top-level complex LU splits, moved geometric throughput by +1.05% on one core and −0.85% on 24. Both 4096² cases slowed. Kept the rectangular regression probes and dropped the split.

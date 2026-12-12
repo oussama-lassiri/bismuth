@@ -247,8 +247,16 @@ fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T,
     // Extra pool workers would contend with simultaneous callers running serially.
     let threads = if tri.is_none() && work < 1<<26 { threads.min((work >> 21).max(1)) } else { threads };
     // Below 2^26 queueing on a busy shared buffer costs more than running serially, so only take it if free.
+    // For modest work, pack the first panel locally before waking workers. If
+    // other callers need the same workspace, give them the CPUs instead.
+    static CONFLICTS: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
+    let conflicts = &CONFLICTS[usize::from(size_of::<T>() == 8)];
+    let probe = work < 1<<25 && tri.is_none();
     let guard = if threads <= 1 { None } else if work < 1 << 26 && tri.is_none() {
-        match shb.try_lock() { Ok(g) => Some(g), Err(TryLockError::Poisoned(e)) => Some(e.into_inner()), Err(TryLockError::WouldBlock) => None }
+        match shb.try_lock() {
+            Ok(g) => Some(g), Err(TryLockError::Poisoned(e)) => Some(e.into_inner()),
+            Err(TryLockError::WouldBlock) => { conflicts.fetch_add(1, Relaxed); None }
+        }
     } else { Some(shb.lock().unwrap_or_else(|e| e.into_inner())) };
     // When the columns of B form a handful of contiguous streams, keep the
     // normal K partition and pack only A. All tiles are full for these dimensions.
@@ -296,6 +304,7 @@ fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T,
         });
     }
     if let Some(mut v) = guard {
+        let seen = if probe { conflicts.load(Relaxed) } else { 0 };
         // Per k block: pack A (m x kc, MR-row panels) and B (kc x n, NR-column panels) once, shared by all participants,
         // then compute MT x NT tiles of C (edge tiles smaller). Panel ir/MR of A starts at ir*kc, panel jr/NR of B at jr*kc.
         const MT: usize = 48; const NT: usize = 48;
@@ -392,7 +401,8 @@ fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T,
                 }
             };
             let start = AtomicUsize::new(0);
-            run(threads, || {
+            let workers = if probe && (s == 0 || conflicts.load(Relaxed) != seen) { 1 } else { threads };
+            run(workers, || {
                 let i = start.fetch_add(1, Relaxed) % count;
                 for band in bands[i..].iter().chain(&bands[..i]) { drain(band); }
             });
@@ -535,4 +545,23 @@ unsafe fn bismuth_ukr_gemv<T: Copy, F: Fn(T, T, T) -> T + Copy>(fma: F, a: &[T],
     for (col, &xp) in a.chunks(lda).zip(x.iter().step_by(incx)).take(kk) {
         for (s, &v) in s.iter_mut().zip(&col[..n]) { *s = fma(v, xp, *s); }
     }
+}
+
+#[test]
+fn busy_packing_buffer_allows_progress() {
+    if crate::pool::threads() == 1 || !std::ptr::eq(ops(), &AVX2_FMA) { return }
+    // A caller whose whole product fits the contention cutoff must make
+    // progress even while another caller owns this precision's workspace.
+    let held = SHB64.lock().unwrap();
+    let (send, done) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let a = vec![0.5; 256*256];
+        let mut c = vec![f64::NAN; a.len()];
+        gemm_f64(false, false, 256, 256, 256, 1., &a, 256, &a, 256, 0., &mut c, 256);
+        send.send(c.iter().all(|&x| x == 64.)).unwrap();
+    });
+    let outcome = done.recv_timeout(std::time::Duration::from_secs(10));
+    drop(held); // let even a wrongly blocked worker finish before failing
+    worker.join().unwrap();
+    assert_eq!(outcome, Ok(true));
 }
