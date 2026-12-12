@@ -774,7 +774,16 @@ GETRF f64, 1 (1t) at 1024 / 2048 / 4096 (+4.10%). Median ms before 12.877 / 89.2
 2026-12-12 · P-G18 on 8819df6 · tested tree `c312623b98` · load 3.58 · gate PASS 4/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.05 / 172.26. The serial direct-B driver now packs a single A panel when its payload fits in 1 MiB. This may grow the retained thread-local buffer, bounded by that cap plus alignment. Three complete gate suites, medians in GFLOP/s for f64 / f32. 512³ went from 80.68 / 163.10 (P-QP) to 81.57 / 167.37 vs 73.74 / 165.03 OpenBLAS. At 2048³, 1T reached 85.01 / 172.26 vs 76.28 / 167.78. On 24 cores, 846.50 / 1785.42 vs 564.85 / 1137.06. The 8P 1024³ and 2048³ pairs measured 553.76 / 1139.07 and 571.30 / 1178.63 vs 538.44 / 1144.26 and 574.54 / 1195.43. 23 of 26 wins. No sweep tag.
 
+## Row 79 (P-T14) transpose eight right-hand sides at a time for f32 substitution
+
+2026-12-12 · P-T14 on d2d7362 · tested tree `901ce1b1fb` · load 8.35 · gate PASS 44/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.90 / 172.07. An AVX2 transpose replaces individual lane loads and stores on full groups. FMA order inside the solve is unchanged. The eight-column routine shrank from about 7.2 KiB to 2.7 KiB in the inspected builds. All 49,152 one- and eight-worker probes matched the old solve bitwise. Against its immediate parent the f32 1024² and 2048² cases improved, with a 0.8% slowdown at 4096². The separate pre-integration screen gained 2.58% across all three f32 sizes. Paired controls P-G18-1t against P-T14-1t. Geometric mean throughput change +1.63% across 6 shapes. All measurements retained.
+TRSM f64, 1 (1t) at 1024 / 2048 / 4096 (+0.95%). Median ms before 17.666 / 120.217 / 915.320, after 17.067 / 120.459 / 919.183, OpenBLAS 16.208 / 121.426 / 943.976. Largest reported error 1.1e-15.
+TRSM f32, 1 (1t) at 1024 / 2048 / 4096 (+2.31%). Median ms before 8.671 / 61.515 / 447.327, after 8.279 / 59.705 / 450.725, OpenBLAS 7.202 / 53.583 / 411.016. Largest reported error 4.7e-07.
+
 ## Killed hypotheses
+
+- Replacing iteration by fixed-size scalar transposes in the substitution leaves (T13) left 514 scalar moves in the f32 eight-column function. f32 throughput slipped 0.63% on one core, to 8.841 / 61.628 / 447.496 ms at 1024 / 2048 / 4096. Drop those scalar changes in favor of a register transpose.
 
 - Expanding the single-precision 16-row substitution leaf to f64 (T6) added 0.40% across its measured series, below the 4% goal. Trying independent subtract chains (T69) lost 1.14% and left scalar stack traffic in the f64 reduction. Keep f32 specialization alone.
 - Padding the entire right-hand-side workspace (T12) gave −0.13% versus T11 across six single-core solves. Blocking four rows of the right-side leaf (T8r) gained 0.58% on three single-core GETRI rows after L56, below the 5% goal. Timings at 1024 / 2048 / 4096 moved from 23.782 / 171.083 / 1310.649 to 24.107 / 170.091 / 1278.076 ms. The leaf kept the current accumulator in registers but reread solved columns from a stack tile. Omit both.

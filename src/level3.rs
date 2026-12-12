@@ -221,6 +221,38 @@ fn leaf16_f32(fwd: bool, unit: bool, c: &[[f32; 16]; 16], b: &mut [f32], ldb: us
     o / 4 * 4
 }
 
+/// Transpose one 8x8 RHS tile. Rows are contiguous during substitution.
+#[inline]
+#[target_feature(enable = "avx2")]
+fn transpose8(a: &[f32], lda: usize, b: &mut [f32], ldb: usize) {
+    use core::arch::x86_64::*;
+    let mut v = [_mm256_setzero_ps(); 8];
+    for (j, x) in v.iter_mut().enumerate() {
+        let c = &a[j*lda..][..8];
+        // SAFETY: eight contiguous elements checked above. Unaligned loads are allowed.
+        *x = unsafe { _mm256_loadu_ps(c.as_ptr()) };
+    }
+    for i in [0, 2, 4, 6] {
+        let (x, y) = (v[i], v[i+1]);
+        v[i] = _mm256_unpacklo_ps(x, y); v[i+1] = _mm256_unpackhi_ps(x, y);
+    }
+    for i in [0, 4] {
+        let (x, y, z, w) = (v[i], v[i+1], v[i+2], v[i+3]);
+        v[i] = _mm256_shuffle_ps::<0x44>(x, z); v[i+1] = _mm256_shuffle_ps::<0xee>(x, z);
+        v[i+2] = _mm256_shuffle_ps::<0x44>(y, w); v[i+3] = _mm256_shuffle_ps::<0xee>(y, w);
+    }
+    for j in 0..4 {
+        let (x, y) = (v[j], v[j+4]);
+        let lo = _mm256_permute2f128_ps::<0x20>(x, y);
+        let hi = _mm256_permute2f128_ps::<0x31>(x, y);
+        // SAFETY: each slice is checked for eight writable elements before its store.
+        unsafe {
+            _mm256_storeu_ps(b[j*ldb..][..8].as_mut_ptr(), lo);
+            _mm256_storeu_ps(b[(j+4)*ldb..][..8].as_mut_ptr(), hi);
+        }
+    }
+}
+
 /// Solves the first `o / L * L` columns L at a time: eight pivot rows exactly as the d == 8 leaf, the other eight minus
 /// the 8-term dot of the GEMM kernel (fused per term from zero, sources ascending, then subtracted), then those eight.
 #[target_feature(enable = "avx2,fma")]
@@ -228,7 +260,11 @@ fn group16<const L: usize>(fwd: bool, unit: bool, c: &[[f32; 16]; 16], b: &mut [
     let (r1, r2) = if fwd { (0, 8) } else { (8, 0) };
     for q in b.chunks_mut(L * ldb).take(o / L) {
         let mut v = [[0f32; L]; 16]; // v[i][l] = row i of column l
-        for (l, x) in q.chunks(ldb).enumerate() { for (r, &xi) in v.iter_mut().zip(x) { r[l] = xi } }
+        if L == 8 {
+            for r in [0, 8] { transpose8(&q[r..], ldb, &mut v[r..].as_flattened_mut(), L) }
+        } else {
+            for (l, x) in q.chunks(ldb).enumerate() { for (r, &xi) in v.iter_mut().zip(x) { r[l] = xi } }
+        }
         for r0 in [r1, r2] {
             if r0 == r2 { for t in r2..r2 + 8 {
                 let mut z = [0f32; L];
@@ -240,7 +276,11 @@ fn group16<const L: usize>(fwd: bool, unit: bool, c: &[[f32; 16]; 16], b: &mut [
                 for t in if fwd { k + 1..r0 + 8 } else { r0..k } { let (ct, vk) = (c[k][t], v[k]); for (y, &x) in v[t].iter_mut().zip(&vk) { *y = *y - ct * x } }
             }
         }
-        for (l, x) in q.chunks_mut(ldb).enumerate() { for (xi, r) in x.iter_mut().zip(&v) { *xi = r[l] } }
+        if L == 8 {
+            for r in [0, 8] { transpose8(v[r..].as_flattened(), L, &mut q[r..], ldb) }
+        } else {
+            for (l, x) in q.chunks_mut(ldb).enumerate() { for (xi, r) in x.iter_mut().zip(&v) { *xi = r[l] } }
+        }
     }
 }
 
