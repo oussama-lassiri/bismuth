@@ -894,7 +894,16 @@ POTRI f64, 24 (24c) at 1024 / 2048 / 4096 (+6.34%). Median ms before 4.479 / 18.
 2026-12-12 · P-Rect on 13191c3 · tested tree `3fc8eb6345` · load 4.14 · gate PASS 34/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.94 / 172.29. Large tall, wide, and singular complex cases replay pivot order against independent PAx and L(Ux) products with minimum storage. A 303×193 real rank-k case exercises active and inactive triangles with five scalar pairs in both precisions. Corrected the case count. No performance claim.
 
+## Row 93 (P-Z14s) omit zero upper-factor products from complex triangular inversion
+
+2026-12-12 · P-Z14s on a803241 · tested tree `aefc29fc67` · load 4.37 · gate PASS 61/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.03 / 171.69. A full-input range check precedes shortening. Each remaining product preserves the original real K block boundaries. Scratch for high-aspect shapes can grow. Scope is inversion from existing LU factors. The extra code clears the 3% threshold. Paired controls P-Z11-1t against P-Z14s-1t. Geometric mean throughput change +5.20% across 3 shapes. All measurements retained.
+ZGETRI c64, 1 (1t) at 1024 / 2048 / 4096 (+5.20%). Median ms before 93.659 / 617.428 / 4448.726, after 92.122 / 583.007 / 4114.541, OpenBLAS 86.756 / 653.263 / 5085.424. Largest reported error 7.27e-15.
+
 ## Killed hypotheses
+
+- Z8n, replacing smaller complex 3M operations with parallel direct complex arithmetic after Z10, missed the complexity threshold. Against the paired 24-core Z8ctrl, geometric throughput fell 6.59% in complex LU and 2.57% in complex inversion. The latter went from 24.503 / 117.576 / 718.283 ms to 20.747 / 147.956 / 728.926.
+- Z15r, wider top-level complex LU splits, moved geometric throughput by +1.05% on one core and −0.85% on 24. Both 4096² cases slowed. Kept the rectangular regression probes and dropped the split.
 
 - Tiny-RHS pre-scaling. A normal pivot near the smallest f64 could hide 12.5% solution error in a rounded zero residual. Scaling both inputs avoided that loss but caused overflow during factorization of a 2^925 Wilkinson block. The correction-only path passes both tests. No timing credit for either rejected attempt.
 

@@ -269,7 +269,7 @@ fn ztrtri(s: &mut Vec<C>, n: usize, a: &mut [C], lda: usize) {
     s.clear(); s.reserve(n1 * n2);
     let mut t = vec![ZERO; n2 * n2]; // U12 and upper U22^-1 copied out
     for j in 0..n2 { s.extend_from_slice(&r[j * lda..][..n1]); t[j * n2..][..=j].copy_from_slice(&r[n1 + j * lda..][..=j]) }
-    zgemm(ColMajor, NoTrans, NoTrans, n1, n2, n2, NEG, s, n1, &t, n2, ZERO, r, lda);
+    crate::complex::neg_upper(n1, n2, s, &t, r, lda);
     drop(t);
     trs(s, false, false, NoTrans, n1, n2, l, lda, r, lda);
     ztrtri(s, n1, l, lda);
