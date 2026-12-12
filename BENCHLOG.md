@@ -1102,7 +1102,18 @@ The general-system adaptive path gained 38.17% throughput over P-IRshift on 24 c
 2026-12-12 · P-Z28probe on abb1814 · tested tree `575925e289` · load 4.70 · gate PASS 10/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 86.03 / 174.79. A 264 by 16 complex LU has an exactly zero lower right tail after a nontrivial update. The untimed parent now checks it before starting the existing children. Suite selection, matrices, warmups, rotations and timing code are unchanged. The source review verified the exact result and AVX2 dispatch coverage.
 
+## Row 120 (P-Z28local) fuse four-row complex LU panel updates with bounded 3M
+
+2026-12-12 · P-Z28local on 3e74d88 · tested tree `61af2fc34c` · load 3.66 · gate PASS 100/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 86.21 / 175.02. Narrow LU updates pack the short RHS only, check the entire input range before writeback and stream A directly into six accumulators. The audited kernel moved into complex.rs with its caller, test and local import. Instruction bytes match the reviewed kernel. All 20 kernel instances passed compiler and linked spill scans, with six FMAs and zero vector stack accesses for the new kernel in both final binaries. The one-worker and eight-worker probes each matched 925 cases bit for bit. ZGETRF is the target. Its 24-core geometric throughput gain was +3.67% over P-Z26 and +5.04% over three immediate controls. Two of three sizes still trail OpenBLAS. The ZGETRI 2048 OpenBLAS timings were unusually variable. All samples were retained.
+
+Paired controls Z28ctrl-24c,Z28ctrl2-24c,Z28ctrl3-24c against P-Z28local-24c,P-Z28local2-24c,P-Z28local3-24c. Geometric mean throughput change +2.52% across 6 shapes. All measurements retained.
+ZGETRF c64, 24 (24c) at 1024 / 2048 / 4096 (+5.04%). Median ms before 13.599 / 56.493 / 318.256, after 12.289 / 54.467 / 315.194, OpenBLAS 10.070 / 48.598 / 345.807. Largest reported error 1.54e-13.
+ZGETRI c64, 24 (24c) at 1024 / 2048 / 4096 (+0.06%). Median ms before 20.172 / 99.732 / 591.902, after 20.059 / 99.449 / 595.914, OpenBLAS 17.486 / 138.059 / 801.927. Largest reported error 7.25e-15.
+
 ## Killed hypotheses
+
+- Smaller single-core Cholesky panels P10 (144 columns) and P11 (128) changed POTRF throughput by −0.21% and −3.35% relative to 192 columns. Control 6.238 / 42.844 / 308.056 ms, P10 6.119 / 42.994 / 314.955, P11 6.330 / 43.812 / 328.774. Both passed 92 cases per precision, including padded reconstruction and failure checks. The extra updates outweighed any diagonal saving.
 
 - T27 staged only the solved micro-panel of each large direct TRSM update. The 1T f32 times were 7.761, 58.174 and 427.981 ms, against 7.838, 57.761 and 426.562 ms for T26ctrl. Throughput changed by −0.02%. Eighty cases per precision and worker count agreed exactly. Together with T26 this closes the cache-set copy approach.
 - Z28 combined narrow complex updates for factorization and inverse substitution. Against the previous Z26 control it gained 4.54% for ZGETRF but lost 5.03% on ZGETRI, including a slow 705.305 ms at 4096. Dropped the inverse specialization and isolated the factorization candidate.

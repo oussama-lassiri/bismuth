@@ -72,6 +72,8 @@ pub(crate) fn update_rows(copy: &mut Vec<[f64;2]>, ta: CTranspose, m: usize, n: 
                           a: &[[f64;2]], lda: usize, src: usize, dst: usize, b: &mut [[f64;2]], ld: usize) {
     assert!((src+k <= dst || dst+m <= src) && (src+k).max(dst+m) <= ld);
     let (neg,one) = ([-1.,0.], [1.,0.]);
+    if ta == CTranspose::NoTrans && dst == k && src == 0 &&
+        narrow(copy,m,n,k,a,lda,b,ld) { return }
     if m.max(n).max(k) > TILE {
         // Tiled reductions can revisit the source during writeback. Keep the
         // existing compact copy for this path, bounded by the solved panel.
@@ -81,6 +83,88 @@ pub(crate) fn update_rows(copy: &mut Vec<[f64;2]>, ta: CTranspose, m: usize, n: 
     } else {
         gemm3m(crate::gemm_f64, &S64, [f64::MAX / 8.0, k as f64], 0, Some(FromC::Rows(src,dst)), Layout::ColMajor,
             ta, CTranspose::NoTrans, m, n, k, neg, a, lda, &[], ld, one, b, ld)
+    }
+}
+/// A narrow LU update. Bound all inputs before the first write, retaining
+/// the scalar range fallback and the exact operation order of all three sums.
+#[allow(clippy::too_many_arguments)]
+fn narrow(copy: &mut Vec<[f64;2]>, m: usize, n: usize, k: usize, a: &[[f64;2]],
+          lda: usize, c: &mut [[f64;2]], ldc: usize) -> bool {
+    if m < 64 || m%8 != 0 || !(4..=32).contains(&n) || n%4 != 0 || !(1..=32).contains(&k)
+        || !(is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")) { return false }
+    let size = 3*k*(n/2);
+    if copy.len() < size { copy.resize(size,[0.;2]); }
+    let packed = copy[..size].as_flattened_mut().as_chunks_mut::<6>().0;
+    for j in 0..n {
+        for (z,&[r,i]) in packed[(j/2)*k..].iter_mut().zip(&c[j*ldc..][..k]) {
+            if !(r.abs() <= 1e150 && i.abs() <= 1e150) { return false }
+            let t = (j%2)*3;
+            z[t..t+3].copy_from_slice(&[r,i,r+i]);
+        }
+    }
+    for p in 0..k {
+        let mut safe = true;
+        for &[r,i] in &a[p*lda..][..m] { safe &= r.abs() <= 1e150 && i.abs() <= 1e150; }
+        if !safe { return false }
+    }
+    // All k source rows are staged before writing the disjoint m rows.
+    let jobs = c[k..].chunks_mut(2*ldc).take(n/2).enumerate().flat_map(|(j, cols)| {
+        let (x,y) = cols.split_at_mut(ldc);
+        x[..m].chunks_mut(256).zip(y[..m].chunks_mut(256)).enumerate().map(move |(q,(x,y))| (q,j,x,y))
+    });
+    let pieces = std::sync::Mutex::new(jobs);
+    let nt = if m*n*k >= 1<<16 { crate::pool::threads().min(m.div_ceil(256)*(n/2)) } else { 1 };
+    crate::pool::run(nt,&|| loop {
+        let Some((q,j,x,y)) = pieces.lock().unwrap().next() else { break };
+        // SAFETY: all k input columns checked above. The disjoint equal-length
+        // strips always hold a multiple of eight rows. AVX2 and FMA detected.
+        unsafe { bismuth_ukr_c64_4x2_sub(&a[q*256..],lda,&packed[j*k..][..k],x,y) }
+    });
+    true
+}
+
+/// Subtract two columns of a short 3M product, four rows at a time.
+/// # Safety
+/// Caller detected AVX2/FMA, x and y have m entries (m a multiple of 4),
+/// and A has m rows in each of b.len() columns at stride lda.
+#[inline(never)]
+#[target_feature(enable = "avx2,fma")]
+unsafe fn bismuth_ukr_c64_4x2_sub(a: &[[f64;2]], lda: usize, b: &[[f64;6]],
+                                            x: &mut [[f64;2]], y: &mut [[f64;2]]) {
+    use core::arch::x86_64::*;
+    let zero = _mm256_setzero_pd();
+    for i in (0..x.len()).step_by(4) {
+        let mut acc = [[zero; 3]; 2];
+        for (p, z) in b.iter().enumerate() {
+            // SAFETY: p selects a live A column, i..i+4 lies in its m rows.
+            let (lo, hi) = unsafe {
+                let v = a.as_ptr().add(p*lda+i);
+                (_mm256_loadu_pd(v.cast()), _mm256_loadu_pd(v.add(2).cast()))
+            };
+            // Both vectors have row order 0,2,1,3. Unpack again at writeback.
+            let r = _mm256_unpacklo_pd(lo,hi);
+            let d = _mm256_unpackhi_pd(lo,hi);
+            let s = _mm256_add_pd(r,d);
+            for j in 0..2 {
+                acc[j][0] = _mm256_fmadd_pd(r,_mm256_set1_pd(z[3*j]),acc[j][0]);
+                acc[j][1] = _mm256_fmadd_pd(d,_mm256_set1_pd(z[3*j+1]),acc[j][1]);
+                acc[j][2] = _mm256_fmadd_pd(s,_mm256_set1_pd(z[3*j+2]),acc[j][2]);
+            }
+        }
+        for ([r,d,s], c) in acc.into_iter().zip([x.as_mut_ptr(),y.as_mut_ptr()]) {
+            let re = _mm256_sub_pd(r,d);
+            let im = _mm256_sub_pd(_mm256_sub_pd(s,r),d);
+            let neg = _mm256_set1_pd(-1.);
+            let u = _mm256_sub_pd(_mm256_mul_pd(neg,re),_mm256_mul_pd(zero,im));
+            let v = _mm256_add_pd(_mm256_mul_pd(neg,im),_mm256_mul_pd(zero,re));
+            // SAFETY: x,y are disjoint columns with m live entries each.
+            unsafe {
+                for (j,val) in [_mm256_unpacklo_pd(u,v), _mm256_unpackhi_pd(u,v)].into_iter().enumerate() {
+                    let out = c.add(i+2*j).cast();
+                    _mm256_storeu_pd(out,_mm256_add_pd(_mm256_loadu_pd(out),val));
+                }
+            }
+        }
     }
 }
 /// Runs `f(index, piece)` for every piece: serially, or when `big` on the pool, the disjoint `&mut` pieces handed out by a Mutex.
@@ -527,4 +611,20 @@ fn shared_upper_keeps_multipliers_out_of_the_product() {
         }
     }
     assert!(!inplace_upper(16,TILE+1,&mut [],TILE+17));
+}
+
+#[test]
+fn narrow_update_and_range() {
+    if !(is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")) { return }
+    let (m,n,k,ld) = (520,12,17,543);
+    let mut a: Vec<_> = (0..ld*(k-1)+m).map(|p| [((p%257) as f64-119.)/837., (p%29) as f64/31.]).collect();
+    let mut c: Vec<_> = (0..ld*(n-1)+k+m).map(|p| [(p%53) as f64/47., -((p%31) as f64)/57.]).collect();
+    let mut expected = c.clone();
+    zgemm(Layout::ColMajor,CTranspose::NoTrans,CTranspose::NoTrans,m,n,k,
+        [-1.,0.],&a,ld,&c,ld,[1.,0.],&mut expected[k..],ld);
+    assert!(narrow(&mut Vec::new(),m,n,k,&a,ld,&mut c,ld));
+    assert_eq!(c,expected);
+    *a.last_mut().unwrap() = [f64::MAX,0.];
+    assert!(!narrow(&mut Vec::new(),m,n,k,&a,ld,&mut c,ld));
+    assert_eq!(c,expected);
 }
