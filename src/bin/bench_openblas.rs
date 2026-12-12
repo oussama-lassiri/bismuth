@@ -252,6 +252,16 @@ fn main() {
     bismuth::zgetrf(std::hint::black_box(34), 2, std::hint::black_box(&mut z), 34, &mut [0;2]).unwrap();
     assert_eq!(z[35], [1.,0.]);
     assert!(z[36..].iter().all(|&v| v == [0.,0.]));
+    // The second panel should be the identity followed by zeros after
+    // subtracting the first eight columns times the complex diagonal.
+    let mut a = vec![[0.,0.]; 264*16];
+    for j in 0..16 {
+        a[j*264+j] = [1.,0.];
+        if j >= 8 { a[j*264+j-8] = [2.,1.]; }
+        a[j*264+16..(j+1)*264].fill(if j<8 { [0.25,-0.25] } else { [0.75,-0.25] });
+    }
+    bismuth::zgetrf(264,std::hint::black_box(16),std::hint::black_box(&mut a),264,&mut [0;16]).unwrap();
+    assert!(a.chunks_exact(264).skip(8).all(|c| c[16..].iter().all(|&x| x == [0.;2])));
     // Untimed parent check. Reach both directions of the triangular kernel so the
     // disassembly gate covers substitution as well as GEMM. Timed runs are children.
     for uplo in [bismuth::Uplo::Upper, bismuth::Uplo::Lower] {

@@ -1097,7 +1097,15 @@ The general-system adaptive path gained 38.17% throughput over P-IRshift on 24 c
 | 24 | general | 2048 | 16.682 ms, 2.0535e-16 | 14.371 ms, 9.602e-17 | 17.556 ms, 1.285e-16 | 11.007 ms, 3.164e-16 | Jacobi × 27 | 1.52× |
 | 24 | general | 4096 | 113.310 ms, 2.2556e-16 | 85.716 ms, 5.345e-17 | 86.558 ms, 1.217e-16 | 82.377 ms, 2.242e-16 | Jacobi × 27 | 1.38× |
 
+## Row 119 (P-Z28probe) exercise complex LU panel subtraction in the spill gate
+
+2026-12-12 · P-Z28probe on abb1814 · tested tree `575925e289` · load 4.70 · gate PASS 10/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 86.03 / 174.79. A 264 by 16 complex LU has an exactly zero lower right tail after a nontrivial update. The untimed parent now checks it before starting the existing children. Suite selection, matrices, warmups, rotations and timing code are unchanged. The source review verified the exact result and AVX2 dispatch coverage.
+
 ## Killed hypotheses
+
+- T27 staged only the solved micro-panel of each large direct TRSM update. The 1T f32 times were 7.761, 58.174 and 427.981 ms, against 7.838, 57.761 and 426.562 ms for T26ctrl. Throughput changed by −0.02%. Eighty cases per precision and worker count agreed exactly. Together with T26 this closes the cache-set copy approach.
+- Z28 combined narrow complex updates for factorization and inverse substitution. Against the previous Z26 control it gained 4.54% for ZGETRF but lost 5.03% on ZGETRI, including a slow 705.305 ms at 4096. Dropped the inverse specialization and isolated the factorization candidate.
 
 - Repacking B as contiguous columns with a cache-line offset and using the direct six-column kernel (Qcols) was bit-exact for 96 cases per precision on one and eight workers. 8P geometric throughput fell 3.72%. The 2048³ medians were 550.18 / 1128.98 against 571.37 / 1193.20 GFLOP/s. The earlier unbuffered direct-B strips (QD) also lost. Keep the existing shared interleaved B panels.
 - Skewing a whole 128-row RHS strip in scratch (T26) gave −0.43% geometric throughput on 1T f32 TRSM. The 1024, 2048 and 4096 times were 7.930, 57.625 and 428.090 ms after versus 7.838, 57.761 and 426.562 ms before. The 96 f32 and 96 f64 full-buffer comparisons per worker count agreed exactly.
