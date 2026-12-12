@@ -45,7 +45,20 @@ fn chk(f: &str, x: &str, len: usize, ld: usize, rows: usize, cols: usize) {
 /// Swaps row `k0 + i` with row `piv[i]` in the first `cols` columns, `i` ascending (`rev`: descending).
 fn laswp<T>(a: &mut [T], lda: usize, cols: usize, piv: &[usize], k0: usize, rev: bool) {
     let order = |k: usize| if rev { piv.len() - 1 - k } else { k };
-    for c in 0..cols { for i in (0..piv.len()).map(order) { a.swap(c * lda + k0 + i, c * lda + piv[i]) } }
+    // Four disjoint columns share one pass over the pivot list. Loads from
+    // the same swap chain on different columns have no dependencies.
+    let mut c = 0;
+    while cols - c >= 4 {
+        let (x, rest) = a[c * lda..].split_at_mut(2 * lda);
+        let (w, x) = x.split_at_mut(lda);
+        let (y, z) = rest.split_at_mut(lda);
+        for i in (0..piv.len()).map(order) {
+            let (r, p) = (k0 + i, piv[i]);
+            w.swap(r,p); x.swap(r,p); y.swap(r,p); z.swap(r,p);
+        }
+        c += 4;
+    }
+    for j in c..cols { for i in (0..piv.len()).map(order) { a.swap(j * lda + k0 + i, j * lda + piv[i]) } }
 }
 /// Forward [`laswp`], on disjoint column strips of the pool when both sides are at least 256.
 fn plaswp<T: Send>(a: &mut [T], lda: usize, cols: usize, piv: &[usize], k0: usize) {
@@ -80,7 +93,18 @@ where T: Copy + Send + Sync + PartialOrd + Sub<Output = T> + Mul<Output = T> + D
     if k <= 8 { // unblocked: pivot, swap the panel's rows, scale below the pivot, rank-1 update the panel's rest
         let mut info = Ok(());
         for j in 0..k {
-            let p = (j..m).fold(j, |p, i| if abs(a[i + j * lda]) > abs(a[p + j * lda]) { i } else { p });
+            // First index of the largest |x|: NaNs never win unless the first entry is NaN (then it stays), as in a
+            // strict serial fold. Long columns: 8 independent max lanes, then the first entry equal to the maximum.
+            let c = &a[j * lda..][j..m];
+            let p = j + if c.len() < 32 || c[0] != c[0] {
+                c.iter().enumerate().fold(0, |p, (i, &x)| if abs(x) > abs(c[p]) { i } else { p })
+            } else {
+                let (mut v, w) = ([abs(c[0]); 8], c.chunks_exact(8));
+                let r = w.remainder(); // folded in after the lanes, so all eight lanes stay packed in the loop
+                for w in w { for l in 0..8 { let x = abs(w[l]); v[l] = if x > v[l] { x } else { v[l] } } }
+                let mx = v.into_iter().chain(r.iter().map(|&x| abs(x))).fold(v[0], |m, x| if x > m { x } else { m });
+                c.iter().position(|&x| abs(x) == mx).unwrap_or(0)
+            };
             ipiv[j] = p;
             if p != j { for c in 0..n { a.swap(j + c * lda, p + c * lda) } }
             let d = a[j + j * lda];
@@ -92,7 +116,8 @@ where T: Copy + Send + Sync + PartialOrd + Sub<Output = T> + Mul<Output = T> + D
     let n1 = (k / 2 / 8 * 8).max(8); // split on min(m, n), so n1 < m and n1 < n also for wide blocks
     // A wide, fixed-depth Schur update replaces most of the large triangular solve.
     // Avoid skinny panels and keep the reduction tree logarithmic even for huge inputs.
-    let n1 = if crate::pool::threads() > 1 { n1.min((k / 256 * 8).max(256)) } else { n1 };
+    let n1 = if crate::pool::threads() > 1 { n1.min((k / 256 * 8).max(256)) }
+             else { n1.min((k / 384 * 8).max(384)) }; // a single K panel through k < 18,816
     let n2 = n - n1;
     let ((l, r), (p1, p2)) = (a.split_at_mut(n1 * lda), ipiv.split_at_mut(n1));
     let e1 = rec(o, s, m, n1, l, lda, p1);
@@ -147,7 +172,7 @@ where T: Copy + PartialOrd + Sub<Output = T> + Mul<Output = T> + Div<Output = T>
         let s = &mut *s.borrow_mut();
         trtri(o, s, n, a, lda);
         // Wider panels let many threads share the trailing update. Limit scratch to n × 512.
-        let nb = if crate::pool::threads() > 1 { (n / 128 * 32).clamp(64, 512).min(n) } else { n.min(64) };
+        let nb = if crate::pool::threads() > 1 { (n / 128 * 32).clamp(64, 512).min(n) } else { n.min(192) };
         if s.len() < n * nb { s.resize(n * nb, zero) }
         let mut j = (n - 1) / nb * nb;
         loop { // X[:, j..j+jb] = (U^-1[:, j..j+jb] - X[:, j+jb..] L[j+jb.., j..j+jb]) L[j..j+jb, j..j+jb]^-1

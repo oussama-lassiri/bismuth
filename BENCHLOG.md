@@ -762,6 +762,13 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.93 / 172.14. For left-side u
 TRSM f64, 1 (1t) at 1024 / 2048 / 4096 (+1.45%). Median ms before 17.719 / 122.829 / 926.634, after 17.606 / 119.521 / 917.923, OpenBLAS 16.247 / 121.453 / 941.373. Largest reported error 1.1e-15.
 TRSM f32, 1 (1t) at 1024 / 2048 / 4096 (+2.39%). Median ms before 9.061 / 62.408 / 454.069, after 8.809 / 60.850 / 446.259, OpenBLAS 7.203 / 54.096 / 410.562. Largest reported error 4.7e-07.
 
+## Row 77 (P-L56) reduce LU pivot traffic and balance single-core panels
+
+2026-12-12 · P-L56 on 0d3a668 · tested tree `5b25e1fca3` · load 3.92 · gate PASS 33/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.01 / 172.19. Simultaneous swaps on four disjoint columns preserve swap order. Eight max lanes followed by a first-match scan preserve ties and an initial NaN. Single-worker LU uses a 384-column split cap through k < 18,816 and inversion uses panels up to 192 columns. In a release probe all 2,600 cases matched the original factors and pivots, including subnormals, repeated maxima, infinities and NaNs. Four non-finite cases first differed in a non-LTO build. Twelve repeats did not reproduce the difference. Paired controls P-T11-24c against P-L56-24c. Geometric mean throughput change +6.25% across 3 shapes. All measurements retained.
+GETRF f64, 24 (24c) at 1024 / 2048 / 4096 (+6.25%). Median ms before 3.568 / 16.417 / 90.833, after 3.348 / 15.135 / 87.548, OpenBLAS 3.860 / 16.637 / 100.663. Largest reported error 4.76e-16. Separate single-core screen, Paired controls L4base-1t against L56-1t. Geometric mean throughput change +4.10% across 3 shapes. All measurements retained.
+GETRF f64, 1 (1t) at 1024 / 2048 / 4096 (+4.10%). Median ms before 12.877 / 89.284 / 634.092, after 12.545 / 83.852 / 614.323, OpenBLAS 11.787 / 84.265 / 637.356. Largest reported error 7.82e-16. The standalone inverse on the same screen took 23.782 / 171.083 / 1310.649 ms vs 25.827 / 186.230 / 1463.065 ms OpenBLAS, with maximum relative residual 1.20e-15.
+
 ## Killed hypotheses
 
 - Expanding the single-precision 16-row substitution leaf to f64 (T6) added 0.40% across its measured series, below the 4% goal. Trying independent subtract chains (T69) lost 1.14% and left scalar stack traffic in the f64 reduction. Keep f32 specialization alone.
