@@ -1162,6 +1162,13 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.72 / 174.85. Workers gather 
 ZGETRF c64, 24 (24c) at 1024 / 2048 / 4096 (-0.02%). Median ms before 11.492 / 54.130 / 306.245, after 11.626 / 53.281 / 307.716, OpenBLAS 9.765 / 48.080 / 344.910. Largest reported error 1.54e-13.
 ZGETRI c64, 24 (24c) at 1024 / 2048 / 4096 (+6.46%). Median ms before 19.150 / 99.612 / 597.417, after 17.326 / 92.750 / 587.671, OpenBLAS 17.059 / 107.655 / 793.739. Largest reported error 7.25e-15.
 
+## Row 127 (P-P13c) drop the unreachable packing loop and skip inactive triangular row ranges
+
+2026-12-12 · P-P13c on 59c8443 · tested tree `40038bce94` · load 7.59 · gate PASS 29/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.95 / 175.03. No speed claim. Both serial and parallel callers now send at most eight width-six panels at once. The removed loop required more than eight. The shorter triangle traversal matches 152 padded Cholesky cases exactly, and at most two adjacent tiles can cross the diagonal in one micro-panel. Net −9 lines. Paired controls P12-1t,P12b-1t,P12c-1t against P-P13c-1t. Geometric mean throughput change -0.01% across 6 shapes. All measurements retained.
+POTRF f64, 1 (1t) at 1024 / 2048 / 4096 (-0.66%). Median ms before 6.155 / 42.960 / 311.221, after 6.177 / 43.164 / 314.835, OpenBLAS 5.738 / 41.833 / 317.317. Largest reported error 4.89e-16.
+POTRI f64, 1 (1t) at 1024 / 2048 / 4096 (+0.64%). Median ms before 12.645 / 88.687 / 623.598, after 12.524 / 88.275 / 620.487, OpenBLAS 13.526 / 89.954 / 671.392. Largest reported error 1.72e-15.
+
 ## Killed hypotheses
 
 - IR7 fused the first inverse correction with resetting the identity. The three-run median at 2048 improved by 0.6%, but 4096 took 8.0% longer. The two-size geometric mean throughput change was −3.47%. Rejected despite 98 exact cases with one and eight workers. Alternating controls and candidates are included below.

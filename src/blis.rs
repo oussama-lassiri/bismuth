@@ -39,23 +39,9 @@ fn pack<T: Copy + From<i8>, const W: usize>(dst: &mut Vec<T>, src: &[T], rows: u
 fn pack_into<T: Copy + From<i8>>(dst: &mut [T], src: &[T], rows: usize, kc: usize, rs: usize, cs: usize, w: usize) {
     // Full panels, lanes contiguous: sweep each source column once, scattering w-wide runs into the panels (one stream).
     let full = if rs == 1 { (rows / w).min(dst.len() / (w * kc)) } else { 0 };
-    if w == 6 && full > 8 {
-        // Keep only eight write streams live, even when kc makes successive
-        // panels map to the same L1 cache set. Read up to 48 contiguous values.
-        for start in (0..full).step_by(8) {
-            let end = full.min(start + 8);
-            for p in 0..kc {
-                let col = &src[p * cs..p * cs + end * 6];
-                for q in start..end {
-                    dst[(q * kc + p) * 6..][..6].copy_from_slice(&col[q * 6..][..6]);
-                }
-            }
-        }
-    } else {
-        for p in (0..kc).filter(|_| full > 0) {
-            let col = &src[p * cs..p * cs + full * w];
-            for q in 0..full { dst[q * w * kc + w * p..q * w * kc + w * p + w].copy_from_slice(&col[q * w..q * w + w]); }
-        }
+    for p in (0..kc).filter(|_| full > 0) {
+        let col = &src[p * cs..p * cs + full * w];
+        for q in 0..full { dst[q * w * kc + w * p..q * w * kc + w * p + w].copy_from_slice(&col[q * w..q * w + w]); }
     }
     for (q, panel) in dst.chunks_exact_mut(w * kc).enumerate().skip(full) {
         if q * w + w <= rows && cs == 1 { // full panel, k contiguous: walk each lane's run of kc values
@@ -512,7 +498,13 @@ fn serial<T, const MR: usize, const NR: usize, const TRI: bool, const CUT: bool>
                 let mc = mb.min(m - ic);
                 if TRI && (if lower { ic + mc <= jc } else { ic >= jc + nc }) { continue; }
                 let oa = pack::<T, MR>(pa, &a[ic * rsa + pc * csa..], mc, kc, rsa, csa); // no resize until next pack: oa/ob valid
-                for (jr, ir) in (0..nc).step_by(NR).flat_map(|jr| (0..mc).step_by(MR).map(move |ir| (jr, ir))) {
+                // Skip inactive rows outside this column strip. Keep the
+                // corner mask for tiles that straddle the diagonal.
+                for (jr, ir) in (0..nc).step_by(NR).flat_map(|jr| {
+                    let lo = if TRI && lower { (jc+jr).saturating_sub(ic) / MR * MR } else { 0 };
+                    let hi = if TRI && !lower { mc.min((jc+jr+NR.min(nc-jr)).saturating_sub(ic)) } else { mc };
+                    (lo..hi).step_by(MR).map(move |ir| (jr,ir))
+                }) {
                     let (mr, nr, c0) = (MR.min(mc - ir), NR.min(nc - jr), (jc + jr) * ldc + ic + ir);
                     // Panel ir/MR of A starts at ir*kc, panel jr/NR of B at jr*kc; the slices check MR*kc / NR*kc values.
                     // CUT products have a lower-triangular left or right factor. Skip
@@ -532,7 +524,6 @@ fn serial<T, const MR: usize, const NR: usize, const TRI: bool, const CUT: bool>
                     let kc = end - start;
                     let active = |i: usize, j: usize| !TRI || if lower { ic+ir+i >= jc+jr+j } else { ic+ir+i <= jc+jr+j };
                     let (lo, hi) = (active(mr-1, 0), active(0, nr-1));
-                    if !lo && !hi { continue; }
                     if mr == MR && nr == NR && lo && hi {
                         // SAFETY: AVX2+FMA detected; ukr is MR x NR; ap/bp hold MR*kc / NR*kc; last element
                         // (jc+jr+NR-1)*ldc+ic+ir+MR-1 <= ldc*(n-1)+m-1.
