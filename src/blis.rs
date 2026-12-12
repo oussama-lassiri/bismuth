@@ -347,6 +347,38 @@ fn drive<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T
     // bounds the (k/64)-step rounding of 64-wide partials into C to ~31% (f32) / ~6% (f64) of the correctness tolerance.
     if !short && !ta && !tb && m % MR == 0 && n % 4 == 0
         && (k <= 128 || (n <= 32 && k <= 1024 && (m.saturating_mul(n).saturating_mul(k) < 1 << 24 || crate::pool::threads() <= 1))) {
+        // Tall narrow products have independent row strips. Gather a private
+        // output tile so shared columns need no aliasing pointer arithmetic.
+        // Require at least n rows per strip, preserving the 64-term chunks.
+        if n <= 32 && m >= 32*MR && k > 64 {
+            let workers = crate::pool::threads().min(8).min(work >> 18);
+            if workers > 1 {
+                let goal = m / (2 * workers);
+                let step = (64..=256).step_by(32).filter(|&s| m % s == 0 || m % s >= n)
+                    .min_by_key(|s| s.abs_diff(goal));
+                if let Some(step) = step {
+                    let strips = Mutex::new(c.chunks_mut(ldc).take(n)
+                        .map(|col| col[..m].chunks_mut(step).enumerate()).collect::<Vec<_>>());
+                    return run(workers, || {
+                        let mut out = vec![zero; n*step];
+                        let mut cols = Vec::with_capacity(n);
+                        loop {
+                            cols.extend(strips.lock().unwrap().iter_mut().filter_map(Iterator::next));
+                            let Some(&(q, ref first)) = cols.first() else { break };
+                            let rows = first.len();
+                            if beta != zero {
+                                for (y, (_, x)) in out.chunks_mut(step).zip(&cols) { y[..rows].copy_from_slice(x); }
+                            }
+                            // A nested pool job runs on one worker, including when
+                            // this caller alone drains a contended pool.
+                            drive::<T,MR,NR,KC>(fma,ukr,dir,dirp,dir6,buf,shb,None,None,false,false,
+                                rows,n,k,alpha,&a[q*step..],lda,b,ldb,beta,&mut out,step);
+                            for ((_, x), y) in cols.drain(..).zip(out.chunks(step)) { x.copy_from_slice(&y[..rows]); }
+                        }
+                    });
+                }
+            }
+        }
         if lda % (64 / size_of::<T>()) == 0 && m >= 32 * MR && n <= m && (k > 64 || m > 256) && a.as_ptr() as usize % 64 != 0 { // A misaligned, same in every column
             return direct_aligned::<T, MR>(dir, dirp, dir6, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc);
         }

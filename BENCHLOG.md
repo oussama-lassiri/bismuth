@@ -2266,7 +2266,64 @@ Times are medians of three trials in ms. Error is the largest reported by the ca
 | TRSM | 1031x1031 | f64 | 2.881 | 2.907 | 2.891 | 2.951 | 0.985× | 4.3e-16 | 3 / 3 |
 | TRSM | 1031x1031 | f32 | 1.469 | 1.560 | 1.460 | 1.544 | 1.010× | 3.5e-07 | 3 / 3 |
 
+## Row 163 (P-G20) distribute narrow products over disjoint row strips
+
+2026-12-12 · P-G20 on 15b949c · tested tree `3912e91ddd` · load 1.99 · gate PASS 32/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 86.00 / 175.03. For tall products with at most 32 columns, distribute independent row strips to at most eight participants. Each strip has at least as many rows as output columns. This retains the original 64-term partial sums. A private output block of at most 8,192 elements avoids shared writable pointers. When beta is zero, no original output value enters the block. The caller can finish all remaining work if the pool is busy.
+
+Sol reviewed strip bounds and reductions. On one and eight CPUs, 840 outputs matched the control bit for bit including padded and minimum-sized views. All 120 independent OpenBLAS comparisons passed, with the largest error below 0.72% of its allowance. Eight simultaneous callers also passed on both masks. Both exports use the G19 tree before the independent T54 triangular solve change, with identical dimension lists. Their GEMM source matches this ticket and its parent. The gate passed all 80 release tests on the integrated tree. Runs alternated control and candidate, retaining every sample. These narrow cases are supplemental.
+
+On 8 P-cores the geometric mean of candidate speed divided by previous speed was 2.564× across 20 rows. Bismuth led OpenBLAS on 0 rows before and 15 after. Each entry is the median of three reported throughputs. Values are GFLOP/s, with larger numbers better.
+
+| Rows × columns × reduction | f64 before | f64 after | OpenBLAS f64 | f32 before | f32 after | OpenBLAS f32 |
+|:--|--:|--:|--:|--:|--:|--:|
+| 1536×12×513 | 60.77 | 166.64 | 107.00 | 118.21 | 306.02 | 257.81 |
+| 2048×8×777 | 49.59 | 119.82 | 89.70 | 99.36 | 221.89 | 242.37 |
+| 768×20×255 | 71.71 | 292.41 | 142.27 | 140.21 | 535.62 | 480.87 |
+| 2048×16×128 | 60.67 | 181.28 | 110.68 | 136.08 | 530.29 | 528.47 |
+| 512×32×129 | 62.84 | 248.24 | 142.19 | 120.25 | 438.64 | 538.46 |
+| 352×32×97 | 72.85 | 149.35 | 151.06 | 149.87 | 149.51 | 327.80 |
+| 1056×16×127 | 75.17 | 294.77 | 144.45 | 148.60 | 467.48 | 461.55 |
+| 272×28×144 | 72.47 | 156.25 | 132.93 | 150.45 | 150.54 | 286.46 |
+| 1040×20×785 | 69.20 | 218.30 | 125.77 | 136.13 | 387.54 | 362.73 |
+| 2048×4×511 | 39.17 | 73.61 | 55.60 | 75.31 | 123.01 | 108.77 |
+
+On 24 physical cores the geometric mean of candidate speed divided by previous speed was 1.925× across 20 rows. Bismuth led OpenBLAS on 0 rows before and 8 after. Each entry is the median of three reported throughputs. Values are GFLOP/s, with larger numbers better.
+
+| Rows × columns × reduction | f64 before | f64 after | OpenBLAS f64 | f32 before | f32 after | OpenBLAS f32 |
+|:--|--:|--:|--:|--:|--:|--:|
+| 1536×12×513 | 60.75 | 140.81 | 118.26 | 117.78 | 215.06 | 258.44 |
+| 2048×8×777 | 49.81 | 114.97 | 106.59 | 99.19 | 214.46 | 229.12 |
+| 768×20×255 | 71.97 | 227.09 | 131.53 | 140.59 | 328.83 | 361.30 |
+| 2048×16×128 | 60.80 | 109.11 | 104.44 | 135.90 | 347.10 | 429.87 |
+| 512×32×129 | 62.59 | 140.35 | 157.59 | 121.42 | 246.06 | 510.55 |
+| 352×32×97 | 72.87 | 128.36 | 149.94 | 149.81 | 149.57 | 327.06 |
+| 1056×16×127 | 74.70 | 162.56 | 144.68 | 148.42 | 298.35 | 445.16 |
+| 272×28×144 | 72.40 | 86.39 | 134.03 | 150.53 | 151.04 | 287.29 |
+| 1040×20×785 | 69.24 | 194.01 | 160.05 | 135.70 | 329.62 | 364.58 |
+| 2048×4×511 | 39.42 | 72.57 | 54.70 | 76.12 | 99.20 | 98.84 |
+
+#### Earlier G19 short products on 24 physical cores
+
+On 24 physical cores the geometric mean of candidate speed divided by previous speed was 5.985× across 20 rows. Bismuth led OpenBLAS on 0 rows before and 11 after. Each entry is the median of three reported throughputs. Values are GFLOP/s, with larger numbers better.
+
+| Rows × columns × reduction | f64 before | f64 after | OpenBLAS f64 | f32 before | f32 after | OpenBLAS f32 |
+|:--|--:|--:|--:|--:|--:|--:|
+| 2048×1024×48 | 31.63 | 416.56 | 352.14 | 71.16 | 823.62 | 685.42 |
+| 1792×1280×56 | 37.92 | 482.20 | 413.86 | 97.39 | 957.40 | 791.15 |
+| 1024×768×64 | 36.58 | 514.10 | 428.39 | 102.03 | 936.73 | 749.02 |
+| 1536×1496×72 | 32.68 | 470.99 | 463.95 | 88.47 | 759.46 | 889.70 |
+| 1152×1536×80 | 73.00 | 623.43 | 413.67 | 152.18 | 1188.19 | 942.66 |
+| 512×512×96 | 53.81 | 285.45 | 389.66 | 136.02 | 591.30 | 897.47 |
+| 640×768×128 | 70.34 | 620.25 | 507.45 | 151.18 | 997.23 | 711.60 |
+| 1024×132×127 | 52.10 | 222.89 | 257.72 | 144.44 | 398.99 | 692.81 |
+| 528×252×128 | 73.59 | 236.87 | 311.24 | 143.44 | 485.25 | 606.79 |
+| 1360×112×96 | 48.25 | 47.55 | 227.56 | 146.78 | 147.75 | 663.09 |
+
 ## Killed hypotheses
+
+- G20 discarded the raw-pointer parallel traversal after review of SPEC §6. The first safe variant gained 64% in an eight-core screening run but often left cores idle. The accepted version adapts strip height while keeping the same reduction order.
+- Qslab retained packed A across output column groups. The 276-case parity check passed. Across two three-run windows on eight performance cores, f32 at 1024³ changed from 1132.70 to 1105.75 and 1139.34 to 1104.85 GFLOP/s. At 2048³ the figures were 1172.66 to 1168.73 and 1178.32 to 1180.23. Neither window reached the required 1.5% gain on both sizes. All samples, including slow controls, remain in the logs. The extra workspace was dropped.
 
 - N9a used private stack storage for a contended A panel. It passed the library, direct, and concurrent suites plus 96 exact comparisons. The 24-core screen measured 1.623 ms against 1.615 ms for 16 simultaneous 256³ calls, with OpenBLAS at 1.647 and 1.632 ms under its one-thread-per-caller control. The eight 512³ calls took 3.827 ms against 3.879. The intended gain was absent, so the change was dropped.
 - T53 interleaved one solved six-column panel at a time for the existing packed f32 kernel. On one core the triangular solves at 1024 / 2048 / 4096 took 7.626 / 56.490 / 429.150 ms against 7.228 / 57.391 / 426.322. Throughput fell 1.47% across the three sizes. The patch stayed out.
