@@ -475,3 +475,30 @@ where T: Copy + PartialEq + Add<Output = T> + Sub<Output = T> + Mul<Output = T> 
     else { g(Layout::ColMajor, ta, tb, n1, n - n1, k, alpha, a, lda, a2, lda, beta, c1, ldc) }
     syrk_rec(g, s, p, n - n1, k, a2, lda, &mut c1[n1..], ldc);
 }
+
+#[test]
+fn normalized_solve_cancels_the_first_column() {
+    // Keep the entire RHS group in one leaf, even on a multicore host.
+    // Rounding the strict inverse to f32 would discard the 2^-39 term.
+    crate::pool::run(1, &|| {
+        let (n, cols, ld) = (16, 257, 19);
+        let (p, q) = (2f32.powi(-7), 2f32.powi(-39));
+        let mut a = [0f32; 256];
+        for j in 0..n { a[j*n..][..=j].fill(f32::NAN) }
+        a[1] = p;
+        a[n+2] = p;
+        a[2] = q;
+        let mut b = vec![0f32; (cols-1)*ld+n];
+        for col in b.chunks_mut(ld) {
+            col[..3].copy_from_slice(&[1.,p,q]);
+            col[n..].fill(-123.);
+        }
+        trsm_f32(Layout::ColMajor, Side::Left, Uplo::Lower, NoTrans, Diag::Unit,
+                 n, cols, 1., &a, n, &mut b, ld);
+        for col in b.chunks(ld) {
+            assert_eq!(col[0], 1.);
+            assert!(col[1..n].iter().all(|&x| x == 0.));
+            assert!(col[n..].iter().all(|&x| x == -123.));
+        }
+    });
+}
