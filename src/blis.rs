@@ -221,6 +221,44 @@ fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T,
     let (kb, mb) = (k.div_ceil(k.div_ceil(KC)), m.div_ceil(m.div_ceil(MC)).next_multiple_of(MR)); // even blocks; mb < MC + MR
     let work = m.saturating_mul(n).saturating_mul(k);
     let threads = if work >= 1 << 24 { crate::pool::threads() } else { 1 };
+    // When the columns of B form a handful of contiguous streams, keep the
+    // normal K partition and pack only A. All tiles are full for these dimensions.
+    // Four-wide endings fuse beta*C rather than alpha*sum. Use them only
+    // when both multiplications are exact, including on later K blocks.
+    let units = (alpha == one || alpha == T::from(-1)) && (beta == zero || beta == one || beta == T::from(-1));
+    if threads == 1 && !ta && !tb && m % MR == 0 && (n % NR == 0 || (n % 4 == 0 && units))
+        && m <= 2 * MC && k > 128 {
+        return buf.with_borrow_mut(|(pa, _)| {
+            for pc in (0..k).step_by(kb) {
+                let (kc, bt) = (kb.min(k - pc), if pc == 0 { beta } else { one });
+                for ic in (0..m).step_by(mb) {
+                    let mc = mb.min(m - ic);
+                    let oa = pack(pa, &a[ic + pc * lda..], mc, kc, 1, lda, MR);
+                    let mut j = 0;
+                    while j < n {
+                        let six = n - j >= 10 || n - j == 6;
+                        let kernel = if six { dir6 } else { dir };
+                        for i in (0..mc).step_by(MR) {
+                            use core::arch::x86_64::{_mm_prefetch, _MM_HINT_T0};
+                            // SAFETY: AVX2 backend, both addresses belong to the full output tile.
+                            for col in j..j + if six { 6 } else { 4 } {
+                                let row = &c[ic+i+col*ldc..][..MR];
+                                unsafe {
+                                    _mm_prefetch::<_MM_HINT_T0>(row.as_ptr().cast());
+                                    _mm_prefetch::<_MM_HINT_T0>(row.as_ptr().add(MR-1).cast());
+                                }
+                            }
+                            // SAFETY: AVX2/FMA, MR packed A rows at stride MR, kc contiguous B
+                            // entries in each full column, full MR x (4 or 6) C tile.
+                            unsafe { kernel(kc, pa[oa+i*kc..].as_ptr(), MR, b[pc+j*ldb..].as_ptr(), ldb,
+                                            c[ic+i+j*ldc..].as_mut_ptr(), ldc, alpha, bt) }
+                        }
+                        j += if six { 6 } else { 4 };
+                    }
+                }
+            }
+        });
+    }
     // Below 2^26 queueing on a busy shared buffer costs more than running serially, so only take it if free.
     let guard = if threads <= 1 { None } else if work < 1 << 26 && tri.is_none() {
         match shb.try_lock() { Ok(g) => Some(g), Err(TryLockError::Poisoned(e)) => Some(e.into_inner()), Err(TryLockError::WouldBlock) => None }

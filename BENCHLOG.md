@@ -740,7 +740,16 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.00 / 171.32. Compute whole s
 ZGETRF c64, 24 (24c) at 1024 / 2048 / 4096 (+13.02%). Median ms before 17.591 / 73.052 / 407.471, after 14.796 / 65.236 / 375.821, OpenBLAS 10.219 / 48.336 / 422.261. Largest reported error 1.54e-13.
 ZGETRI c64, 24 (24c) at 1024 / 2048 / 4096 (+7.71%). Median ms before 26.142 / 131.358 / 796.551, after 23.810 / 125.891 / 730.263, OpenBLAS 17.067 / 108.116 / 793.103. Largest reported error 7.25e-15.
 
+## Row 73 (P-G13) use packed A with full-width direct B streams for serial GEMM
+
+2026-12-12 · P-G13 on 0481539 · tested tree `edee4df49c` · load 4.92 · gate PASS 81/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.02 / 172.23. Keep the balanced K schedule. Four-column endings require exact sign scaling. The fallback handles nonunit endings and the six-column kernel keeps its fused epilogue. Tests cover padded submatrices and near-overflow scaling. At 512³ on one core the median of three improved from 72.46 / 160.66 to 79.63 / 162.58 GFLOP/s (f64 / f32), +5.46% geometric mean against P-Z11 and +3.87% against the three-run release control. Paired OpenBLAS scored 73.77 / 165.37. The f32 gap remains. At 2048³ the 1T medians were 85.02 / 172.23 and the 24-core medians 833.83 / 1742.77.
+
 ## Killed hypotheses
+
+- Direct B on full rows, unsafe numerical ordering in the four-column tail. G7a/b reached 77.41 / 162.58 and 73.73 / 163.30 GFLOP/s at 512³ (f64 / f32, one core). G8/G9a measured 79.76 / 162.47 and 72.27 / 163.30. The nonunit-scale case with a dot product of 1.5, α = MAX, β = 1 and C = −MAX overflowed instead of returning MAX/2. Reject these variants even where a row improved.
+- Overlapping the last six-column tile and copying only the unseen tail restored the range result. G10 and G11 returned 71.37 / 161.13 and 70.77 / 161.71 against 71.31 / 161.12 before. A single-strip follow-up G12 measured 75.13 / 163.85. Only permit four-column endings with exact sign scales. The full six-column path also has a regression check for β = 2.
+- Hoisting the direct kernel’s column bases. G15 forced six pointer round trips to the stack before each loop and reached 161.48 GFLOP/s at 512³ f32. G16 used the existing register barrier and eliminated that stack traffic. It reached 161.43 versus 162.72 for G13. The full one-core geometric mean improved only 0.6% and varied by shape. Keep the unmodified kernels.
 
 - (Persistent, serial 512³) Fusing A packing into the first six output columns achieved 160.31 f32 vs 163.98 GFLOP/s OpenBLAS. Pairing successive K steps in the packed kernel yielded 161.22 vs 163.39. G6a's eight-stream grouping for A and B delivered 160.98 vs 165.82 and 69.79 vs 73.24 f64. Dropped all three. SY3 groups only the short contiguous runs of six, where cache conflicts hurt transposed-B packing.
 

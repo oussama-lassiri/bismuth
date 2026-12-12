@@ -21,9 +21,16 @@ fn unit(s: &mut u64) -> f64 {
     ((z ^ (z >> 31)) >> 11) as f64 / (1u64 << 52) as f64 - 1.0
 }
 
+// The setter affects the entire OpenBLAS instance. All reference calls
+// wait for the same initialization, including tests run on other threads.
+fn single_thread_reference() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| ffi_openblas::set_num_threads(1));
+}
+
 /// Runs every shape x alpha {1, -1, 2.37} x beta {0, 1, 2.37} x {tight, padded (3, 5, 7)} ld.
 fn run<T: Copy + Into<f64>>(eps: f64, cast: fn(f64) -> T, gemm: Gemm<T>, blas: Blas<T>, col: &[Shape], row: &[Shape]) {
-    static ONCE: std::sync::Once = std::sync::Once::new(); ONCE.call_once(|| ffi_openblas::set_num_threads(1));
+    single_thread_reference();
     let (mut fails, mut total, mut seed) = (Vec::new(), 0, 0xD1EC_7000u64);
     let shapes = col.iter().map(|&s| (Layout::ColMajor, s)).chain(row.iter().map(|&s| (Layout::RowMajor, s)));
     for (layout, (m, n, k)) in shapes {
@@ -100,7 +107,7 @@ fn tail_case<T: Copy + Into<f64>>(eps: f64, cast: fn(f64) -> T, gemm: Gemm<T>, b
 
 #[test]
 fn long_k_tail() {
-    ffi_openblas::set_num_threads(1); // 64-term partials of the tail: half an ulp of 512 at k = 1024, of 32 768 at 65 536
+    single_thread_reference(); // 64-term partials of the tail: half an ulp of 512 at k = 1024, of 32 768 at 65 536
     let fails: Vec<String> = [
         tail_case::<f32>(1e-4, |x| x as f32, gemm_f32, ffi_openblas::sgemm, 32, 1024, 2f64.powi(-21)),
         // Not k = 65 536, tail 2^-15: OpenBLAS is 0.195 from exact there (7.6x tol), so it cannot be the reference.
@@ -145,7 +152,7 @@ fn misaligned_case<T: Copy + Into<f64>>(eps: f64, cast: fn(f64) -> T, gemm: Gemm
 
 #[test]
 fn misaligned_a() {
-    ffi_openblas::set_num_threads(1);
+    single_thread_reference();
     let mut fails = misaligned_case::<f64>(1e-12, |x| x, gemm_f64, ffi_openblas::dgemm, 8, (1024, 32, 500));
     fails.extend(misaligned_case::<f32>(1e-4, |x| x as f32, gemm_f32, ffi_openblas::sgemm, 16, (512, 32, 1000)));
     assert!(fails.is_empty(), "{} of 180 cases failed:\n{}", fails.len(), fails[..fails.len().min(10)].join("\n"));
@@ -174,4 +181,34 @@ fn fused_single_rhs() {
     }
     check(gemm_f32, |x| x as f32, 3e38);
     check(gemm_f64, |x| x, 1e308);
+}
+
+#[test]
+fn direct_b_after_packing_a() {
+    // Six-, four- and eight-column endings, the second A block, odd K tails,
+    // a narrow matrix past the direct cutoff and row-major normalization.
+    let col = [(80,36,129), (192,40,385), (320,44,513), (576,42,257), (128,32,1025), (96,52,257), (144,56,131)];
+    let row: Vec<Shape> = col.iter().map(|&(m,n,k)| (n,m,k)).collect();
+    run::<f64>(1e-12, |x| x, gemm_f64, ffi_openblas::dgemm, &col, &row);
+    run::<f32>(1e-4, |x| x as f32, gemm_f32, ffi_openblas::sgemm, &col, &row);
+}
+
+#[test]
+#[cfg(target_arch = "x86_64")]
+fn packed_epilogue_range() {
+    if !is_x86_feature_detected!("avx2") || !is_x86_feature_detected!("fma") { return; }
+    // fma(MAX, 1.5, -MAX) must stay finite in the last full six-column tile.
+    macro_rules! check { ($t:ty, $gemm:ident) => {{
+        let mut a = [0.0; 16 * 129]; a[0] = 1.5;
+        let mut b = [0.0; 129 * 44]; b[36 * 129] = 1.0;
+        // A 44-column output must fall back, while all 42 columns can use six-wide tiles.
+        for (n, beta) in [(44, 1.0), (42, 2.0)] {
+            let mut c = [0.0; 16 * 44]; c[36 * 16] = -<$t>::MAX / beta;
+            $gemm(Layout::ColMajor, NoTrans, NoTrans, 16, n, 129, <$t>::MAX, &a, 16,
+                  &b[..129 * n], 129, beta, &mut c[..16 * n], 16);
+            assert_eq!(c[36 * 16], <$t>::MAX / 2.0);
+        }
+    }} }
+    check!(f64, gemm_f64);
+    check!(f32, gemm_f32);
 }
