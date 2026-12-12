@@ -1148,7 +1148,18 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.60 / 174.78. Every 8- or 4-c
 TRSM f64, 1 (1t) at 1024 / 2048 / 4096 (-0.10%). Median ms before 15.658 / 116.013 / 893.842, after 15.638 / 116.641 / 892.964, OpenBLAS 16.256 / 121.777 / 942.273. Largest reported error 1.1e-15.
 TRSM f32, 1 (1t) at 1024 / 2048 / 4096 (+0.17%). Median ms before 7.623 / 56.859 / 425.046, after 7.599 / 56.763 / 424.949, OpenBLAS 7.213 / 53.642 / 409.501. Largest reported error 4.7e-07.
 
+## Row 125 (P-T30) reuse full-column packing for triangular updates
+
+2026-12-12 · P-T30 on c30a1c3 · tested tree `875e199874` · load 6.08 · gate PASS 50/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.79 / 174.92. The coordinator extracted the existing safe column packer and used it for triangular updates, with at most eight streams in a group. The two-file wiring is outside the single-file Claude builder role and keeps the helper private to this crate. Sol verified the packing, reduction and minimal extents. All 80 comparisons per type and worker count (1 and 8) agreed bitwise. This helps most at 2048 f32. The 4096 f32 time rose 0.23%. Paired controls P-T29-1t,TT29b-1t,TT29c-1t against P-T30-1t,TT30b-1t,TT30c-1t. Geometric mean throughput change +0.69% across 6 shapes. All measurements retained.
+TRSM f64, 1 (1t) at 1024 / 2048 / 4096 (+0.41%). Median ms before 15.638 / 116.641 / 892.964, after 15.586 / 115.425 / 894.347, OpenBLAS 16.232 / 121.588 / 940.567. Largest reported error 1.1e-15.
+TRSM f32, 1 (1t) at 1024 / 2048 / 4096 (+0.98%). Median ms before 7.599 / 56.763 / 424.949, after 7.541 / 55.423 / 425.933, OpenBLAS 7.216 / 53.703 / 411.502. Largest reported error 4.7e-07.
+
 ## Killed hypotheses
+
+- T31 tried transposing 96 RHS columns once for 64- and 128-row f32 solves. The variable pitch produced register references through rbp that failed the mandatory spill pattern. The fixed-pitch T31b variants passed both assembly scans for all 24 symbols and 184 exact cases per precision on one and eight workers. They raised 1T f32 TRSM throughput only 0.93% at 7.707 / 55.095 / 423.346 ms versus 7.623 / 57.043 / 425.046. Rejected under the 3% tax on 59 net lines.
+- Z30 distributed three real GEMMs over column strips on 24 workers when the normal GEMM scheduler limits work to 8–15 threads. Three runs improved complex inversion by 2.10% but slowed complex LU 1.04%, with both 1024 medians worse. The six-row aggregate changed by just +0.52%. Kept the previous threshold.
+- Z31 staged the active complex triangle in a compact workspace shared by short solves. All 1221 probes matched at one and eight workers. The preliminary 24-core screen slipped 0.31% against the three-run Z29t control across both operations, including a 1024 factorization time of 12.363 ms versus 11.492. Dropped.
 
 - Qruns and Qruns2 grouped two doubles and four or two floats per B column. Both had zero vector spills across 22 kernel variants. Three eight-core suites per candidate gained 0.98% and 0.59% over P-Qstrip, mainly from the already-leading 1024³ f64 case. At 2048³ f32 the medians were 1190.90 and 1186.02 GFLOP/s against OpenBLAS at 1194.66 and 1195.26. The paired layout added 2262 bytes of kernel code, the mixed layout 2759 bytes. Dropped both.
 

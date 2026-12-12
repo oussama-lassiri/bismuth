@@ -152,26 +152,33 @@ fn syrk_ok(n: usize, k: usize, alpha_zero: bool, update: bool) -> bool {
         || (update && n >= 192 && crate::pool::threads() == 1))
         && std::ptr::eq(ops(), &AVX2_FMA)
 }
+/// Full panels of contiguous rows. The last column needs no padding.
+#[inline]
+pub(crate) fn pack_columns<T: Copy, const W: usize>(dst: &mut [T], src: &[T], kc: usize, cs: usize) {
+    let count = dst.len() / kc;
+    let panels = dst.as_chunks_mut::<W>().0;
+    if W != 6 && count == 8 * W {
+        // Fixed group of eight disjoint panels. Visit each source column once.
+        let mut chunks = panels.chunks_exact_mut(kc);
+        let mut lanes: [&mut [[T; W]]; 8] = core::array::from_fn(|_| chunks.next().unwrap());
+        for p in 0..kc {
+            let col = src[p*cs..][..8*W].as_chunks::<W>().0;
+            for (j, lane) in lanes.iter_mut().enumerate() { lane[p] = col[j] }
+        }
+        return;
+    }
+    for p in 0..kc {
+        let col = src[p * cs..p * cs + count].as_chunks::<W>().0;
+        for (panel, line) in panels.chunks_exact_mut(kc).zip(col) { panel[p] = *line; }
+    }
+}
+
 /// Full parallel jobs. Copy whole A cache lines and stream packed B in output order.
 /// Keep the general packer for incomplete jobs, padding, and other source layouts.
 fn stream_pack<T: Copy + From<i8>, const W: usize>(dst: &mut [T], src: &[T], rows: usize, kc: usize, rs: usize, cs: usize) {
     let count = dst.len() / kc;
     if count <= rows && rs == 1 {
-        let panels = dst.as_chunks_mut::<W>().0;
-        if W != 6 && count == 8 * W {
-            // Fixed group of eight disjoint panels. Visit each source column once.
-            let mut chunks = panels.chunks_exact_mut(kc);
-            let mut lanes: [&mut [[T; W]]; 8] = core::array::from_fn(|_| chunks.next().unwrap());
-            for p in 0..kc {
-                let col = src[p*cs..][..8*W].as_chunks::<W>().0;
-                for (j, lane) in lanes.iter_mut().enumerate() { lane[p] = col[j] }
-            }
-            return;
-        }
-        for p in 0..kc {
-            let col = src[p * cs..p * cs + count].as_chunks::<W>().0;
-            for (panel, line) in panels.chunks_exact_mut(kc).zip(col) { panel[p] = *line; }
-        }
+        pack_columns::<T, W>(dst, src, kc, cs);
     } else if count <= rows && cs == 1 && W == 6 {
         for (q, panel) in dst.chunks_exact_mut(W * kc).enumerate() {
             let lanes: [&[T]; W] = core::array::from_fn(|l| &src[(q * W + l) * rs..][..kc]);

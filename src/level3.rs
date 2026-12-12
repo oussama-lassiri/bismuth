@@ -200,14 +200,11 @@ where T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output
                 if s.len() < tl*kc + mr { s.resize(tl*kc + mr, zero) }
                 let base = s.as_ptr().align_offset(64);
                 let panel = &mut s[base..][..tl*kc];
-                // Both kernels consume one 64-byte row group per K step.
-                let width = 64 / size_of::<T>();
-                debug_assert_eq!(width, mr);
-                for h in 0..kc {
-                    let col = &blk[(pc+h)*lda..][..tl];
-                    for (dst, src) in panel.chunks_exact_mut(width*kc).zip(col.chunks_exact(width)) {
-                        dst[h*width..][..width].copy_from_slice(src);
-                    }
+                // Keep at most eight output streams active while packing full row panels.
+                for (j, dst) in panel.chunks_mut(8 * mr * kc).enumerate() {
+                    let src = &blk[pc * lda + j * 8 * mr..];
+                    if mr == 16 { crate::blis::pack_columns::<T, 16>(dst, src, kc, lda) }
+                    else { crate::blis::pack_columns::<T, 8>(dst, src, kc, lda) }
                 }
                 (panel.as_ptr(), mr, kc)
             } else { (blk[pc*lda..].as_ptr(), lda, 1) };
