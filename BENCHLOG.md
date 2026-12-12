@@ -1644,6 +1644,53 @@ POTRI f64, 24 (24c) at 1024 / 2048 / 4096 (+1.41%). Median ms before 3.391 / 14.
 TRSM f64, 24 (24c) at 1024 / 2048 / 4096 (+0.23%). Median ms before 2.485 / 17.254 / 112.471, after 2.439 / 17.312 / 113.417, OpenBLAS 2.930 / 19.182 / 134.483. Largest reported error 1.1e-15.
 TRSM f32, 24 (24c) at 1024 / 2048 / 4096 (-1.73%). Median ms before 1.230 / 8.120 / 53.982, after 1.295 / 8.097 / 54.175, OpenBLAS 1.428 / 9.036 / 64.985. Largest reported error 4.7e-07.
 
+## Row 153 (P-L11) preserve full-width LU panel and Schur reductions
+
+2026-12-12 · P-L11 on e1931d4 · tested tree `d0b57dcad4` · load 3.96 · gate PASS 67/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 86.07 / 175.16. LU also subdivides the RHS before calling TRSM. For a 512 × 512 identity matrix, put −0.75, 0.75, 0.75 into row 128 at columns 0, 64, 65 and 1.5H into those three rows of column 256, with H = 2¹⁰²³. The exact U entry is −1.125H. The old strip schedule returned negative infinity and reported success. A wide 256 × 257 update had the same failure in GEMM. The correction passes the full width to the private triangular solve and preserves full-width GEMM when a shorter slice could change the K grouping. Storage checks still use the actual slice width. Public signatures and the zero-pivot convention are unchanged.
+
+The old 8-worker build failed 11 of 12 range cases. The corrected factors match the finite one-worker answers on all twelve, across f32 and f64. The permanent regression independently failed against the original implementation. Against a separate build with both column-strip optimizations disabled, all factor and padding bits, pivots, and return values matched on 152 problems per precision at both one and eight workers. All 152 exercised row swaps and 76 were singular. Another 20 pivot prediction cases per precision on eight workers gave maximum normalized reconstruction errors of 7.23e−16 and 3.08e−7. The change passed independent source review. Times are regression checks.
+
+Paired controls L11vBase1-24c,L11vBase2-24c,L11vBase3-24c against P-L11-24c,L11vTrial2-24c,L11vTrial3-24c. Geometric mean throughput change -0.68% across 15 shapes. All measurements retained.
+GETRF f64, 24 (24c) at 1024 / 2048 / 4096 (-0.26%). Median ms before 3.111 / 12.293 / 76.089, after 3.094 / 12.292 / 77.110, OpenBLAS 3.907 / 16.558 / 102.259. Largest reported error 4.74e-16.
+GESV f64, 24 (24c) at 1024 / 2048 / 4096 (-0.17%). Median ms before 3.275 / 13.450 / 80.796, after 3.228 / 13.329 / 83.139, OpenBLAS 3.823 / 17.132 / 114.945. Largest reported error 4.99e-16.
+GETRI f64, 24 (24c) at 1024 / 2048 / 4096 (-0.15%). Median ms before 4.185 / 20.949 / 149.767, after 4.190 / 21.016 / 149.782, OpenBLAS 8.686 / 52.674 / 364.829. Largest reported error 1.2e-15.
+INVERSE f64, 24 (24c) at 2048 / 4096 (-1.39%). Median ms before 32.765 / 224.653, after 32.920 / 229.920, OpenBLAS 69.683 / 557.910. Largest reported error 1.2e-15.
+SOLVE_IR f64, 24 (24c) at 2048 / 4096 (-0.24%). Median ms before 10.801 / 56.113, after 10.972 / 55.510, OpenBLAS 17.132 / 114.945. Largest reported error 7.08e-16.
+INVERSE_IR f64, 24 (24c) at 2048 / 4096 (-2.57%). Median ms before 99.261 / 557.164, after 93.528 / 622.879, OpenBLAS 69.683 / 557.910. Largest reported error 1.63e-15.
+
+Before the LU correction
+
+24 (24c), 3 runs. Times are medians, residuals are maxima over the checked outputs. No checked output reported fallback. † marks low utilization in at least one run.
+
+| n | Operation | Precision | OpenBLAS f64 ms | Bismuth ms | Speedup | Maximum relative residual |
+|---:|:---|:---|---:|---:|---:|---:|
+| 2048 | Solve | Pure f64 † | 17.259 | 13.450 | 1.283× | 3.882e-16 |
+| 2048 | Solve | Verified IR † | 17.259 | 10.801 | 1.598× | 6.534e-16 |
+| 2048 | Inverse from A | Pure f64 | 69.858 | 32.765 | 2.132× | 8.720e-16 |
+| 2048 | Inverse from A | Verified IR † | 69.858 | 99.261 | 0.704× | 1.354e-15 |
+| 4096 | Solve | Pure f64 † | 106.604 | 80.796 | 1.319× | 4.989e-16 |
+| 4096 | Solve | Verified IR † | 106.604 | 56.113 | 1.900× | 7.081e-16 |
+| 4096 | Inverse from A | Pure f64 † | 469.270 | 224.653 | 2.089× | 1.197e-15 |
+| 4096 | Inverse from A | Verified IR | 469.270 | 557.164 | 0.842× | 1.535e-15 |
+
+With the LU correction
+
+24 (24c), 3 runs. Times are medians, residuals are maxima over the checked outputs. No checked output reported fallback. † marks low utilization in at least one run.
+
+| n | Operation | Precision | OpenBLAS f64 ms | Bismuth ms | Speedup | Maximum relative residual |
+|---:|:---|:---|---:|---:|---:|---:|
+| 2048 | Solve | Pure f64 † | 17.132 | 13.329 | 1.285× | 3.881e-16 |
+| 2048 | Solve | Verified IR † | 17.132 | 10.972 | 1.561× | 6.534e-16 |
+| 2048 | Inverse from A | Pure f64 | 69.683 | 32.920 | 2.117× | 8.718e-16 |
+| 2048 | Inverse from A | Verified IR † | 69.683 | 93.528 | 0.745× | 1.413e-15 |
+| 4096 | Solve | Pure f64 † | 114.945 | 83.139 | 1.383× | 4.989e-16 |
+| 4096 | Solve | Verified IR † | 114.945 | 55.510 | 2.071× | 7.081e-16 |
+| 4096 | Inverse from A | Pure f64 † | 557.910 | 229.920 | 2.427× | 1.197e-15 |
+| 4096 | Inverse from A | Verified IR | 557.910 | 622.879 | 0.896× | 1.630e-15 |
+
+These two fixes prevent nonfinite factors or solves on finite cancellation cases. The 15-row time comparison is a regression check. All 11 ordinary f64 medians and both mixed solve medians led the reference. The mixed inverse lost twice, with a notable 4096 slowdown retained in the table.
+
 ## Killed hypotheses
 
 - Z62 converted only the shared-row update that writes beneath a solved panel. Its first single-core ZGETRF run at 1024 took 42.951 ms versus the earlier 41.021 ms. The same candidate reduced the measured time to recombine three planes in an instrumented build, so three alternating pairs were run without instrumentation. ZGETRF throughput improved 3.26% over 1024 / 2048 / 4096, with the 1024 median moving from 40.902 to 39.021 ms. ZGETRI changed −0.15% across these sizes. This prototype duplicated the three-product driver and covered a smaller set of calls than Z63.

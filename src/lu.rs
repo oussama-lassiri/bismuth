@@ -3,10 +3,10 @@
 use crate::{Diag, Layout::ColMajor, Side::Left, Transpose::{self, NoTrans}, Uplo};
 use std::{cell::RefCell, ops::{Div, Mul, Sub}, thread::LocalKey};
 type Gemm<T> = fn(crate::Layout, Transpose, Transpose, usize, usize, usize, T, &[T], usize, &[T], usize, T, &mut [T], usize);
-type Trsm<T> = fn(crate::Layout, crate::Side, Uplo, Transpose, Diag, usize, usize, T, &[T], usize, &mut [T], usize);
+type Trsm<T> = fn(crate::Layout, crate::Side, Uplo, Transpose, Diag, usize, usize, T, &[T], usize, &mut [T], usize, Option<usize>);
 type Ops<T> = (Gemm<T>, Trsm<T>, fn(T) -> T, T, &'static LocalKey<RefCell<Vec<T>>>); // gemm, trsm, abs, one, scratch
-static O64: Ops<f64> = (crate::gemm_f64, crate::trsm_f64, f64::abs, 1.0, &S64);
-static O32: Ops<f32> = (crate::gemm_f32, crate::trsm_f32, f32::abs, 1.0, &S32);
+static O64: Ops<f64> = (crate::gemm_f64, crate::level3::trsm_width_f64, f64::abs, 1.0, &S64);
+static O32: Ops<f32> = (crate::gemm_f32, crate::level3::trsm_width_f32, f32::abs, 1.0, &S32);
 thread_local! { static S64: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) }; }
 thread_local! { static S32: RefCell<Vec<f32>> = const { RefCell::new(Vec::new()) }; }
 /// Double-precision LU with partial pivoting of the column-major `m x n` matrix `A`: `A = P L U` in place (`L` unit
@@ -135,7 +135,7 @@ where T: Copy + Send + Sync + PartialOrd + Sub<Output = T> + Mul<Output = T> + D
         let prepare = |cols: &mut [T], dst: &mut [T]| {
             let count = dst.len()/n1;
             plaswp(cols, lda, count, p1, 0);
-            trsm(ColMajor, Left, Uplo::Lower, NoTrans, Diag::Unit, n1, count, one, lf, lda, cols, lda);
+            trsm(ColMajor, Left, Uplo::Lower, NoTrans, Diag::Unit, n1, count, one, lf, lda, cols, lda, Some(c));
             for (x,y) in cols.chunks(lda).zip(dst.chunks_exact_mut(n1)) { y.copy_from_slice(&x[..n1]) }
         };
         // For wide updates, use one pool dispatch for pivot propagation, the
@@ -152,7 +152,10 @@ where T: Copy + Send + Sync + PartialOrd + Sub<Output = T> + Mul<Output = T> + D
     };
     let work = m.saturating_mul(n1).saturating_mul(n2);
     // Tall, short panels can pay for four workers even when the update is only 32 columns wide.
+    // A wide or incomplete NN update takes one continuous dot. Do not cut
+    // it into column strips that switch to two independent K partials.
     if t > 1 && ((64..=128).contains(&n1) && n2 >= 64 && work >= 1 << 21
+              && (n1 == 64 || n2 % 4 == 0 && n <= m)
               || n1 == 32 && n2 >= 32 && n2 <= 64 && work >= 1 << 20) {
         let w = match n2.div_ceil(t) { 0..=8 => 8, 9..=12 => 12, c => c.div_ceil(12).min(4) * 12 };
         strips(r, lda, n2, w, &upd); // independent column strips, each with its own A12 scratch
@@ -171,7 +174,7 @@ fn getrs<T: Copy>(o: Ops<T>, trans: Transpose, n: usize, nrhs: usize, a: &[T], l
     assert!(ipiv[..n].iter().enumerate().all(|(i,&p)| (i..n).contains(&p)), "invalid getrs pivot");
     let (nt, l, u) = (trans == NoTrans, (Uplo::Lower, Diag::Unit), (Uplo::Upper, Diag::NonUnit));
     if nt { laswp(b, ldb, nrhs, &ipiv[..n], 0, false) } // NoTrans: P^T B, L, U; Trans: U^T, L^T, then P
-    for (uplo, diag) in if nt { [l, u] } else { [u, l] } { o.1(ColMajor, Left, uplo, trans, diag, n, nrhs, o.3, a, lda, b, ldb) }
+    for (uplo, diag) in if nt { [l, u] } else { [u, l] } { o.1(ColMajor, Left, uplo, trans, diag, n, nrhs, o.3, a, lda, b, ldb, None) }
     if !nt { laswp(b, ldb, nrhs, &ipiv[..n], 0, true) }
 }
 /// Inverts `A` in place from the `n x n` factorization `A = P L U` of [`getrf_f64`] (LAPACK `dgetri`): `U` is
@@ -235,7 +238,7 @@ where T: Copy + Send + Sync + Into<f64> + PartialOrd + Sub<Output = T> + Mul<Out
             }
             let (l, r) = a.split_at_mut(if j + jb == n { a.len() } else { (j + jb) * lda });
             if j + jb < n { gemm(ColMajor, NoTrans, NoTrans, n, jb, n - j - jb, zero - one, r, lda, &s[j + jb..], n, one, &mut l[j * lda..], lda) }
-            trsm(ColMajor, crate::Side::Right, Uplo::Lower, NoTrans, Diag::Unit, n, jb, one, &s[j..], n, &mut l[j * lda..], lda);
+            trsm(ColMajor, crate::Side::Right, Uplo::Lower, NoTrans, Diag::Unit, n, jb, one, &s[j..], n, &mut l[j * lda..], lda, None);
             if j == 0 { break }
             j -= nb;
         }
@@ -284,7 +287,7 @@ where T: Copy + Send + Sync + Into<f64> + PartialOrd + Sub<Output = T> + Mul<Out
     let n1 = (n / 2 / 8 * 8).max(8);
     let n2 = n - n1;
     let (l, r) = a.split_at_mut(n1 * lda);
-    trsm(ColMajor, Left, Uplo::Upper, NoTrans, Diag::NonUnit, n1, n2, zero - one, l, lda, r, lda);
+    trsm(ColMajor, Left, Uplo::Upper, NoTrans, Diag::NonUnit, n1, n2, zero - one, l, lda, r, lda, None);
     if s.len() < n2 * n2 { s.resize(n2 * n2, zero) }
     // U22 shares columns with U12. Copy only its upper triangle.
     if n2 >= 512 && crate::pool::threads() > 1 {
@@ -299,7 +302,7 @@ where T: Copy + Send + Sync + Into<f64> + PartialOrd + Sub<Output = T> + Mul<Out
     } else {
         for j in 0..n2 { s[j*n2..][..=j].copy_from_slice(&r[n1+j*lda..][..=j]) }
     }
-    trsm(ColMajor, crate::Side::Right, Uplo::Upper, NoTrans, Diag::NonUnit, n1, n2, one, &s[..n2 * n2], n2, r, lda);
+    trsm(ColMajor, crate::Side::Right, Uplo::Upper, NoTrans, Diag::NonUnit, n1, n2, one, &s[..n2 * n2], n2, r, lda, None);
     trtri(o, s, n1, l, lda, pending.as_deref_mut());
     trtri(o, s, n2, &mut r[n1..], lda, pending);
 }
@@ -394,7 +397,7 @@ where T: Copy + Send + Sync + PartialOrd + Sub<Output=T> + Mul<Output=T> + Div<O
     // A single right solve would change that grouping on short row strips.
     let h=b/2;
     let (x,y)=p.split_at_mut(m*h);
-    let solve=|u:&[T],r:&mut [T]| trsm(ColMajor,crate::Side::Right,Uplo::Upper,NoTrans,Diag::NonUnit,m-b,h,one,u,b,&mut r[b..],m);
+    let solve=|u:&[T],r:&mut [T]| trsm(ColMajor,crate::Side::Right,Uplo::Upper,NoTrans,Diag::NonUnit,m-b,h,one,u,b,&mut r[b..],m, None);
     solve(&d,x);
     let jobs=Mutex::new(y.chunks_mut(8*m).zip(d[b*h..].chunks(8*b)));
     pool::run(t,&|| loop {
@@ -435,4 +438,28 @@ fn predicted_panel_keeps_half_ulp_updates_and_rejects_ties() {
     a[512]=1.; let before=a.clone();
     assert!(!predicted_panel(O64,&mut Vec::new(),m,&mut a,ld,&piv));
     assert_eq!(a,before);
+}
+
+#[test]
+fn lu_strips_keep_cancelling_terms_together() {
+    // At 512 the cancellation is in the triangular solve. At 256 it is in
+    // the rectangular Schur update. The two positive terms overflow alone.
+    let h = 2f64.powi(1023);
+    for (m, n, j) in [(512,512,256), (256,257,128), (256,260,128), (512,257,128)] {
+        let ld = m + 3;
+        let mut a = vec![f64::NAN; (n-1)*ld+m];
+        for (k,col) in a.chunks_mut(ld).enumerate() {
+            col[..m].fill(0.);
+            if k < m { col[k] = 1.; }
+        }
+        for (i,v) in [(0,-0.75), (64,0.75), (65,0.75)] {
+            a[128+i*ld] = v;
+            a[i+j*ld] = 1.5*h;
+        }
+        let mut piv = vec![0; m.min(n)];
+        getrf_f64(m,n,&mut a,ld,&mut piv).unwrap();
+        assert_eq!(a[128+j*ld], -1.125*h);
+        assert!(piv.iter().enumerate().all(|(i,&p)| i == p));
+        assert!(a.chunks(ld).all(|c| c[..m].iter().all(|v| v.is_finite()) && c[m..].iter().all(|v| v.is_nan())));
+    }
 }

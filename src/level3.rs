@@ -37,16 +37,28 @@ thread_local! {
 /// Splitting right-hand sides across threads can change GEMM summation order and last-bit rounding.
 pub fn trsm_f64(layout: Layout, side: Side, uplo: Uplo, transa: Transpose, diag: Diag, m: usize, n: usize,
                 alpha: f64, a: &[f64], lda: usize, b: &mut [f64], ldb: usize) {
+    trsm_width_f64(layout, side, uplo, transa, diag, m, n, alpha, a, lda, b, ldb, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn trsm_width_f64(layout: Layout, side: Side, uplo: Uplo, transa: Transpose, diag: Diag, m: usize, n: usize,
+                alpha: f64, a: &[f64], lda: usize, b: &mut [f64], ldb: usize, width: Option<usize>) {
     let direct: Direct<f64> = (8, crate::ukr::bismuth_ukr_f64_8x4_direct::<false>, crate::ukr::bismuth_ukr_f64_8x6_direct);
-    S64.with(|s| trsm(crate::gemm_f64, &mut s.borrow_mut(), (layout, side, uplo, transa, diag), m, n, alpha, 1.0, Some(leaf8_f64), direct, a, lda, b, ldb))
+    S64.with(|s| trsm(crate::gemm_f64, &mut s.borrow_mut(), (layout, side, uplo, transa, diag), m, n, alpha, 1.0, Some(leaf8_f64), direct, a, lda, b, ldb, width))
 }
 
 /// Single-precision TRSM. Same contract as [`trsm_f64`].
 #[allow(clippy::too_many_arguments)]
 pub fn trsm_f32(layout: Layout, side: Side, uplo: Uplo, transa: Transpose, diag: Diag, m: usize, n: usize,
                 alpha: f32, a: &[f32], lda: usize, b: &mut [f32], ldb: usize) {
+    trsm_width_f32(layout, side, uplo, transa, diag, m, n, alpha, a, lda, b, ldb, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn trsm_width_f32(layout: Layout, side: Side, uplo: Uplo, transa: Transpose, diag: Diag, m: usize, n: usize,
+                alpha: f32, a: &[f32], lda: usize, b: &mut [f32], ldb: usize, width: Option<usize>) {
     let direct: Direct<f32> = (16, crate::ukr::bismuth_ukr_f32_16x4_direct::<false>, crate::ukr::bismuth_ukr_f32_16x6_direct);
-    S32.with(|s| trsm(crate::gemm_f32, &mut s.borrow_mut(), (layout, side, uplo, transa, diag), m, n, alpha, 1.0, Some(leaf16_f32), direct, a, lda, b, ldb))
+    S32.with(|s| trsm(crate::gemm_f32, &mut s.borrow_mut(), (layout, side, uplo, transa, diag), m, n, alpha, 1.0, Some(leaf16_f32), direct, a, lda, b, ldb, width))
 }
 
 /// LU also uses this width to interleave swaps and copies with each independent solve.
@@ -62,7 +74,7 @@ pub(crate) fn left_width(d: usize, o: usize, t: usize) -> usize {
 /// Checks, maps row-major to column-major (flip side and uplo, swap m and n), scales by alpha, solves.
 #[allow(clippy::too_many_arguments)]
 fn trsm<T>(g: Gemm<T>, s: &mut Vec<T>, (layout, side, uplo, transa, diag): (Layout, Side, Uplo, Transpose, Diag),
-           m: usize, n: usize, alpha: T, one: T, leaf: Option<Leaf<T>>, direct: Direct<T>, a: &[T], lda: usize, b: &mut [T], ldb: usize)
+           m: usize, n: usize, alpha: T, one: T, leaf: Option<Leaf<T>>, direct: Direct<T>, a: &[T], lda: usize, b: &mut [T], ldb: usize, width: Option<usize>)
 where T: Copy + PartialEq + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output = T> + Send + Sync {
     let row = layout == Layout::RowMajor;
     let (m, n, left) = if row { (n, m, side == Side::Right) } else { (m, n, side == Side::Left) };
@@ -85,7 +97,9 @@ where T: Copy + PartialEq + Add<Output = T> + Sub<Output = T> + Mul<Output = T> 
     // A normalized triangular factor may have its diagonal explicitly stored.
     // Amortize the check across RHS vectors. An implicit diagonal is never read.
     let unit = diag == Diag::Unit || (o >= 4 && (0..d).all(|j| a[j*lda+j] == one));
-    rec(g, s, (left, lower != tr, lower, transa, unit, one, leaf, &direct), d, o, a, lda, b, ldb);
+    // LU prepares disjoint column strips. Keep the width of the entire update
+    // for arithmetic dispatch while all slice extents use the local width.
+    solve_strip(g, s, (left, lower != tr, lower, transa, unit, one, leaf, &direct), d, o, a, lda, b, ldb, width.unwrap_or(o));
 }
 
 /// Column-major solve on dimension `d` (`o`: B's other one); `p` = (left, op(A) lower, stored lower, transa, unit, one, leaf, direct).
