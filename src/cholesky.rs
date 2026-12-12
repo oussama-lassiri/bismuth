@@ -11,9 +11,10 @@ type Trsm<T> = fn(crate::Layout, Side, Uplo, Transpose, Diag, usize, usize, T, &
 type Syrk<T> = fn(crate::Layout, Uplo, Transpose, usize, usize, T, &[T], usize, T, &mut [T], usize);
 type Gemm<T> = fn(crate::Layout, Transpose, Transpose, usize, usize, usize, T, &[T], usize, &[T], usize, T, &mut [T], usize);
 type Packed<T> = fn(bool, bool, usize, usize, T, &[T], usize, T, &mut [T], usize) -> bool;
-type Ops<T> = (Trsm<T>, Syrk<T>, Gemm<T>, fn(T) -> T, T, Packed<T>); // (trsm, syrk, gemm, sqrt, one, packed syrk)
-const F64: Ops<f64> = (crate::trsm_f64, crate::syrk_f64, crate::gemm_f64, f64::sqrt, 1.0, crate::blis::syrk_f64);
-const F32: Ops<f32> = (crate::trsm_f32, crate::syrk_f32, crate::gemm_f32, f32::sqrt, 1.0, crate::blis::syrk_f32);
+type Cross<T> = fn(bool, usize, usize, &[T], usize, &mut [T], usize);
+type Ops<T> = (Trsm<T>, Syrk<T>, Gemm<T>, fn(T) -> T, T, Packed<T>, Cross<T>); // (trsm, syrk, gemm, sqrt, one, packed syrk, triangular product)
+const F64: Ops<f64> = (crate::trsm_f64, crate::syrk_f64, crate::gemm_f64, f64::sqrt, 1.0, crate::blis::syrk_f64, crate::blis::cross_f64);
+const F32: Ops<f32> = (crate::trsm_f32, crate::syrk_f32, crate::gemm_f32, f32::sqrt, 1.0, crate::blis::syrk_f32, crate::blis::cross_f32);
 
 /// Factors the `n x n` `A` in place; on `Err` the factorization stopped at that column.
 pub fn potrf_f64(uplo: Uplo, n: usize, a: &mut [f64], lda: usize) -> Result<(), usize> { potrf(&F64, uplo, n, a, lda) }
@@ -282,6 +283,10 @@ where T: Copy + PartialOrd + Add<Output = T> + Sub<Output = T> + Mul<Output = T>
             }
         }
         return inverse_wide || wide_cross(w);
+    }
+    if n1 > 128 && crate::pool::threads() == 1 && is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") {
+        (o.6)(l, n1, n2, &a[off..], lda, w, ldw);
+        return wide_cross(w)
     }
     // W21 = −W22 (L21 W11). Keep BLIS's balanced K boundaries and skip only whole zero
     // rectangles. If a separate short tail could select direct NN (64-term chunks), stay dense.

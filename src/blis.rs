@@ -392,15 +392,42 @@ fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T,
         return;
     }
     if let Some(lower) = tri {
-        serial::<T, MR, NR, true>(ukr, buf, m, n, k, kb, mb, (rsa, csa, rsb, csb), alpha, a, b, beta, c, ldc, lower);
+        serial::<T, MR, NR, true, false>(ukr, buf, m, n, k, kb, mb, (rsa, csa, rsb, csb), alpha, a, b, beta, c, ldc, lower);
     } else {
-        serial::<T, MR, NR, false>(ukr, buf, m, n, k, kb, mb, (rsa, csa, rsb, csb), alpha, a, b, beta, c, ldc, false);
+        serial::<T, MR, NR, false, false>(ukr, buf, m, n, k, kb, mb, (rsa, csa, rsb, csb), alpha, a, b, beta, c, ldc, false);
     }
+}
+/// Invert a block triangular factor with W21 = −W22 (L21 W11).
+/// The caller checks scaling and provides lower W or transposed storage for L.
+pub(crate) fn cross_f64(l: bool, n1: usize, n2: usize, a: &[f64], lda: usize, w: &mut [f64], ldw: usize) {
+    cross::<f64,8,384>(bismuth_ukr_f64_8x6,&BUF64,l,n1,n2,a,lda,w,ldw)
+}
+pub(crate) fn cross_f32(l: bool, n1: usize, n2: usize, a: &[f32], lda: usize, w: &mut [f32], ldw: usize) {
+    cross::<f32,16,512>(bismuth_ukr_f32_16x6,&BUF32,l,n1,n2,a,lda,w,ldw)
+}
+#[allow(clippy::too_many_arguments)]
+fn cross<T, const MR: usize, const KC: usize>(ukr: unsafe fn(usize,*const T,*const T,*mut T,usize,T,T),
+          buf: &'static std::thread::LocalKey<RefCell<(Vec<T>, Vec<T>)>>, l: bool, n1: usize, n2: usize,
+          a: &[T], lda: usize, w: &mut [T], ldw: usize)
+    where T: Copy + PartialEq + From<i8> + core::ops::Add<Output=T> + core::ops::Mul<Output=T> {
+    assert!(is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma"));
+    let n = n1.checked_add(n2).unwrap();
+    assert!(n1 > 0 && n2 > 0 && ldw >= n && w.len() >= (n-1).checked_mul(ldw).unwrap().checked_add(n).unwrap());
+    let (r,c,rs,cs) = if l { (n2,n1,1,lda) } else { (n1,n2,lda,1) };
+    assert!(lda >= r && a.len() >= (c-1).checked_mul(lda).unwrap().checked_add(r).unwrap());
+    let (zero, mb) = (T::from(0), n2.div_ceil(n2.div_ceil(MC)).next_multiple_of(MR));
+    let kb = |k: usize| k.div_ceil(k.div_ceil(KC));
+    let mut t = vec![zero; n1*n2];
+    serial::<T,MR,6,false,true>(ukr,buf,n2,n1,n1,kb(n1),mb,(rs,cs,1,ldw),
+                                T::from(1),a,w,zero,&mut t,n2,false);
+    let (w0,w1) = w.split_at_mut(n1*ldw);
+    serial::<T,MR,6,false,true>(ukr,buf,n2,n1,n2,kb(n2),mb,(1,ldw,1,n2),
+                                T::from(-1),&w1[n1..],&t,zero,&mut w0[n1..],ldw,true);
 }
 /// The single-threaded packed path (its own function so edits elsewhere in `gemm` never move its code).
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-fn serial<T, const MR: usize, const NR: usize, const TRI: bool>(ukr: unsafe fn(usize, *const T, *const T, *mut T, usize, T, T),
+fn serial<T, const MR: usize, const NR: usize, const TRI: bool, const CUT: bool>(ukr: unsafe fn(usize, *const T, *const T, *mut T, usize, T, T),
         buf: &'static std::thread::LocalKey<RefCell<(Vec<T>, Vec<T>)>>, m: usize, n: usize, k: usize, kb: usize, mb: usize,
         (rsa, csa, rsb, csb): (usize, usize, usize, usize), alpha: T, a: &[T], b: &[T], beta: T, c: &mut [T], ldc: usize, lower: bool)
     where T: Copy + PartialEq + From<i8> + core::ops::Add<Output = T> + core::ops::Mul<Output = T> {
@@ -417,7 +444,17 @@ fn serial<T, const MR: usize, const NR: usize, const TRI: bool>(ukr: unsafe fn(u
                 for (jr, ir) in (0..nc).step_by(NR).flat_map(|jr| (0..mc).step_by(MR).map(move |ir| (jr, ir))) {
                     let (mr, nr, c0) = (MR.min(mc - ir), NR.min(nc - jr), (jc + jr) * ldc + ic + ir);
                     // Panel ir/MR of A starts at ir*kc, panel jr/NR of B at jr*kc; the slices check MR*kc / NR*kc values.
-                    let (ap, bp) = (pa[oa + ir * kc..oa + (ir + MR) * kc].as_ptr(), pb[ob + jr * kc..ob + (jr + NR) * kc].as_ptr());
+                    // CUT products have a lower-triangular left or right factor. Skip
+                    // only the zero prefix or suffix inside this same balanced K block.
+                    let start = if CUT && !lower { (jc+jr).saturating_sub(pc).min(kc) } else { 0 };
+                    let end = if CUT && lower { (ic+ir+mr).saturating_sub(pc).min(kc) } else { kc };
+                    if CUT && end == start {
+                        // Only the first product can start with an empty panel. Its destination is zeroed.
+                        continue
+                    }
+                    let (ap, bp) = (pa[oa+ir*kc+start*MR..oa+ir*kc+end*MR].as_ptr(),
+                                    pb[ob+jr*kc+start*NR..ob+jr*kc+end*NR].as_ptr());
+                    let kc = end - start;
                     let active = |i: usize, j: usize| !TRI || if lower { ic+ir+i >= jc+jr+j } else { ic+ir+i <= jc+jr+j };
                     let (lo, hi) = (active(mr-1, 0), active(0, nr-1));
                     if !lo && !hi { continue; }

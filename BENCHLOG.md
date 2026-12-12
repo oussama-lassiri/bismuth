@@ -836,6 +836,12 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.19 / 172.39. Four AVX2/FMA s
 TRSM f64, 1 (1t) at 1024 / 2048 / 4096 (+3.10%). Median ms before 16.633 / 120.319 / 913.392, after 15.724 / 116.519 / 910.338, OpenBLAS 16.246 / 121.361 / 942.414. Largest reported error 1.1e-15.
 TRSM f32, 1 (1t) at 1024 / 2048 / 4096 (+0.26%). Median ms before 8.044 / 59.033 / 435.927, after 8.072 / 58.364 / 436.016, OpenBLAS 7.210 / 53.608 / 412.363. Largest reported error 4.7e-07.
 
+## Row 87 (P-H9) trim structural zeros inside each triangular product tile
+
+2026-12-12 · P-H9 on 213207a · tested tree `ebca5bddc0` · load 4.11 · gate PASS 56/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.05 / 172.37. Each cut stays within its original balanced K panel. The scale fallback is unchanged. The 104-case comparison found no bit changes. The 4096³ inversion paired milliseconds were 655.975 vs 673.276, 657.474 vs 671.147, 657.573 vs 664.379. Paired controls P-L7s-1t against P-H9-1t,P-H9b-1t,P-H9c-1t. Geometric mean throughput change +10.94% across 3 shapes. All measurements retained.
+POTRI f64, 1 (1t) at 1024 / 2048 / 4096 (+10.94%). Median ms before 16.544 / 108.841 / 707.613, after 14.798 / 95.926 / 657.474, OpenBLAS 13.163 / 90.163 / 671.147. Largest reported error 1.28e-15.
+
 ## Killed hypotheses
 
 - T15, inlined f64 substitution. The four specializations did 104 vector stack accesses and escaped the named spill scan. Rejected. The one-tile variant has zero vector stack accesses. Its first standalone pilot against T14 gained 2.95% across three single-core sizes. The final candidate on the current T17 driver is separately measured below.
