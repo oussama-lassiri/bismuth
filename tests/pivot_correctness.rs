@@ -92,6 +92,15 @@ fn cz(n: usize, lda: usize, zc: Option<usize>, s: &mut u64) {
     assert!(xn.is_finite() && res <= bound * an * xn, "zgetri n={n}: |A X - I| {res:e} |X| {xn:e}");
 }
 #[test]
+fn parallel_pivot_strips_with_short_final_columns() {
+    // At 769, the first 737² by 32 rook update and the 769 by 192 inverse
+    // panel both qualify for parallel work. The last row strip has length 1.
+    let mut seed = 0xc07db10c;
+    rook(769, 772, |_| false, false, Ok(()), &mut seed);
+    cz(769, 774, None, &mut seed);
+}
+
+#[test]
 fn complex_factors_and_inverse() {
     let s = &mut 0xc0ffee;
     for n in [1, 2, 3, 9, 17, 33, 65, 129, 257] { for lda in [n, n + 2] { cz(n, lda, None, s) } }

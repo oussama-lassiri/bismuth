@@ -996,6 +996,11 @@ GETRF f64, 24 (24c) at 1024 / 2048 / 4096 (+4.05%). Median ms before 3.051 / 13.
 2026-12-12 · P-Qstrip on 11c62f6 · tested tree `78d66c5ae8` · load 4.24 · gate PASS 10/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.99 / 171.26. The eight-core pilot gained 1.13%. Integrated three-run medians won 25 of 26 throughput rows. Eight P-cores, GFLOP/s Bismuth vs paired OpenBLAS for f64 / f32 were 550.32 / 1143.39 vs 532.31 / 1142.72 at 1024 and 574.21 / 1185.51 vs 570.22 / 1194.10 at 2048. The four Bismuth medians improved 0.30% geometrically over MidMT. 24-core 2048 measured 850.49 / 1781.53. The fixed handoff only applies to full panels. Partial groups retain the old loop. The small margins can change sign under ordinary variation. The separate QsU trial combining unit scaling with this loop lost 2.32% against P-G18 across four 8P medians, including a 500.13 vs 574.03 miss at 2048 f64, and was dropped.
 
+## Row 109 (P-RKZtest) exercise parallel rook and complex pivot tails
+
+2026-12-12 · P-RKZtest on 4209178 · tested tree `0f6518f237` · load 5.57 · gate PASS 9/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.82 / 172.42. Two 769-row cases use minimally backed, padded columns. The analytic reconstruction and inverse check reach the multicore size thresholds, including a one-row final strip, and remain valid on a single worker. This is coverage only.
+
 ## Killed hypotheses
 
 - T23 and T23b put eight right-solve columns in four-wide AVX2 registers. Both passed disassembly and spill checks. Direct tile addressing reduced the four kernels from 3,647 to 2,623 bytes. Single-core POTRF 1024 / 2048 measured 6.545 / 45.244 ms against 6.718 / 45.978, then 6.447 / 44.466 ms against 6.663 / 44.826. Both missed the 5% goal. No new kernels retained.
