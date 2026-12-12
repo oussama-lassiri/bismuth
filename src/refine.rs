@@ -258,45 +258,52 @@ fn correct(n: usize, r: &mut [f64], norm: f64, m: &mut [f32], piv: &[usize]) -> 
     for (i,&j) in piv.iter().enumerate() { q.swap(i,j); }
     let h: Vec<_> = (0..n).map(|i| r[i*(n+1)]).collect();
     let t = if r.len() >= 1 << 18 { crate::pool::threads() } else { 1 };
-    // Produce the f32 off-diagonal plane as we form Z. Each worker owns
-    // both representations of a column, and rejects nonfinite cast results.
-    let mut w = vec![0f32; r.len()];
+    // Bound the two temporary f32 planes to 16 MiB each, or one column.
+    // Every strip uses the same full K range and the same residual scale.
+    let width = n.min(((1<<22)/n).max(1));
+    let (mut w, mut y) = (vec![0f32; n*width], vec![0f32; n*width]);
+    let e: Vec<_> = (0..n).map(|i| std::mem::take(&mut m[i+q[i]*n])).collect();
     let scale = 1. / norm;
     let ok = AtomicBool::new(true);
-    let work = Mutex::new(r.chunks_mut(n).zip(w.chunks_mut(n)).enumerate());
-    crate::pool::run(t, &|| loop {
-        let Some((j, (col, dst))) = work.lock().unwrap().next() else { break };
-        let mut finite = true;
-        for ((z, &v), d) in col.iter_mut().zip(&h).zip(&mut *dst) {
-            *z *= 1. + h[j] + v;
-            *d = (*z * scale) as f32;
-            finite &= d.is_finite();
-        }
-        col[j] = h[j] * (1. + h[j]);
-        dst[j] = 0.;
-        if !finite { ok.store(false, Relaxed); }
-    });
-    if !ok.load(Relaxed) { return false; }
-    let e: Vec<_> = (0..n).map(|i| std::mem::take(&mut m[i+q[i]*n])).collect();
-    let mut y = vec![0f32; r.len()];
-    crate::gemm_f32(ColMajor, NoTrans, NoTrans, n,n,n,1.,m,n,&w,n,0.,&mut y,n);
-    for i in 0..n { m[i+q[i]*n] = e[i]; }
-    // MZ = (M−E) offdiag(Z) + M diag(Z) + E offdiag(Z).
-    let work = Mutex::new(r.chunks_mut(n).enumerate());
-    crate::pool::run(t, &|| {
-        let mut v = vec![0.; n];
-        loop {
-            let Some((j, col)) = work.lock().unwrap().next() else { break };
-            v.copy_from_slice(col);
-            let d = std::mem::take(&mut v[j]);
+    for (p, block) in r.chunks_mut(n*width).enumerate() {
+        let start = p*width;
+        let work = Mutex::new(block.chunks_mut(n).zip(w.chunks_mut(n)).enumerate());
+        crate::pool::run(t, &|| loop {
+            let Some((j, (col, dst))) = work.lock().unwrap().next() else { break };
+            let j = start+j;
             let mut finite = true;
-            for i in 0..n {
-                col[i] = y[i+j*n] as f64 * norm + m[i+j*n] as f64 * d + e[i] as f64 * v[q[i]];
-                finite &= col[i].is_finite();
+            for ((z, &v), d) in col.iter_mut().zip(&h).zip(&mut *dst) {
+                *z *= 1. + h[j] + v;
+                *d = (*z * scale) as f32;
+                finite &= d.is_finite();
             }
+            col[j] = h[j] * (1. + h[j]);
+            dst[j] = 0.;
             if !finite { ok.store(false, Relaxed); }
-        }
-    });
+        });
+        if !ok.load(Relaxed) { break }
+        crate::gemm_f32(ColMajor, NoTrans, NoTrans, n,block.len()/n,n,1.,m,n,&w,n,0.,&mut y,n);
+        // MZ = (M−E) offdiag(Z) + M diag(Z) + E offdiag(Z).
+        let work = Mutex::new(block.chunks_mut(n).enumerate());
+        crate::pool::run(t, &|| {
+            let mut v = vec![0.; n];
+            loop {
+                let Some((j, col)) = work.lock().unwrap().next() else { break };
+                let k = start+j;
+                v.copy_from_slice(col);
+                let d = std::mem::take(&mut v[k]);
+                let mut finite = true;
+                for i in 0..n {
+                    let x = if q[i] == k { e[i] } else { m[i+k*n] };
+                    col[i] = y[i+j*n] as f64 * norm + x as f64 * d + e[i] as f64 * v[q[i]];
+                    finite &= col[i].is_finite();
+                }
+                if !finite { ok.store(false, Relaxed); }
+            }
+        });
+        if !ok.load(Relaxed) { break }
+    }
+    for i in 0..n { m[i+q[i]*n] = e[i]; }
     ok.into_inner()
 }
 
@@ -534,4 +541,35 @@ fn positive_jacobi_and_fallback() {
     assert!(matches!(path,SolvePath::F32Lu | SolvePath::F64Lu));
     assert!(x[n-4..].iter().all(|v| (*v-8.).abs() <= 1e-12));
     assert!((0.0..=1e-14).contains(&err));
+}
+
+#[test]
+fn correction_crosses_plane_boundary() {
+    // At 2049 the second block has only two columns. M = I + 2P, where
+    // the three-cycle P sends the first row to the final column.
+    let n = 2049;
+    let mut piv: Vec<_> = (0..n).collect();
+    piv[..2].fill(n-1);
+    let col = |i| if i == 0 { n-1 } else if i == 1 { 0 } else if i == n-1 { 1 } else { i };
+    let mut m = vec![0f32;n*n];
+    let mut r = vec![0f64;n*n];
+    let h = 2f64.powi(-20);
+    for j in 0..n {
+        m[j+j*n] = 1.;
+        m[j+col(j)*n] += 2.;
+        r[(j+1)%n+j*n] = h;
+    }
+    r[n*n-1] = h;
+    assert!(correct(n, &mut r, 2.*h, &mut m, &piv));
+    for j in 0..n {
+        assert_eq!(m[j+col(j)*n], if col(j)==j { 3. } else { 2. });
+        let src = (j+1)%n;
+        // The last diagonal scales both nonzero off-diagonals that touch
+        // it, and adds a second nonzero to the last column of Z.
+        let z = |i| if i != src && !(i==j && j==n-1) { 0. }
+                    else if j==n-1 || src==n-1 { h*(1.+h) } else { h };
+        for i in 0..n {
+            assert_eq!(r[i+j*n], z(i)+2.*z(col(i)), "row {i}, column {j}");
+        }
+    }
 }
