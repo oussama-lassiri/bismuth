@@ -1342,12 +1342,21 @@ POTRI f64, 24 (24c) at 1024 / 2048 / 4096 (+9.35%). Median ms before 3.803 / 17.
 ## Row 135 (P-H18) use parallel triangular Gram products for mid-sized Cholesky inverses
 
 2026-12-12 · P-H18 on 226fe4d · tested tree `c5f186ef5c` · load 2.88 · gate PASS 4/120.
-Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 86.02 / 174.70. Use the checked parallel path at 512 through 2048 where the inverse factor's unused triangle remains zero. The same cancellation and extreme-range guards still protect the output. Sol reviewed the trigger separately from the packed driver. The 1024 case varied from 3.371 to 4.050 ms, including one loss against OpenBLAS. The 4096 path is unchanged. The two targeted medians improved by 14.8% in geometric mean throughput. The unmodified POTRF control varied as shown.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 86.02 / 174.70. Use the checked parallel path at 512 through 2048 where the inverse factor's unused triangle remains zero. The same cancellation and extreme-range guards still protect the output. Sol reviewed the trigger separately from the packed driver. The 1024 case varied from 3.371 to 4.050 ms, including one loss against OpenBLAS. The 4096 path is unchanged. Across the two targeted sizes, geometric mean throughput increased by 16.1%. The unmodified POTRF control varied as shown.
 Paired controls H17pvA1-24c,H17pvA2-24c,H17pvA3-24c against P-H18-24c,P-H18b-24c,P-H18c-24c. Geometric mean throughput change +4.35% across 6 shapes. All measurements retained.
 POTRF f64, 24 (24c) at 1024 / 2048 / 4096 (-1.40%). Median ms before 1.577 / 5.633 / 33.015, after 1.577 / 5.724 / 33.895, OpenBLAS 1.721 / 7.718 / 47.352. Largest reported error 5.66e-16.
 POTRI f64, 24 (24c) at 1024 / 2048 / 4096 (+10.44%). Median ms before 3.803 / 17.705 / 97.110, after 3.417 / 14.628 / 97.126, OpenBLAS 3.650 / 17.539 / 106.909. Largest reported error 1.83e-15.
 
+## Row 136 (P-Repro) explain the three-run gate and correct the Cholesky comparison
+
+2026-12-12 · P-Repro on abaf969 · tested tree `e281566d3a` · load 1.41 · gate PASS 0/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.61 / 174.85. Restore the read-only script mode after clone. The two targeted P-H18 sizes gained 16.1% in geometric mean throughput, computed as sqrt((3.803/3.417) × (17.705/14.628)) − 1. All timings stay unchanged.
+
 ## Killed hypotheses
+
+- Z41. Doubling the complex panel update to eight rows gave 13 SIMD stack references in the intrinsic version. The assembly version removed all spills but grew the kernel from 385 to 618 bytes. Both forms of the final disassembly had 12 FMAs. The one- and eight-worker probes matched all 760 cases each. Sol checked the dispatch, arithmetic and safety. The 24-core screen measured 11.420 / 53.089 / 308.857 ms for ZGETRF versus 11.597 / 53.292 / 306.664 ms for the three-run reference. This 0.4% geometric gain missed 3%, and ZGETRI was down 1.41%. The four-row kernel stays.
+- N5 and N6. Tried larger private A workspaces when concurrent calls encounter busy packing buffers. The 64 KiB and 32 KiB trials matched the exact numerical probes. Three 24-core nested1 measurements per version gave 16 × 256³ medians of 1.628 and 1.625 ms versus 1.649 ms, below a 2% gain. The unaffected 8 × 512³ medians were 3.890 and 3.918 ms versus 3.815. OpenBLAS used one thread per caller, Bismuth shared up to 24 workers. Kept the original cap.
+- Qreturn. Reversing the column sweep on alternate K panels was safe but lost 0.80% across the four 8P GEMM rows in three runs. The 1024³ f32 median fell from 1141.32 to 1104.26 GFLOP/s. Kept ascending sweeps.
 
 - R2. Copying groups of eight solved panels in the serial right triangular update matched all 148 comparisons for each precision. One-core Cholesky factorization took 6.024 / 42.638 / 317.064 ms at 1024 / 2048 / 4096, versus 6.130 / 43.056 / 313.589 ms for the controls. The 0.54% geometric gain with a slower largest case did not justify the separate 34-line dispatch. No change retained.
 

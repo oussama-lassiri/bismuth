@@ -95,5 +95,13 @@ OPENBLAS_NUM_THREADS=1 cargo run --release --bin bench_openblas
 OPENBLAS_NUM_THREADS=1 cargo run --release --bin bench_dominance
 ```
 
+For the full GEMM gate, use a checkout with a local `main` branch, Bash, Python 3 and GNU binutils. Git records the executable bit but does not preserve the gate's read-only mode. Restore it after cloning.
+
+```sh
+chmod 555 scripts/gate.sh
+./scripts/gate_mt.sh
+```
+
+The wrapper runs the frozen gate once, then repeats the complete throughput suite twice. Look for `MULTIRUN PASS` after the table of 26 medians. The three raw logs stay in the directory printed under `target/gate/`. This checks completeness and correctness. A pass alone says nothing about which library was faster.
 
 Run the optional solver comparison with `cargo run --release --bin bench_dominance -- auto`. It reports pure f64 LU, verified refinement and adaptive solves side by side for dominant and general dense systems. These extra measurements are separate from the 110 standard comparisons.
