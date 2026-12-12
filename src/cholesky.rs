@@ -58,15 +58,23 @@ where T: Copy + PartialOrd + Add<Output = T> + Sub<Output = T> + Mul<Output = T>
             let m = n-j;
             let d = if m < 2*SINGLE { m } else { SINGLE };
             if j != 0 {
-                // A 192-column update splits into four 48-row diagonal leaves in
-                // syrk_rec. Preserve their post-reduction addition, while all
-                // off-diagonal entries start from C as in the recursive GEMMs.
-                let packed = d == SINGLE && {
+                // The last panel may be wider than SINGLE. Follow syrk_rec's
+                // splits to preserve the final addition on every diagonal leaf.
+                let leaf_end = |q| {
+                    let (mut lo, mut hi) = (0, d);
+                    while hi - lo > 64 {
+                        let mid = lo + (hi - lo) / 2 / 16 * 16;
+                        if q < mid { hi = mid } else { lo = mid }
+                    }
+                    hi
+                };
+                if d > SINGLE { u.resize(d*d, zero); }
+                let packed = {
                     // In the first panel, fma(-1, sum, -0) has the sign of
                     // -sum even when sum is zero, just like beta-zero GEMM.
                     let neg_zero = zero * (zero-one);
                     for q in 0..d {
-                        let group = (q/48+1)*48;
+                        let group = leaf_end(q);
                         u[q*d+q..q*d+group].fill(neg_zero);
                         u[q*d+group..(q+1)*d].copy_from_slice(&block[q*lda+group..q*lda+d]);
                     }
@@ -74,7 +82,7 @@ where T: Copy + PartialOrd + Add<Output = T> + Sub<Output = T> + Mul<Output = T>
                 };
                 if packed {
                     for q in 0..d {
-                        let (group, col) = ((q/48+1)*48, &mut block[q*lda..][..d]);
+                        let (group, col) = (leaf_end(q), &mut block[q*lda..][..d]);
                         for i in q..group { col[i] = u[q*d+i]+col[i] }
                         col[group..].copy_from_slice(&u[q*d+group..(q+1)*d]);
                     }

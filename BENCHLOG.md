@@ -943,6 +943,12 @@ ROOK VS GETC2 f64, 24 (24c) at 1024 / 2048 (+70.75%). Median ms before 27.824 / 
 Paired controls MidFair-1t against RK1-1t. Geometric mean throughput change +26.89% across 2 shapes. All measurements retained.
 ROOK VS GETC2 f64, 1 (1t) at 1024 / 2048 (+26.89%). Median ms before 29.853 / 215.213, after 25.770 / 154.838, OpenBLAS 674.363 / 6584.747. Largest reported error 1.03e-14.
 
+## Row 100 (P-P5) pack the final diagonal update for irregular Cholesky panels
+
+2026-12-12 · P-P5 on 43422fc · tested tree `85d159336e` · load 11.07 · gate PASS 20/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.10 / 172.39. The last panel can be up to 383 wide. Follow the same split boundaries as recursive SYRK to preserve the diagonal post-reduction addition. Both precisions matched bit for bit in 152 cases per CPU setting including minimal-length stores and failure indices. The 1024 case improved 4.8% in latency while 2048 slipped 0.8%. Paired controls MidFair-1t against P-P5-1t. Geometric mean throughput change +1.32% across 3 shapes. All measurements retained.
+POTRF f64, 1 (1t) at 1024 / 2048 / 4096 (+1.32%). Median ms before 7.040 / 45.616 / 322.533, after 6.718 / 45.978 / 322.385, OpenBLAS 5.732 / 41.718 / 317.679. Largest reported error 4.89e-16.
+
 ## Killed hypotheses
 
 - Q12 used a 12×4 double-precision tile. The first implementation spilled all twelve accumulators at writeback. Q12b split the beta paths and passed both assembly scans across 19 kernels, but reached only 499.34 GFLOP/s at 2048³ on eight P-cores, against 573.15 for OpenBLAS. The 8×6 kernel stays.
