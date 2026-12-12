@@ -123,13 +123,36 @@ fn potrs<T: Copy>(o: &Ops<T>, uplo: Uplo, n: usize, nrhs: usize, a: &[T], lda: u
     let ts = if uplo == Uplo::Lower { [NoTrans, Trans] } else { [Trans, NoTrans] }; // L then L^T; U^T then U
     for t in ts { (o.0)(ColMajor, Side::Left, uplo, t, Diag::NonUnit, n, nrhs, o.4, a, lda, b, ldb) }
 }
-fn potri<T: Into<f64>>(o: &Ops<T>, range: (f64, f64, fn(f64) -> T), uplo: Uplo, n: usize, a: &mut [T], lda: usize) -> Result<(), usize>
+fn potri<T: Send + Sync + Into<f64>>(o: &Ops<T>, range: (f64, f64, fn(f64) -> T), uplo: Uplo, n: usize, a: &mut [T], lda: usize) -> Result<(), usize>
 where T: Copy + PartialOrd + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output = T> {
     let zero = o.4 - o.4; check("A", a.len(), lda, n, n);
     if let Some(j) = (0..n).find(|&j| bad(a[j + j * lda], zero)) { return Err(j) } else if n == 0 { return Ok(()) }
     // W = L^-1 (dense, zero above the diagonal); A^-1 = L^-T L^-1 = U^-1 U^-T = W^T W, either triangle.
     let mut w = vec![zero; n * n];
-    trtri(o, range, uplo == Uplo::Lower, n, a, lda, &mut w, n);
+    // Independent small diagonal subtrees do too little work to launch a parallel GEMM.
+    // Split W by whole columns so workers can invert these subtrees concurrently.
+    let (t, l) = (crate::pool::threads(), uplo == Uplo::Lower);
+    let cutoff = if t > 1 && n >= 512 { 256 } else { 0 };
+    if cutoff != 0 {
+        let (mut stack, mut jobs, mut j, mut rest) = (vec![n], Vec::new(), 0, &mut w[..]);
+        while let Some(d) = stack.pop() {
+            if d > cutoff {
+                let b = d / 2 / 16 * 16;
+                stack.extend([d-b, b]);
+            } else {
+                let (cols, tail) = rest.split_at_mut(d * n);
+                jobs.push((d, &a[j + j * lda..], &mut cols[j..]));
+                rest = tail;
+                j += d;
+            }
+        }
+        let queue = std::sync::Mutex::new(jobs);
+        crate::pool::run(t, &|| loop {
+            let Some((d, x, y)) = queue.lock().unwrap().pop() else { break };
+            trtri(o, range, l, d, x, lda, y, n, 0);
+        });
+    }
+    trtri(o, range, l, n, a, lda, &mut w, n, cutoff);
     lauum(o, uplo == Uplo::Lower, n, &w, n, a, lda); Ok(())
 }
 /// The `l` triangle of `C <- W^T W`, `W = [X 0; Y Z]` lower in owned zero-padded scratch: C11 = X^T X + Y^T Y,
@@ -158,13 +181,15 @@ fn trmm<T: Copy + Sub<Output = T>>(o: &Ops<T>, l: bool, m: usize, k: usize, z: &
     trmm(o, l, m2, k, &z[m1 + m1 * ldz..], ldz, &y[m1..], ldy, &mut c[if l { m1 } else { m1 * ldc }..], ldc);
 }
 /// `W <- L^-1` out of place. Report whether W contains magnitudes outside the GEMM range.
-fn trtri<T: Into<f64>>(o: &Ops<T>, (small, large, cast): (f64, f64, fn(f64) -> T), l: bool, n: usize,
-            a: &[T], lda: usize, w: &mut [T], ldw: usize) -> bool
+fn trtri<T: Send + Sync + Into<f64>>(o: &Ops<T>, (small, large, cast): (f64, f64, fn(f64) -> T), l: bool, n: usize,
+            a: &[T], lda: usize, w: &mut [T], ldw: usize, cutoff: usize) -> bool
 where T: Copy + PartialOrd + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output = T> {
     let (one, zero, id) = (o.4, o.4 - o.4, at(l, lda));
     // Reserve room for two-factor products at the low end and two matrix products at the high end.
     let wide = |x: T| { let x = x.into().abs(); (x != 0.) & ((x < small) | !(x <= large)) };
     let wide_slice = |xs: &[T]| xs.iter().fold(false, |risk, &x| risk | wide(x));
+    // A precomputed diagonal still has to report its generated extremes to this parent.
+    if n <= cutoff { return (0..n).any(|j| wide_slice(&w[j*ldw+j..][..n-j])); }
     if n <= 32 {
         let source_wide = (0..n).any(|j| wide_slice(if l { &a[j*lda+j..][..n-j] } else { &a[j*lda..][..j+1] }));
         let mut inverse_wide = false;
@@ -184,11 +209,23 @@ where T: Copy + PartialOrd + Add<Output = T> + Sub<Output = T> + Mul<Output = T>
         return inverse_wide;
     }
     let (n1, n2) = (n / 2 / 16 * 16, n - n / 2 / 16 * 16);
-    let inverse_wide = trtri(o, (small, large, cast), l, n1, a, lda, w, ldw)
-        | trtri(o, (small, large, cast), l, n2, &a[n1+n1*lda..], lda, &mut w[n1+n1*ldw..], ldw);
+    let inverse_wide = trtri(o, (small, large, cast), l, n1, a, lda, w, ldw, cutoff)
+        | trtri(o, (small, large, cast), l, n2, &a[n1+n1*lda..], lda, &mut w[n1+n1*ldw..], ldw, cutoff);
     let (off, rows, cols) = if l { (n1, n2, n1) } else { (n1 * lda, n1, n2) };
-    let wide_cross = |w: &[T]| n < ldw && (0..n1).any(|j| wide_slice(&w[j*ldw+n1..][..n2])); // report to parent only
-    if inverse_wide || (0..cols).any(|j| wide_slice(&a[off+j*lda..][..rows])) {
+    let wide_rect = |x: &[T], r: usize, c: usize, ld: usize| {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
+        let test = |j| wide_slice(&x[j*ld..][..r]);
+        if cutoff == 0 || r*c < 1<<18 { return (0..c).any(test); }
+        let (next, risk) = (AtomicUsize::new(0), AtomicBool::new(false));
+        crate::pool::run(crate::pool::threads(), &|| while !risk.load(Relaxed) {
+            let j = next.fetch_add(8, Relaxed);
+            if j >= c { break }
+            if (j..c.min(j+8)).any(test) { risk.store(true, Relaxed); }
+        });
+        risk.load(Relaxed)
+    };
+    let wide_cross = |w: &[T]| n < ldw && wide_rect(&w[n1..], n2, n1, ldw);
+    if inverse_wide || wide_rect(&a[off..], rows, cols, lda) {
         for (j, col) in w.chunks_mut(ldw).take(n1).enumerate() {
             for i in n1..n {
                 col[i] = cast(inverse_dot((j..i).map(|k| (a[id(i,k)], col[k])), a[id(i,i)]));

@@ -803,6 +803,12 @@ Isolated timing protocol, 24 cores. Each entry gives milliseconds and Bismuth’
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.89 / 171.68. Both triangles use the backend's balanced panel boundaries. Exceptional inputs switch to exponent-aligned products with one final rounding of the quotient. Verified representable underflow, overflow and cancellation cases on the original minimum-length storage. Net +90 code lines. Paired controls P-G18-1t against P-H5r-1t. Geometric mean throughput change +15.91% across 3 shapes. All measurements retained.
 POTRI f64, 1 (1t) at 1024 / 2048 / 4096 (+15.91%). Median ms before 17.640 / 125.164 / 906.657, after 16.941 / 106.926 / 709.641, OpenBLAS 13.164 / 89.949 / 666.115. Largest reported error 1.28e-15.
 
+## Row 82 (P-H6r) distribute triangular inverse updates and scale checks across the pool
+
+2026-12-12 · P-H6r on a7c1050 · tested tree `36acd572b1` · load 3.77 · gate PASS 53/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.06 / 172.45. The small and exceptional-range branches retain H5r arithmetic. Worker slices are disjoint. Pool participation still falls below the requested CPU count on these rows. Paired controls P-H5r-24c against P-H6r-24c. Geometric mean throughput change +21.66% across 3 shapes. All measurements retained.
+POTRI f64, 24 (24c) at 1024 / 2048 / 4096 (+21.66%). Median ms before 9.777 / 35.479 / 169.044, after 7.225 / 29.639 / 152.077, OpenBLAS 3.726 / 17.710 / 110.521. Largest reported error 1.28e-15.
+
 ## Killed hypotheses
 
 - H2, H2b. Two solves in place of triangular inversion products lost representable f32 terms. At n=33 with diagonal 1e-4, 1e8, 1e-8 on rows 0,16,17 the first solve rounded 2e-46 to zero. A fourth-power screen did not catch the loss. Rejected before timing.
