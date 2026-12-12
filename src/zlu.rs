@@ -221,23 +221,48 @@ pub fn zgetri(n: usize, a: &mut [[f64; 2]], lda: usize, ipiv: &[usize]) -> Resul
     let mut j = (n - 1) / nb * nb;
     loop { // X[:, j..j+jb] = (U^-1[:, j..j+jb] - X[:, j+jb..] L[j+jb.., j..j+jb]) L[j..j+jb, j..j+jb]^-1
         let jb = nb.min(n - j);
-        for c in 0..jb {
-            let i = j + c + 1;
-            let col = &mut a[(j + c) * lda..][i..n];
-            w[c * n..][i..n].copy_from_slice(col);
-            col.fill(ZERO);
-        }
+        let tile = 8.min(jb);
+        let chunks = a[j * lda..].chunks_mut(tile*lda).zip(w.chunks_mut(tile*n))
+            .enumerate().take(jb.div_ceil(tile));
+        let jobs = std::sync::Mutex::new(chunks);
+        let threads = if n*jb >= 1<<17 { crate::pool::threads().min(jb.div_ceil(tile)) } else { 1 };
+        crate::pool::run(threads, &|| loop {
+            let Some((q,(cols, buf))) = jobs.lock().unwrap().next() else { break };
+            for (p,(col, dst)) in cols.chunks_mut(lda).zip(buf.chunks_mut(n)).take(jb-q*tile).enumerate() {
+                let i = j + q*tile + p + 1;
+                dst[i..].copy_from_slice(&col[i..n]);
+                col[i..n].fill(ZERO);
+            }
+        });
         let (l, r) = a.split_at_mut(if j + jb == n { a.len() } else { (j + jb) * lda });
         if j + jb < n { zgemm(ColMajor, NoTrans, NoTrans, n, jb, n - j - jb, NEG, r, lda, &w[j + jb..], n, ONE, &mut l[j * lda..], lda) }
         trsm_rlu(n, jb, &mut l[j * lda..], lda, &w[j..], n);
         if j == 0 { break }
         j -= nb;
     }
-    for j in (0..n - 1).rev() {
-        let p = ipiv[j];
-        if p != j {
-            let (lo, hi) = a.split_at_mut(p * lda);
-            lo[j * lda..][..n].swap_with_slice(&mut hi[..n]);
+    if n >= 512 && crate::pool::threads() > 1 {
+        // Replay the reverse permutation on independent row strips. Workers
+        // take disjoint slices of every column, including the last short strip.
+        let rows = std::sync::Mutex::new(a.chunks_mut(lda).take(n)
+            .map(|c| c[..n].chunks_mut(128)).collect::<Vec<_>>());
+        crate::pool::run(n.div_ceil(128).min(crate::pool::threads()), &|| loop {
+            let mut strip: Vec<_> = rows.lock().unwrap().iter_mut().map_while(Iterator::next).collect();
+            if strip.is_empty() { break }
+            for j in (0..n - 1).rev() {
+                let p = ipiv[j];
+                if p != j {
+                    let (lo, hi) = strip.split_at_mut(p);
+                    lo[j].swap_with_slice(hi[0]);
+                }
+            }
+        });
+    } else {
+        for j in (0..n - 1).rev() {
+            let p = ipiv[j];
+            if p != j {
+                let (lo, hi) = a.split_at_mut(p * lda);
+                lo[j * lda..][..n].swap_with_slice(&mut hi[..n]);
+            }
         }
     }
     Ok(())

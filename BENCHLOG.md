@@ -955,7 +955,16 @@ POTRF f64, 1 (1t) at 1024 / 2048 / 4096 (+1.32%). Median ms before 7.040 / 45.61
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.97 / 172.39. Avoid an extra 32 MiB at 4096 in f64. Restrict reuse to equally divided, aligned root products with more than 16 MiB of temporary storage on multiple workers. Both triangles agreed bitwise with the earlier build at 3072 f64 and 4096 f32. The regular integrated run took 95.914 ms vs 134.892 at 4096, with low utilization in the suite. Alternating builds gave 17.1% lower median latency on the target, with no change in path at the two smaller sizes. Paired controls PC1-24c,PC4-24c against PC2-24c,PC3-24c. Geometric mean throughput change +5.13% across 3 shapes. All measurements retained.
 POTRI f64, 24 (24c) at 1024 / 2048 / 4096 (+5.13%). Median ms before 3.885 / 17.547 / 116.013, after 3.982 / 17.764 / 96.227, OpenBLAS 3.699 / 18.174 / 110.199. Largest reported error 1.83e-15.
 
+## Row 102 (P-Z2122) extract complex inverse panels and reverse pivots in parallel
+
+2026-12-12 · P-Z2122 on ae48dfa · tested tree `0116664113` · load 3.86 · gate PASS 47/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.06 / 171.76. Right-to-left solves still use all RHS columns. Copy disjoint W columns in batches and replay the permutation on independent 128-row strips. The audit and all 925 outputs per worker setting agreed, including solve flags, minimum storage and extreme values. Pilot +3.36%. The first integrated 2048 result was 127.838 ms, so both versions were repeated in alternating order. All samples retained, including a 759.394 ms result at 4096. Paired controls MidFair-24c,ZCIa-24c,ZCId-24c against P-Z2122-24c,ZCIb-24c,ZCIc-24c. Geometric mean throughput change +4.63% across 3 shapes. All measurements retained.
+ZGETRI c64, 24 (24c) at 1024 / 2048 / 4096 (+4.63%). Median ms before 22.438 / 112.972 / 674.621, after 21.173 / 107.480 / 655.993, OpenBLAS 17.628 / 108.628 / 793.270. Largest reported error 7.25e-15.
+
 ## Killed hypotheses
+
+- Qpair transposed two K rows in parallel six-column packing using safe slice pairs. Over three 8P runs the geometric mean fell 0.21%, with 2048³ f64/f32 570.31/1176.38 vs OpenBLAS 575.90/1193.97. One 1024³ f64 sample fell to 227.73, retained.
+- T22 added a second level of grouping above the 96-column strip, keeping all grouped RHS widths above 128. It slowed the six one-worker TRSM rows by 0.86% geometrically and f32 by 1.07%. Retained the existing groups.
 
 - H13 reused the inactive upper part of W throughout recursion, clearing it before every return. Geometric 24-core POTRI throughput fell 6.46% across the three sizes. H14 removed the redundant clear at the root and took 96.378 ms at 4096, but at 2048 took 19.886 vs 17.559. The accepted version applies only at the root above 16 MiB of temporary storage and only on a full product block boundary.
 
