@@ -105,7 +105,10 @@ where T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output
     let ((left, lo, lower, ta, unit, one, leaf, direct), zero) = (p, p.5 - p.5);
     let t = if !left && (64..=1024).contains(&d) && o >= 128 { crate::pool::threads() } else { 1 }; // 1 inside a job
     if t > 1 { // rows of B are independent: each participant solves h-row strips on private contiguous scratch
-        let h = (o / (3 * t)).clamp(16, 64) / 16 * 16; // one iterator per column over its disjoint h-row chunks
+        // An incomplete row tile uses packed GEMM. Keep its strips shorter than
+        // the smallest target (56) whose direct update could split a long dot.
+        let cap = if ta == NoTrans && direct.is_some_and(|(mr, _, _)| o % mr != 0) { 48 } else { 64 };
+        let h = (o / (3 * t)).clamp(16, cap) / 16 * 16;
         let cols = std::sync::Mutex::new(b.chunks_mut(ldb).take(d).map(|c| c[..o].chunks_mut(h)).collect::<Vec<_>>());
         return crate::pool::run(t, &|| { let (mut s, mut w) = (Vec::new(), Vec::new()); loop {
             let x: Vec<&mut [T]> = { let mut c = cols.lock().unwrap(); c.iter_mut().map_while(Iterator::next).collect() };
@@ -113,11 +116,13 @@ where T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output
             w.clear();
             if ta == Trans { // X A^T = B  <=>  A X^T = B^T: solve the transposed strip (d x r, ld d) from the left
                 w.extend((0..r).flat_map(|i| x.iter().map(move |c| c[i])));
-                rec(g, &mut s, (true, !lo, lower, NoTrans, unit, one, leaf, direct), d, r, a, lda, &mut w, d);
+                // The original NT update always uses balanced K panels. Use d
+                // as the width bound so no child selects a narrow NN reduction.
+                solve_strip(g, &mut s, (true, !lo, lower, NoTrans, unit, one, leaf, direct), d, r, a, lda, &mut w, d, d);
                 for (k, c) in x.into_iter().enumerate() { for (i, v) in c.iter_mut().enumerate() { *v = w[k + i * d] } }
             } else { // r x d strip copied column by column (ld r), solved natively on the right
                 for c in &x { w.extend_from_slice(c) }
-                rec(g, &mut s, p, d, r, a, lda, &mut w, r);
+                solve_strip(g, &mut s, p, d, r, a, lda, &mut w, r, width);
                 for (c, y) in x.into_iter().zip(w.chunks(r)) { c.copy_from_slice(y) }
             }
         } });
@@ -246,7 +251,16 @@ where T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output
     } else {
         let (b0, b1) = b.split_at_mut(d1 * ldb); // disjoint column blocks: X and the gemm output
         let (x, y) = if so == 0 { (&*b0, b1) } else { (&*b1, b0) };
-        g(Layout::ColMajor, NoTrans, ta, o, tl, sl, zero - one, x, ldb, blk, lda, one, y, ldb);
+        // The unstripped NN product uses 64-term partials when its complete
+        // MR tiles are at least as tall as the output is wide. A shorter strip
+        // (including the last partial tile) must retain that same partition.
+        if o != width && ta == NoTrans && (65..=128).contains(&sl) && tl <= width && tl % 4 == 0
+            && direct.is_some_and(|(mr, _, _)| width % mr == 0) {
+            g(Layout::ColMajor, NoTrans, ta, o, tl, 64, zero - one, x, ldb, blk, lda, one, y, ldb);
+            g(Layout::ColMajor, NoTrans, ta, o, tl, sl - 64, zero - one, &x[64*ldb..], ldb, &blk[64..], lda, one, y, ldb);
+        } else {
+            g(Layout::ColMajor, NoTrans, ta, o, tl, sl, zero - one, x, ldb, blk, lda, one, y, ldb);
+        }
     }
     solve_strip(g, s, p, tl, o, &a[to + to * lda..], lda, &mut b[off(to)..], ldb, width);
 }
@@ -542,6 +556,33 @@ fn parallel_substitution_does_not_split_the_dot() {
             assert_eq!(x[128], -h);
             assert!(x[..d].iter().all(|v| v.is_finite()));
             assert!(x[d..].iter().all(|v| v.is_nan()));
+        }
+    }
+}
+
+#[test]
+fn right_solve_preserves_unsplit_rhs_reductions() {
+    // Right Trans needs one dot. Right NoTrans needs two partials on full
+    // AVX2 tiles. Changing either grouping makes a finite solution overflow.
+    let (d, m, ld) = (256, 192, 259);
+    let h = 2f32.powi(127);
+    for tr in [Trans, NoTrans] {
+        let single = tr == Trans || !(is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma"));
+        let up = if tr == Trans { Uplo::Lower } else { Uplo::Upper };
+        let mut a = vec![0.; (d-1)*ld+d];
+        for i in 0..d { a[i*ld+i] = f32::NAN; }
+        for (i,v) in [(0, if single { -h } else { h }), (64,h), (65, if single { h } else { -h })] {
+            a[if tr == Trans { i*ld+128 } else { 128*ld+i }] = v;
+        }
+        let mut b = vec![f32::NAN; (d-1)*ld+m];
+        for (j, col) in b.chunks_mut(ld).enumerate() {
+            col[..m].fill(match j { 0|64|65 => 1., 128 if !single => h, _ => 0. });
+        }
+        trsm_f32(Layout::ColMajor, Side::Right, up, tr, Diag::Unit, m, d, 1., &a, ld, &mut b, ld);
+        for (j, col) in b.chunks(ld).enumerate() {
+            let expected = match j { 0|64|65 => 1., 128 if single => -h, _ => 0. };
+            assert!(col[..m].iter().all(|&v| v == expected), "{tr:?} column {j}");
+            assert!(col[m..].iter().all(|v| v.is_nan()));
         }
     }
 }

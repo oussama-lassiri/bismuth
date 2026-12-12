@@ -1629,6 +1629,21 @@ Each of the one- and eight-worker probes covered 640 complex products with no bi
 
 One unscored 24-worker check passed the residual limits, including a 1024 single-precision complex product in 4.416 ms after a prior 22.854 ms outlier. The new conversion path only runs with one available worker. The full repeated comparison remains the basis for multicore claims.
 
+## Row 152 (P-R7) keep right triangular solve reductions stable across worker strips
+
+2026-12-12 · P-R7 on c5d1fc5 · tested tree `d5d5fcd8b5` · load 4.21 · gate PASS 49/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.92 / 174.49. A right-side solve could overflow on perfectly finite inputs when a worker strip changed the grouping of a 128-term dot. With a 192 × 256 right-hand side and H = 2¹²⁷ in f32, the transposed solve needs one dot for −H, H, H. Splitting after 64 terms overflowed the final pair. In the non-transposed solve, a starting value of H with products H, H, −H needs the two original partials. Merging them overflowed the first pair. The old eight-worker result had 24,576 nonfinite entries in each case. The one-worker results were finite. The same failures occurred with H = 2¹⁰²³ in f64.
+
+Transposed strips now keep the original balanced K partition. Native right-side strips retain the whole row count for choosing the 64-term partials. Where a partial MR tile rules out direct GEMM, the row cap stays below the smallest width that could introduce a split. The correction retains disjoint ownership and the same workspace.
+
+Before the fix, 1,152 of 1,984 finite random results differed in at least one bit from one-worker execution, at both two and eight workers. No differences remained after the fix, including transposes, both layouts, unit diagonals, minimum-length buffers, and padded tails. A second check over 12 shapes at d = 121–131 exposed 9,216 incorrect rows with two workers and 6,144 with eight workers before the fix. All were correct after it. The permanent regression fails against the old implementation and passes at one, two and eight workers. Both precision paths passed source inspection. This is a correctness change. The standard TRSM benchmark exercises the left side, while the Cholesky factorization uses right-side solves.
+
+Paired controls R7vBase1-24c,R7vBase2-24c,R7vBase3-24c against P-R7-24c,R7vTrial2-24c,R7vTrial3-24c. Geometric mean throughput change +0.21% across 12 shapes. All measurements retained.
+POTRF f64, 24 (24c) at 1024 / 2048 / 4096 (+0.95%). Median ms before 1.651 / 5.691 / 34.112, after 1.655 / 5.718 / 32.922, OpenBLAS 2.459 / 7.653 / 47.625. Largest reported error 5.66e-16.
+POTRI f64, 24 (24c) at 1024 / 2048 / 4096 (+1.41%). Median ms before 3.391 / 14.855 / 99.773, after 3.431 / 14.580 / 96.351, OpenBLAS 3.700 / 17.703 / 110.515. Largest reported error 1.83e-15.
+TRSM f64, 24 (24c) at 1024 / 2048 / 4096 (+0.23%). Median ms before 2.485 / 17.254 / 112.471, after 2.439 / 17.312 / 113.417, OpenBLAS 2.930 / 19.182 / 134.483. Largest reported error 1.1e-15.
+TRSM f32, 24 (24c) at 1024 / 2048 / 4096 (-1.73%). Median ms before 1.230 / 8.120 / 53.982, after 1.295 / 8.097 / 54.175, OpenBLAS 1.428 / 9.036 / 64.985. Largest reported error 4.7e-07.
+
 ## Killed hypotheses
 
 - Z62 converted only the shared-row update that writes beneath a solved panel. Its first single-core ZGETRF run at 1024 took 42.951 ms versus the earlier 41.021 ms. The same candidate reduced the measured time to recombine three planes in an instrumented build, so three alternating pairs were run without instrumentation. ZGETRF throughput improved 3.26% over 1024 / 2048 / 4096, with the 1024 median moving from 40.902 to 39.021 ms. ZGETRI changed −0.15% across these sizes. This prototype duplicated the three-product driver and covered a smaller set of calls than Z63.
