@@ -1804,6 +1804,15 @@ Two earlier repair designs were discarded. Per-term fusion alone left one subnor
 
 The combined portable checks, including the follow-up regression test, passed 77 release tests. The fallback was exercised on the current x86-64 host by forcing feature detection off only in a separate source copy. The unmodified gate verifies the normally dispatched release build.
 
+## Row 157 (P-ScalarRange) skip scalar replay when input exponents rule out range loss
+
+2026-12-12 · P-ScalarRange on 0ed9fd7 · tested tree `771e254769` · load 3.13 · gate PASS 10/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 86.01 / 174.84. On the portable route, check active A entries once and active B entries column by column. If every nonzero scalar factor has magnitude in [2⁻³⁶, 2³⁶] for f32 or [2⁻³²⁰, 2³²⁰] for f64, no nonzero three-factor product can underflow, overflow or fall within the repair interval. Skip replay there, including for sparse outputs which cancel to zero. This removes redundant work observed during the forced-scalar suite. No AVX2 dispatch or frozen-reference change.
+
+Comparison with replay enabled on every eligible output found 2,880 matching result buffers bit for bit, including both exact exponent cutoffs, minimum storage, offsets, signed zeros and poisoned padding. With AVX2 and FMA disabled in a temporary build, the 45-test library group including the new scalar checks completed in 1.86 s with the screen and 41.13 s without it. These are exploratory suite durations subject to other work, not benchmark scores. The complete 77-test portable suite, 96 long or transposed reductions and 2,352 range and stride cases passed.
+
+The full forced scalar LU test at orders through 2048 also completed in 63.37 s with the screen, compared with 209.88 s for the earlier replay implementation. These diagnostics shared the host with other test jobs and are excluded from the comparison with OpenBLAS.
+
 ## Killed hypotheses
 
 - Z62 converted only the shared-row update that writes beneath a solved panel. Its first single-core ZGETRF run at 1024 took 42.951 ms versus the earlier 41.021 ms. The same candidate reduced the measured time to recombine three planes in an instrumented build, so three alternating pairs were run without instrumentation. ZGETRF throughput improved 3.26% over 1024 / 2048 / 4096, with the 1024 median moving from 40.902 to 39.021 ms. ZGETRI changed −0.15% across these sizes. This prototype duplicated the three-product driver and covered a smaller set of calls than Z63.

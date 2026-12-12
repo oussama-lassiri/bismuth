@@ -82,9 +82,17 @@ fn portable<T>(ta: bool, tb: bool, m: usize, n: usize, k: usize, alpha: T, a: &[
     // Negate the complete dot so a zero Cholesky update gives -0.
     let flip = alpha == T::from(-1) && beta == zero;
     let g = if flip { one } else { alpha };
+    // With all three nonzero factors in this range, even their smallest product
+    // exceeds 512 * MIN_POSITIVE and the largest stays finite. Exact zeros
+    // therefore need no replay, particularly on sparse inverse corrections.
+    let bound = if tiny == f64::MIN_POSITIVE { 2f64.powi(320) } else { 2f64.powi(36) };
+    let extreme = |x: T| x != zero && !(1./bound..=bound).contains(&x.into().abs());
+    let (rows, cols) = if ta { (k,m) } else { (m,k) };
+    let scan_b = !extreme(g) && !a.chunks(lda).take(cols).any(|col| col[..rows].iter().copied().any(extreme));
     let mut tmp = [zero; 128];
     for j in 0..n {
         let b = &b[if tb { j } else { j*ldb }..];
+        let replay = !scan_b || (0..k).any(|q| extreme(b[if tb { q*ldb } else { q }]));
         for (r, ys) in c[j*ldc..][..m].chunks_mut(128).enumerate() {
             let a = &a[if ta { r*128*lda } else { r*128 }..];
             let term = |i: usize, q: usize| {
@@ -106,7 +114,7 @@ fn portable<T>(ta: bool, tb: bool, m: usize, n: usize, k: usize, alpha: T, a: &[
                 crate::reference::gemm(ta,tb,s.len(),1,w,g,aa,lda,bb,ldb,initial,s,s.len());
                 for (i,(x,&v)) in ys.iter_mut().zip(s.iter()).enumerate() {
                     let mut t = v;
-                    if !v.into().is_finite() || v.into().abs() <= limit {
+                    if replay && (!v.into().is_finite() || v.into().abs() <= limit) {
                         let mut acc = if initial == zero { zero } else { seed[i] };
                         for q in p..p+w {
                             let (u,z) = term(i,q);
