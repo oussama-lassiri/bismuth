@@ -210,7 +210,7 @@ fn packed3m(m: usize, n: usize, k: usize, a: &[[f64;2]], lda: usize, c: &mut [[f
 #[allow(clippy::too_many_arguments)]
 fn narrow(copy: &mut Vec<[f64;2]>, m: usize, n: usize, k: usize, a: &[[f64;2]],
           lda: usize, c: &mut [[f64;2]], ldc: usize, bounded: bool) -> bool {
-    if m < 64 || m%8 != 0 || !(4..=32).contains(&n) || n%4 != 0 || !(1..=32).contains(&k)
+    if m < 64 || !(4..=32).contains(&n) || n%2 != 0 || !(1..=32).contains(&k)
         || !(is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")) { return false }
     let size = 3*k*(n/2);
     if copy.len() < size { copy.resize(size,[0.;2]); }
@@ -238,9 +238,23 @@ fn narrow(copy: &mut Vec<[f64;2]>, m: usize, n: usize, k: usize, a: &[[f64;2]],
     let nt = if m*n*k >= 1<<16 { crate::pool::threads().min(m.div_ceil(256)*(n/2)) } else { 1 };
     crate::pool::run(nt,&|| loop {
         let Some((q,j,x,y)) = pieces.lock().unwrap().next() else { break };
-        // SAFETY: all k input columns checked above. The disjoint equal-length
-        // strips always hold a multiple of eight rows. AVX2 and FMA detected.
-        unsafe { bismuth_ukr_c64_4x2_sub(&a[q*256..],lda,&packed[j*k..][..k],x,y) }
+        let rhs = &packed[j*k..][..k];
+        let full = x.len() / 4 * 4;
+        // SAFETY: AVX2 and FMA detected. Each of the k columns has m rows.
+        // These disjoint equal-length strips use only complete groups of four.
+        unsafe { bismuth_ukr_c64_4x2_sub(&a[q*256..],lda,rhs,&mut x[..full],&mut y[..full]) }
+        if full < x.len() {
+            // Only the last strip has a tail. Reuse the last four live A
+            // rows and commit only the 1..3 new results from private scratch.
+            let (mut u,mut v) = ([[0.;2];4],[[0.;2];4]);
+            let i = 4 - (x.len()-full);
+            u[i..].copy_from_slice(&x[full..]);
+            v[i..].copy_from_slice(&y[full..]);
+            // SAFETY: same ISA check, m >= 64, four live rows per input column.
+            unsafe { bismuth_ukr_c64_4x2_sub(&a[m-4..],lda,rhs,&mut u,&mut v) }
+            x[full..].copy_from_slice(&u[i..]);
+            y[full..].copy_from_slice(&v[i..]);
+        }
     });
     true
 }
@@ -840,17 +854,19 @@ fn shared_upper_keeps_multipliers_out_of_the_product() {
 #[test]
 fn narrow_update_and_range() {
     if !(is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")) { return }
-    let (m,n,k,ld) = (520,12,17,543);
-    let mut a: Vec<_> = (0..ld*(k-1)+m).map(|p| [((p%257) as f64-119.)/837., (p%29) as f64/31.]).collect();
-    let mut c: Vec<_> = (0..ld*(n-1)+k+m).map(|p| [(p%53) as f64/47., -((p%31) as f64)/57.]).collect();
-    let mut expected = c.clone();
-    zgemm(Layout::ColMajor,CTranspose::NoTrans,CTranspose::NoTrans,m,n,k,
-        [-1.,0.],&a,ld,&c,ld,[1.,0.],&mut expected[k..],ld);
-    assert!(narrow(&mut Vec::new(),m,n,k,&a,ld,&mut c,ld,false));
-    assert_eq!(c,expected);
-    *a.last_mut().unwrap() = [f64::MAX,0.];
-    assert!(!narrow(&mut Vec::new(),m,n,k,&a,ld,&mut c,ld,false));
-    assert_eq!(c,expected);
+    for (m,n,k) in [(520,12,17),(257,10,7),(258,8,7),(515,30,31),(516,6,9)] {
+        let ld = m + k + 5;
+        let mut a: Vec<_> = (0..ld*(k-1)+m).map(|p| [((p%257) as f64-119.)/837., (p%29) as f64/31.]).collect();
+        let mut c: Vec<_> = (0..ld*(n-1)+k+m).map(|p| [(p%53) as f64/47., -((p%31) as f64)/57.]).collect();
+        let mut expected = c.clone();
+        zgemm(Layout::ColMajor,CTranspose::NoTrans,CTranspose::NoTrans,m,n,k,
+            [-1.,0.],&a,ld,&c,ld,[1.,0.],&mut expected[k..],ld);
+        assert!(narrow(&mut Vec::new(),m,n,k,&a,ld,&mut c,ld,false));
+        assert_eq!(c,expected);
+        *a.last_mut().unwrap() = [f64::MAX,0.];
+        assert!(!narrow(&mut Vec::new(),m,n,k,&a,ld,&mut c,ld,false));
+        assert_eq!(c,expected);
+    }
 }
 
 #[test]

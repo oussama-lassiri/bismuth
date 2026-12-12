@@ -2394,6 +2394,50 @@ Times are medians of three trials in ms. Error is the largest reported by the ca
 
 The frozen gate and all 80 release tests passed.
 
+## Row 166 (P-Z67) support partial rows in narrow complex updates
+
+2026-12-12 · P-Z67 on a83f21c · tested tree `25dd6f9307` · load 3.24 · gate PASS 46/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.88 / 174.83. For short complex updates, use the existing four-row kernel for incomplete last groups as well. A private tile reuses four live source rows and copies only the remaining one to three output rows. The regression checks every remainder, range rejection and padding. Sol reviewed the overlap, range guard and checked slice lengths.
+
+The measured target is complex LU factorization (ZGETRF). Inversion from an existing factorization (ZGETRI) is a control. The comparison uses the same fixed list of 11 orders on fe89237 with the indicated complex changes. The two patches were measured separately and together. The same range and cancellation probes were repeated in the combined library build.
+
+The full size range had 22 comparisons, with a 1.026× geometric mean speedup over the previous code. Bismuth led OpenBLAS on 4 before and 5 after, with 3 wins in all three trials. The candidate had 46 low-use warnings across 66 measurements.
+
+ZGETRF had 11 comparisons, with a 1.025× geometric mean speedup over the previous code. Bismuth led OpenBLAS on 4 before and 4 after, with 3 wins in all three trials. The candidate had 21 low-use warnings across 33 measurements.
+
+ZGETRI had 11 comparisons, with a 1.026× geometric mean speedup over the previous code. Bismuth led OpenBLAS on 0 before and 1 after, with 0 wins in all three trials. The candidate had 25 low-use warnings across 33 measurements.
+
+Times are medians of three trials in ms. Error is the largest reported by the candidate across those trials. The last column counts warnings on either library in each pair of measurements.
+
+| Operation | Size | Type | OpenBLAS before | Bismuth before | OpenBLAS after | Bismuth after | Before / after Bismuth | Error | Warnings before / after |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|
+| ZGETRF | 320 | c64 | 1.500 | 1.291 | 1.637 | 1.365 | 0.946× | 8.53e-15 | 0 / 3 |
+| ZGETRI | 320 | c64 | 1.410 | 3.261 | 1.128 | 3.449 | 0.945× | 2.18e-15 | 3 / 3 |
+| ZGETRF | 351 | c64 | 1.654 | 2.108 | 1.636 | 1.926 | 1.094× | 1.04e-14 | 3 / 3 |
+| ZGETRI | 351 | c64 | 1.691 | 5.044 | 1.725 | 4.812 | 1.048× | 1.9e-15 | 3 / 3 |
+| ZGETRF | 392 | c64 | 1.936 | 1.660 | 1.959 | 1.892 | 0.877× | 1.07e-14 | 2 / 3 |
+| ZGETRI | 392 | c64 | 2.129 | 4.818 | 2.171 | 4.521 | 1.066× | 8.99e-16 | 3 / 3 |
+| ZGETRF | 447 | c64 | 2.343 | 3.321 | 2.298 | 2.824 | 1.176× | 1.32e-14 | 3 / 3 |
+| ZGETRI | 447 | c64 | 2.298 | 8.227 | 2.820 | 7.569 | 1.087× | 2.38e-15 | 3 / 3 |
+| ZGETRF | 480 | c64 | 2.541 | 2.524 | 2.635 | 2.468 | 1.023× | 1.46e-14 | 3 / 3 |
+| ZGETRI | 480 | c64 | 2.656 | 6.785 | 2.650 | 6.582 | 1.031× | 2.74e-15 | 3 / 3 |
+| ZGETRF | 512 | c64 | 2.823 | 2.769 | 2.906 | 2.650 | 1.045× | 1.65e-14 | 3 / 3 |
+| ZGETRI | 512 | c64 | 3.991 | 4.922 | 3.780 | 4.756 | 1.035× | 2.6e-15 | 3 / 3 |
+| ZGETRF | 600 | c64 | 3.721 | 4.386 | 3.723 | 4.851 | 0.904× | 1.89e-14 | 2 / 2 |
+| ZGETRI | 600 | c64 | 4.738 | 8.738 | 5.431 | 8.355 | 1.046× | 1.52e-15 | 3 / 2 |
+| ZGETRF | 768 | c64 | 5.617 | 5.908 | 5.619 | 5.811 | 1.017× | 2.64e-14 | 1 / 1 |
+| ZGETRI | 768 | c64 | 8.306 | 12.165 | 8.282 | 11.979 | 1.016× | 2.97e-15 | 2 / 1 |
+| ZGETRF | 960 | c64 | 8.435 | 9.478 | 8.346 | 9.163 | 1.034× | 3.11e-14 | 2 / 0 |
+| ZGETRI | 960 | c64 | 16.136 | 18.197 | 14.055 | 17.966 | 1.013× | 1.81e-15 | 1 / 0 |
+| ZGETRF | 1031 | c64 | 9.526 | 11.850 | 9.495 | 9.714 | 1.220× | 3.55e-14 | 3 / 0 |
+| ZGETRI | 1031 | c64 | 18.380 | 26.729 | 17.900 | 26.618 | 1.004× | 2.13e-15 | 3 / 3 |
+| ZGETRF | 1280 | c64 | 15.416 | 18.548 | 15.400 | 18.772 | 0.988× | 4.64e-14 | 0 / 0 |
+| ZGETRI | 1280 | c64 | 30.749 | 33.412 | 37.661 | 33.158 | 1.008× | 3.59e-15 | 1 / 1 |
+
+The frozen gate and all 80 release tests passed.
+
+Orders 351, 447 and 1031 all end with incomplete row groups. The additional factorization speedups on those three cases were 1.094×, 1.176× and 1.220×. The table retains all eight multiples of eight as well. Across all 11 orders together, Z66 and Z67 improved factorization throughput by 23.4% over their original control. Inversion throughput changed by +1.2% in the control comparison.
+
 ## Killed hypotheses
 
 - Z64 tested a one-column complex solve on one core. Screening at 1024, 2048 and 4096 gave +2.70% for factorization and −0.13% for inversion. The 54-line candidate missed the 3% threshold. The later 57-line version with a process-affinity guard was left unmerged and unmeasured.
