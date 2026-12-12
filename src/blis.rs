@@ -418,6 +418,26 @@ fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T,
         serial::<T, MR, NR, false, false>(ukr, buf, m, n, k, kb, mb, (rsa, csa, rsb, csb), alpha, a, b, beta, c, ldc, false);
     }
 }
+/// W is a dense n by n array, explicitly zero above its lower triangle.
+/// Use one serial packing pass for the active triangle of WᵀW.
+pub(crate) fn gram_f64(lower: bool, n: usize, w: &[f64], c: &mut [f64], ldc: usize) -> bool {
+    assert!(n>0 && w.len()/n >= n && ldc >= n && c.len() >= n && (c.len()-n)/ldc >= n-1);
+    if !std::ptr::eq(ops(), &AVX2_FMA) { return false }
+    let kb = n.div_ceil(n.div_ceil(384));
+    let mb = n.div_ceil(n.div_ceil(MC)).next_multiple_of(8);
+    serial::<f64,8,6,true,true>(bismuth_ukr_f64_8x6, &BUF64, n,n,n, kb,mb,
+        (n,1,1,n), 1.,w,w,0.,c,ldc,lower);
+    true
+}
+pub(crate) fn gram_f32(lower: bool, n: usize, w: &[f32], c: &mut [f32], ldc: usize) -> bool {
+    assert!(n>0 && w.len()/n >= n && ldc >= n && c.len() >= n && (c.len()-n)/ldc >= n-1);
+    if !std::ptr::eq(ops(), &AVX2_FMA) { return false }
+    let kb = n.div_ceil(n.div_ceil(512));
+    let mb = n.div_ceil(n.div_ceil(MC)).next_multiple_of(16);
+    serial::<f32,16,6,true,true>(bismuth_ukr_f32_16x6, &BUF32, n,n,n, kb,mb,
+        (n,1,1,n), 1.,w,w,0.,c,ldc,lower);
+    true
+}
 /// Invert a block triangular factor with W21 = −W22 (L21 W11).
 /// The caller checks scaling and provides lower W or transposed storage for L.
 pub(crate) fn cross_f64(l: bool, n1: usize, n2: usize, a: &[f64], lda: usize, w: &mut [f64], ldw: usize) {
@@ -475,10 +495,14 @@ fn serial<T, const MR: usize, const NR: usize, const TRI: bool, const CUT: bool>
                     // Panel ir/MR of A starts at ir*kc, panel jr/NR of B at jr*kc; the slices check MR*kc / NR*kc values.
                     // CUT products have a lower-triangular left or right factor. Skip
                     // only the zero prefix or suffix inside this same balanced K block.
-                    let start = if CUT && !lower { (jc+jr).saturating_sub(pc).min(kc) } else { 0 };
-                    let end = if CUT && lower { (ic+ir+mr).saturating_sub(pc).min(kc) } else { kc };
+                    // In a triangular Gram product both operands have a zero prefix.
+                    // Even if we skipped whole panels, the first write ignores C.
+                    let lead = if TRI && CUT { (ic+ir).max(jc+jr) } else if CUT && !lower { jc+jr } else { 0 };
+                    let start = lead.saturating_sub(pc).min(kc);
+                    let beta_p = if TRI && CUT && pc <= lead { zero } else { beta_p };
+                    let end = if CUT && !TRI && lower { (ic+ir+mr).saturating_sub(pc).min(kc) } else { kc };
                     if CUT && end == start {
-                        // Only the first product can start with an empty panel. Its destination is zeroed.
+                        // No entries of this tile contribute to the current panel.
                         continue
                     }
                     let (ap, bp) = (pa[oa+ir*kc+start*MR..oa+ir*kc+end*MR].as_ptr(),

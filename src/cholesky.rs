@@ -12,9 +12,10 @@ type Syrk<T> = fn(crate::Layout, Uplo, Transpose, usize, usize, T, &[T], usize, 
 type Gemm<T> = fn(crate::Layout, Transpose, Transpose, usize, usize, usize, T, &[T], usize, &[T], usize, T, &mut [T], usize);
 type Packed<T> = fn(bool, bool, usize, usize, T, &[T], usize, T, &mut [T], usize) -> bool;
 type Cross<T> = fn(bool, usize, usize, &[T], usize, &mut [T], usize);
-type Ops<T> = (Trsm<T>, Syrk<T>, Gemm<T>, fn(T) -> T, T, Packed<T>, Cross<T>); // (trsm, syrk, gemm, sqrt, one, packed syrk, triangular product)
-const F64: Ops<f64> = (crate::trsm_f64, crate::syrk_f64, crate::gemm_f64, f64::sqrt, 1.0, crate::blis::syrk_f64, crate::blis::cross_f64);
-const F32: Ops<f32> = (crate::trsm_f32, crate::syrk_f32, crate::gemm_f32, f32::sqrt, 1.0, crate::blis::syrk_f32, crate::blis::cross_f32);
+type Gram<T> = fn(bool, usize, &[T], &mut [T], usize) -> bool;
+type Ops<T> = (Trsm<T>, Syrk<T>, Gemm<T>, fn(T) -> T, T, Packed<T>, Cross<T>, Gram<T>); // (trsm, syrk, gemm, sqrt, one, packed syrk, triangular product, Gram product)
+const F64: Ops<f64> = (crate::trsm_f64, crate::syrk_f64, crate::gemm_f64, f64::sqrt, 1.0, crate::blis::syrk_f64, crate::blis::cross_f64, crate::blis::gram_f64);
+const F32: Ops<f32> = (crate::trsm_f32, crate::syrk_f32, crate::gemm_f32, f32::sqrt, 1.0, crate::blis::syrk_f32, crate::blis::cross_f32, crate::blis::gram_f32);
 
 /// Factors the `n x n` `A` in place; on `Err` the factorization stopped at that column.
 pub fn potrf_f64(uplo: Uplo, n: usize, a: &mut [f64], lda: usize) -> Result<(), usize> { potrf(&F64, uplo, n, a, lda) }
@@ -196,7 +197,8 @@ where T: Copy + PartialOrd + Add<Output = T> + Sub<Output = T> + Mul<Output = T>
         });
     }
     trtri(o, range, l, n, a, lda, &mut w, n, cutoff);
-    if cutoff == 0 || !product(o, uplo, n, &w, a, lda, range.2) {
+    let gram = t == 1 && n >= 256 && (o.7)(l, n, &w, a, lda);
+    if (!gram && cutoff == 0) || !product(o, uplo, n, &w, a, lda, range.2, gram) {
         lauum(o, l, n, &w, n, a, lda);
     }
     Ok(())
@@ -205,7 +207,7 @@ where T: Copy + PartialOrd + Add<Output = T> + Sub<Output = T> + Mul<Output = T>
 pub(crate) const PRODUCT_NB: usize = 256;
 /// One row block of W^T W at a time (column block for Upper). Earlier rows of the current
 /// block are zero. A single GEMM covers all preceding columns, avoiding repeated small updates.
-fn product<T>(o: &Ops<T>, uplo: Uplo, n: usize, w: &[T], c: &mut [T], ldc: usize, cast: fn(f64) -> T) -> bool
+fn product<T>(o: &Ops<T>, uplo: Uplo, n: usize, w: &[T], c: &mut [T], ldc: usize, cast: fn(f64) -> T, gram: bool) -> bool
 where T: Copy + Send + Sync + Into<f64> + Sub<Output = T> {
     use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
     let (one, zero, l) = (o.4, o.4 - o.4, uplo == Uplo::Lower);
@@ -215,17 +217,17 @@ where T: Copy + Send + Sync + Into<f64> + Sub<Output = T> {
     const NB: usize = PRODUCT_NB;
     for i in (0..n).step_by(NB) {
         let (r, b, z) = (n-i, NB.min(n-i), &w[i+i*n..]);
-        (o.1)(ColMajor, uplo, Trans, b, r, one, z, n, zero, &mut c[i+i*ldc..], ldc);
+        if !gram { (o.1)(ColMajor, uplo, Trans, b, r, one, z, n, zero, &mut c[i+i*ldc..], ldc); }
         for j in i..i+b {
             // Small squares lost in a longer dot can conceal overflow. Keep the original
-            // grouping for squared norms in the top binade or a nonfinite result.
+            // grouping near either end of the range or for nonfinite norms.
             let diagonal = c[j+j*ldc].into();
-            if !(diagonal >= 0. && diagonal < max * 0.5) { return false }
+            if !(diagonal > n as f64 * tiny && diagonal < max * 0.5) { return false }
             norm[j] = diagonal.sqrt();
         }
-        if i > 0 && l {
+        if !gram && i > 0 && l {
             (o.2)(ColMajor, Trans, NoTrans, b, i, r, one, z, n, &w[i..], n, zero, &mut c[i..], ldc);
-        } else if i > 0 {
+        } else if !gram && i > 0 {
             (o.2)(ColMajor, Trans, NoTrans, i, b, r, one, &w[i..], n, z, n, zero, &mut c[i*ldc..], ldc);
         }
         // Regrouping can lose a small term before huge opposite products cancel. Recompute
@@ -478,5 +480,26 @@ fn signed_zero_in_serial_diagonal_panel() {
         potrf_f32(Uplo::Lower, N, &mut b, N).unwrap();
         assert_eq!(a[at].to_bits(), (-0f64).to_bits());
         assert_eq!(b[at].to_bits(), (-0f32).to_bits());
+    });
+}
+
+#[test]
+fn tiny_gram_diagonal_keeps_lauum_grouping() {
+    // The first inverse column is w * [1, 1.5, 0, ..., 1, ..., 0.125] with
+    // w=2^-75. A continuous f32 dot rounds to 2 min-subnormals instead of 1.
+    crate::pool::run(1, &|| {
+        for uplo in [Uplo::Upper,Uplo::Lower] {
+            let (n, ld) = (256,259);
+            let ij = at(uplo == Uplo::Lower, ld);
+            let mut a = vec![0f32; ld*(n-1)+n];
+            for i in 0..n { a[ij(i,i)] = 1.; }
+            for i in 1..n-1 { a[ij(n-1,i)] = -1.; }
+            a[0] = 2f32.powi(75);
+            a[ij(1,0)] = -1.5;
+            a[ij(128,0)] = -1.;
+            a[ij(n-1,0)] = 2.375;
+            potri_f32(uplo,n,&mut a,ld).unwrap();
+            assert_eq!(a[0].to_bits(), 1);
+        }
     });
 }

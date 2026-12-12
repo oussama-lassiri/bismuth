@@ -979,6 +979,12 @@ POTRF f64, 1 (1t) at 1024 / 2048 / 4096 (+0.81%). Median ms before 6.718 / 45.97
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.15 / 172.46. Wide updates reuse the triangular solver's exact column partitions. Workers now swap, solve and snapshot their own columns before the caller starts the update. Pilot +3.86%. Bitwise comparison of all 144 odd, rectangular, padded and singular cases on eight workers matched the earlier factors, pivots, failure indices and padding. Paired controls MidFair-24c,LU7A-24c,LU7D-24c against P-L7-24c,LU7B-24c,LU7C-24c. Geometric mean throughput change +6.06% across 3 shapes. All measurements retained.
 GETRF f64, 24 (24c) at 1024 / 2048 / 4096 (+6.06%). Median ms before 3.294 / 15.108 / 89.060, after 3.063 / 14.115 / 85.937, OpenBLAS 3.723 / 16.612 / 101.257. Largest reported error 4.76e-16.
 
+## Row 106 (P-H15s) omit structural zero work from single-core Cholesky Gram products
+
+2026-12-12 · P-H15s on bea19d5 · tested tree `4cf289349c` · load 3.55 · gate PASS 73/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.98 / 172.31. Serial updates use the existing triangular kernel with a structural zero cutoff. Very small diagonals use the original grouping. The regression test failed at two minimum subnormals instead of one with the guard removed, then passed for both triangles. The independent inverse product check passed 60 cases per precision with largest scaled error 0.090. Paired controls P-P7-1t against P-H15s-1t. Geometric mean throughput change +5.13% across 3 shapes. All measurements retained.
+POTRI f64, 1 (1t) at 1024 / 2048 / 4096 (+5.13%). Median ms before 14.755 / 96.335 / 659.232, after 13.882 / 91.165 / 637.278, OpenBLAS 13.100 / 90.181 / 680.562. Largest reported error 1.72e-15.
+
 ## Killed hypotheses
 
 - P6 transposed the order of the unblocked lower update to walk a contiguous suffix. The isolated 1T POTRF gain was 0.96%, but adding it to compact diagonal factorization gained 1.46% vs compact alone at 2.28%. Kept the shorter compact version.
