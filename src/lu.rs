@@ -86,8 +86,7 @@ where T: Copy + Send + Sync + PartialOrd + Sub<Output = T> + Mul<Output = T> + D
     assert!(ipiv.len() >= m.min(n), "bismuth::getrf: ipiv has {} elements, needs {}", ipiv.len(), m.min(n));
     if m == 0 || n == 0 { return Ok(()) }
     let piv = &mut ipiv[..m.min(n)];
-    // Whole row tiles keep the compact diagonal and the original panel on the same reduction tree.
-    let plan = m==n && n%16==0 && (1024..=8192).contains(&n) && crate::pool::threads()>=8 && predict(o,n,a,lda,piv);
+    let plan = m==n && (1024..=8192).contains(&n) && crate::pool::threads()>=8 && predict(o,n,a,lda,piv);
     o.4.with(|s| fact(o,&mut s.borrow_mut(),m,n,a,lda,piv,plan))
 }
 fn rec<T>(o: Ops<T>, s: &mut Vec<T>, m: usize, n: usize, a: &mut [T], lda: usize, ipiv: &mut [usize]) -> Result<(), usize>
@@ -389,28 +388,29 @@ where T: Copy + Send + Sync + PartialOrd + Sub<Output=T> + Mul<Output=T> + Div<O
         for (x,y) in buf.chunks_mut(m).zip(cols.chunks(lda)) { x.copy_from_slice(&y[..m]); }
         laswp(buf,m,buf.len()/m,piv,0,false);
     });
-    let (mut d,mut lp)=(vec![zero;b*b],vec![0;b]);
-    for (x,y) in d.chunks_mut(b).zip(p.chunks(m)) { x.copy_from_slice(&y[..b]) }
-    if rec(o,&mut Vec::new(),b,b,&mut d,b,&mut lp).is_err() || (0..b).any(|j| lp[j]!=j) { return false }
-    // Match the root of the original 256-column LU panel. Its 128-term NN
-    // update on complete row tiles uses 64+64 on AVX2, one dot otherwise.
-    // A single right solve would change that grouping on short row strips.
+    // Keep the original row count modulo both MR values. The 128-term update
+    // uses two 64-term partials on complete AVX2 tiles and one dot otherwise.
+    // Extra zero rows cannot win a pivot against a finite nonzero diagonal.
+    let pitch=b+m%16;
+    let (mut d,mut lp)=(vec![zero;pitch*b],vec![0;b]);
+    for (x,y) in d.chunks_mut(pitch).zip(p.chunks(m)) { x[..b].copy_from_slice(&y[..b]) }
+    if rec(o,&mut Vec::new(),pitch,b,&mut d,pitch,&mut lp).is_err() || (0..b).any(|j| lp[j]!=j) { return false }
     let h=b/2;
     let (x,y)=p.split_at_mut(m*h);
-    let solve=|u:&[T],r:&mut [T]| trsm(ColMajor,crate::Side::Right,Uplo::Upper,NoTrans,Diag::NonUnit,m-b,h,one,u,b,&mut r[b..],m, None);
+    let solve=|u:&[T],r:&mut [T]| trsm(ColMajor,crate::Side::Right,Uplo::Upper,NoTrans,Diag::NonUnit,m-b,h,one,u,pitch,&mut r[b..],m, None);
     solve(&d,x);
-    let jobs=Mutex::new(y.chunks_mut(8*m).zip(d[b*h..].chunks(8*b)));
+    let jobs=Mutex::new(y.chunks_mut(8*m).zip(d[pitch*h..].chunks(8*pitch)));
     pool::run(t,&|| loop {
         let Some((r,u))=jobs.lock().unwrap().next() else { break };
-        (o.0)(ColMajor,NoTrans,NoTrans,m-b,8,h,zero-one,&x[b..],m,u,b,one,&mut r[b..],m);
+        (o.0)(ColMajor,NoTrans,NoTrans,m-b,8,h,zero-one,&x[b..],m,u,pitch,one,&mut r[b..],m);
     });
-    solve(&d[h*(b+1)..],y);
+    solve(&d[h*(pitch+1)..],y);
     let valid=AtomicBool::new(true);
-    let jobs=Mutex::new(p.chunks_mut(8*m).zip(d.chunks(8*b)).enumerate());
+    let jobs=Mutex::new(p.chunks_mut(8*m).zip(d.chunks(8*pitch)).enumerate());
     pool::run(t,&|| loop {
         let Some((q,(cols,tile)))=jobs.lock().unwrap().next() else { break };
-        for (i,(c,x)) in cols.chunks_mut(m).zip(tile.chunks(b)).enumerate() {
-            c[..b].copy_from_slice(x);
+        for (i,(c,x)) in cols.chunks_mut(m).zip(tile.chunks(pitch)).enumerate() {
+            c[..b].copy_from_slice(&x[..b]);
             let (u,l)=c.split_at(8*q+i+1);
             if !u.iter().all(|&x| x-x==zero) || !l.iter().all(|&x| abs(x)<one) { valid.store(false,Relaxed); break }
         }
@@ -426,18 +426,31 @@ where T: Copy + Send + Sync + PartialOrd + Sub<Output=T> + Mul<Output=T> + Div<O
 
 #[test]
 fn predicted_panel_keeps_half_ulp_updates_and_rejects_ties() {
-    let (m,ld)=(1024,1027);
-    let mut a=vec![0.;255*ld+m];
-    for j in 0..256 { a[j*(ld+1)]=1.; }
-    for j in [0,64] { a[512+j*ld]=2f64.powi(-30); a[j+128*ld]=2f64.powi(-26); }
-    a[512+128*ld]=3./16.;
-    let (mut control,mut piv)=(a.clone(),vec![0;256]);
-    rec(O64,&mut Vec::new(),m,256,&mut control,ld,&mut piv).unwrap();
-    assert!(predicted_panel(O64,&mut Vec::new(),m,&mut a,ld,&piv));
-    assert_eq!(a,control);
-    a[512]=1.; let before=a.clone();
-    assert!(!predicted_panel(O64,&mut Vec::new(),m,&mut a,ld,&piv));
-    assert_eq!(a,before);
+    fn check<T>(o: Ops<T>, x: T, y: T, c: T, inf: T)
+    where T: Copy + Send + Sync + PartialOrd + Sub<Output=T> + Mul<Output=T> + Div<Output=T> + std::fmt::Debug {
+        let one = o.3;
+        for m in [1024, 1025, 1032, 1039] {
+            let ld = m + 3;
+            let mut a = vec![one - one; 255*ld + m];
+            for j in 0..256 { a[j*(ld+1)] = one; }
+            // x*y is half an ulp of c. Exercise both the compact tile and the rows beneath it.
+            for j in [0,64] { a[192+j*ld] = x; a[512+j*ld] = x; a[j+128*ld] = y; }
+            a[192+128*ld] = c;
+            a[512+128*ld] = c;
+            let (mut control, mut piv) = (a.clone(), vec![0;256]);
+            rec(o, &mut Vec::new(), m, 256, &mut control, ld, &mut piv).unwrap();
+            assert!(predicted_panel(o, &mut Vec::new(), m, &mut a, ld, &piv));
+            assert_eq!(a, control);
+            for bad in [one, inf] {
+                a[512] = bad;
+                let before = a.clone();
+                assert!(!predicted_panel(o, &mut Vec::new(), m, &mut a, ld, &piv));
+                assert_eq!(a, before);
+            }
+        }
+    }
+    check(O64, 2f64.powi(-30), 2f64.powi(-26), 3./16., f64::INFINITY);
+    check(O32, 2f32.powi(-15), 2f32.powi(-12), 3./16., f32::INFINITY);
 }
 
 #[test]

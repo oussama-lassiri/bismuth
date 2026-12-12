@@ -2320,6 +2320,38 @@ On 24 physical cores the geometric mean of candidate speed divided by previous s
 | 528×252×128 | 73.59 | 236.87 | 311.24 | 143.44 | 485.25 | 606.79 |
 | 1360×112×96 | 48.25 | 47.55 | 227.56 | 146.78 | 147.75 | 663.09 |
 
+## Row 164 (P-L12t) verify predicted LU panels at uneven orders
+
+2026-12-12 · P-L12t on 1945677 · tested tree `fa291571ba` · load 4.21 · gate PASS 67/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.99 / 174.97. For square LU of order 1,024 to 8,192 with at least eight workers, try predicting a pivot permutation even when the order is uneven. Give the compact panel the same row count modulo 16 as the full panel, so both precisions keep their original reduction groups. Zero fill is confined to private scratch. The solver still checks every tentative pivot and multiplier before it writes back. Rejected panels use ordinary pivot search.
+
+Sol reviewed the production code and the expanded regression. Both precisions check half-ulp changes inside and below the diagonal tile, a tie and infinity. Removing the extra rows from a test copy failed the equality check. The production source in the timed build matches this change. The comparison used 15b949c with only the order list changed and preserved all 12 sizes, including three controls.
+
+The full size range had 12 comparisons, with a 1.169× geometric mean speedup over the previous code. Bismuth led OpenBLAS on 4 before and 10 after, with 9 wins in all three trials. The candidate had 30 low-use warnings across 36 measurements.
+
+The newly eligible sizes had 9 comparisons, with a 1.235× geometric mean speedup over the previous code. Bismuth led OpenBLAS on 2 before and 8 after, with 7 wins in all three trials. The candidate had 24 low-use warnings across 27 measurements.
+
+The unchanged sizes had 3 comparisons, with a 0.992× geometric mean speedup over the previous code. Bismuth led OpenBLAS on 2 before and 2 after, with 2 wins in all three trials. The candidate had 6 low-use warnings across 9 measurements.
+
+Times are medians of three trials in ms. Error is the largest reported by the candidate across those trials. The last column counts warnings on either library in each pair of measurements.
+
+| Operation | Size | Type | OpenBLAS before | Bismuth before | OpenBLAS after | Bismuth after | Before / after Bismuth | Error | Warnings before / after |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|
+| GETRF | 993 | f64 | 3.424 | 4.545 | 3.881 | 4.564 | 0.996× | 3.29e-16 | 3 / 3 |
+| GETRF | 1024 | f64 | 3.739 | 2.989 | 3.709 | 3.034 | 0.985× | 3.22e-16 | 3 / 3 |
+| GETRF | 1025 | f64 | 3.619 | 4.549 | 3.646 | 3.902 | 1.166× | 3.25e-16 | 3 / 3 |
+| GETRF | 1032 | f64 | 3.710 | 3.352 | 3.766 | 2.959 | 1.133× | 4.67e-16 | 3 / 3 |
+| GETRF | 1159 | f64 | 4.688 | 5.625 | 4.840 | 4.833 | 1.164× | 4.68e-16 | 3 / 3 |
+| GETRF | 1293 | f64 | 5.830 | 7.027 | 5.951 | 5.698 | 1.233× | 4.72e-16 | 3 / 3 |
+| GETRF | 1537 | f64 | 8.489 | 10.428 | 8.478 | 8.085 | 1.290× | 3.32e-16 | 3 / 3 |
+| GETRF | 1772 | f64 | 11.886 | 13.576 | 11.463 | 10.277 | 1.321× | 4.66e-16 | 3 / 3 |
+| GETRF | 2029 | f64 | 15.919 | 18.586 | 15.728 | 14.659 | 1.268× | 3.27e-16 | 3 / 3 |
+| GETRF | 2048 | f64 | 16.797 | 12.317 | 16.462 | 12.363 | 0.996× | 4.69e-16 | 0 / 0 |
+| GETRF | 2056 | f64 | 16.372 | 15.066 | 16.605 | 12.082 | 1.247× | 4.67e-16 | 3 / 0 |
+| GETRF | 2559 | f64 | 27.232 | 31.524 | 27.283 | 24.077 | 1.309× | 3.3e-16 | 3 / 3 |
+
+The frozen gate and all 80 release tests passed.
+
 ## Killed hypotheses
 
 - G20 discarded the raw-pointer parallel traversal after review of SPEC §6. The first safe variant gained 64% in an eight-core screening run but often left cores idle. The accepted version adapts strip height while keeping the same reduction order.
