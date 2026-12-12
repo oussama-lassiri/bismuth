@@ -146,6 +146,27 @@ fn syrk_ok(n: usize, k: usize, alpha_zero: bool) -> bool {
     !alpha_zero && k > 0 && n >= 256 && n.saturating_mul(n).saturating_mul(k) >= 1 << 24
         && std::ptr::eq(ops(), &AVX2_FMA)
 }
+/// Full parallel jobs. Copy whole A cache lines and stream packed B in output order.
+/// Keep the general packer for incomplete jobs, padding, and other source layouts.
+fn stream_pack<T: Copy + From<i8>, const W: usize>(dst: &mut [T], src: &[T], rows: usize, kc: usize, rs: usize, cs: usize) {
+    let count = dst.len() / kc;
+    if count <= rows && rs == 1 {
+        let panels = dst.as_chunks_mut::<W>().0;
+        for p in 0..kc {
+            let col = src[p * cs..p * cs + count].as_chunks::<W>().0;
+            for (panel, line) in panels.chunks_exact_mut(kc).zip(col) { panel[p] = *line; }
+        }
+    } else if count <= rows && cs == 1 && W == 6 {
+        for (q, panel) in dst.chunks_exact_mut(W * kc).enumerate() {
+            let lanes: [&[T]; W] = core::array::from_fn(|l| &src[(q * W + l) * rs..][..kc]);
+            for (p, row) in panel.as_chunks_mut::<W>().0.iter_mut().enumerate() {
+                *row = core::array::from_fn(|l| lanes[l][p]);
+            }
+        }
+    } else {
+        pack_into(dst, src, rows, kc, rs, cs, W);
+    }
+}
 /// The driver. `fma` is the type's fused multiply-add function item.
 /// `ukr` must be a `bismuth_ukr_*` kernel for an MR x NR tile of T (its `# Safety` contract); MR * NR <= 96.
 /// `dir` / `dirp` / `dir6` must be the direct NN kernel for an MR x 4 tile of T without / with the next-strip prefetch / MR x 6.
@@ -233,7 +254,10 @@ fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T,
                 let (kc, bt) = (kb.min(k - pc), if pc == 0 { beta } else { one });
                 for ic in (0..m).step_by(mb) {
                     let mc = mb.min(m - ic);
-                    let oa = pack(pa, &a[ic + pc * lda..], mc, kc, 1, lda, MR);
+                    // Full MR runs, so the parallel packer's constant-width copy also works here.
+                    if pa.len() < mc * kc + MR { pa.resize(mc * kc + MR, zero); }
+                    let oa = pa.as_ptr().align_offset(64);
+                    stream_pack::<T, MR>(&mut pa[oa..oa+mc*kc], &a[ic + pc * lda..], mc, kc, 1, lda);
                     let mut j = 0;
                     while j < n {
                         let six = n - j >= 10 || n - j == 6;
@@ -275,6 +299,16 @@ fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T,
         if va.len() < 2 * sa + al { va.resize(2 * sa + al, zero); }
         if vb.len() < 2 * sb + al { vb.resize(2 * sb + al, zero); }
         let (oa, ob, (tm, tn), cp) = (va.as_ptr().align_offset(64), vb.as_ptr().align_offset(64), (m.div_ceil(MT), n.div_ceil(NT)), CPtr(c.as_mut_ptr()));
+        // A private queue per row band keeps packed A panels in a worker's L2. Any
+        // participant can steal at tile granularity, including the caller running alone.
+        #[repr(align(64))]
+        struct Band { next: AtomicUsize, top: usize, rows: usize, packs: usize, total: usize, phase: usize }
+        let count = tm.min(threads);
+        let (height, extra) = (tm / count, tm % count);
+        let mut bands: Vec<_> = (0..count).map(|i| Band {
+            next: AtomicUsize::new(0), top: i * height + i.min(extra),
+            rows: height + usize::from(i < extra), packs: 0, total: 0, phase: 0,
+        }).collect();
         // Step s computes the tiles of block s - 1 (none at s = 0) and packs block s (none at s = blocks), in one run.
         for s in 0..=blocks {
             let (a0, a1) = va[oa..oa + 2 * sa].split_at_mut(sa);
@@ -291,23 +325,33 @@ fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T,
             // participant's writes happen-before it returns). The pack items write set s % 2, which nobody reads in this
             // run: its last readers were the tiles of block s - 2, finished when run s - 1 returned.
             let pc = s.saturating_sub(1) * kb;
-            let (kc, beta_p, nt) = (kb.min(k - pc), if s == 1 { beta } else { one }, if s > 0 { tm * tn } else { 0 });
-            let (pa, pb, next, nu) = (&ra[..mp * MR * kc], &rb[..np * NR * kc], AtomicUsize::new(0), nt + pn);
-            // Item u is a pack item when u * pn / nu steps (pn of them, evenly spaced); the others are the tiles in order,
-            // pulled column-major so concurrent tiles share B panels in cache.
-            run(threads, || loop {
-                let u = next.fetch_add(1, Relaxed);
+            let (kc, beta_p) = (kb.min(k - pc), if s == 1 { beta } else { one });
+            let (pa, pb) = (&ra[..mp * MR * kc], &rb[..np * NR * kc]);
+            // Each band interleaves its share of pack items with its own column sweep.
+            // Pack counts sum to pn, independently of who finishes each task.
+            for (i, band) in bands.iter_mut().enumerate() {
+                *band.next.get_mut() = 0;
+                band.packs = pn / count + usize::from(i < pn % count);
+                band.total = band.packs + if s == 0 { 0 } else { band.rows * tn };
+                // Stagger the short bursts of pack traffic across bands. phase < total
+                // for every nonempty band, so the final pack count stays unchanged.
+                let bin = band.total / count;
+                band.phase = i * bin + bin / 2;
+            }
+            let drain = |band: &Band| loop {
+                let (u, pn, nu) = (band.next.fetch_add(1, Relaxed), band.packs, band.total);
                 if u >= nu { break; }
-                // u128: u * pn cannot overflow (it could in usize for a huge n).
-                let (pk, pk1) = ((u as u128 * pn as u128 / nu as u128) as usize, ((u as u128 + 1) * pn as u128 / nu as u128) as usize);
-                if pk != pk1 {
+                // Widen before multiplying. The next pack starts when the remainder carries.
+                let t = u as u128 * pn as u128 + band.phase as u128;
+                let pk = (t / nu as u128) as usize;
+                if t % nu as u128 >= (nu - pn) as u128 {
                     let (is_a, r, piece) = { let x = pieces.lock().unwrap().next(); x }.expect("exactly pn pack items");
-                    if is_a { pack_into(piece, &a[r * rsa + pw * csa..], m - r, kw, rsa, csa, MR) }
-                    else { pack_into(piece, &b[pw * rsb + r * csb..], n - r, kw, csb, rsb, NR) }
+                    if is_a { stream_pack::<T, MR>(piece, &a[r * rsa + pw * csa..], m - r, kw, rsa, csa) }
+                    else { stream_pack::<T, NR>(piece, &b[pw * rsb + r * csb..], n - r, kw, csb, rsb) }
                     continue;
                 }
                 let u = u - pk;
-                let (ic, jc) = (u % tm * MT, u / tm * NT);
+                let (ic, jc) = ((band.top + u % band.rows) * MT, u / band.rows * NT);
                 if tri.is_some_and(|lo| if lo { ic + MT <= jc } else { ic >= jc + NT }) { continue; } // tile outside triangle
                 for (jr, ir) in (jc..n.min(jc + NT)).step_by(NR).flat_map(|jr| (ic..m.min(ic + MT)).step_by(MR).map(move |ir| (jr, ir))) {
                     let (mr, nr, c0) = (MR.min(m - ir), NR.min(n - jr), jr * ldc + ir); // MT % MR == 0: m is the only edge
@@ -331,6 +375,11 @@ fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T,
                         }
                     }
                 }
+            };
+            let start = AtomicUsize::new(0);
+            run(threads, || {
+                let i = start.fetch_add(1, Relaxed) % count;
+                for band in bands[i..].iter().chain(&bands[..i]) { drain(band); }
             });
         }
         return;
