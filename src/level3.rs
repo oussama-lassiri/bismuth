@@ -18,7 +18,7 @@ pub enum Diag { NonUnit, Unit }
 type Gemm<T> = fn(Layout, Transpose, Transpose, usize, usize, usize, T, &[T], usize, &[T], usize, T, &mut [T], usize);
 type Tile<T> = unsafe fn(usize, *const T, usize, *const T, usize, *mut T, usize, T, T);
 type Direct<T> = (usize, Tile<T>, Tile<T>);
-/// A type's direct d = 16 left leaf: (forward, unit, staged op(A) as in `rec`, B, ldb, o) -> columns solved (0 = none).
+/// A type's direct d = MR left leaf (8 f64, 16 f32): (forward, unit, staged op(A) as in `rec`, B, ldb, o) -> columns solved (0 = none).
 type Leaf<T> = fn(bool, bool, &[[T; 16]; 16], &mut [T], usize, usize) -> usize;
 thread_local! {
     static S64: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) };
@@ -38,7 +38,7 @@ thread_local! {
 pub fn trsm_f64(layout: Layout, side: Side, uplo: Uplo, transa: Transpose, diag: Diag, m: usize, n: usize,
                 alpha: f64, a: &[f64], lda: usize, b: &mut [f64], ldb: usize) {
     let direct: Direct<f64> = (8, crate::ukr::bismuth_ukr_f64_8x4_direct::<false>, crate::ukr::bismuth_ukr_f64_8x6_direct);
-    S64.with(|s| trsm(crate::gemm_f64, &mut s.borrow_mut(), (layout, side, uplo, transa, diag), m, n, alpha, 1.0, None, direct, a, lda, b, ldb))
+    S64.with(|s| trsm(crate::gemm_f64, &mut s.borrow_mut(), (layout, side, uplo, transa, diag), m, n, alpha, 1.0, Some(leaf8_f64), direct, a, lda, b, ldb))
 }
 
 /// Single-precision TRSM. Same contract as [`trsm_f64`].
@@ -132,9 +132,9 @@ where T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output
         return;
     }
     let (fwd, at) = (left == lo, |i: usize, k: usize| if ta == Trans { a[k + i * lda] } else { a[i + k * lda] });
-    if let (true, 16, true, Some(f)) = (left, d, o >= 4, leaf) { // stage op(A) once like the d == 8 leaf, all 16 rows
+    if let (true, true, true, Some(f)) = (left, direct.map(|x| x.0) == Some(d), o >= 4, leaf) { // stage op(A) once, all d rows
         let mut c = [[zero; 16]; 16];
-        for k in 0..16 { for t in if fwd { k + 1..16 } else { 0..k } { c[k][t] = at(t, k) } if !unit { c[k][k] = at(k, k) } }
+        for k in 0..d { for t in if fwd { k + 1..d } else { 0..k } { c[k][t] = at(t, k) } if !unit { c[k][k] = at(k, k) } }
         let done = f(fwd, unit, &c, b, ldb, o); // a multiple of 4; the rest (or all, if 0) takes the halving path
         if done > 0 { if done < o { rec(g, s, p, d, o - done, a, lda, &mut b[done * ldb..], ldb) } return }
     }
@@ -308,6 +308,55 @@ fn group16<const L: usize>(fwd: bool, unit: bool, c: &[[f32; 16]; 16], b: &mut [
         } else {
             for (l, x) in q.chunks_mut(ldb).enumerate() { for (xi, r) in x.iter_mut().zip(&v) { *xi = r[l] } }
         }
+    }
+}
+
+/// f64 [`Leaf`] for d = 8 with AVX2 (else 0): the d == 8 leaf's values, each 8x4 tile of B transposed into row registers.
+fn leaf8_f64(fwd: bool, unit: bool, c: &[[f64; 16]; 16], b: &mut [f64], ldb: usize, o: usize) -> usize {
+    if !(is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")) { return 0 }
+    let kernel = match (fwd, unit) {
+        (true, true) => bismuth_ukr_f64_8x4_sub::<true, true>, (true, false) => bismuth_ukr_f64_8x4_sub::<true, false>,
+        (false, true) => bismuth_ukr_f64_8x4_sub::<false, true>, (false, false) => bismuth_ukr_f64_8x4_sub::<false, false>,
+    };
+    for q in b.chunks_mut(4 * ldb).take(o / 4) {
+        // SAFETY: AVX2/FMA detected. Every group has four columns, each with at least eight live rows.
+        unsafe { kernel(c, q, ldb) }
+    }
+    o / 4 * 4
+}
+
+/// 4x4 f64 transpose in registers: r[l][i] -> out[i][l] (its own inverse).
+#[inline]
+#[target_feature(enable = "avx2")]
+fn tr4(r: [std::arch::x86_64::__m256d; 4]) -> [std::arch::x86_64::__m256d; 4] {
+    use std::arch::x86_64::*;
+    let (t0, t1) = (_mm256_unpacklo_pd(r[0], r[1]), _mm256_unpackhi_pd(r[0], r[1]));
+    let (t2, t3) = (_mm256_unpacklo_pd(r[2], r[3]), _mm256_unpackhi_pd(r[2], r[3]));
+    [_mm256_permute2f128_pd(t0, t2, 0x20), _mm256_permute2f128_pd(t1, t3, 0x20),
+     _mm256_permute2f128_pd(t0, t2, 0x31), _mm256_permute2f128_pd(t1, t3, 0x31)]
+}
+
+/// Solve one 8x4 tile, preserving the scalar divisions and unfused subtractions.
+#[inline(never)]
+#[target_feature(enable = "avx2,fma")]
+unsafe fn bismuth_ukr_f64_8x4_sub<const FWD: bool, const UNIT: bool>(c: &[[f64; 16]; 16], q: &mut [f64], ldb: usize) {
+    use std::arch::x86_64::*;
+    let mut v = [_mm256_setzero_pd(); 8]; // v[i] = row i of the 4 columns
+    for h in [0, 4] {
+        let mut r = [_mm256_setzero_pd(); 4];
+        // SAFETY: the checked slice holds rows h..h + 4 of column l.
+        for (l, r) in r.iter_mut().enumerate() { *r = unsafe { _mm256_loadu_pd(q[l * ldb + h..][..4].as_ptr()) } }
+        v[h..h + 4].copy_from_slice(&tr4(r));
+    }
+    for s in 0..8 {
+        let k = if FWD { s } else { 7 - s };
+        if !UNIT { v[k] = _mm256_div_pd(v[k], _mm256_set1_pd(c[k][k])) }
+        for t in if FWD { k + 1..8 } else { 0..k } { v[t] = _mm256_sub_pd(v[t], _mm256_mul_pd(_mm256_set1_pd(c[k][t]), v[k])) }
+    }
+    for h in [0, 4] {
+        let r = tr4([v[h], v[h + 1], v[h + 2], v[h + 3]]);
+        // SAFETY: the checked slice holds rows h..h + 4 of column l.
+        for (l, r) in r.into_iter().enumerate() { unsafe { _mm256_storeu_pd(q[l * ldb + h..][..4].as_mut_ptr(), r) } }
     }
 }
 

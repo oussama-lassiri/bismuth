@@ -829,7 +829,17 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.83 / 172.25. Coordinator cov
 TRSM f64, 1 (1t) at 1024 / 2048 / 4096 (+0.41%). Median ms before 16.663 / 120.477 / 921.865, after 16.633 / 120.319 / 913.392, OpenBLAS 16.252 / 121.636 / 944.511. Largest reported error 1.1e-15.
 TRSM f32, 1 (1t) at 1024 / 2048 / 4096 (-0.70%). Median ms before 7.955 / 58.278 / 437.158, after 8.044 / 59.033 / 435.927, OpenBLAS 7.203 / 54.230 / 412.622. Largest reported error 4.7e-07.
 
+## Row 86 (P-T15c) solve four f64 triangular right-hand sides in an eight-row register tile
+
+2026-12-12 · P-T15c on e60ed62 · tested tree `548cc1907a` · load 4.12 · gate PASS 57/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.19 / 172.39. Four AVX2/FMA specializations. Each has 28 ordinary multiplies and 28 separate subtractions. The nonunit versions each have eight divisions. Both cargo asm and the final linked gate scan found zero vector stack accesses across 14 kernels. All 49,152 one- and eight-core probe results match bitwise. Net +49 production lines and +16 in the separate probe. Paired controls P-Tprobe-1t against P-T15c-1t. Geometric mean throughput change +1.67% across 6 shapes. All measurements retained.
+TRSM f64, 1 (1t) at 1024 / 2048 / 4096 (+3.10%). Median ms before 16.633 / 120.319 / 913.392, after 15.724 / 116.519 / 910.338, OpenBLAS 16.246 / 121.361 / 942.414. Largest reported error 1.1e-15.
+TRSM f32, 1 (1t) at 1024 / 2048 / 4096 (+0.26%). Median ms before 8.044 / 59.033 / 435.927, after 8.072 / 58.364 / 436.016, OpenBLAS 7.210 / 53.608 / 412.363. Largest reported error 4.7e-07.
+
 ## Killed hypotheses
+
+- T15, inlined f64 substitution. The four specializations did 104 vector stack accesses and escaped the named spill scan. Rejected. The one-tile variant has zero vector stack accesses. Its first standalone pilot against T14 gained 2.95% across three single-core sizes. The final candidate on the current T17 driver is separately measured below.
+- H8 dry run. Shortening a dense fallback panel could repartition a K=98,816 dot. H8s fixed the guard and was bit-identical in 104 comparisons. Its 15.750 / 101.430 / 682.428 ms at 1024 / 2048 / 4096 remained slower than cutting only zero work inside the original microtiles.
 
 - L7k, L7r. The first cancellation bound rounded to zero on subnormal products. A second bound missed loss of a near-overflow sum of squares. Both failed numerical review. L7s preserves the earlier reduction for large diagonal magnitudes and accounts for absolute underflow.
 
