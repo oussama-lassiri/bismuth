@@ -1135,6 +1135,12 @@ Paired controls P-Z28local-24c,P-Z28local2-24c,P-Z28local3-24c against P-Z29t-24
 ZGETRF c64, 24 (24c) at 1024 / 2048 / 4096 (+3.46%). Median ms before 12.289 / 54.467 / 315.194, after 11.492 / 54.130 / 306.245, OpenBLAS 9.876 / 48.721 / 349.640. Largest reported error 1.54e-13.
 ZGETRI c64, 24 (24c) at 1024 / 2048 / 4096 (+1.42%). Median ms before 20.059 / 99.449 / 595.914, after 19.150 / 99.612 / 597.417, OpenBLAS 17.432 / 107.896 / 800.373. Largest reported error 7.25e-15.
 
+## Row 123 (P-P12) transpose only the small Cholesky diagonal and solve the panel in place
+
+2026-12-12 · P-P12 on 967dc21 · tested tree `36e42934fd` · load 1.92 · gate PASS 12/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 86.04 / 174.70. Lower Cholesky, one worker. For a leading half of at most 128 rows, store only the transposed diagonal triangle and update from disjoint columns. Sol passed bounds, reduction and pivot review. Padded minimum storage and pivot failures matched bitwise, 148 cases per precision on one and eight workers. Three interleaved candidate/control runs improved the three POTRF sizes by 1.35% geometrically. The integrated gate confirms a smaller improvement. Treat the 4 microsecond margin at 4096 as a tie in practice. Paired controls P10ctrl-1t,P12ctrl-1t,P12ctrl2-1t against P-P12-1t. Geometric mean throughput change +0.81% across 3 shapes. All measurements retained.
+POTRF f64, 1 (1t) at 1024 / 2048 / 4096 (+0.81%). Median ms before 6.236 / 42.850 / 320.588, after 6.162 / 42.679 / 317.953, OpenBLAS 5.742 / 41.796 / 317.957. Largest reported error 4.89e-16.
+
 ## Killed hypotheses
 
 - QBwarm prefetched B toward L2 one reduction ahead during the existing A stream. All 20 symbols passed spill scans in compiler assembly and the final binary. Both precisions agreed exactly in 96 comparisons at one and eight workers. The four 8P medians were 559.73, 1128.92, 467.86 and 1175.19 GFLOP/s, −5.10% geometric mean versus P-Qstrip. Even setting aside the unusually slow 2048 f64 pair, both f32 pairs regressed.

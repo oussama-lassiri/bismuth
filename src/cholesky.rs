@@ -152,6 +152,18 @@ where T: Copy + PartialOrd + Add<Output = T> + Sub<Output = T> + Mul<Output = T>
     }
     let (n1, n2) = (n / 2 / 16 * 16, n - n / 2 / 16 * 16);
     potrf(o, uplo, n1, a, lda)?;
+    if l && n1 <= 128 {
+        // Copy only the stored triangle, transposed. A21 stays in place in
+        // the first n1 columns, disjoint from A22. At n1 <= 128 every
+        // triangular sub-update has at most 64 terms in either orientation.
+        let (left,right) = a.split_at_mut(n1*lda);
+        let mut upper = vec![zero; n1*n1];
+        for i in 0..n1 { for j in 0..=i { upper[i*n1+j] = left[j*lda+i] } }
+        let x = &mut left[n1..];
+        (o.0)(ColMajor, Side::Right, Uplo::Upper, NoTrans, Diag::NonUnit, n2, n1, one, &upper, n1, x, lda);
+        (o.1)(ColMajor, uplo, NoTrans, n2, n1, zero-one, x, lda, one, &mut right[n1..], lda);
+        return potrf(o, uplo, n2, &mut right[n1..], lda).map_err(|j| j+n1)
+    }
     // The off-diagonal block (lower: A21, n2 x n1; upper: A12, n1 x n2) shares columns with A11 or A22: copy it out.
     let (r, c, off) = if l { (n2, n1, n1) } else { (n1, n2, n1 * lda) }; let mut w = vec![zero; r * c];
     for j in 0..c { w[j * r..][..r].copy_from_slice(&a[off + j * lda..][..r]) }
