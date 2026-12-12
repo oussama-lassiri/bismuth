@@ -284,29 +284,15 @@ where T: Copy + PartialOrd + Add<Output = T> + Sub<Output = T> + Mul<Output = T>
         }
         return inverse_wide || wide_cross(w);
     }
-    if n1 > 128 && crate::pool::threads() == 1 && is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") {
+    if n1 > 128 && is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") {
         (o.6)(l, n1, n2, &a[off..], lda, w, ldw);
         return wide_cross(w)
     }
-    // W21 = −W22 (L21 W11). Keep BLIS's balanced K boundaries and skip only whole zero
-    // rectangles. If a separate short tail could select direct NN (64-term chunks), stay dense.
-    let panels = |k: usize| {
-        let kc = if std::mem::size_of::<T>() == 8 { 384 } else { 512 };
-        let b = k.div_ceil(k.div_ceil(kc));
-        let packed = is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma");
-        let step = if !packed || (k-1)%b < 128 { k } else { b };
-        (0..k).step_by(step).map(move |p| (p, step.min(k-p), if p == 0 { zero } else { one }))
-    };
+    // Small blocks and the portable backend use ordinary rectangular GEMM.
     let (mut t, ta) = (vec![zero; n2 * n1], if l { NoTrans } else { Trans });
-    for (p, d, beta) in panels(n1) {
-        (o.2)(ColMajor, ta, NoTrans, n2, p+d, d, one, &a[off + p * if l { lda } else { 1 }..], lda,
-              &w[p..], ldw, beta, &mut t, n2);
-    }
-    let (w0, w1) = w.split_at_mut(n1 * ldw);
-    for (p, d, beta) in panels(n2) {
-        (o.2)(ColMajor, NoTrans, NoTrans, n2-p, n1, d, zero-one, &w1[n1+p+p*ldw..], ldw,
-              &t[p..], n2, beta, &mut w0[n1+p..], ldw);
-    }
+    (o.2)(ColMajor, ta, NoTrans, n2, n1, n1, one, &a[off..], lda, w, ldw, zero, &mut t, n2);
+    let (w0,w1) = w.split_at_mut(n1*ldw);
+    (o.2)(ColMajor, NoTrans, NoTrans, n2, n1, n2, zero-one, &w1[n1..], ldw, &t, n2, zero, &mut w0[n1..], ldw);
     wide_cross(w)
 }
 

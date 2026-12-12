@@ -883,6 +883,12 @@ Geometric mean throughput against verified IR across the 6 dominant cases improv
 2026-12-12 · P-AutoTest on 2c6eac1 · tested tree `904fd196f8` · load 4.21 · gate PASS 63/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.01 / 171.73. A 12-step mutation probe stopped at n=2 with row norm 1.5, demonstrating the slow-convergence path. Also covers pivot collisions, general LU, tiny scales, singularity, multi-RHS, both precision paths, and packed inputs. All three README examples compiled and ran as standalone Rust with no BLAS or LAPACK in ldd. No timing claim.
 
+## Row 91 (P-H10) omit structural zero work in parallel triangular products
+
+2026-12-12 · P-H10 on 5d4b064 · tested tree `8f7cb0a532` · load 2.50 · gate PASS 78/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.81 / 172.24. Lower factors now shorten packed products within balanced K panels on all workers. The prior single-worker cut remains. The standalone probe matched 104 cases bitwise on each of 1 and 8 threads. The linked gate passed all spill and correctness checks. 23/26 GEMM medians led. Paired 2048³ f64/f32 throughput was 85.11/171.83 on one core versus the preceding gate's 85.01/171.73, and 848.54/1788.93 on all cores. The 8P gaps remain below or at 1%. Paired controls P-L7s-24c against P-H10-24c. Geometric mean throughput change +6.34% across 3 shapes. All measurements retained.
+POTRI f64, 24 (24c) at 1024 / 2048 / 4096 (+6.34%). Median ms before 4.479 / 18.635 / 120.188, after 4.009 / 17.884 / 116.370, OpenBLAS 3.692 / 17.236 / 106.717. Largest reported error 1.83e-15.
+
 ## Killed hypotheses
 
 - Tiny-RHS pre-scaling. A normal pivot near the smallest f64 could hide 12.5% solution error in a rounded zero residual. Scaling both inputs avoided that loss but caused overflow during factorization of a 2^925 Wilkinson block. The correction-only path passes both tests. No timing credit for either rejected attempt.

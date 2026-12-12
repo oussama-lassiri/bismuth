@@ -117,13 +117,13 @@ pub fn gemm_f32(ta: bool, tb: bool, m: usize, n: usize, k: usize, alpha: f32, a:
 #[allow(clippy::too_many_arguments)]
 fn avx2_f64(ta: bool, tb: bool, m: usize, n: usize, k: usize, alpha: f64, a: &[f64], lda: usize,
             b: &[f64], ldb: usize, beta: f64, c: &mut [f64], ldc: usize) {
-    gemm::<f64, 8, 6, 384>(f64::mul_add, bismuth_ukr_f64_8x6, bismuth_ukr_f64_8x4_direct::<false>, bismuth_ukr_f64_8x4_direct::<true>, bismuth_ukr_f64_8x6_direct, &BUF64, &SHB64, None, ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
+    gemm::<f64, 8, 6, 384>(f64::mul_add, bismuth_ukr_f64_8x6, bismuth_ukr_f64_8x4_direct::<false>, bismuth_ukr_f64_8x4_direct::<true>, bismuth_ukr_f64_8x6_direct, &BUF64, &SHB64, None, None, ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
 }
 /// AVX2+FMA f32 backend: 16x6 packed, 16x4 direct (+prefetch), 16x6 direct. Only [`ops`] selects it, after detection.
 #[allow(clippy::too_many_arguments)]
 fn avx2_f32(ta: bool, tb: bool, m: usize, n: usize, k: usize, alpha: f32, a: &[f32], lda: usize,
             b: &[f32], ldb: usize, beta: f32, c: &mut [f32], ldc: usize) {
-    gemm::<f32, 16, 6, 512>(f32::mul_add, bismuth_ukr_f32_16x6, bismuth_ukr_f32_16x4_direct::<false>, bismuth_ukr_f32_16x4_direct::<true>, bismuth_ukr_f32_16x6_direct, &BUF32, &SHB32, None, ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
+    gemm::<f32, 16, 6, 512>(f32::mul_add, bismuth_ukr_f32_16x6, bismuth_ukr_f32_16x4_direct::<false>, bismuth_ukr_f32_16x4_direct::<true>, bismuth_ukr_f32_16x6_direct, &BUF32, &SHB32, None, None, ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
 }
 /// Column-major SYRK triangle `C <- alpha*op(A)*op(A)^T + beta*C` (op(A) = A^T when `tr`) on gemm's packed
 /// path, only the `lower` / upper triangle read or written. Sizes validated by the caller. Returns false, touching
@@ -131,14 +131,14 @@ fn avx2_f32(ta: bool, tb: bool, m: usize, n: usize, k: usize, alpha: f32, a: &[f
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn syrk_f64(lower: bool, tr: bool, n: usize, k: usize, alpha: f64, a: &[f64], lda: usize, beta: f64, c: &mut [f64], ldc: usize) -> bool {
     if !syrk_ok(n, k, alpha == 0.0) { return false; }
-    gemm::<f64, 8, 6, 384>(f64::mul_add, bismuth_ukr_f64_8x6, bismuth_ukr_f64_8x4_direct::<false>, bismuth_ukr_f64_8x4_direct::<true>, bismuth_ukr_f64_8x6_direct, &BUF64, &SHB64, Some(lower), tr, !tr, n, n, k, alpha, a, lda, a, lda, beta, c, ldc);
+    gemm::<f64, 8, 6, 384>(f64::mul_add, bismuth_ukr_f64_8x6, bismuth_ukr_f64_8x4_direct::<false>, bismuth_ukr_f64_8x4_direct::<true>, bismuth_ukr_f64_8x6_direct, &BUF64, &SHB64, Some(lower), None, tr, !tr, n, n, k, alpha, a, lda, a, lda, beta, c, ldc);
     true
 }
 /// Single-precision [`syrk_f64`].
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn syrk_f32(lower: bool, tr: bool, n: usize, k: usize, alpha: f32, a: &[f32], lda: usize, beta: f32, c: &mut [f32], ldc: usize) -> bool {
     if !syrk_ok(n, k, alpha == 0.0) { return false; }
-    gemm::<f32, 16, 6, 512>(f32::mul_add, bismuth_ukr_f32_16x6, bismuth_ukr_f32_16x4_direct::<false>, bismuth_ukr_f32_16x4_direct::<true>, bismuth_ukr_f32_16x6_direct, &BUF32, &SHB32, Some(lower), tr, !tr, n, n, k, alpha, a, lda, a, lda, beta, c, ldc);
+    gemm::<f32, 16, 6, 512>(f32::mul_add, bismuth_ukr_f32_16x6, bismuth_ukr_f32_16x4_direct::<false>, bismuth_ukr_f32_16x4_direct::<true>, bismuth_ukr_f32_16x6_direct, &BUF32, &SHB32, Some(lower), None, tr, !tr, n, n, k, alpha, a, lda, a, lda, beta, c, ldc);
     true
 }
 /// SYRK uses the packed path in both drivers because ta != tb.
@@ -171,13 +171,14 @@ fn stream_pack<T: Copy + From<i8>, const W: usize>(dst: &mut [T], src: &[T], row
 /// `ukr` must be a `bismuth_ukr_*` kernel for an MR x NR tile of T (its `# Safety` contract); MR * NR <= 96.
 /// `dir` / `dirp` / `dir6` must be the direct NN kernel for an MR x 4 tile of T without / with the next-strip prefetch / MR x 6.
 /// KC caps the k-block (f64 384, f32 512: panels fit L1d). Caller: an AVX2+FMA backend, so AVX2 and FMA are detected.
+/// `cut`: a triangular inverse update with a lower left (true) or right (false) factor.
 /// `tri` = Some(lower): only that triangle of the m x m C is read or written.
 #[allow(clippy::too_many_arguments)]
 fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T, T) -> T + Copy + Sync, ukr: unsafe fn(usize, *const T, *const T, *mut T, usize, T, T),
         dir: unsafe fn(usize, *const T, usize, *const T, usize, *mut T, usize, T, T),
         dirp: unsafe fn(usize, *const T, usize, *const T, usize, *mut T, usize, T, T),
         dir6: unsafe fn(usize, *const T, usize, *const T, usize, *mut T, usize, T, T),
-        buf: &'static std::thread::LocalKey<RefCell<(Vec<T>, Vec<T>)>>, shb: &'static Mutex<(Vec<T>, Vec<T>)>, tri: Option<bool>, ta: bool, tb: bool, m: usize, n: usize, k: usize,
+        buf: &'static std::thread::LocalKey<RefCell<(Vec<T>, Vec<T>)>>, shb: &'static Mutex<(Vec<T>, Vec<T>)>, tri: Option<bool>, cut: Option<bool>, ta: bool, tb: bool, m: usize, n: usize, k: usize,
         alpha: T, a: &[T], lda: usize, b: &[T], ldb: usize, beta: T, c: &mut [T], ldc: usize)
     where T: Copy + PartialEq + From<i8> + core::ops::Add<Output = T> + core::ops::Mul<Output = T> + Send + Sync {
     let (zero, one) = (T::from(0), T::from(1));
@@ -254,7 +255,7 @@ fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T,
     // Four-wide endings fuse beta*C rather than alpha*sum. Use them only
     // when both multiplications are exact, including on later K blocks.
     let units = (alpha == one || alpha == T::from(-1)) && (beta == zero || beta == one || beta == T::from(-1));
-    if guard.is_none() && !ta && !tb && m % MR == 0 && (n % NR == 0 || (n % 4 == 0 && units))
+    if guard.is_none() && cut.is_none() && !ta && !tb && m % MR == 0 && (n % NR == 0 || (n % 4 == 0 && units))
         && m <= 2 * MC && k > 128 {
         // The shared panels are busy. Limit fresh per-caller scratch to one A panel.
         // Keep at most half the P-core L2 occupied by A. If the panel fits,
@@ -362,7 +363,14 @@ fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T,
                 if tri.is_some_and(|lo| if lo { ic + MT <= jc } else { ic >= jc + NT }) { continue; } // tile outside triangle
                 for (jr, ir) in (jc..n.min(jc + NT)).step_by(NR).flat_map(|jr| (ic..m.min(ic + MT)).step_by(MR).map(move |ir| (jr, ir))) {
                     let (mr, nr, c0) = (MR.min(m - ir), NR.min(n - jr), jr * ldc + ir); // MT % MR == 0: m is the only edge
-                    let (ap, bp) = (pa[ir * kc..(ir + MR) * kc].as_ptr(), pb[jr * kc..(jr + NR) * kc].as_ptr());
+                    // Cut only a guaranteed zero prefix of B or zero suffix of A.
+                    // A right factor can skip an initial panel because its destination starts at zero.
+                    let start = if cut == Some(false) { jr.saturating_sub(pc).min(kc) } else { 0 };
+                    let end = if cut == Some(true) { (ir+mr).saturating_sub(pc).min(kc) } else { kc };
+                    if end == start { continue }
+                    let (ap,bp) = (pa[ir*kc+start*MR..ir*kc+end*MR].as_ptr(),
+                                   pb[jr*kc+start*NR..jr*kc+end*NR].as_ptr());
+                    let kc = end-start;
                     // act(i, j): C(ir+i, jr+j) is written; i - j is extreme at the corners (mr-1, 0) and (0, nr-1).
                     let act = |i: usize, j: usize| tri.is_none_or(|lo| if lo { ir + i >= jr + j } else { ir + i <= jr + j });
                     let (lc, uc) = (act(mr - 1, 0), act(0, nr - 1));
@@ -391,7 +399,9 @@ fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T,
         }
         return;
     }
-    if let Some(lower) = tri {
+    if let Some(left) = cut {
+        serial::<T, MR, NR, false, true>(ukr, buf, m, n, k, kb, mb, (rsa, csa, rsb, csb), alpha, a, b, beta, c, ldc, left);
+    } else if let Some(lower) = tri {
         serial::<T, MR, NR, true, false>(ukr, buf, m, n, k, kb, mb, (rsa, csa, rsb, csb), alpha, a, b, beta, c, ldc, lower);
     } else {
         serial::<T, MR, NR, false, false>(ukr, buf, m, n, k, kb, mb, (rsa, csa, rsb, csb), alpha, a, b, beta, c, ldc, false);
@@ -400,29 +410,29 @@ fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T,
 /// Invert a block triangular factor with W21 = −W22 (L21 W11).
 /// The caller checks scaling and provides lower W or transposed storage for L.
 pub(crate) fn cross_f64(l: bool, n1: usize, n2: usize, a: &[f64], lda: usize, w: &mut [f64], ldw: usize) {
-    cross::<f64,8,384>(bismuth_ukr_f64_8x6,&BUF64,l,n1,n2,a,lda,w,ldw)
+    cross(l,n1,n2,a,lda,w,ldw,|left,ta,m,n,k,alpha,a,lda,b,ldb,c,ldc| {
+        gemm::<f64, 8, 6, 384>(f64::mul_add, bismuth_ukr_f64_8x6, bismuth_ukr_f64_8x4_direct::<false>, bismuth_ukr_f64_8x4_direct::<true>, bismuth_ukr_f64_8x6_direct, &BUF64, &SHB64, None, Some(left),
+            ta, false, m, n, k, alpha, a, lda, b, ldb, 0., c, ldc);
+    });
 }
 pub(crate) fn cross_f32(l: bool, n1: usize, n2: usize, a: &[f32], lda: usize, w: &mut [f32], ldw: usize) {
-    cross::<f32,16,512>(bismuth_ukr_f32_16x6,&BUF32,l,n1,n2,a,lda,w,ldw)
+    cross(l,n1,n2,a,lda,w,ldw,|left,ta,m,n,k,alpha,a,lda,b,ldb,c,ldc| {
+        gemm::<f32, 16, 6, 512>(f32::mul_add, bismuth_ukr_f32_16x6, bismuth_ukr_f32_16x4_direct::<false>, bismuth_ukr_f32_16x4_direct::<true>, bismuth_ukr_f32_16x6_direct, &BUF32, &SHB32, None, Some(left),
+            ta, false, m, n, k, alpha, a, lda, b, ldb, 0., c, ldc);
+    });
 }
 #[allow(clippy::too_many_arguments)]
-fn cross<T, const MR: usize, const KC: usize>(ukr: unsafe fn(usize,*const T,*const T,*mut T,usize,T,T),
-          buf: &'static std::thread::LocalKey<RefCell<(Vec<T>, Vec<T>)>>, l: bool, n1: usize, n2: usize,
-          a: &[T], lda: usize, w: &mut [T], ldw: usize)
-    where T: Copy + PartialEq + From<i8> + core::ops::Add<Output=T> + core::ops::Mul<Output=T> {
+fn cross<T: Copy + From<i8>>(l: bool, n1: usize, n2: usize, a: &[T], lda: usize, w: &mut [T], ldw: usize,
+        g: impl Fn(bool,bool,usize,usize,usize,T,&[T],usize,&[T],usize,&mut [T],usize)) {
     assert!(is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma"));
     let n = n1.checked_add(n2).unwrap();
     assert!(n1 > 0 && n2 > 0 && ldw >= n && w.len() >= (n-1).checked_mul(ldw).unwrap().checked_add(n).unwrap());
-    let (r,c,rs,cs) = if l { (n2,n1,1,lda) } else { (n1,n2,lda,1) };
+    let (r,c) = if l { (n2,n1) } else { (n1,n2) };
     assert!(lda >= r && a.len() >= (c-1).checked_mul(lda).unwrap().checked_add(r).unwrap());
-    let (zero, mb) = (T::from(0), n2.div_ceil(n2.div_ceil(MC)).next_multiple_of(MR));
-    let kb = |k: usize| k.div_ceil(k.div_ceil(KC));
-    let mut t = vec![zero; n1*n2];
-    serial::<T,MR,6,false,true>(ukr,buf,n2,n1,n1,kb(n1),mb,(rs,cs,1,ldw),
-                                T::from(1),a,w,zero,&mut t,n2,false);
+    let mut t = vec![T::from(0);n1*n2];
+    g(false,!l,n2,n1,n1,T::from(1),a,lda,w,ldw,&mut t,n2);
     let (w0,w1) = w.split_at_mut(n1*ldw);
-    serial::<T,MR,6,false,true>(ukr,buf,n2,n1,n2,kb(n2),mb,(1,ldw,1,n2),
-                                T::from(-1),&w1[n1..],&t,zero,&mut w0[n1..],ldw,true);
+    g(true,false,n2,n1,n2,T::from(-1),&w1[n1..],ldw,&t,n2,&mut w0[n1..],ldw);
 }
 /// The single-threaded packed path (its own function so edits elsewhere in `gemm` never move its code).
 #[inline(never)]
