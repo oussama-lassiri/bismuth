@@ -158,7 +158,8 @@ fn potri<T: Send + Sync + Into<f64>>(o: &Ops<T>, range: (f64, f64, fn(f64) -> T)
 where T: Copy + PartialOrd + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output = T> {
     let zero = o.4 - o.4; check("A", a.len(), lda, n, n);
     if let Some(j) = (0..n).find(|&j| bad(a[j + j * lda], zero)) { return Err(j) } else if n == 0 { return Ok(()) }
-    // W = L^-1 (dense, zero above the diagonal); A^-1 = L^-T L^-1 = U^-1 U^-T = W^T W, either triangle.
+    // A^-1 = W^T W with W = L^-1. Zero the upper triangle initially. The
+    // top-level cross product can reuse its upper right on a block boundary.
     let mut w = vec![zero; n * n];
     // Independent small diagonal subtrees do too little work to launch a parallel GEMM.
     // Split W by whole columns so workers can invert these subtrees concurrently.
@@ -189,6 +190,8 @@ where T: Copy + PartialOrd + Add<Output = T> + Sub<Output = T> + Mul<Output = T>
     }
     Ok(())
 }
+// Only columns i..i+PRODUCT_NB access the diagonal block starting at row i.
+pub(crate) const PRODUCT_NB: usize = 256;
 /// One row block of W^T W at a time (column block for Upper). Earlier rows of the current
 /// block are zero. A single GEMM covers all preceding columns, avoiding repeated small updates.
 fn product<T>(o: &Ops<T>, uplo: Uplo, n: usize, w: &[T], c: &mut [T], ldc: usize, cast: fn(f64) -> T) -> bool
@@ -198,7 +201,7 @@ where T: Copy + Send + Sync + Into<f64> + Sub<Output = T> {
     let (eps, tiny, max) = if std::mem::size_of::<T>() == 8 { (f64::EPSILON, f64::MIN_POSITIVE, f64::MAX) }
         else { (f32::EPSILON as f64, f32::MIN_POSITIVE as f64, f32::MAX as f64) };
     let (mut norm, corrections) = (vec![0.; n], AtomicUsize::new(0));
-    const NB: usize = 256;
+    const NB: usize = PRODUCT_NB;
     for i in (0..n).step_by(NB) {
         let (r, b, z) = (n-i, NB.min(n-i), &w[i+i*n..]);
         (o.1)(ColMajor, uplo, Trans, b, r, one, z, n, zero, &mut c[i+i*ldc..], ldc);

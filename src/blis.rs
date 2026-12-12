@@ -440,10 +440,18 @@ fn cross<T: Copy + From<i8>>(l: bool, n1: usize, n2: usize, a: &[T], lda: usize,
     assert!(n1 > 0 && n2 > 0 && ldw >= n && w.len() >= (n-1).checked_mul(ldw).unwrap().checked_add(n).unwrap());
     let (r,c) = if l { (n2,n1) } else { (n1,n2) };
     assert!(lda >= r && a.len() >= (c-1).checked_mul(lda).unwrap().checked_add(r).unwrap());
-    let mut t = vec![T::from(0);n1*n2];
-    g(false,!l,n2,n1,n1,T::from(1),a,lda,w,ldw,&mut t,n2);
     let (w0,w1) = w.split_at_mut(n1*ldw);
-    g(true,false,n2,n1,n2,T::from(-1),&w1[n1..],ldw,&t,n2,&mut w0[n1..],ldw);
+    if n1 * n2 >= (16 << 20) / size_of::<T>() && n == ldw && n1 == n2 && n1 % crate::cholesky::PRODUCT_NB == 0 && crate::pool::threads() > 1 {
+        // Reuse only large allocation-sized blocks at the root. Neither
+        // LAUUM nor the blocked W^T W reads the upper-right quadrant again.
+        // Store L21 W11 there instead of allocating another dense square.
+        g(false,!l,n2,n1,n1,T::from(1),a,lda,w0,ldw,w1,ldw);
+        g(true,false,n2,n1,n2,T::from(-1),&w1[n1..],ldw,w1,ldw,&mut w0[n1..],ldw);
+    } else {
+        let mut t = vec![T::from(0);n1*n2];
+        g(false,!l,n2,n1,n1,T::from(1),a,lda,w0,ldw,&mut t,n2);
+        g(true,false,n2,n1,n2,T::from(-1),&w1[n1..],ldw,&t,n2,&mut w0[n1..],ldw);
+    }
 }
 /// The single-threaded packed path (its own function so edits elsewhere in `gemm` never move its code).
 #[inline(never)]

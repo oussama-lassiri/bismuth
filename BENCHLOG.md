@@ -949,7 +949,15 @@ ROOK VS GETC2 f64, 1 (1t) at 1024 / 2048 (+26.89%). Median ms before 29.853 / 21
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.10 / 172.39. The last panel can be up to 383 wide. Follow the same split boundaries as recursive SYRK to preserve the diagonal post-reduction addition. Both precisions matched bit for bit in 152 cases per CPU setting including minimal-length stores and failure indices. The 1024 case improved 4.8% in latency while 2048 slipped 0.8%. Paired controls MidFair-1t against P-P5-1t. Geometric mean throughput change +1.32% across 3 shapes. All measurements retained.
 POTRF f64, 1 (1t) at 1024 / 2048 / 4096 (+1.32%). Median ms before 7.040 / 45.616 / 322.533, after 6.718 / 45.978 / 322.385, OpenBLAS 5.732 / 41.718 / 317.679. Largest reported error 4.89e-16.
 
+## Row 101 (P-H14) reuse the unused upper quadrant in large Cholesky inverses
+
+2026-12-12 · P-H14 on 95c66b0 · tested tree `d76669c974` · load 6.12 · gate PASS 21/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.97 / 172.39. Avoid an extra 32 MiB at 4096 in f64. Restrict reuse to equally divided, aligned root products with more than 16 MiB of temporary storage on multiple workers. Both triangles agreed bitwise with the earlier build at 3072 f64 and 4096 f32. The regular integrated run took 95.914 ms vs 134.892 at 4096, with low utilization in the suite. Alternating builds gave 17.1% lower median latency on the target, with no change in path at the two smaller sizes. Paired controls PC1-24c,PC4-24c against PC2-24c,PC3-24c. Geometric mean throughput change +5.13% across 3 shapes. All measurements retained.
+POTRI f64, 24 (24c) at 1024 / 2048 / 4096 (+5.13%). Median ms before 3.885 / 17.547 / 116.013, after 3.982 / 17.764 / 96.227, OpenBLAS 3.699 / 18.174 / 110.199. Largest reported error 1.83e-15.
+
 ## Killed hypotheses
+
+- H13 reused the inactive upper part of W throughout recursion, clearing it before every return. Geometric 24-core POTRI throughput fell 6.46% across the three sizes. H14 removed the redundant clear at the root and took 96.378 ms at 4096, but at 2048 took 19.886 vs 17.559. The accepted version applies only at the root above 16 MiB of temporary storage and only on a full product block boundary.
 
 - Q12 used a 12×4 double-precision tile. The first implementation spilled all twelve accumulators at writeback. Q12b split the beta paths and passed both assembly scans across 19 kernels, but reached only 499.34 GFLOP/s at 2048³ on eight P-cores, against 573.15 for OpenBLAS. The 8×6 kernel stays.
 - T21 reserved space for the left solve and extended it column by column. Throughput fell 0.78% across six 1T TRSM rows and 0.73% on 24 cores. The contiguous copy remains in place.
