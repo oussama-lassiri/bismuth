@@ -1204,7 +1204,19 @@ Isolated timing protocol, 24 cores. Each entry gives milliseconds and Bismuth’
 | 4096 | Solve | 116.121 | 85.253, 4.989e-16 | 59.908, 6.881e-16 |
 | 4096 | Inverse from A | 563.607 | 236.329, 1.197e-15 | 571.591, 1.803e-15 |
 
+## Row 129 (P-Z34v) solve 128-column complex inverse blocks in independent row strips
+
+2026-12-12 · P-Z34v on 51cb09a · tested tree `1c43e5989e` · load 5.18 · gate PASS 79/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.76 / 174.33. At 512–2048 rows each worker takes a 32- or 64-row slice, retaining up to 128 KiB of private scratch during the call. The fast path bounds both inputs before splitting, so every strip retains the full-width range decision and the continuous 64-term reductions. A deliberately broken split returned zero instead of −1 in the cancellation regression. The first extended version matched 1,117 complete outputs at each of one and eight workers. The integrated version keeps the old path above 2048. Its primary 1024 inversion target gained 8.04%. At 2048 inversion took 0.50 ms longer.
+
+Paired controls P-Z32t-24c,P-Z32t2-24c,P-Z32t3-24c against P-Z34v-24c,P-Z34v2-24c,P-Z34v3-24c. Geometric mean throughput change +1.23% across 6 shapes. All measurements retained.
+ZGETRF c64, 24 (24c) at 1024 / 2048 / 4096 (+0.19%). Median ms before 11.626 / 53.281 / 307.716, after 11.597 / 53.292 / 306.664, OpenBLAS 10.155 / 48.502 / 344.833. Largest reported error 1.54e-13.
+ZGETRI c64, 24 (24c) at 1024 / 2048 / 4096 (+2.28%). Median ms before 17.326 / 92.750 / 587.671, after 16.036 / 93.250 / 590.258, OpenBLAS 17.577 / 108.597 / 793.227. Largest reported error 7.25e-15.
+
 ## Killed hypotheses
+
+- Z34u extended the 128-column complex inverse strip path through 4096 rows. Three runs cut 1024 from 17.326 to 16.152 ms but raised 4096 from 587.671 to 596.603. The accepted version keeps the old schedule above 2048.
+- Z35 composed deferred complex LU pivot swaps into cycles. All 15 minimum-length and padded probes matched at one and eight workers. Even with about 30% fewer row moves on eligible replays, 24-core ZGETRF took 11.597 / 53.961 / 304.983 ms versus 11.626 / 53.281 / 307.716 (−0.04% overall). It missed the 3% threshold, so the simpler ordered replay stays.
 
 - P14 moved right-hand sides into an aligned workspace with one extra cache line between columns at page strides. All 152 cases matched bit for bit. Single-worker POTRF took 6.474 / 43.386 / 315.566 ms at 1024 / 2048 / 4096. Against the revised P-P13c control of 6.177 / 43.164 / 314.835 ms this lost 1.80% geometrically and needed up to 396 KiB more scratch.
 - T34 tried grouping 384 columns for one-worker f32 solves at 256–512 rows. The right-hand side stayed within the same K partition on all 160 cases per precision and worker count. Times rose to 7.995 / 55.099 / 429.194 ms from 7.535 / 55.008 / 425.933. This and T22 close the second level of column grouping.
