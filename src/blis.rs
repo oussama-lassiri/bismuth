@@ -371,6 +371,7 @@ fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T,
         // participant can steal at tile granularity, including the caller running alone.
         #[repr(align(64))]
         struct Band { next: AtomicUsize, top: usize, rows: usize, packs: usize, total: usize, phase: usize }
+        let gram = tri.is_some() && cut.is_some();
         let count = tm.min(threads);
         let (height, extra) = (tm / count, tm % count);
         let mut bands: Vec<_> = (0..count).map(|i| Band {
@@ -414,19 +415,27 @@ fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T,
                 let pk = (t / nu as u128) as usize;
                 if t % nu as u128 >= (nu - pn) as u128 {
                     let (is_a, r, piece) = { let x = pieces.lock().unwrap().next(); x }.expect("exactly pn pack items");
+                    // For a Gram product neither input panel contributes until its
+                    // first possible nonzero row. Do not pack wholly absent chunks.
+                    if gram && r >= pw + kw { continue }
                     if is_a { stream_pack::<T, MR>(piece, &a[r * rsa + pw * csa..], m - r, kw, rsa, csa) }
                     else { stream_pack::<T, NR>(piece, &b[pw * rsb + r * csb..], n - r, kw, csb, rsb) }
                     continue;
                 }
                 let u = u - pk;
                 let (ic, jc) = ((band.top + u % band.rows) * MT, u / band.rows * NT);
+                if gram && ic.max(jc) >= pc + kc { continue }
                 if tri.is_some_and(|lo| if lo { ic + MT <= jc } else { ic >= jc + NT }) { continue; } // tile outside triangle
                 for (jr, ir) in (jc..n.min(jc + NT)).step_by(NR).flat_map(|jr| (ic..m.min(ic + MT)).step_by(MR).map(move |ir| (jr, ir))) {
                     let (mr, nr, c0) = (MR.min(m - ir), NR.min(n - jr), jr * ldc + ir); // MT % MR == 0: m is the only edge
                     // Cut only a guaranteed zero prefix of B or zero suffix of A.
                     // A right factor can skip an initial panel because its destination starts at zero.
-                    let start = if cut == Some(false) { jr.saturating_sub(pc).min(kc) } else { 0 };
-                    let end = if cut == Some(true) { (ir+mr).saturating_sub(pc).min(kc) } else { kc };
+                    // W^T W uses both masks. The two operands are zero up to the
+                    // later of the two panel starts. Ignore C on the first write.
+                    let lead = if gram { ir.max(jr) } else if cut == Some(false) { jr } else { 0 };
+                    let start = lead.saturating_sub(pc).min(kc);
+                    let beta_p = if gram && pc <= lead { zero } else { beta_p };
+                    let end = if !gram && cut == Some(true) { (ir+mr).saturating_sub(pc).min(kc) } else { kc };
                     if end == start { continue }
                     let (ap,bp) = (pa[ir*kc+start*MR..ir*kc+end*MR].as_ptr(),
                                    pb[jr*kc+start*NR..jr*kc+end*NR].as_ptr());
@@ -460,7 +469,9 @@ fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T,
         }
         return;
     }
-    if let Some(left) = cut {
+    if let (Some(lower), Some(_)) = (tri,cut) {
+        serial::<T, MR, NR, true, true>(ukr, buf, m, n, k, kb, mb, (rsa, csa, rsb, csb), alpha, a, b, beta, c, ldc, lower);
+    } else if let Some(left) = cut {
         serial::<T, MR, NR, false, true>(ukr, buf, m, n, k, kb, mb, (rsa, csa, rsb, csb), alpha, a, b, beta, c, ldc, left);
     } else if let Some(lower) = tri {
         serial::<T, MR, NR, true, false>(ukr, buf, m, n, k, kb, mb, (rsa, csa, rsb, csb), alpha, a, b, beta, c, ldc, lower);
@@ -469,23 +480,19 @@ fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T,
     }
 }
 /// W is a dense n by n array, explicitly zero above its lower triangle.
-/// Use one serial packing pass for the active triangle of WᵀW.
+/// Use one packing pass per K panel for the active triangle of WᵀW.
 pub(crate) fn gram_f64(lower: bool, n: usize, w: &[f64], c: &mut [f64], ldc: usize) -> bool {
     assert!(n>0 && w.len()/n >= n && ldc >= n && c.len() >= n && (c.len()-n)/ldc >= n-1);
     if !std::ptr::eq(ops(), &AVX2_FMA) { return false }
-    let kb = n.div_ceil(n.div_ceil(384));
-    let mb = n.div_ceil(n.div_ceil(MC)).next_multiple_of(8);
-    serial::<f64,8,6,true,true>(bismuth_ukr_f64_8x6, &BUF64, n,n,n, kb,mb,
-        (n,1,1,n), 1.,w,w,0.,c,ldc,lower);
+    gemm::<f64, 8, 6, 384>(f64::mul_add, bismuth_ukr_f64_8x6, bismuth_ukr_f64_8x4_direct::<false>, bismuth_ukr_f64_8x4_direct::<true>, bismuth_ukr_f64_8x6_direct, &BUF64, &SHB64, Some(lower), Some(false),
+        true, false, n, n, n, 1., w, n, w, n, 0., c, ldc);
     true
 }
 pub(crate) fn gram_f32(lower: bool, n: usize, w: &[f32], c: &mut [f32], ldc: usize) -> bool {
     assert!(n>0 && w.len()/n >= n && ldc >= n && c.len() >= n && (c.len()-n)/ldc >= n-1);
     if !std::ptr::eq(ops(), &AVX2_FMA) { return false }
-    let kb = n.div_ceil(n.div_ceil(512));
-    let mb = n.div_ceil(n.div_ceil(MC)).next_multiple_of(16);
-    serial::<f32,16,6,true,true>(bismuth_ukr_f32_16x6, &BUF32, n,n,n, kb,mb,
-        (n,1,1,n), 1.,w,w,0.,c,ldc,lower);
+    gemm::<f32, 16, 6, 512>(f32::mul_add, bismuth_ukr_f32_16x6, bismuth_ukr_f32_16x4_direct::<false>, bismuth_ukr_f32_16x4_direct::<true>, bismuth_ukr_f32_16x6_direct, &BUF32, &SHB32, Some(lower), Some(false),
+        true, false, n, n, n, 1., w, n, w, n, 0., c, ldc);
     true
 }
 /// Invert a block triangular factor with W21 = −W22 (L21 W11).
@@ -652,4 +659,30 @@ fn busy_packing_buffer_allows_progress() {
     drop(held); // let even a wrongly blocked worker finish before failing
     worker.join().unwrap();
     assert_eq!(outcome, Ok(true));
+}
+
+#[test]
+fn gram_starts_at_first_live_panel() {
+    if !std::ptr::eq(ops(), &AVX2_FMA) { return }
+    // With W exactly one on and below the diagonal, the dot is the
+    // length of the common suffix. The last row has only one live term.
+    let (n, ld) = (769, 774);
+    let mut w = vec![0f32;n*n];
+    for j in 0..n { w[j*n+j..(j+1)*n].fill(1.); }
+    let wd: Vec<_> = w.iter().copied().map(f64::from).collect();
+    for lo in [true,false] {
+        let mut c = vec![f32::NAN;(n-1)*ld+n];
+        let mut d = vec![f64::NAN;c.len()];
+        assert!(gram_f32(lo,n,&w,&mut c,ld));
+        assert!(gram_f64(lo,n,&wd,&mut d,ld));
+        for (i, (&x, &y)) in c.iter().zip(&d).enumerate() {
+            let (r,j) = (i%ld,i/ld);
+            if r < n && (if lo { r>=j } else { r<=j }) {
+                assert_eq!((x,y), ((n-r.max(j)) as f32, (n-r.max(j)) as f64));
+            } else {
+                assert_eq!(x.to_bits(), f32::NAN.to_bits());
+                assert_eq!(y.to_bits(), f64::NAN.to_bits());
+            }
+        }
+    }
 }

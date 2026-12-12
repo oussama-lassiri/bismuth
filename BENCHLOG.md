@@ -1331,6 +1331,14 @@ Isolated timing protocol, 1 core. Each entry gives milliseconds and Bismuth’s 
 2026-12-12 · P-S4 on fac41c2 · tested tree `cb0a5db06d` · load 2.04 · gate PASS 42/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.56 / 173.27. Three full runs passed. At 32³ and 64³ f32, P-Repeats gave 154.76 and 147.47 GFLOP/s. The new medians were 161.22 and 154.39 versus 113.00 and 132.37 for OpenBLAS (+4.2% and +4.7% over the previous implementation). The three 64³ samples were 154.39, 154.38 and 154.44. The standalone small-only trial showed lower 32³ medians in both types (68.92 f64, 141.95 f32). In the integrated run 32³ f64 stayed at 78.49 versus 78.47. At 512³ f32 the median was 167.23 versus 164.87. At 2048³ the 1T and 24-core f64 / f32 medians were 85.65 / 174.78 and 849.22 / 1788.98. Two of 26 remained behind, both 8P f32. The 8P f64 2048³ OpenBLAS median dipped to 504.18, so its apparent lead is unreliable. Sol checked the arithmetic, both assembly forms and the bounds. All 21 symbols passed the spill gate. Both 1 and 8 workers matched 176 full-buffer cases including tails.
 
+## Row 134 (P-H18gram) omit structural zero panels from triangular Gram products
+
+2026-12-12 · P-H18gram on 2c7ca51 · tested tree `584322dbb3` · load 2.66 · gate PASS 57/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.76 / 174.91. The first contributing K panel overwrites the active entries. No tile can read an omitted panel. The n=769 regression poisons C, checks exact values in both precisions and triangles and checks padding and untouched bits. Sol approved the masked ranges and skipped packing. The public parallel switch is a separate change. With the switch enabled in scratch, 40 cases per type matched the serial product bitwise at eight workers, including minimal storage. The first unpruned parallel trial changed 24-core POTRI time from 3.803 / 17.705 / 97.110 ms to 3.599 / 14.819 / 122.301 ms at 1024 / 2048 / 4096. The last size is outside the switch. Saving the absent packs removed that observed slowdown on repeat. All measurements retained.
+Paired controls H17pvA1-24c,H17pvA2-24c,H17pvA3-24c against H18-24c,H18b-24c,H18c-24c. Geometric mean throughput change +3.90% across 6 shapes. All measurements retained.
+POTRF f64, 24 (24c) at 1024 / 2048 / 4096 (-1.28%). Median ms before 1.577 / 5.633 / 33.015, after 1.556 / 5.704 / 34.346, OpenBLAS 2.374 / 7.733 / 47.768. Largest reported error 5.66e-16.
+POTRI f64, 24 (24c) at 1024 / 2048 / 4096 (+9.35%). Median ms before 3.803 / 17.705 / 97.110, after 3.567 / 14.507 / 96.632, OpenBLAS 3.732 / 17.759 / 107.816. Largest reported error 1.83e-15.
+
 ## Killed hypotheses
 
 - S3 tried the same 32 by 3 tile for general scalars. LLVM spilled the scaling vector twice, so it did not enter the benchmark. The restricted additive case below uses 12 accumulator vectors with no scaling register.
