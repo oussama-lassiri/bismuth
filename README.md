@@ -56,6 +56,24 @@ fn main() {
 
 A small backward error means that the computed solution satisfies a nearby system. For an ill-conditioned matrix the computed solution can still be far from the exact one. Use the same factorization with `getrs_*` for repeated solves against the same matrix.
 
+## Check an inverse
+
+Use `getri_f64` when you already have LU factors. To invert a matrix from scratch and verify the result, pass `invert_f64_checked` the original matrix in packed column-major order. It keeps the input intact.
+
+```rust
+use bismuth::invert_f64_checked;
+
+fn main() {
+    // A has rows [1, 2] and [4, 4]. LU swaps them before elimination.
+    let a = [1., 4., 2., 4.];
+    let (inverse, residual) = invert_f64_checked(2, &a).unwrap();
+    assert_eq!(inverse, [-1., 1., 0.5, -0.25]);
+    assert_eq!(residual, 0.);
+}
+```
+
+The function uses f64 throughout. It computes the full residual `R = I − AX` and returns `‖R‖∞ / (‖A‖∞ ‖X‖∞ + 1)`. It targets `1e-14` with up to five corrections. Acceptance requires a relative residual at most `1e-13 √n` and a computed `‖R‖∞ < 1`. A zero LU pivot returns `Err(j)` at its index. `Err(n)` means verification failed, which can happen when finite inputs overflow during elimination.
+
 ## Find an operation
 
 | Operation | Rust API |
@@ -67,6 +85,7 @@ A small backward error means that the computed solution satisfies a nearby syste
 | Complex f64 LU | `zgetrf`, `zgetrs`, `zgetri` |
 | Rook pivoting with row and column swaps | `getrf_full_piv` |
 | Cholesky, solve and inverse | `potrf_*`, `potrs_*`, `potri_*` |
+| Inverse with f64 verification throughout | `invert_f64_checked` |
 | Adaptive single-RHS solve | `solve_f64_auto` |
 | Mixed precision with f64 verification | `solve_f64_ir`, `invert_f64_ir` |
 
@@ -104,4 +123,20 @@ chmod 555 scripts/gate.sh
 
 The wrapper runs the frozen gate once, then repeats the complete throughput suite twice. Look for `MULTIRUN PASS` after the table of 26 medians. The three raw logs stay in the directory printed under `target/gate/`. This checks completeness and correctness. A pass alone says nothing about which library was faster.
 
-Run the optional solver comparison with `cargo run --release --bin bench_dominance -- auto`. It reports pure f64 LU, verified refinement and adaptive solves side by side for dominant and general dense systems. These extra measurements are separate from the 110 standard comparisons.
+### Compare repeated runs
+
+Capture the standard output from each full run separately. The scoring script checks the 110 case identifiers, reports the input hashes and combines the independent time medians. Keep standard error separate from the performance tables.
+
+```sh
+cargo build --release --locked --bin bench_dominance
+for run in 1 2 3
+do
+    OPENBLAS_NUM_THREADS=1 target/release/bench_dominance > "run-$run.log" 2> "run-$run.err" || exit 1
+done
+python3 scripts/score_dominance.py run-1.log run-2.log run-3.log
+```
+
+Two optional comparisons use both permuted dominant and general dense matrices. They run separately from the 110 standard cases.
+
+- `cargo run --release --bin bench_dominance -- auto` compares pure f64 LU, verified mixed precision and adaptive single-RHS solves.
+- `cargo run --release --bin bench_dominance -- checked` includes the cost of allocating and verifying the f64 inverse. The OpenBLAS comparison times factorization and inversion from the original matrix, with input resets and residual checks outside its timer.

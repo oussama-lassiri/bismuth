@@ -5,6 +5,53 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-12 · Verified OpenBLAS comparison
+
+The measured Rust revision is [`5159eb7`](https://github.com/oussama-lassiri/bismuth/commit/5159eb70fbb07148af81638bf7987d2f4086a774). It is on private `main`. The report follows in a documentation-only commit. Use [DOMINANCE.md](DOMINANCE.md) for all operations, residuals and timing rules. [BENCHLOG.md](BENCHLOG.md) retains the gate data, the three individual measurements for each pair and rejected experiments.
+
+### Results on the i9-14900KF
+
+The full comparison produced **101/110** Bismuth wins using separate medians of both libraries' times. The three runs gave 100, 101, 101 wins respectively, with 97 leads in all three. Bismuth led in 43/49 cases on one core, 2/2 on eight P-cores and 56/59 on 24 physical cores. The earlier `93ac04b` code won 44/110 in one run with the same worker-isolation method.
+
+Excluding the unequal-budget nested control and rook versus complete pivot search gives 96/104. Also excluding mixed precision gives 92/96. Rows with low CPU utilization and exceptional clock drops remain in the comparison. The opt-in adaptive solve and checked inverse are separate.
+
+- **A · GEMM.** The independent three-run throughput gate gave 23/26 leads. The rows without a throughput lead were Large (8 P-cores) 1024×1024×1024 f32, Large (8 P-cores) 2048×2048×2048 f64, Large (8 P-cores) 2048×2048×2048 f32. The condition for `v0.1-gemm-sweep` was not met, so the tag was withheld. The direct four-column tails cover 32 and 64. Removing the packed tail entirely in the 512 control gained only 0.7%. Static row bands missed their required gain. Both investigations are in the killed-hypotheses log. The eight-core clock diagnostics in the report explain why small margins deserve caution.
+- **B · BLAS.** The matched batch and simultaneous calls led in 8/8, complex products in 12/12, TRSM in 9/12 and SYRK in 12/12. The pool joins jobs before propagating panics. Real triangular solves preserve reduction boundaries across worker strips. Complex updates retain a full-operand range decision. The standard TRSM inputs have explicit unit-valued diagonals. Results on arbitrary pivots can differ.
+- **C · Factorization and verification.** The ordinary f64 LU, solve, inverse and Cholesky rows led in 34/34, complex LU and inversion in 11/12, mixed solves in 4/4 and mixed inverses in 0/4. The real LU driver can verify predicted pivots on strictly dominant inputs. Cholesky reuses packed solved rows. Mixed precision still verifies the full f64 residual and falls back to double precision when needed. For a single RHS, `solve_f64_auto` also checks whether Jacobi is suitable. `invert_f64_checked` offers full double-precision verification from A. These are opt-in APIs.
+- **D · Portability.** The two `ArchOps` entries dispatch the real GEMM backend once. The report lists the packed and direct signatures. Zero runtime dependencies. The scalar adapter retains the frozen reference and guards tiny and overflowing products. No AVX-512 code was added. Native testing on other architectures remains open.
+
+### Performance targets
+
+These thresholds are the lower ends of the requested speedup ranges. The counts use the same reported medians as the operation scoreboard. A win at 1.01× still misses a 1.5× goal. The optional solvers are excluded.
+
+| Operation | Target | Observed range | At or above target |
+|:---|---:|---:|---:|
+| Small batches | 5× | 6.42–14.34× | 6/6 |
+| Simultaneous calls, equal budgets | 5× | 4.05–6.17× | 1/2 |
+| Complex products | 1.5× | 1.17–1.70× | 3/12 |
+| Triangular solves | 1.5× | 0.95–1.29× | 0/12 |
+| Symmetric updates | 1.5× | 1.05–1.68× | 5/12 |
+| Standard LU and Cholesky operations | 2.5× | 0.94–2.497× | 0/46 |
+| Rook versus complete pivoting¹ | 15× | 26.53–78.86× | 4/4 |
+| Mixed solve | 4× | 1.54–2.11× | 0/4 |
+| Mixed inverse | 4× | 0.40–0.86× | 0/4 |
+
+¹ Rook pivoting and LAPACK complete pivoting perform different searches. This is a workload comparison. The rook result cannot substitute for a guaranteed global pivot maximum.
+
+### Verification and evidence
+
+- The gate, three-run wrapper and register-spill checks passed. The ledger matched all 110 accepted changes after `93ac04b` to their gate records, with a maximum of 120 changed code lines. The six frozen files, `Cargo.toml` and `src/reference.rs` match `8e71ccc`.
+- All 77 release tests, all 71 without default features and all four README examples passed. The independent Rust binaries link without BLAS or LAPACK. Documentation built with warnings denied.
+- AddressSanitizer passed 77 tests in split suites and all 45 library tests on one CPU. Its LU check excluded the incompatible external `RTLD_DEEPBIND` loader. The full ordinary release suite used it.
+- A separate build forced AVX2 and FMA detection off. All 77 tests and 2,448 additional cases passed. The 36 source and build files matched the measured revision after that feature substitution. Independent compensated residuals on controlled spectra with κ near 10² and 10¹⁰ all stayed below 10⁻¹⁴. The harder mixed cases all needed f64 fallback.
+- On the original host, evidence lives under `/home/oussama/.t3/scratch/bismuth-coordinator`. The throughput logs are `iter/P-FinalG.out`, `iter/P-FinalG-bench1.log`, `iter/P-FinalG-mt2.log` and `iter/P-FinalG-mt3.log`. Run `python3 scripts/score_dominance.py` on `iter/Engine1.rows`, `iter/Engine2.rows` and `iter/Engine3.rows` in that order. The standalone dashboard is `persistent/dash/bismuth.html`. The checks are under `persistent/out/FinalQA`, `VerifiedASAN`, `ScalarRange` and `VerifiedAccuracy`. A local archive named `persistent/bismuth-5159eb7-evidence.zip` contains the reports and input logs.
+
+### Open work
+
+Start a new host comparison on a quiet machine with thermal headroom. Keep library order visible, distinguish equal thread budgets, and use fresh three-run controls before accepting any narrow win. The normalized residual controls backward error. On ill-conditioned inputs, verify forward accuracy separately if the application requires it. Previous entries below describe earlier revisions and are retained for provenance.
+
+---
+
 ## Astra follow-through · 2026-12-11 · verified local results
 
 **Source and test commit `7005bcf`.** The documentation commit containing this entry adds the final

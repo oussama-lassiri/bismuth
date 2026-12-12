@@ -1818,6 +1818,335 @@ The full forced scalar LU test at orders through 2048 also completed in 63.37 s 
 2026-12-12 · P-ScalarTest on 881492a · tested tree `f1904253e4` · load 2.56 · gate PASS 47/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 86.23 / 174.52. The new test calls the portable dispatch table directly even on AVX2 hosts. It checks all four transpose pairs at minimum backing length, poisoned C and padding, signed zero, a finite scaled epilogue, a 514-term dot which distinguishes 512-term partials, half-unit underflow across a panel boundary and f32 sum-of-squares rounding. The previous replay fails the two-square check by one subnormal unit. The original implementation also fails the fused overflow case.
 
+## Row 159 (P-Delivery) publish the three-run comparison and reproducible solver checks
+
+2026-12-12 · P-Delivery on 5159eb7 · tested tree `ae55a2e486` · load 0.38 · gate PASS 0/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.42 / 174.61. Documentation only. The comparison below used the measured code at `5159eb70fbb07148af81638bf7987d2f4086a774`, with the frozen gate and reference files unchanged. All 77 release tests, 71 tests without default features and four standalone README examples passed. The two independent spill scans found zero vector stack accesses in all 26 linked kernel variants.
+
+The three full runs produced 100, 101 and 101 Bismuth wins. Comparing each library’s median time gives **101/110**, with 97 wins in all three runs. The equal-budget, matched-pivot subset gives 96/104. Removing mixed precision as well leaves 92/96. Across the 110 rows, 31 have a CPU utilization warning in at least one run. All observed slow runs remain included.
+
+Compared with the earlier `93ac04b` code rerun once using the same isolation protocol, Bismuth reduced 103 of 110 times. The geometric mean of the earlier time divided by the new time is 1.514×. The complete [scoreboard](DOMINANCE.md) explains the distinct pivot searches, thread budgets, specialized inputs and high-variance comparisons.
+
+- `bench_openblas` SHA-256 · `738c8fbde075e576e9fd167bbb3c6b21e573cc4a90d3436299e2d846af739a56`
+- `bench_dominance` SHA-256 · `45f7fb34f3a2c0b0a8ef83748278fbeb264c7e6241cbde98bbfaaafc2451169b`
+
+### Final GEMM throughput, median of three in GFLOP/s
+
+The gate and two consecutive additional runs used the final source and test tree. See the separate
+[operation scoreboard](DOMINANCE.md) for wall times and independently checked errors.
+
+| Suite | m × n × k | Type | OpenBLAS | Bismuth | Ratio |
+|:---|:---|:---|---:|---:|---:|
+| Small (1T) | 16×16×16 | f64 | 42.84 | 56.50 | 1.319× |
+| Small (1T) | 16×16×16 | f32 | 70.38 | 110.90 | 1.576× |
+| Small (1T) | 32×32×32 | f64 | 59.38 | 78.43 | 1.321× |
+| Small (1T) | 32×32×32 | f32 | 112.91 | 142.88 | 1.265× |
+| Small (1T) | 64×64×64 | f64 | 62.79 | 74.27 | 1.183× |
+| Small (1T) | 64×64×64 | f32 | 132.60 | 154.19 | 1.163× |
+| Skinny (1T) | 4096×16×64 | f64 | 43.13 | 59.16 | 1.372× |
+| Skinny (1T) | 4096×16×64 | f32 | 104.35 | 127.65 | 1.223× |
+| Skinny (1T) | 16×4096×64 | f64 | 36.30 | 45.44 | 1.252× |
+| Skinny (1T) | 16×4096×64 | f32 | 104.86 | 148.10 | 1.412× |
+| Skinny (1T) | 1024×32×1024 | f64 | 54.17 | 58.27 | 1.076× |
+| Skinny (1T) | 1024×32×1024 | f32 | 108.29 | 118.96 | 1.099× |
+| Large (1T) | 512×512×512 | f64 | 73.76 | 81.20 | 1.101× |
+| Large (1T) | 512×512×512 | f32 | 165.95 | 167.59 | 1.010× |
+| Large (1T) | 1024×1024×1024 | f64 | 75.51 | 85.54 | 1.133× |
+| Large (1T) | 1024×1024×1024 | f32 | 165.93 | 172.28 | 1.038× |
+| Large (1T) | 2048×2048×2048 | f64 | 76.26 | 86.09 | 1.129× |
+| Large (1T) | 2048×2048×2048 | f32 | 167.09 | 174.87 | 1.047× |
+| Large (24 cores, 8P+16E) | 1024×1024×1024 | f64 | 534.55 | 822.77 | 1.539× |
+| Large (24 cores, 8P+16E) | 1024×1024×1024 | f32 | 1114.44 | 1669.06 | 1.498× |
+| Large (24 cores, 8P+16E) | 2048×2048×2048 | f64 | 569.60 | 844.22 | 1.482× |
+| Large (24 cores, 8P+16E) | 2048×2048×2048 | f32 | 1147.30 | 1778.49 | 1.550× |
+| Large (8 P-cores) | 1024×1024×1024 | f64 | 535.27 | 551.02 | 1.029× |
+| Large (8 P-cores) | 1024×1024×1024 | f32 | 1141.52 | 1139.50 | 0.998× |
+| Large (8 P-cores) | 2048×2048×2048 | f64 | 573.55 | 569.64 | 0.993× |
+| Large (8 P-cores) | 2048×2048×2048 | f32 | 1193.01 | 1181.27 | 0.990× |
+
+### Final pure and mixed comparisons
+
+Times are in milliseconds. Each method uses the same OpenBLAS f64 denominator for its case. The error column is the largest independently checked Bismuth residual over three runs. The CPU column gives the medians of active CPUs. A dagger marks low utilization in any repeat. Among the 24 verified mixed outputs, 0 used f64 fallback. Only each timed group’s final output was checked.
+
+| Operation | Size | Type | Cores | OpenBLAS ms | Bismuth ms | Speedup | Max relative error or residual | CPU use OB / Bi |
+|:---|:---|:---|---:|---:|---:|---:|---:|---:|
+| Solve, pure f64 LU | 2048 | f64 | 1 | 85.198 | 81.994 | 1.0391× | 3.878e-16 | 1.0 / 1.0 |
+| Solve, verified mixed IR | 2048 | f64 | 1 | 85.198 | 53.307 | 1.5983× | 7.320e-16 | 1.0 / 1.0 |
+| Solve, pure f64 LU | 4096 | f64 | 1 | 646.585 | 631.427 | 1.0240× | 5.060e-16 | 1.0 / 1.0 |
+| Solve, verified mixed IR | 4096 | f64 | 1 | 646.585 | 371.556 | 1.7402× | 7.513e-16 | 1.0 / 1.0 |
+| Solve, pure f64 LU | 2048 | f64 | 24 | 16.683 | 13.432 | 1.2420× † | 3.881e-16 | 24.3 / 21.4 |
+| Solve, verified mixed IR | 2048 | f64 | 24 | 16.683 | 10.832 | 1.5402× † | 6.534e-16 | 24.3 / 18.7 |
+| Solve, pure f64 LU | 4096 | f64 | 24 | 114.110 | 82.751 | 1.3790× † | 4.989e-16 | 24.0 / 21.1 |
+| Solve, verified mixed IR | 4096 | f64 | 24 | 114.110 | 54.164 | 2.1067× † | 7.081e-16 | 24.0 / 20.6 |
+| Inverse, pure f64 LU | 2048 | f64 | 1 | 270.761 | 246.980 | 1.0963× | 9.048e-16 | 1.0 / 1.0 |
+| Inverse, verified mixed IR | 2048 | f64 | 1 | 270.761 | 672.407 | 0.4027× | 1.417e-15 | 1.0 / 1.0 |
+| Inverse, pure f64 LU | 4096 | f64 | 1 | 2091.005 | 1835.670 | 1.1391× | 1.128e-15 | 1.0 / 1.0 |
+| Inverse, verified mixed IR | 4096 | f64 | 1 | 2091.005 | 5140.031 | 0.4068× | 1.566e-15 | 1.0 / 1.0 |
+| Inverse, pure f64 LU | 2048 | f64 | 24 | 68.643 | 32.650 | 2.1024× | 8.718e-16 | 23.8 / 21.8 |
+| Inverse, verified mixed IR | 2048 | f64 | 24 | 68.643 | 93.971 | 0.7305× | 1.413e-15 | 23.8 / 21.9 |
+| Inverse, pure f64 LU | 4096 | f64 | 24 | 473.502 | 228.539 | 2.0719× † | 1.197e-15 | 24.0 / 20.9 |
+| Inverse, verified mixed IR | 4096 | f64 | 24 | 473.502 | 552.557 | 0.8569× | 1.630e-15 | 24.0 / 23.0 |
+
+<details><summary>Separate adaptive and checked comparisons with pure f64 and mixed controls</summary>
+
+The adaptive rows show time and maximum independent residual for each solver. OpenBLAS uses DGESV. The final column compares the adaptive path with OpenBLAS. The checked-inverse groups compare each full inverse with DGETRF plus DGETRI from A, without charging OpenBLAS for verification. GETRI alone starts from supplied factors. Neither supplemental suite changes the default score.
+
+| Cores | Family | n | OpenBLAS f64 | Bismuth f64 LU | Verified IR | Adaptive | Path | Adaptive vs OB |
+|---:|:---|---:|---:|---:|---:|---:|:---|---:|
+| 1 | dominant | 1024 | 11.925 ms, 6.812e-16 | 11.796 ms, 3.088e-16 | 8.277 ms, 6.868e-16 | 2.038 ms, 9.467e-16 | Jacobi × 9 | 5.85× |
+| 1 | dominant | 2048 | 85.044 ms, 1.050e-15 | 82.126 ms, 3.878e-16 | 53.296 ms, 7.320e-16 | 9.568 ms, 1.025e-15 | Jacobi × 8 | 8.89× |
+| 1 | dominant | 4096 | 639.405 ms, 1.496e-15 | 605.946 ms, 5.060e-16 | 365.448 ms, 7.513e-16 | 59.049 ms, 7.079e-16 | Jacobi × 8 | 10.83× |
+| 1 | general | 1024 | 11.603 ms, 1.936e-16 | 11.376 ms, 9.434e-17 | 12.415 ms, 1.554e-16 | 8.481 ms, 1.113e-15 | Jacobi × 26 | 1.37× |
+| 1 | general | 2048 | 83.849 ms, 2.010e-16 | 81.555 ms, 9.395e-17 | 79.885 ms, 8.070e-15 | 53.974 ms, 3.164e-16 | Jacobi × 27 | 1.55× |
+| 1 | general | 4096 | 635.450 ms, 2.114e-16 | 604.109 ms, 5.524e-17 | 557.628 ms, 1.123e-16 | 361.373 ms, 2.242e-16 | Jacobi × 27 | 1.76× |
+| 24 | dominant | 1024 | 3.860 ms, 6.771e-16 | 3.254 ms, 3.285e-16 † | 2.423 ms, 6.423e-16 † | 0.640 ms, 9.467e-16 † | Jacobi × 9 | 6.03× |
+| 24 | dominant | 2048 | 17.155 ms, 1.050e-15 | 13.151 ms, 3.881e-16 † | 10.848 ms, 6.534e-16 † | 2.114 ms, 1.025e-15 † | Jacobi × 8 | 8.11× |
+| 24 | dominant | 4096 | 106.382 ms, 1.526e-15 | 78.231 ms, 4.989e-16 † | 54.779 ms, 7.081e-16 † | 17.881 ms, 7.079e-16 | Jacobi × 8 | 5.95× |
+| 24 | general | 1024 | 3.576 ms, 2.044e-16 | 3.601 ms, 1.101e-16 † | 4.286 ms, 6.871e-15 † | 2.767 ms, 1.113e-15 † | Jacobi × 26 | 1.29× |
+| 24 | general | 2048 | 16.870 ms, 2.053e-16 | 16.293 ms, 9.568e-17 † | 19.147 ms, 9.154e-15 † | 11.487 ms, 3.164e-16 † | Jacobi × 27 | 1.47× |
+| 24 | general | 4096 | 114.434 ms, 2.256e-16 | 92.415 ms, 6.189e-17 † | 95.296 ms, 1.042e-16 † | 85.067 ms, 2.242e-16 † | Jacobi × 27 | 1.35× |
+
+1 CPU, 3 runs. Verified mixed outputs using the f64 fallback, 0 of 24.
+
+| Matrix | n | Operation | OpenBLAS ms | Bismuth ms | Speedup | OB max residual | BI max residual |
+|---|---:|:---|---:|---:|---:|---:|---:|
+| Permuted dominant | 2048 | Solve f64 | 85.355 | 82.047 | 1.040× | 1.05e-15 | 3.878e-16 |
+| Permuted dominant | 2048 | Solve mixed IR | 85.355 | 53.415 | 1.598× | 1.05e-15 | 7.32e-16 |
+| Permuted dominant | 2048 | GETRI given LU | 186.659 | 160.400 | 1.164× | 8.624e-16 | 8.745e-16 |
+| Permuted dominant | 2048 | Inverse f64 from A | 270.634 | 240.454 | 1.126× | 8.624e-16 | 9.048e-16 |
+| Permuted dominant | 2048 | Inverse mixed IR from A | 270.634 | 670.649 | 0.404× | 8.624e-16 | 1.417e-15 |
+| Permuted dominant | 2048 | Inverse checked f64 from A | 270.634 | 463.301 | 0.584× | 8.624e-16 | 9.048e-16 |
+| Permuted dominant | 4096 | Solve f64 | 643.150 | 614.701 | 1.046× | 1.496e-15 | 5.06e-16 |
+| Permuted dominant | 4096 | Solve mixed IR | 643.150 | 366.169 | 1.756× | 1.496e-15 | 7.513e-16 |
+| Permuted dominant | 4096 | GETRI given LU | 1454.166 | 1230.206 | 1.182× | 1.156e-15 | 1.195e-15 |
+| Permuted dominant | 4096 | Inverse f64 from A | 2096.130 | 1822.617 | 1.150× | 1.156e-15 | 1.128e-15 |
+| Permuted dominant | 4096 | Inverse mixed IR from A | 2096.130 | 5136.609 | 0.408× | 1.156e-15 | 1.566e-15 |
+| Permuted dominant | 4096 | Inverse checked f64 from A | 2096.130 | 3551.725 | 0.590× | 1.156e-15 | 1.128e-15 |
+| General dense | 2048 | Solve f64 | 84.009 | 81.590 | 1.030× | 2.01e-16 | 9.395e-17 |
+| General dense | 2048 | Solve mixed IR | 84.009 | 79.464 | 1.057× | 2.01e-16 | 8.07e-15 |
+| General dense | 2048 | GETRI given LU | 184.793 | 158.267 | 1.168× | 8.663e-17 | 7.763e-17 |
+| General dense | 2048 | Inverse f64 from A | 267.866 | 238.931 | 1.121× | 8.663e-17 | 7.808e-17 |
+| General dense | 2048 | Inverse mixed IR from A | 267.866 | 674.553 | 0.397× | 8.663e-17 | 4.251e-15 |
+| General dense | 2048 | Inverse checked f64 from A | 267.866 | 462.029 | 0.580× | 8.663e-17 | 7.808e-17 |
+| General dense | 4096 | Solve f64 | 637.887 | 614.483 | 1.038× | 2.114e-16 | 5.524e-17 |
+| General dense | 4096 | Solve mixed IR | 637.887 | 558.266 | 1.143× | 2.114e-16 | 1.123e-16 |
+| General dense | 4096 | GETRI given LU | 1448.798 | 1256.255 | 1.153× | 6.453e-17 | 6.934e-17 |
+| General dense | 4096 | Inverse f64 from A | 2076.827 | 1817.366 | 1.143× | 6.453e-17 | 6.219e-17 |
+| General dense | 4096 | Inverse mixed IR from A | 2076.827 | 7699.882 | 0.270× | 6.453e-17 | 6.369e-17 |
+| General dense | 4096 | Inverse checked f64 from A | 2076.827 | 3531.773 | 0.588× | 6.453e-17 | 6.219e-17 |
+
+24 CPUs, 3 runs. Verified mixed outputs using the f64 fallback, 0 of 24. † marks low utilization in any repeat.
+
+| Matrix | n | Operation | OpenBLAS ms | Bismuth ms | Speedup | OB max residual | BI max residual |
+|---|---:|:---|---:|---:|---:|---:|---:|
+| Permuted dominant | 2048 | Solve f64 † | 17.544 | 13.225 | 1.327× | 1.05e-15 | 3.881e-16 |
+| Permuted dominant | 2048 | Solve mixed IR † | 17.544 | 10.598 | 1.655× | 1.05e-15 | 6.534e-16 |
+| Permuted dominant | 2048 | GETRI given LU † | 52.700 | 20.588 | 2.560× | 9.579e-16 | 9.471e-16 |
+| Permuted dominant | 2048 | Inverse f64 from A | 70.074 | 33.011 | 2.123× | 9.579e-16 | 8.718e-16 |
+| Permuted dominant | 2048 | Inverse mixed IR from A | 70.074 | 94.058 | 0.745× | 9.579e-16 | 1.413e-15 |
+| Permuted dominant | 2048 | Inverse checked f64 from A † | 70.074 | 61.649 | 1.137× | 9.579e-16 | 8.718e-16 |
+| Permuted dominant | 4096 | Solve f64 † | 114.042 | 80.941 | 1.409× | 1.526e-15 | 4.989e-16 |
+| Permuted dominant | 4096 | Solve mixed IR † | 114.042 | 55.072 | 2.071× | 1.526e-15 | 7.081e-16 |
+| Permuted dominant | 4096 | GETRI given LU † | 435.344 | 149.964 | 2.903× | 1.172e-15 | 1.196e-15 |
+| Permuted dominant | 4096 | Inverse f64 from A † | 467.187 | 226.642 | 2.061× | 1.172e-15 | 1.197e-15 |
+| Permuted dominant | 4096 | Inverse mixed IR from A | 467.187 | 644.609 | 0.725× | 1.172e-15 | 1.63e-15 |
+| Permuted dominant | 4096 | Inverse checked f64 from A | 467.187 | 402.558 | 1.161× | 1.172e-15 | 1.197e-15 |
+| General dense | 2048 | Solve f64 † | 17.304 | 16.088 | 1.076× | 2.053e-16 | 9.568e-17 |
+| General dense | 2048 | Solve mixed IR † | 17.304 | 18.930 | 0.914× | 2.053e-16 | 9.154e-15 |
+| General dense | 2048 | GETRI given LU † | 48.214 | 20.959 | 2.300× | 1.308e-16 | 1.313e-16 |
+| General dense | 2048 | Inverse f64 from A † | 66.401 | 34.563 | 1.921× | 1.308e-16 | 7.815e-17 |
+| General dense | 2048 | Inverse mixed IR from A † | 66.401 | 94.338 | 0.704× | 1.308e-16 | 4.549e-15 |
+| General dense | 2048 | Inverse checked f64 from A † | 66.401 | 61.664 | 1.077× | 1.308e-16 | 7.815e-17 |
+| General dense | 4096 | Solve f64 † | 108.165 | 93.215 | 1.160× | 2.256e-16 | 6.189e-17 |
+| General dense | 4096 | Solve mixed IR † | 108.165 | 112.118 | 0.965× | 2.256e-16 | 1.042e-16 |
+| General dense | 4096 | GETRI given LU † | 356.451 | 177.763 | 2.005× | 1.347e-16 | 1.337e-16 |
+| General dense | 4096 | Inverse f64 from A † | 459.428 | 233.650 | 1.966× | 1.347e-16 | 6.539e-17 |
+| General dense | 4096 | Inverse mixed IR from A † | 459.428 | 886.519 | 0.518× | 1.347e-16 | 6.373e-17 |
+| General dense | 4096 | Inverse checked f64 from A † | 459.428 | 408.989 | 1.123× | 1.347e-16 | 6.539e-17 |
+
+SHA-256 of the supplemental measurement logs in execution order follows.
+
+- `Engineauto1-1t.rows` · `804b4b2392d901e638b897e5a129b20b761005cb3d3a424dfb0816cd3767f5b3`
+- `Engineauto2-1t.rows` · `f1452dd00bb075a4bb008217fa39be8e8ab5c7fd260854d3c6c61df27b394212`
+- `Engineauto3-1t.rows` · `f401d9af254645c524ea046b1e5aa510468f10357f469e959d9510d0f209782c`
+- `Engineauto1-24c.rows` · `a5d09890d7500f3bf5379a1a68d093e95b82769dca2ae81bc7b7fd0c76c826a3`
+- `Engineauto2-24c.rows` · `b06e1ce3ba9905c063d28eb15c82df4c547f62c61d69a69c749b74863cb87c09`
+- `Engineauto3-24c.rows` · `01b05d5f2b688d11d6129fd7b22950696d9bdb1ce085e4aefaad91becc955c0c`
+- `Enginechecked1-1t.rows` · `ffbac81fccbd03ab890689b52aac046c196432c6fbb464f08e7561056cf38aaf`
+- `Enginechecked2-1t.rows` · `4bac2dd0deeee47893e11799ebd4b47130e4521e3716416ecd4714e38f02d9cc`
+- `Enginechecked3-1t.rows` · `a394e6ade30c637635d2800cf5bfe09bfd2f26d9a5eeeeb82f22921757ad9707`
+- `Enginechecked1-24c.rows` · `4f2f405d96694401ec7631f645de514bd8f968b0b94cd35885e1e03a608ef0b6`
+- `Enginechecked2-24c.rows` · `2aef411fcb5e583ce1220b454b5a454cd05dfd9cff859cf34c677e3fb0bfd879`
+- `Enginechecked3-24c.rows` · `36f8091bdb882fc73675630321d841b2cf3c3b6b68cf87e452ac707bf9bed0ae`
+
+</details>
+
+<details><summary>All three GEMM measurements in GFLOP/s</summary>
+
+Each cell gives OpenBLAS then Bismuth. Higher is better. The reported medians take the middle value for each library separately.
+
+| Suite | Dimensions | Type | Cores | First OB / Bi | Second OB / Bi | Third OB / Bi |
+|:---|:---|:---|---:|---:|---:|---:|
+| Small (1T) | 16×16×16 | f64 | 1 | 42.84 / 56.50 | 42.63 / 56.47 | 43.03 / 56.76 |
+| Small (1T) | 16×16×16 | f32 | 1 | 70.38 / 110.89 | 69.90 / 110.90 | 70.48 / 111.05 |
+| Small (1T) | 32×32×32 | f64 | 1 | 59.38 / 78.43 | 59.30 / 78.14 | 59.38 / 78.54 |
+| Small (1T) | 32×32×32 | f32 | 1 | 112.38 / 149.79 | 112.92 / 142.88 | 112.91 / 142.73 |
+| Small (1T) | 64×64×64 | f64 | 1 | 62.79 / 74.27 | 62.85 / 74.18 | 62.77 / 74.29 |
+| Small (1T) | 64×64×64 | f32 | 1 | 132.60 / 154.19 | 132.43 / 154.17 | 132.67 / 154.21 |
+| Skinny (1T) | 4096×16×64 | f64 | 1 | 43.13 / 59.18 | 43.09 / 59.16 | 43.55 / 59.07 |
+| Skinny (1T) | 4096×16×64 | f32 | 1 | 104.67 / 127.55 | 104.21 / 127.65 | 104.35 / 127.73 |
+| Skinny (1T) | 16×4096×64 | f64 | 1 | 35.98 / 45.24 | 36.30 / 45.44 | 36.43 / 45.51 |
+| Skinny (1T) | 16×4096×64 | f32 | 1 | 104.82 / 148.10 | 104.86 / 148.34 | 104.90 / 147.84 |
+| Skinny (1T) | 1024×32×1024 | f64 | 1 | 54.17 / 58.26 | 54.20 / 58.28 | 54.13 / 58.27 |
+| Skinny (1T) | 1024×32×1024 | f32 | 1 | 108.44 / 118.97 | 108.24 / 118.23 | 108.29 / 118.96 |
+| Large (1T) | 512×512×512 | f64 | 1 | 73.78 / 81.20 | 73.76 / 81.10 | 73.75 / 81.48 |
+| Large (1T) | 512×512×512 | f32 | 1 | 165.95 / 167.59 | 165.91 / 167.65 | 166.03 / 167.37 |
+| Large (1T) | 1024×1024×1024 | f64 | 1 | 75.51 / 85.58 | 75.50 / 85.51 | 75.55 / 85.54 |
+| Large (1T) | 1024×1024×1024 | f32 | 1 | 165.93 / 172.23 | 165.60 / 172.33 | 165.98 / 172.28 |
+| Large (1T) | 2048×2048×2048 | f64 | 1 | 76.25 / 85.98 | 76.28 / 86.09 | 76.26 / 86.12 |
+| Large (1T) | 2048×2048×2048 | f32 | 1 | 167.01 / 174.68 | 167.09 / 174.89 | 167.29 / 174.87 |
+| Large (24 cores, 8P+16E) | 1024×1024×1024 | f64 | 24 | 535.81 / 822.77 | 531.95 / 823.90 | 534.55 / 818.24 |
+| Large (24 cores, 8P+16E) | 1024×1024×1024 | f32 | 24 | 1115.84 / 1669.06 | 1114.44 / 1676.07 | 854.06 / 1615.01 |
+| Large (24 cores, 8P+16E) | 2048×2048×2048 | f64 | 24 | 569.60 / 687.07 | 569.27 / 844.22 | 571.48 / 846.03 |
+| Large (24 cores, 8P+16E) | 2048×2048×2048 | f32 | 24 | 1158.74 / 1786.24 | 1139.36 / 1778.37 | 1147.30 / 1778.49 |
+| Large (8 P-cores) | 1024×1024×1024 | f64 | 8 | 540.33 / 551.02 | 473.93 / 563.23 | 535.27 / 548.48 |
+| Large (8 P-cores) | 1024×1024×1024 | f32 | 8 | 1141.52 / 1141.51 | 1143.77 / 1139.50 | 1138.33 / 989.05 |
+| Large (8 P-cores) | 2048×2048×2048 | f64 | 8 | 575.27 / 499.68 | 573.55 / 569.64 | 504.99 / 575.39 |
+| Large (8 P-cores) | 2048×2048×2048 | f32 | 8 | 1039.50 / 1202.47 | 1193.01 / 1181.27 | 1194.76 / 1179.75 |
+
+SHA-256 of each run log follows in measurement order.
+
+- `P-FinalG-bench1.log` · `15b1a90a67dd771cc91796a9a767a13582472b20bf6f061b000e965f918b6219`
+- `P-FinalG-mt2.log` · `20daeeb10fac3335a819852a2911fd34573fadd044328dfc0f0d27e2d9d4603e`
+- `P-FinalG-mt3.log` · `8df9c2a947e33780505e22ed1749993b2841fd74647881ad19e540adfe80edb1`
+
+</details>
+
+<details><summary>All three operation measurements in milliseconds</summary>
+
+Each cell gives OpenBLAS then Bismuth. Lower is better. A dagger marks a low-utilization warning in that run. Each printed number is the median after warmup. The [scoreboard](DOMINANCE.md) uses each column’s median and the highest reported error over these runs.
+
+| Suite | Dimensions | Type | Cores | First OB / Bi | Second OB / Bi | Third OB / Bi |
+|:---|:---|:---|---:|---:|---:|---:|
+| gemm | 2048³ | f64 | 1 | 225.978 / 199.419 | 226.220 / 199.732 | 226.259 / 199.943 |
+| gemm | 2048³ | f32 | 1 | 103.073 / 98.628 | 103.924 / 98.322 | 103.992 / 98.465 |
+| gemm | 2048³ | f64 | 8 | 29.580 / 29.309 | 29.564 / 29.257 | 29.584 / 29.060 |
+| gemm | 2048³ | f32 | 8 | 14.335 / 14.167 | 14.324 / 14.197 | 14.299 / 14.045 |
+| gemm | 2048³ | f64 | 24 | 30.136 / 20.137 | 30.104 / 20.082 | 30.012 / 20.119 |
+| gemm | 2048³ | f32 | 24 | 42.974 / 9.502 | 15.501 / 36.633 | 14.831 / 9.481 |
+| batch | 4096×16³ | f64 | 24 | 1.120 / 0.097 † | 1.176 / 0.097 † | 1.149 / 0.097 † |
+| batch | 4096×16³ | f32 | 24 | 0.578 / 0.091 † | 0.584 / 0.092 † | 0.596 / 0.090 † |
+| batch | 1024×32³ | f64 | 24 | 1.485 / 0.103 † | 1.463 / 0.102 † | 1.430 / 0.102 † |
+| batch | 1024×32³ | f32 | 24 | 0.678 / 0.070 † | 0.676 / 0.070 † | 0.680 / 0.069 † |
+| batch | 256×64³ | f64 | 24 | 2.350 / 0.176 † | 2.346 / 0.176 † | 2.343 / 0.175 † |
+| batch | 256×64³ | f32 | 24 | 1.072 / 0.089 † | 1.071 / 0.089 † | 1.072 / 0.088 † |
+| nested | 8×512³ | f64 | 24 | 19.848 / 3.871 | 15.982 / 3.962 | 11.677 / 3.950 |
+| nested | 16×256³ | f64 | 24 | 10.126 / 1.634 † | 5.042 / 1.641 † | 10.955 / 1.642 † |
+| nested1 | 8×512³ | f64 | 24 | 9.468 / 3.849 † | 10.305 / 3.878 † | 10.148 / 3.789 † |
+| nested1 | 16×256³ | f64 | 24 | 1.694 / 1.642 † | 1.679 / 1.798 † | 1.671 / 1.765 † |
+| complex | 512×512 | c64 | 1 | 13.866 / 11.804 | 13.875 / 11.768 | 13.922 / 11.617 |
+| complex | 512×512 | c32 | 1 | 6.131 / 5.273 | 6.216 / 5.456 | 6.847 / 5.294 |
+| complex | 1024×1024 | c64 | 1 | 101.715 / 79.917 | 101.376 / 79.865 | 101.649 / 80.085 |
+| complex | 1024×1024 | c32 | 1 | 51.341 / 40.015 | 49.360 / 39.912 | 48.973 / 40.096 |
+| complex | 2048×2048 | c64 | 1 | 853.358 / 620.493 | 851.184 / 618.008 | 853.151 / 621.298 |
+| complex | 2048×2048 | c32 | 1 | 391.893 / 307.065 | 393.997 / 306.941 | 393.083 / 309.188 |
+| complex | 512×512 | c64 | 24 | 1.868 / 1.278 | 1.871 / 1.279 | 1.886 / 1.292 |
+| complex | 512×512 | c32 | 24 | 0.966 / 0.718 | 0.969 / 0.712 | 0.967 / 0.707 |
+| complex | 1024×1024 | c64 | 24 | 14.639 / 10.051 | 14.672 / 10.004 | 14.568 / 10.042 |
+| complex | 1024×1024 | c32 | 24 | 7.377 / 4.398 | 7.368 / 4.410 | 7.367 / 4.417 |
+| complex | 2048×2048 | c64 | 24 | 116.432 / 71.028 | 116.855 / 70.825 | 116.432 / 70.775 |
+| complex | 2048×2048 | c32 | 24 | 57.140 / 33.673 | 57.201 / 33.749 | 56.959 / 33.613 |
+| trsm | 1024×1024 | f64 | 1 | 16.137 / 15.321 | 16.171 / 15.406 | 16.577 / 15.653 |
+| trsm | 1024×1024 | f32 | 1 | 7.217 / 7.679 | 7.205 / 7.564 | 7.219 / 7.575 |
+| trsm | 2048×2048 | f64 | 1 | 121.309 / 117.149 | 121.438 / 115.008 | 121.393 / 115.053 |
+| trsm | 2048×2048 | f32 | 1 | 53.967 / 56.664 | 53.605 / 55.066 | 53.627 / 55.132 |
+| trsm | 4096×4096 | f64 | 1 | 937.586 / 894.071 | 945.147 / 893.899 | 943.347 / 894.315 |
+| trsm | 4096×4096 | f32 | 1 | 413.521 / 428.447 | 417.760 / 425.424 | 412.190 / 424.502 |
+| trsm | 1024×1024 | f64 | 24 | 3.197 / 2.432 † | 5.835 / 2.764 † | 2.872 / 2.479 † |
+| trsm | 1024×1024 | f32 | 24 | 1.451 / 1.285 | 1.780 / 1.316 | 1.438 / 1.285 |
+| trsm | 2048×2048 | f64 | 24 | 24.531 / 20.268 † | 23.676 / 20.385 † | 19.055 / 17.041 † |
+| trsm | 2048×2048 | f32 | 24 | 11.186 / 10.118 † | 17.620 / 11.093 † | 9.029 / 8.066 † |
+| trsm | 4096×4096 | f64 | 24 | 133.189 / 112.323 † | 133.763 / 113.540 † | 133.826 / 116.274 † |
+| trsm | 4096×4096 | f32 | 24 | 65.499 / 55.146 † | 65.055 / 55.050 † | 64.488 / 54.103 † |
+| syrk | 1024×1024 | f64 | 1 | 15.522 / 13.000 | 15.474 / 12.814 | 15.471 / 12.964 |
+| syrk | 1024×1024 | f32 | 1 | 7.543 / 6.476 | 7.409 / 6.551 | 7.544 / 6.466 |
+| syrk | 2048×2048 | f64 | 1 | 118.515 / 102.179 | 118.572 / 101.989 | 118.673 / 102.129 |
+| syrk | 2048×2048 | f32 | 1 | 53.126 / 50.767 | 54.256 / 50.386 | 53.058 / 50.304 |
+| syrk | 4096×4096 | f64 | 1 | 923.851 / 814.431 | 922.324 / 820.700 | 922.892 / 818.681 |
+| syrk | 4096×4096 | f32 | 1 | 426.060 / 402.777 | 428.364 / 402.041 | 424.034 / 401.319 |
+| syrk | 1024×1024 | f64 | 24 | 2.325 / 1.399 | 2.302 / 1.399 | 2.304 / 1.396 |
+| syrk | 1024×1024 | f32 | 24 | 1.161 / 0.692 | 1.159 / 0.690 | 1.166 / 0.690 |
+| syrk | 2048×2048 | f64 | 24 | 16.465 / 10.378 | 16.540 / 10.311 | 16.262 / 10.318 |
+| syrk | 2048×2048 | f32 | 24 | 8.071 / 4.957 | 8.153 / 4.954 | 8.132 / 4.964 |
+| syrk | 4096×4096 | f64 | 24 | 123.606 / 106.314 | 154.239 / 105.712 | 124.173 / 79.685 |
+| syrk | 4096×4096 | f32 | 24 | 61.574 / 85.749 | 61.810 / 38.346 | 61.749 / 38.666 |
+| getrf | 1024 | f64 | 1 | 11.756 / 11.398 | 11.715 / 11.494 | 11.779 / 11.410 |
+| getrf | 2048 | f64 | 1 | 84.453 / 84.292 | 84.521 / 81.137 | 84.283 / 80.959 |
+| getrf | 4096 | f64 | 1 | 639.349 / 624.410 | 636.927 / 611.008 | 635.819 / 607.042 |
+| getrf | 1024 | f64 | 24 | 3.702 / 2.881 † | 3.563 / 3.032 † | 3.495 / 2.921 † |
+| getrf | 2048 | f64 | 24 | 16.861 / 12.374 | 18.213 / 12.364 | 16.302 / 12.411 |
+| getrf | 4096 | f64 | 24 | 109.467 / 76.759 | 101.692 / 75.553 | 100.183 / 95.981 |
+| gesv | 1024 | f64 | 1 | 12.001 / 11.559 | 11.938 / 11.443 | 12.006 / 11.559 |
+| gesv | 2048 | f64 | 1 | 85.467 / 81.994 | 85.076 / 81.924 | 85.198 / 82.063 |
+| solve\_ir | 2048 | f64 | 1 | 85.467 / 54.648 | 85.076 / 53.228 | 85.198 / 53.307 |
+| gesv | 4096 | f64 | 1 | 646.585 / 631.427 | 647.182 / 629.910 | 645.263 / 635.377 |
+| solve\_ir | 4096 | f64 | 1 | 646.585 / 375.774 | 647.182 / 371.556 | 645.263 / 369.013 |
+| gesv | 1024 | f64 | 24 | 3.777 / 3.190 † | 4.001 / 3.163 † | 3.889 / 3.152 † |
+| gesv | 2048 | f64 | 24 | 16.810 / 13.432 † | 16.683 / 13.570 † | 16.294 / 13.409 † |
+| solve\_ir | 2048 | f64 | 24 | 16.810 / 11.040 † | 16.683 / 10.809 † | 16.294 / 10.832 † |
+| gesv | 4096 | f64 | 24 | 114.110 / 101.672 † | 114.279 / 82.751 † | 113.939 / 81.787 † |
+| solve\_ir | 4096 | f64 | 24 | 114.110 / 55.511 † | 114.279 / 53.749 † | 113.939 / 54.164 † |
+| getri | 1024 | f64 | 1 | 25.659 / 23.413 | 25.197 / 21.898 | 25.460 / 22.469 |
+| getri | 2048 | f64 | 1 | 186.638 / 164.522 | 185.967 / 160.783 | 187.037 / 162.312 |
+| getri | 4096 | f64 | 1 | 1464.688 / 1255.630 | 1467.833 / 1262.906 | 1465.995 / 1261.311 |
+| getri | 1024 | f64 | 24 | 8.794 / 4.120 † | 10.085 / 4.093 † | 8.665 / 4.127 † |
+| getri | 2048 | f64 | 24 | 52.696 / 21.172 † | 52.514 / 21.031 † | 51.582 / 20.839 † |
+| getri | 4096 | f64 | 24 | 363.770 / 151.759 † | 364.922 / 149.998 † | 363.140 / 148.933 † |
+| inverse | 2048 | f64 | 1 | 270.375 / 247.400 | 270.761 / 243.215 | 272.190 / 246.980 |
+| inverse\_ir | 2048 | f64 | 1 | 270.375 / 672.407 | 270.761 / 672.042 | 272.190 / 672.735 |
+| inverse | 4096 | f64 | 1 | 2091.005 / 1860.970 | 2085.222 / 1835.670 | 2101.292 / 1829.232 |
+| inverse\_ir | 4096 | f64 | 1 | 2091.005 / 5145.335 | 2085.222 / 5140.031 | 2101.292 / 5132.149 |
+| inverse | 2048 | f64 | 24 | 69.706 / 32.650 | 68.643 / 32.714 | 67.538 / 32.567 |
+| inverse\_ir | 2048 | f64 | 24 | 69.706 / 95.160 | 68.643 / 90.367 | 67.538 / 93.971 |
+| inverse | 4096 | f64 | 24 | 560.782 / 223.804 † | 469.526 / 229.656 † | 473.502 / 228.539 † |
+| inverse\_ir | 4096 | f64 | 24 | 560.782 / 555.152 | 469.526 / 552.144 | 473.502 / 552.557 |
+| potrf | 1024 | f64 | 1 | 5.648 / 5.599 | 5.673 / 5.592 | 5.671 / 5.581 |
+| potrf | 2048 | f64 | 1 | 41.855 / 40.389 | 41.972 / 39.464 | 41.919 / 40.264 |
+| potrf | 4096 | f64 | 1 | 317.940 / 324.669 | 318.274 / 317.103 | 318.231 / 314.346 |
+| potrf | 1024 | f64 | 24 | 1.837 / 1.639 † | 1.805 / 1.619 † | 1.702 / 1.610 † |
+| potrf | 2048 | f64 | 24 | 7.729 / 5.801 | 7.630 / 6.069 | 7.547 / 5.730 |
+| potrf | 4096 | f64 | 24 | 47.705 / 33.738 | 47.333 / 44.962 | 47.072 / 35.023 |
+| potri | 1024 | f64 | 1 | 13.453 / 12.640 | 13.491 / 12.560 | 13.462 / 12.606 |
+| potri | 2048 | f64 | 1 | 91.159 / 88.809 | 89.908 / 87.937 | 90.304 / 87.830 |
+| potri | 4096 | f64 | 1 | 673.551 / 619.351 | 674.154 / 619.082 | 672.342 / 619.420 |
+| potri | 1024 | f64 | 24 | 3.643 / 3.860 † | 3.623 / 3.423 † | 4.383 / 3.134 † |
+| potri | 2048 | f64 | 24 | 17.836 / 14.357 † | 18.116 / 14.225 † | 17.901 / 14.221 † |
+| potri | 4096 | f64 | 24 | 109.290 / 96.833 † | 107.515 / 94.401 | 108.751 / 96.498 † |
+| rook vs getc2 | 1024 | f64 | 1 | 683.762 / 25.893 | 682.225 / 25.690 | 682.142 / 25.713 |
+| rook vs getc2 | 2048 | f64 | 1 | 6649.072 / 153.231 | 6640.659 / 152.695 | 6558.795 / 152.784 |
+| rook vs getc2 | 1024 | f64 | 24 | 786.319 / 20.729 † | 791.124 / 20.619 † | 824.807 / 21.490 † |
+| rook vs getc2 | 2048 | f64 | 24 | 7090.293 / 90.418 † | 6872.823 / 88.354 † | 7161.005 / 89.914 † |
+| zgetrf | 1024 | c64 | 1 | 39.452 / 42.206 | 39.309 / 38.512 | 39.788 / 42.107 |
+| zgetrf | 2048 | c64 | 1 | 310.117 / 271.482 | 310.021 / 271.611 | 310.146 / 269.882 |
+| zgetrf | 4096 | c64 | 1 | 2233.797 / 1983.080 | 2244.021 / 1987.929 | 2240.928 / 1987.040 |
+| zgetrf | 1024 | c64 | 24 | 10.570 / 10.309 † | 10.041 / 9.723 | 9.701 / 9.467 |
+| zgetrf | 2048 | c64 | 24 | 49.455 / 47.720 | 48.752 / 47.346 | 48.239 / 46.203 |
+| zgetrf | 4096 | c64 | 24 | 346.014 / 298.122 | 424.606 / 295.698 | 341.800 / 294.437 |
+| zgetri | 1024 | c64 | 1 | 85.968 / 81.150 | 86.067 / 80.508 | 86.005 / 81.035 |
+| zgetri | 2048 | c64 | 1 | 653.539 / 548.282 | 652.570 / 547.575 | 652.911 / 548.218 |
+| zgetri | 4096 | c64 | 1 | 5078.978 / 3984.084 | 5099.378 / 3975.281 | 5086.495 / 3998.259 |
+| zgetri | 1024 | c64 | 24 | 17.351 / 15.635 | 23.189 / 15.612 | 18.893 / 15.513 |
+| zgetri | 2048 | c64 | 24 | 108.108 / 88.439 | 108.250 / 88.640 | 107.206 / 89.444 |
+| zgetri | 4096 | c64 | 24 | 796.447 / 563.436 | 797.638 / 562.791 | 795.702 / 653.918 |
+
+SHA-256 of each run log follows in measurement order.
+
+- `Engine1.rows` · `0e537845c5ab9a4994ac5df3ee6587c897de903349977d2d6bf4b250c2e223ae`
+- `Engine2.rows` · `3a69ec0e1cbd2e94f289cc1effd61dfb8a8f2f2779e519a3acff858ac4b406c0`
+- `Engine3.rows` · `0ca71f6261b65393c2d9b01f21555155f982b093b3919c6bf935d0662b0982a5`
+
+</details>
+
 ## Killed hypotheses
 
 - Z62 converted only the shared-row update that writes beneath a solved panel. Its first single-core ZGETRF run at 1024 took 42.951 ms versus the earlier 41.021 ms. The same candidate reduced the measured time to recombine three planes in an instrumented build, so three alternating pairs were run without instrumentation. ZGETRF throughput improved 3.26% over 1024 / 2048 / 4096, with the 1024 median moving from 40.902 to 39.021 ms. ZGETRI changed −0.15% across these sizes. This prototype duplicated the three-product driver and covered a smaller set of calls than Z63.
