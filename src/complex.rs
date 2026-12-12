@@ -56,11 +56,26 @@ enum FromC { Rows(usize, usize), Upper }
 pub(crate) fn inplace_upper(m: usize, n: usize, c: &mut [[f64;2]], ld: usize) -> bool {
     if m.max(n) > TILE { return false }
     assert!(ld >= m+n);
-    let width = if n > 384 && crate::pool::threads() == 1
-        && c.chunks(ld).take(n).flat_map(|x| &x[..m]).fold(true, |v, z| v & z[0].is_finite() & z[1].is_finite()) {
-        n.div_ceil(n.div_ceil(384))
+    // A nonfinite U12 can change the product even where U22 contains zeros.
+    // Keep the full reduction in that case. Finite planes can omit trailing zeros.
+    let width = if n > 384 && (crate::pool::threads() == 1 || m*n*n >= 1<<24)
+        && is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") {
+        use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+        let finite = AtomicBool::new(true);
+        each(crate::pool::threads() > 1, c.chunks(ld * 8).take(n.div_ceil(8)), |q, cols| {
+            for x in cols.chunks(ld).take(n - q * 8) {
+                if !x[..m].iter().fold(true, |v, z| v & z[0].is_finite() & z[1].is_finite()) {
+                    finite.store(false, Relaxed);
+                    break
+                }
+            }
+        });
+        if finite.into_inner() { n.div_ceil(n.div_ceil(384)) } else { 0 }
     } else { 0 };
-    gemm3m(crate::gemm_f64, &S64, [f64::MAX / 8.0, n as f64], width, Some(FromC::Upper), Layout::ColMajor,
+    // Only the unsplit plane route can pass a whole upper factor to the real driver.
+    let parallel = width != 0 && m*n*n >= 1<<24 && crate::pool::threads() > 1;
+    let real: Real<f64> = if parallel { crate::blis::upper_f64 } else { crate::gemm_f64 };
+    gemm3m(real, &S64, [f64::MAX / 8.0, n as f64], if parallel { 0 } else { width }, Some(FromC::Upper), Layout::ColMajor,
         CTranspose::NoTrans, CTranspose::NoTrans, m, n, n, [-1.,0.], &[], ld, &[], ld, [0.;2], c, ld);
     true
 }
@@ -699,9 +714,9 @@ fn shared_rows_match_disjoint_complex_updates() {
 #[test]
 fn shared_upper_keeps_multipliers_out_of_the_product() {
     let poison = [f64::from_bits(0x7ff0000000000007), -0.];
-    for (m,n) in [(16,16), (24,17), (72,128), (256,257), (48,396)] {
+    for (m,n) in [(16,16), (24,17), (72,128), (256,257), (48,396), (72,769)] {
         for extreme in [false,true] {
-            if extreme && m == 256 { continue }
+            if extreme && (m == 256 || n == 769) { continue }
             let check = || {
                 let ld = m+n+3;
                 let mut r = vec![poison; ld*(n-1)+m+n];
@@ -726,7 +741,7 @@ fn shared_upper_keeps_multipliers_out_of_the_product() {
                     assert_eq!(x.map(f64::to_bits), y.map(f64::to_bits), "{m} by {n} at {i}");
                 }
             };
-            if n > 384 && !extreme { crate::pool::run(1, &check) } else { check() }
+            if n == 396 && !extreme { crate::pool::run(1, &check) } else { check() }
         }
     }
     assert!(!inplace_upper(16,TILE+1,&mut [],TILE+17));

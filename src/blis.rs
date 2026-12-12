@@ -218,6 +218,10 @@ fn stream_pack<T: Copy + From<i8>, const W: usize>(dst: &mut [T], src: &[T], row
         pack_into(dst, src, rows, kc, rs, cs, W);
     }
 }
+/// Skip only structurally zero terms of the indicated triangular operand.
+#[derive(Clone, Copy, PartialEq)]
+enum Cut { Lower(bool), UpperRight }
+
 /// The driver. `fma` is the type's fused multiply-add function item.
 /// `ukr` must be a `bismuth_ukr_*` kernel for an MR x NR tile of T (its `# Safety` contract); MR * NR <= 96.
 /// `dir` / `dirp` / `dir6` must be the direct NN kernel for an MR x 4 tile of T without / with the next-strip prefetch / MR x 6.
@@ -230,6 +234,17 @@ fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T,
         dirp: unsafe fn(usize, *const T, usize, *const T, usize, *mut T, usize, T, T),
         dir6: unsafe fn(usize, *const T, usize, *const T, usize, *mut T, usize, T, T),
         buf: &'static std::thread::LocalKey<RefCell<(Vec<T>, Vec<T>)>>, shb: &'static Mutex<(Vec<T>, Vec<T>)>, tri: Option<bool>, cut: Option<bool>, ta: bool, tb: bool, m: usize, n: usize, k: usize,
+        alpha: T, a: &[T], lda: usize, b: &[T], ldb: usize, beta: T, c: &mut [T], ldc: usize)
+    where T: Copy + PartialEq + From<i8> + core::ops::Add<Output = T> + core::ops::Mul<Output = T> + Send + Sync {
+    drive::<T,MR,NR,KC>(fma, ukr, dir, dirp, dir6, buf, shb, tri, cut.map(Cut::Lower),
+        ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
+}
+#[allow(clippy::too_many_arguments)]
+fn drive<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T, T) -> T + Copy + Sync, ukr: unsafe fn(usize, *const T, *const T, *mut T, usize, T, T),
+        dir: unsafe fn(usize, *const T, usize, *const T, usize, *mut T, usize, T, T),
+        dirp: unsafe fn(usize, *const T, usize, *const T, usize, *mut T, usize, T, T),
+        dir6: unsafe fn(usize, *const T, usize, *const T, usize, *mut T, usize, T, T),
+        buf: &'static std::thread::LocalKey<RefCell<(Vec<T>, Vec<T>)>>, shb: &'static Mutex<(Vec<T>, Vec<T>)>, tri: Option<bool>, cut: Option<Cut>, ta: bool, tb: bool, m: usize, n: usize, k: usize,
         alpha: T, a: &[T], lda: usize, b: &[T], ldb: usize, beta: T, c: &mut [T], ldc: usize)
     where T: Copy + PartialEq + From<i8> + core::ops::Add<Output = T> + core::ops::Mul<Output = T> + Send + Sync {
     let (zero, one) = (T::from(0), T::from(1));
@@ -425,17 +440,22 @@ fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T,
                 let u = u - pk;
                 let (ic, jc) = ((band.top + u % band.rows) * MT, u / band.rows * NT);
                 if gram && ic.max(jc) >= pc + kc { continue }
+                if cut == Some(Cut::UpperRight) && jc + NT <= pc { continue }
                 if tri.is_some_and(|lo| if lo { ic + MT <= jc } else { ic >= jc + NT }) { continue; } // tile outside triangle
                 for (jr, ir) in (jc..n.min(jc + NT)).step_by(NR).flat_map(|jr| (ic..m.min(ic + MT)).step_by(MR).map(move |ir| (jr, ir))) {
                     let (mr, nr, c0) = (MR.min(m - ir), NR.min(n - jr), jr * ldc + ir); // MT % MR == 0: m is the only edge
-                    // Cut only a guaranteed zero prefix of B or zero suffix of A.
+                    // Omit only a known zero prefix or suffix of the triangular factor.
                     // A right factor can skip an initial panel because its destination starts at zero.
                     // W^T W uses both masks. The two operands are zero up to the
                     // later of the two panel starts. Ignore C on the first write.
-                    let lead = if gram { ir.max(jr) } else if cut == Some(false) { jr } else { 0 };
+                    let lead = if gram { ir.max(jr) } else if cut == Some(Cut::Lower(false)) { jr } else { 0 };
                     let start = lead.saturating_sub(pc).min(kc);
                     let beta_p = if gram && pc <= lead { zero } else { beta_p };
-                    let end = if !gram && cut == Some(true) { (ir+mr).saturating_sub(pc).min(kc) } else { kc };
+                    let end = match cut {
+                        Some(Cut::UpperRight) => (jr+nr).saturating_sub(pc).min(kc),
+                        Some(Cut::Lower(true)) if !gram => (ir+mr).saturating_sub(pc).min(kc),
+                        _ => kc,
+                    };
                     if end == start { continue }
                     let (ap,bp) = (pa[ir*kc+start*MR..ir*kc+end*MR].as_ptr(),
                                    pb[jr*kc+start*NR..jr*kc+end*NR].as_ptr());
@@ -471,13 +491,28 @@ fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T,
     }
     if let (Some(lower), Some(_)) = (tri,cut) {
         serial::<T, MR, NR, true, true>(ukr, buf, m, n, k, kb, mb, (rsa, csa, rsb, csb), alpha, a, b, beta, c, ldc, lower);
-    } else if let Some(left) = cut {
+    } else if let Some(Cut::Lower(left)) = cut {
         serial::<T, MR, NR, false, true>(ukr, buf, m, n, k, kb, mb, (rsa, csa, rsb, csb), alpha, a, b, beta, c, ldc, left);
     } else if let Some(lower) = tri {
         serial::<T, MR, NR, true, false>(ukr, buf, m, n, k, kb, mb, (rsa, csa, rsb, csb), alpha, a, b, beta, c, ldc, lower);
     } else {
         serial::<T, MR, NR, false, false>(ukr, buf, m, n, k, kb, mb, (rsa, csa, rsb, csb), alpha, a, b, beta, c, ldc, false);
     }
+}
+/// Compute a real plane of the complex update using the upper triangular B.
+/// The caller has verified A is finite. B is zero below the diagonal.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn upper_f64(layout: crate::Layout, ta: crate::Transpose, tb: crate::Transpose,
+        m: usize, n: usize, k: usize, alpha: f64, a: &[f64], lda: usize, b: &[f64], ldb: usize,
+        beta: f64, c: &mut [f64], ldc: usize) {
+    assert!(layout == crate::Layout::ColMajor && ta == crate::Transpose::NoTrans && tb == ta);
+    assert!(n == k && n > 384 && alpha == 1. && beta == 0.);
+    crate::check(layout, ta, tb, m, n, k, a.len(), lda, b.len(), ldb, c.len(), ldc);
+    if !std::ptr::eq(ops(), &AVX2_FMA) {
+        return crate::gemm_f64(layout, ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
+    }
+    drive::<f64, 8, 6, 384>(f64::mul_add, bismuth_ukr_f64_8x6, bismuth_ukr_f64_8x4_direct::<false>, bismuth_ukr_f64_8x4_direct::<true>, bismuth_ukr_f64_8x6_direct, &BUF64, &SHB64, None, Some(Cut::UpperRight),
+        false, false, m, n, k, 1., a, lda, b, ldb, 0., c, ldc);
 }
 /// W is a dense n by n array, explicitly zero above its lower triangle.
 /// Use one packing pass per K panel for the active triangle of WᵀW.
