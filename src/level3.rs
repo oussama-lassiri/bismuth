@@ -49,6 +49,16 @@ pub fn trsm_f32(layout: Layout, side: Side, uplo: Uplo, transa: Transpose, diag:
     S32.with(|s| trsm(crate::gemm_f32, &mut s.borrow_mut(), (layout, side, uplo, transa, diag), m, n, alpha, 1.0, Some(leaf16_f32), direct, a, lda, b, ldb))
 }
 
+/// LU also uses this width to interleave swaps and copies with each independent solve.
+pub(crate) fn left_width(d: usize, o: usize, t: usize) -> usize {
+    // Keep the same k reduction on all columns. Below these aligned splits each child has k <= 64.
+    let mut cw = 64.max(o.div_ceil(4 * t));
+    if cw == 64 && d % 16 == 0 && o % 4 == 0 {
+        cw = o.div_ceil(3 * t).next_multiple_of(12).min(64);
+    }
+    cw
+}
+
 /// Checks, maps row-major to column-major (flip side and uplo, swap m and n), scales by alpha, solves.
 #[allow(clippy::too_many_arguments)]
 fn trsm<T>(g: Gemm<T>, s: &mut Vec<T>, (layout, side, uplo, transa, diag): (Layout, Side, Uplo, Transpose, Diag),
@@ -102,11 +112,7 @@ where T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output
     }
     let t = if left && d <= 256 && o >= 2 * 64 { crate::pool::threads() } else { 1 }; // 1 inside a pool job
     if t > 1 { // columns of B are independent: solve column chunks in parallel, each participant with its own scratch
-        // Keep the same k reduction on all columns. Below these aligned splits each child has k <= 64.
-        let mut cw = 64.max(o.div_ceil(4 * t));
-        if cw == 64 && d % 16 == 0 && o % 4 == 0 {
-            cw = o.div_ceil(3 * t).next_multiple_of(12).min(64);
-        }
+        let cw = left_width(d, o, t);
         let pieces = std::sync::Mutex::new(b.chunks_mut(cw * ldb).take(o.div_ceil(cw)).enumerate());
         return crate::pool::run(t, &|| { let mut s = Vec::new(); loop {
             let Some((i, x)) = ({ let x = pieces.lock().unwrap().next(); x }) else { break }; // lock released before solving

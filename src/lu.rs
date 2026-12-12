@@ -123,10 +123,23 @@ where T: Copy + Send + Sync + PartialOrd + Sub<Output = T> + Mul<Output = T> + D
     let e1 = rec(o, s, m, n1, l, lda, p1);
     let (lf, p1, t) = (&*l, &*p1, crate::pool::threads());
     let upd = |r: &mut [T], c: usize, s: &mut Vec<T>| { // the update of `c` columns of `r`, `lda` unchanged
-        plaswp(r, lda, c, p1, 0);
-        trsm(ColMajor, Left, Uplo::Lower, NoTrans, Diag::Unit, n1, c, one, lf, lda, r, lda);
-        if s.len() < n1 * c { s.resize(n1 * c, zero) }
-        for j in 0..c { s[j * n1..][..n1].copy_from_slice(&r[j * lda..][..n1]) } // A12 copied out: shares columns with A22
+        if s.len() < n1*c { s.resize(n1*c, zero) }
+        let prepare = |cols: &mut [T], dst: &mut [T]| {
+            let count = dst.len()/n1;
+            plaswp(cols, lda, count, p1, 0);
+            trsm(ColMajor, Left, Uplo::Lower, NoTrans, Diag::Unit, n1, count, one, lf, lda, cols, lda);
+            for (x,y) in cols.chunks(lda).zip(dst.chunks_exact_mut(n1)) { y.copy_from_slice(&x[..n1]) }
+        };
+        // For wide updates, use one pool dispatch for pivot propagation, the
+        // solve and the snapshot of A12. Keep TRSM's exact column partitions.
+        if t > 1 && (129..=256).contains(&n1) && c >= 128 {
+            let w = crate::level3::left_width(n1, c, t);
+            let work = std::sync::Mutex::new(r.chunks_mut(w*lda).zip(s[..n1*c].chunks_mut(w*n1)));
+            crate::pool::run(t, &|| loop {
+                let Some((x,y)) = work.lock().unwrap().next() else { break };
+                prepare(x,y);
+            });
+        } else { prepare(r, &mut s[..n1*c]); }
         gemm(ColMajor, NoTrans, NoTrans, m - n1, c, n1, zero - one, &lf[n1..], lda, &s[..n1 * c], n1, one, &mut r[n1..], lda);
     };
     if t > 1 && (64..=128).contains(&n1) && n2 >= 64 && m.saturating_mul(n1).saturating_mul(n2) >= 1 << 21 {
