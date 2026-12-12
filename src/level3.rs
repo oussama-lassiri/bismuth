@@ -280,10 +280,34 @@ fn transpose8(a: &[f32], lda: usize, b: &mut [f32], ldb: usize) {
     }
 }
 
+/// Substitute eight rows in a transposed RHS tile. Keep the scalar arithmetic order.
+#[inline(never)]
+#[target_feature(enable = "avx2,fma")]
+unsafe fn bismuth_ukr_f32_8x8_sub<const FWD: bool, const UNIT: bool>(c: &[[f32;16];16], r: usize, rhs: &mut [f32]) {
+    use core::arch::x86_64::*;
+    assert!(r <= 8 && rhs.len() >= 64);
+    let mut v = [_mm256_setzero_ps();8];
+    // SAFETY: eight contiguous vectors in the checked slice. Unaligned loads and stores.
+    for j in 0..8 { v[j] = unsafe { _mm256_loadu_ps(rhs[j*8..].as_ptr()) }; }
+    for i in 0..8 {
+        let k = if FWD { i } else { 7-i };
+        if !UNIT { v[k] = _mm256_div_ps(v[k], _mm256_set1_ps(c[r+k][r+k])) }
+        for t in if FWD { k+1..8 } else { 0..k } {
+            v[t] = _mm256_sub_ps(v[t], _mm256_mul_ps(v[k], _mm256_set1_ps(c[r+k][r+t])));
+        }
+    }
+    // SAFETY: as for the loads, all eight vectors fit.
+    for j in 0..8 { unsafe { _mm256_storeu_ps(rhs[j*8..].as_mut_ptr(), v[j]) } }
+}
+
 /// Solves the first `o / L * L` columns L at a time: eight pivot rows exactly as the d == 8 leaf, the other eight minus
 /// the 8-term dot of the GEMM kernel (fused per term from zero, sources ascending, then subtracted), then those eight.
 #[target_feature(enable = "avx2,fma")]
 fn group16<const L: usize>(fwd: bool, unit: bool, c: &[[f32; 16]; 16], b: &mut [f32], ldb: usize, o: usize) {
+    let sub = match (fwd, unit) {
+        (true,true) => bismuth_ukr_f32_8x8_sub::<true,true>, (true,false) => bismuth_ukr_f32_8x8_sub::<true,false>,
+        (false,true) => bismuth_ukr_f32_8x8_sub::<false,true>, (false,false) => bismuth_ukr_f32_8x8_sub::<false,false>,
+    };
     let (r1, r2) = if fwd { (0, 8) } else { (8, 0) };
     for q in b.chunks_mut(L * ldb).take(o / L) {
         let mut v = [[0f32; L]; 16]; // v[i][l] = row i of column l
@@ -298,6 +322,11 @@ fn group16<const L: usize>(fwd: bool, unit: bool, c: &[[f32; 16]; 16], b: &mut [
                 for p in r1..r1 + 8 { for (z, &x) in z.iter_mut().zip(&v[p]) { *z = c[p][t].mul_add(x, *z) } }
                 for (y, z) in v[t].iter_mut().zip(z) { *y = *y - z }
             } }
+            if L == 8 {
+                // SAFETY: group16 requires AVX2/FMA, r0 is 0 or 8, and eight rows of eight are live.
+                unsafe { sub(c, r0, v[r0..].as_flattened_mut()) }
+                continue
+            }
             for k in (0..8).map(|i| if fwd { r0 + i } else { r0 + 7 - i }) {
                 if !unit { let dk = c[k][k]; for y in &mut v[k] { *y = *y / dk } }
                 for t in if fwd { k + 1..r0 + 8 } else { r0..k } { let (ct, vk) = (c[k][t], v[k]); for (y, &x) in v[t].iter_mut().zip(&vk) { *y = *y - ct * x } }

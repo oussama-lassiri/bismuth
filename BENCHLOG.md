@@ -926,7 +926,18 @@ ZGETRI c64, 24 (24c) at 1024 / 2048 / 4096 (+7.26%). Median ms before 24.392 / 1
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.11 / 172.42. For lower one-worker factors, pack the full 192-row update while preserving the previous 48-row diagonal leaves’ final addition. The first prototype initialized the new scratch with positive zero, which changed a signed zero. The corrected negative-zero initialization passes a dedicated two-precision regression and matched prior output bitwise in 152 cases. Public nonzero-beta SYRK still uses its existing path. Paired controls P-Z14s-ctrA-1t,P-Z14s-ctrB-1t against P-P4-1t. Geometric mean throughput change +4.80% across 3 shapes. All measurements retained.
 POTRF f64, 1 (1t) at 1024 / 2048 / 4096 (+4.80%). Median ms before 7.271 / 48.669 / 335.122, after 6.987 / 45.559 / 323.667, OpenBLAS 5.735 / 41.897 / 318.715. Largest reported error 4.89e-16.
 
+## Row 98 (P-T18) solve eight single-precision right-hand sides in registers
+
+2026-12-12 · P-T18 on 5fe3d7c · tested tree `6325800752` · load 8.03 · gate PASS 38/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.06 / 172.02. The 8×8 leaf preserves scalar substitution order. Each non-unit specialization uses eight divides, and each variant retains 28 multiply/subtract pairs. All 18 kernels are present with no vector stack accesses in both cargo asm and the linked executable. The untimed parent tests the four new specializations, leaving the measured children untouched. A separate 49,152-case comparison was bitwise identical. Paired controls P-T15c-1t against P-T18-1t. Geometric mean throughput change +1.03% across 6 shapes. All measurements retained.
+TRSM f64, 1 (1t) at 1024 / 2048 / 4096 (-0.04%). Median ms before 15.724 / 116.519 / 910.338, after 15.690 / 117.373 / 906.745, OpenBLAS 16.251 / 121.604 / 942.531. Largest reported error 1.1e-15.
+TRSM f32, 1 (1t) at 1024 / 2048 / 4096 (+2.12%). Median ms before 8.072 / 58.364 / 436.016, after 7.784 / 57.478 / 431.105, OpenBLAS 7.203 / 53.804 / 414.097. Largest reported error 4.7e-07.
+
 ## Killed hypotheses
+
+- T19 tried fusing the eight-term update into the f32 substitution kernel. Cargo assembly was clean but the linked executable had 25 vector stack matches. T20 bounded the update to 4×8. It matched 49,152 cases and all 19 symbols were spill-free. Throughput rose only 2.72% (8.072 / 58.364 / 436.016 ms to 7.605 / 57.516 / 433.332). That fell short of 3% for 60 net lines. Neither ships.
+- Z19 replayed pivots on four complex columns together. It gained 0.24% on factorization and lost 0.21% on inverse. The six-row aggregate changed by just +0.01%, so the ordered column loop stays.
+- H12 touched 4 KiB scratch pages on different workers before triangular inversion. It cost 5.17% on 24 cores. POTRI took 4.309 / 18.466 / 122.957 ms, vs 4.009 / 17.884 / 116.370 before.
 
 - P3 transposed the off-diagonal panel and used a left solve. Across two controls and the trial, one-core POTRF lost 1.54%. Bismuth took 7.695 / 47.949 / 336.753 ms at 1024 / 2048 / 4096 vs 7.271 / 48.669 / 335.122. P4 keeps the existing right solve.
 - H11 lifted the worker cap and bypassed the first-pack contention check for triangular inverse products. Multicore POTRI lost 6.13%, taking 4.581 / 18.239 / 120.707 ms against P-H10's 4.009 / 17.884 / 116.370.

@@ -257,6 +257,15 @@ fn main() {
             bismuth::trsm_f64(Layout::ColMajor, bismuth::Side::Left, uplo, Transpose::NoTrans,
                 diag, 8, 4, 1., black_box(&a), 8, &mut b, 8);
             assert_eq!(b, [1.; 32]);
+            let mut a = [0f32; 256];
+            for j in 0..16 { a[j*17] = if d == 1. { f32::NAN } else { d as f32 } }
+            let (i, j) = if uplo == bismuth::Uplo::Lower { (15,0) } else { (0,15) };
+            a[i+j*16] = 3.;
+            let mut b = [d as f32; 128];
+            for col in b.chunks_mut(16) { col[i] += 3.; }
+            bismuth::trsm_f32(Layout::ColMajor, bismuth::Side::Left, uplo, Transpose::NoTrans,
+                diag, 16, 8, 1., black_box(&a), 16, &mut b, 16);
+            assert_eq!(b, [1.; 128]);
         }
     }
     println!("# bismuth bench_openblas");
