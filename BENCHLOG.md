@@ -1514,7 +1514,45 @@ The raw residual guard also rejected 533 finite 2×2 candidates with finite LU a
 2026-12-12 · P-CKtests2 on d0d4609 · tested tree `02c1c43950` · load 8.49 · gate PASS 68/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.95 / 174.86. The direct GETRF + GETRI estimate exceeds 1e-14 on a Wilkinson matrix. The checked result is below 1e-15, with a second independent Dot2 check. Finite LU and inverse entries can still violate the raw residual limit in a 2×2 near-singular system. Tests cover that case, pivot overflow, singularity, odd sizes, 2^±800 scaling, and restoration after a failed or worsening correction. Sol requested the bare control and independent rejection tests. Both AVX2 and forced portable paths passed. Three mutations disabling corrections, removing the raw residual guard or dropping the retained iterate all failed. The benchmark executable differs in metadata, but the compiled .text matches P-CK2 (SHA-256 prefix ca6860bdf185ec17).
 
+## Row 149 (P-Checked) compare full checked and mixed inverses on two matrix families
+
+2026-12-12 · P-Checked on 7dd67bf · tested tree `39a4682a98` · load 3.43 · gate PASS 53/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 86.18 / 174.99. The optional `checked` comparison repeats the solve cases with permuted dominant and general dense inputs at 2048 and 4096. Independent OpenBLAS products verify all inverse results. Checked f64 also validates the raw residual, with a rounding margin. Its measured interval includes allocation, factorization, inversion and verification. The OpenBLAS denominator is DGETRF + DGETRI from A with input reset and residual checks outside the timer. The new method runs first or last among the full inverses depending on size and family. The standard 110 rows and the opt-in adaptive comparisons are unchanged. Sol approved the baseline and matched-worker protocol and suggested the independent raw check and order balancing.
+
+Three 24-core runs of the integrated build, using separate method medians and the largest reported residual per method. The independent f64 inverse verification still fit inside the OpenBLAS time on three of four median rows. The 1.008× result is within run-to-run variation and general dense 4096 was slower. These optional measurements do not contribute to the standard win count.
+
+24 CPUs, 3 runs. Verified mixed outputs using the f64 fallback, 0 of 24. † marks low utilization in any repeat.
+
+| Matrix | n | Operation | OpenBLAS ms | Bismuth ms | Speedup | OB max residual | BI max residual |
+|---|---:|:---|---:|---:|---:|---:|---:|
+| Permuted dominant | 2048 | Solve f64 † | 17.526 | 14.190 | 1.235× | 1.05e-15 | 3.882e-16 |
+| Permuted dominant | 2048 | Solve mixed IR † | 17.526 | 10.363 | 1.691× | 1.05e-15 | 6.438e-16 |
+| Permuted dominant | 2048 | GETRI given LU † | 52.364 | 20.615 | 2.540× | 9.579e-16 | 9.473e-16 |
+| Permuted dominant | 2048 | Inverse f64 from A † | 69.824 | 34.153 | 2.044× | 9.579e-16 | 8.715e-16 |
+| Permuted dominant | 2048 | Inverse mixed IR from A † | 69.824 | 98.234 | 0.711× | 9.579e-16 | 1.422e-15 |
+| Permuted dominant | 2048 | Inverse checked f64 from A † | 69.824 | 64.353 | 1.085× | 9.579e-16 | 8.715e-16 |
+| Permuted dominant | 4096 | Solve f64 † | 105.773 | 86.757 | 1.219× | 1.526e-15 | 4.989e-16 |
+| Permuted dominant | 4096 | Solve mixed IR † | 105.773 | 56.063 | 1.887× | 1.526e-15 | 7.309e-16 |
+| Permuted dominant | 4096 | GETRI given LU † | 364.988 | 183.824 | 1.986× | 1.172e-15 | 1.196e-15 |
+| Permuted dominant | 4096 | Inverse f64 from A † | 468.084 | 231.858 | 2.019× | 1.172e-15 | 1.197e-15 |
+| Permuted dominant | 4096 | Inverse mixed IR from A | 468.084 | 558.342 | 0.838× | 1.172e-15 | 1.873e-15 |
+| Permuted dominant | 4096 | Inverse checked f64 from A † | 468.084 | 415.111 | 1.128× | 1.172e-15 | 1.197e-15 |
+| General dense | 2048 | Solve f64 † | 18.993 | 14.339 | 1.325× | 2.053e-16 | 9.602e-17 |
+| General dense | 2048 | Solve mixed IR † | 18.993 | 18.322 | 1.037× | 2.053e-16 | 1.285e-16 |
+| General dense | 2048 | GETRI given LU † | 48.268 | 19.908 | 2.425× | 1.308e-16 | 1.309e-16 |
+| General dense | 2048 | Inverse f64 from A † | 64.834 | 32.777 | 1.978× | 1.308e-16 | 7.876e-17 |
+| General dense | 2048 | Inverse mixed IR from A † | 64.834 | 96.217 | 0.674× | 1.308e-16 | 4.524e-15 |
+| General dense | 2048 | Inverse checked f64 from A † | 64.834 | 64.351 | 1.008× | 1.308e-16 | 7.876e-17 |
+| General dense | 4096 | Solve f64 † | 104.711 | 84.339 | 1.242× | 2.256e-16 | 5.345e-17 |
+| General dense | 4096 | Solve mixed IR † | 104.711 | 91.146 | 1.149× | 2.256e-16 | 1.217e-16 |
+| General dense | 4096 | GETRI given LU † | 364.472 | 144.310 | 2.526× | 1.347e-16 | 1.342e-16 |
+| General dense | 4096 | Inverse f64 from A † | 456.390 | 270.807 | 1.685× | 1.347e-16 | 6.267e-17 |
+| General dense | 4096 | Inverse mixed IR from A † | 456.390 | 900.632 | 0.507× | 1.347e-16 | 6.637e-17 |
+| General dense | 4096 | Inverse checked f64 from A † | 456.390 | 481.603 | 0.948× | 1.347e-16 | 6.267e-17 |
+
 ## Killed hypotheses
+
+- T52 staged each small diagonal leaf and the untransposed f32 off-diagonal updates once per 64/128-row solve. A short sequence of completed subtrees retained the original update order. All 160 cases per precision and worker setting matched bitwise on one and eight workers. Sol found no static blocker. One-core f32 TRSM at 1024 / 2048 / 4096 took 7.509 / 56.789 / 424.847 ms versus the 7.541 / 55.423 / 425.933 controls and OpenBLAS 7.225 / 53.494 / 414.973 ms. Geometric throughput fell 0.58% and the 51 new lines missed the threshold. Dropped.
 
 - IR11, experimental mixed factor correction. One sweep repaired the f32 LU of PA with original f64 panels before f64 GETRI, followed by the same full f64 residual and fallback. This differs from the requested f32 first inverse, so it was evaluated only in scratch. The 2049 full-cutoff probe took the repair path with 1,664 swaps crossing blocks and independent residual 2.393e-15. Rejection, local pivots, 1e-6 perturbation, and singular and nonfinite cases passed. Three interleaved 24-core runs gained 28.03% across the two inverse rows versus the ordinary IR control but missed OpenBLAS on both median times. The measured false fallback flag means no f64 fallback, and alone cannot distinguish repair from a retry through ordinary f32 inversion. The simpler optional checked f64 route was faster on both sizes. All values below include low-utilization runs and occasional clock drops. The OpenBLAS inverse timing starts from A and excludes residual checking.
 

@@ -12,10 +12,22 @@ pub(super) fn solves(th: &str, n: usize) {
 // system and a dense system with no dominant columns or rows.
 pub(super) fn adaptive(th: &str, n: usize) {
     compare(th,n,matrix(n),Some("dominant"));
+    compare(th,n,general(n),Some("general"));
+}
+
+fn general(n: usize) -> Vec<f64> {
     let mut a = rand(n*n, 8209);
     for v in &mut a { *v /= (n as f64).sqrt() }
     for i in 0..n { a[i*(n+1)] += 2.; }
-    compare(th,n,a,Some("general"));
+    a
+}
+
+// Repeat the complete solve suite for each family, adding checked f64 inversion.
+// Every inverse from A uses the same unverified DGETRF + DGETRI baseline.
+pub(super) fn checked(th: &str, n: usize) {
+    if n < 2048 { return }
+    compare(th,n,matrix(n),Some("perm"));
+    compare(th,n,general(n),Some("dense"));
 }
 
 fn compare(th: &str, n: usize, a: Vec<f64>, kind: Option<&str>) {
@@ -41,7 +53,7 @@ fn compare(th: &str, n: usize, a: Vec<f64>, kind: Option<&str>) {
     let label = |s: &str| match kind { Some(k) => format!("{s}_{k}"), None => s.to_owned() };
     report(&label("gesv"),n,"f64",th,ot,bt,[xe,solve_err(&y[n*n..])],tol);
     drop((x,y));
-    if kind.is_some() {
+    if matches!(kind, Some("dominant" | "general")) {
         let rhs = &system[n*n..];
         let (times,(out,res,high)) = measure(|| bismuth::solve_f64_ir(n,1,&a,rhs).unwrap());
         println!("{} {n}: internal {res:e}, fallback {high}", label("solve_ir"));
@@ -73,27 +85,44 @@ fn compare(th: &str, n: usize, a: Vec<f64>, kind: Option<&str>) {
     let (z,zt) = timed(&factors,|m| inv(m,&op));
     let piv: Vec<_> = op.iter().map(|&i| (i-1) as usize).collect();
     let (w,wt) = timed(&factors,|m| bismuth::getri_f64(n,m,n,&piv).unwrap());
-    report("getri",n,"f64",th,zt,wt,[inv_err(&z),inv_err(&w)],tol);
+    report(&label("getri"),n,"f64",th,zt,wt,[inv_err(&z),inv_err(&w)],tol);
     drop((z,w,factors));
     if n < 2048 { return }
+    let check = || {
+        let (stats,(out,internal)) = measure(|| bismuth::invert_f64_checked(n,&a).unwrap());
+        let be = inv_err(&out);
+        // Undo the independent OpenBLAS residual normalization with one ulp of margin.
+        assert!((0.0..=tol/10.).contains(&internal) && be < tol/10.);
+        assert!(be * (norm(&a,n)*norm(&out,n) + 1.) < 1. - f64::EPSILON);
+        (stats,internal,be)
+    };
+    // Balance early and late checks across sizes and input families in the optional suite.
+    let early = (kind.is_some() && ((kind == Some("dense")) ^ (n > 2048))).then(check);
     let (z,full) = timed(&a,|m| { factor(n,m,&mut op,rf); inv(m,&op) });
     let (w,pure) = timed(&a,|m| {
         bismuth::getrf_f64(n,n,m,n,&mut bp).unwrap();
         bismuth::getri_f64(n,m,n,&bp).unwrap()
     });
     let ze = inv_err(&z);
-    report("inverse",n,"f64",th,full,pure,[ze,inv_err(&w)],tol);
+    report(&label("inverse"),n,"f64",th,full,pure,[ze,inv_err(&w)],tol);
     drop((z,w));
     for inverse in [false,true] {
         let solve = || if inverse { bismuth::invert_f64_ir(n,&a) }
             else { bismuth::solve_f64_ir(n,1,&a,&system[n*n..]) }.unwrap();
         let (stats,(out,internal,fallback)) = measure(solve);
-        let (label,baseline,oe,be) = if inverse { ("inverse_ir",full,ze,inv_err(&out)) }
+        let (op,baseline,oe,be) = if inverse { ("inverse_ir",full,ze,inv_err(&out)) }
             else { ("solve_ir",ot,xe,solve_err(&out)) };
-        println!("{label} {n}: internal {internal:e}, fallback {fallback}");
+        let key = label(op);
+        println!("{key} {n}: internal {internal:e}, fallback {fallback}");
         assert!(internal.is_finite() && internal <= tol/10.);
         assert!(be < tol/10., "independent IR residual {be}");
-        report(label,n,"f64",th,baseline,stats,[oe,be],tol);
+        report(&key,n,"f64",th,baseline,stats,[oe,be],tol);
+    }
+    if kind.is_some() {
+        let (stats,internal,be) = early.unwrap_or_else(check);
+        let key = label("inverse_checked");
+        println!("{key} {n}: internal {internal:e}");
+        report(&key,n,"f64",th,full,stats,[ze,be],tol);
     }
 }
 
