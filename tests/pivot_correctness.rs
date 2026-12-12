@@ -98,3 +98,31 @@ fn complex_factors_and_inverse() {
     cz(17, 19, Some(5), s); // singular: exact zero pivot at column 5, zgetri leaves A unchanged
     cz(65, 65, Some(64), s);
 }
+
+/// Check PAx = L(Ux) for tall and wide factors across multiple panel boundaries.
+/// Dense probes cover every column. Unit vectors isolate the split and final columns.
+#[test]
+fn rectangular_complex_panels() {
+    let seed = &mut 0xa115eed;
+    for (m, n, pad, zero) in [(889, 793, 5, None), (803, 917, 0, None), (575, 609, 3, Some(281))] {
+        let (k, ld) = (m.min(n), m + pad);
+        let a: Vec<C> = (0..(n - 1) * ld + m).map(|p| if p % ld >= m { [f64::NAN; 2] }
+            else if Some(p / ld) == zero { [0.; 2] } else { [rnd(seed), rnd(seed)] }).collect();
+        let (mut lu, mut piv) = (a.clone(), vec![usize::MAX; k]);
+        assert_eq!(zgetrf(m, n, &mut lu, ld, &mut piv), zero.map_or(Ok(()), Err));
+        assert!(pad_same(&lu, &a, ld, m));
+        let norm = ninf(m, n, |i,j| abs(a[i + j*ld]));
+        for unit in [None, None, Some(256), Some(384), Some(n - 1)] {
+            let x: Vec<_> = (0..n).map(|j| unit.map_or_else(|| [rnd(seed), rnd(seed)], |q| [(j == q) as u8 as f64, 0.])).collect();
+            let dot = |v: &[C], i: usize, first: usize| (first..n).fold([0.; 2], |s,j| add(s, mul(v[i + j*ld], x[j])));
+            let mut px: Vec<_> = (0..m).map(|i| dot(&a, i, 0)).collect();
+            for (i,&j) in piv.iter().enumerate() { assert!((i..m).contains(&j)); px.swap(i,j); }
+            let ux: Vec<_> = (0..k).map(|i| dot(&lu, i, i)).collect();
+            let limit = 1e-12 * (k as f64).sqrt() * norm * x.iter().map(|&v| abs(v)).fold(0., f64::max);
+            for i in 0..m {
+                let v = (0..k.min(i)).fold(if i < k { ux[i] } else { [0.; 2] }, |s,j| add(s, mul(lu[i+j*ld], ux[j])));
+                assert!(abs(sub(px[i], v)) <= limit, "{m} by {n} row {i}, probe {unit:?}");
+            }
+        }
+    }
+}

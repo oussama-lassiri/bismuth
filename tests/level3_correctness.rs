@@ -119,15 +119,15 @@ fn syrk_suite<T: Copy + Into<f64>>(eps: f64, cast: fn(f64) -> T, bits: fn(T) -> 
     // SAFETY: OpenBLAS's cblas_dsyrk / cblas_ssyrk have exactly the CSyrk<f64> / CSyrk<f32> signature.
     let ob: CSyrk<T> = unsafe { Lib::blas().sym(sym) };
     let (mut fails, mut cases, mut seed) = (Vec::<String>::new(), 0, 0xB3E0_5112u64);
-    for (fi, (n, k), pad) in (0..8).flat_map(|f| [(1, 1), (5, 3), (9, 17), (65, 7), (129, 33), (130, 65), (257, 513)].into_iter().flat_map(move |s| [0, 3].map(move |p| (f, s, p)))) {
+    for (fi, (n, k), pad) in (0..8).flat_map(|f| [(1, 1), (5, 3), (9, 17), (65, 7), (129, 33), (130, 65), (303, 193), (257, 513)].into_iter().flat_map(move |s| [0, 3].map(move |p| (f, s, p)))) {
         let (col, up, tr) = (fi & 1 == 0, fi & 2 == 0, fi & 4 != 0);
         let (l, u, t) = ([Layout::ColMajor, Layout::RowMajor][fi & 1], [Uplo::Upper, Uplo::Lower][fi >> 1 & 1], [NoTrans, Trans][fi >> 2]);
-        let (tag, _) = (format!("{l:?} {u:?} {t:?} n {n} k {k} pad {pad}"), cases += 4);
+        let (tag, _) = (format!("{l:?} {u:?} {t:?} n {n} k {k} pad {pad}"), cases += 5);
         let lda_len = |k: usize| if tr { store(col, k, n, pad) } else { store(col, n, k, pad) };
         let ((lda, alen), (ldc, clen)) = (lda_len(k), store(col, n, n, pad));
         let in_tri = |x: usize| { let (r, s) = (x % ldc, x / ldc); let (i, j) = if col { (r, s) } else { (s, r) }; r < n && if up { i <= j } else { i >= j } };
         let a: Vec<T> = (0..alen).map(|x| cast(if x % lda < if col == tr { k } else { n } { lcg(&mut seed, -1.0, 1.0) } else { f64::NAN })).collect();
-        for (alpha, beta, fill) in [(0.75, 0.5, None), (-1.25, 0.0, Some(f64::NAN))] { // beta 0: NaN in C is overwritten
+        for (alpha, beta, fill) in [(0.75, 0.5, None), (-1.0, 1.0, None), (-1.25, 0.0, Some(f64::NAN))] { // beta 0: NaN in C is overwritten
             let c0: Vec<T> = (0..clen).map(|x| cast(if !in_tri(x) { SENTINEL } else { fill.unwrap_or_else(|| lcg(&mut seed, -1.0, 1.0)) })).collect();
             let (mut got, mut want) = (c0.clone(), c0.clone());
             // SAFETY: a, want have minimal CBLAS lengths for these flags and sizes (far inside c_int); the lock gives sole use.

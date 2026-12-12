@@ -889,6 +889,11 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.01 / 171.73. A 12-step mutat
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.81 / 172.24. Lower factors now shorten packed products within balanced K panels on all workers. The prior single-worker cut remains. The standalone probe matched 104 cases bitwise on each of 1 and 8 threads. The linked gate passed all spill and correctness checks. 23/26 GEMM medians led. Paired 2048³ f64/f32 throughput was 85.11/171.83 on one core versus the preceding gate's 85.01/171.73, and 848.54/1788.93 on all cores. The 8P gaps remain below or at 1%. Paired controls P-L7s-24c against P-H10-24c. Geometric mean throughput change +6.34% across 3 shapes. All measurements retained.
 POTRI f64, 24 (24c) at 1024 / 2048 / 4096 (+6.34%). Median ms before 4.479 / 18.635 / 120.188, after 4.009 / 17.884 / 116.370, OpenBLAS 3.692 / 17.236 / 106.717. Largest reported error 1.83e-15.
 
+## Row 92 (P-Rect) cover rectangular complex panels and nonzero-beta updates
+
+2026-12-12 · P-Rect on 13191c3 · tested tree `3fc8eb6345` · load 4.14 · gate PASS 34/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.94 / 172.29. Large tall, wide, and singular complex cases replay pivot order against independent PAx and L(Ux) products with minimum storage. A 303×193 real rank-k case exercises active and inactive triangles with five scalar pairs in both precisions. Corrected the case count. No performance claim.
+
 ## Killed hypotheses
 
 - Tiny-RHS pre-scaling. A normal pivot near the smallest f64 could hide 12.5% solution error in a rounded zero residual. Scaling both inputs avoided that loss but caused overflow during factorization of a 2^925 Wilkinson block. The correction-only path passes both tests. No timing credit for either rejected attempt.
