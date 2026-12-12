@@ -19,7 +19,10 @@ pub fn getrf_full_piv(n: usize, a: &mut [f64], lda: usize, ipiv: &mut [usize], j
     let need = if n == 0 { 0 } else { lda.checked_mul(n - 1).and_then(|v| v.checked_add(n)).expect("bismuth::getrf_full_piv: lda * (n - 1) + n overflows usize") };
     assert!(a.len() >= need, "bismuth::getrf_full_piv: a has {} elements, needs {need}", a.len());
     assert!(ipiv.len() >= n && jpiv.len() >= n, "bismuth::getrf_full_piv: ipiv/jpiv shorter than n={n}");
-    let (mut v, mut w, mut lr, mut ub) = (vec![0.0; n], vec![0.0; n], Vec::with_capacity(NB), Vec::new());
+    let (mut v, mut w) = (vec![0.0; n], vec![0.0; n]);
+    // Transpose the block rows of U once. Rook searches stream the rows in
+    // pivot order, and the trailing GEMM consumes that same representation.
+    let mut ub = vec![0.; n * NB.min(n)];
     let mut zc = vec![false; n]; // column known exactly zero in this block's Schur complement
     let mut k0 = 0;
     while k0 < n {
@@ -42,7 +45,7 @@ pub fn getrf_full_piv(n: usize, a: &mut [f64], lda: usize, ipiv: &mut [usize], j
             // Rook search: move only on a strictly larger magnitude, so it terminates on ties (and on NaN).
             let mut r = argmax(&v, k, k, n);
             loop {
-                row(a, lda, k0, k, n, r, &mut w, &mut lr);
+                row(a, lda, k0, k, n, r, &mut w, &ub);
                 let c2 = argmax(&w, c, k, n);
                 if c2 == c { break }
                 c = c2;
@@ -54,18 +57,24 @@ pub fn getrf_full_piv(n: usize, a: &mut [f64], lda: usize, ipiv: &mut [usize], j
             ipiv[k] = r;
             jpiv[k] = c;
             if r != k { (0..n).for_each(|j| a.swap(j * lda + k, j * lda + r)); v.swap(k, r) }
-            if c != k { (0..n).for_each(|i| a.swap(k * lda + i, c * lda + i)); w.swap(k, c); zc.swap(k, c) }
+            if c != k {
+                let (l, h) = a.split_at_mut(c * lda);
+                l[k*lda..][..n].swap_with_slice(&mut h[..n]);
+                for u in ub.chunks_exact_mut(n).take(k - k0) { u.swap(k, c); }
+                w.swap(k, c);
+                zc.swap(k, c);
+            }
+            ub[(k-k0)*n+k+1..(k-k0+1)*n].copy_from_slice(&w[k+1..n]);
             a[k * lda + k..k * lda + n].copy_from_slice(&v[k..n]); // updated pivot column, then row
             for j in k + 1..n { a[j * lda + k] = w[j] }
             let d = v[k];
             a[k * lda + k + 1..k * lda + n].iter_mut().for_each(|x| *x /= d);
         }
-        if k1 < n { // flush: A22 -= L21 * U12, with U12 copied out (it shares columns with A22)
+        if k1 < n { // flush: A22 -= L21 * U12
             let (m2, kb) = (n - k1, k1 - k0);
-            ub.clear();
-            for j in k1..n { ub.extend_from_slice(&a[j * lda + k0..j * lda + k1]) }
             let (l, r) = a.split_at_mut(k1 * lda);
-            crate::gemm_f64(ColMajor, NoTrans, NoTrans, m2, m2, kb, -1.0, &l[k0 * lda + k1..], lda, &ub, kb, 1.0, &mut r[k1..], lda);
+            crate::gemm_f64(ColMajor, NoTrans, crate::Transpose::Trans, m2, m2, kb, -1.0,
+                            &l[k0 * lda + k1..], lda, &ub[k1..], n, 1.0, &mut r[k1..], lda);
         }
         k0 = k1;
     }
@@ -85,8 +94,11 @@ fn col(a: &[f64], lda: usize, k0: usize, k: usize, n: usize, c: usize, v: &mut [
     }
 }
 /// `w[k..n]` = row `r` of the Schur complement after step `k`, same operation order as [`col`].
-fn row(a: &[f64], lda: usize, k0: usize, k: usize, n: usize, r: usize, w: &mut [f64], lr: &mut Vec<f64>) {
-    lr.clear();
-    lr.extend((k0..k).map(|j| a[j * lda + r]));
-    for c in k..n { w[c] = lr.iter().zip(&a[c * lda + k0..c * lda + k]).fold(a[c * lda + r], |s, (l, u)| s - l * u) }
+fn row(a: &[f64], lda: usize, k0: usize, k: usize, n: usize, r: usize, w: &mut [f64], ub: &[f64]) {
+    for c in k..n { w[c] = a[c*lda + r]; }
+    for j in k0..k {
+        let l = a[j*lda + r];
+        let u = &ub[(j-k0)*n..];
+        for (x, &y) in w[k..n].iter_mut().zip(&u[k..n]) { *x -= l * y; }
+    }
 }

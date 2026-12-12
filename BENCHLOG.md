@@ -933,7 +933,20 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.06 / 172.02. The 8×8 leaf p
 TRSM f64, 1 (1t) at 1024 / 2048 / 4096 (-0.04%). Median ms before 15.724 / 116.519 / 910.338, after 15.690 / 117.373 / 906.745, OpenBLAS 16.251 / 121.604 / 942.531. Largest reported error 1.1e-15.
 TRSM f32, 1 (1t) at 1024 / 2048 / 4096 (+2.12%). Median ms before 8.072 / 58.364 / 436.016, after 7.784 / 57.478 / 431.105, OpenBLAS 7.203 / 53.804 / 414.097. Largest reported error 4.7e-07.
 
+## Row 99 (P-RK1) reuse transposed block rows throughout rook LU
+
+2026-12-12 · P-RK1 on 759a86d · tested tree `5257272943` · load 5.87 · gate PASS 34/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.15 / 172.26. Copy each U row once in the order used to update later search rows. Replay column swaps on the cached panel and flush through a transposed GEMM. All pivots, factors and padding matched bit for bit in 412 cases on each of one and eight CPUs. Private panel storage is n × min(n, 32). Rook searches and LAPACK complete pivoting have different semantics. Only the comparison to the previous Bismuth algorithm measures the effect of this change.
+
+Paired controls MidFair-24c against P-RK1-24c. Geometric mean throughput change +70.75% across 2 shapes. All measurements retained.
+ROOK VS GETC2 f64, 24 (24c) at 1024 / 2048 (+70.75%). Median ms before 27.824 / 206.946, after 22.525 / 87.680, OpenBLAS 812.068 / 7178.868. Largest reported error 1.03e-14.
+Paired controls MidFair-1t against RK1-1t. Geometric mean throughput change +26.89% across 2 shapes. All measurements retained.
+ROOK VS GETC2 f64, 1 (1t) at 1024 / 2048 (+26.89%). Median ms before 29.853 / 215.213, after 25.770 / 154.838, OpenBLAS 674.363 / 6584.747. Largest reported error 1.03e-14.
+
 ## Killed hypotheses
+
+- Q12 used a 12×4 double-precision tile. The first implementation spilled all twelve accumulators at writeback. Q12b split the beta paths and passed both assembly scans across 19 kernels, but reached only 499.34 GFLOP/s at 2048³ on eight P-cores, against 573.15 for OpenBLAS. The 8×6 kernel stays.
+- T21 reserved space for the left solve and extended it column by column. Throughput fell 0.78% across six 1T TRSM rows and 0.73% on 24 cores. The contiguous copy remains in place.
 
 - T19 tried fusing the eight-term update into the f32 substitution kernel. Cargo assembly was clean but the linked executable had 25 vector stack matches. T20 bounded the update to 4×8. It matched 49,152 cases and all 19 symbols were spill-free. Throughput rose only 2.72% (8.072 / 58.364 / 436.016 ms to 7.605 / 57.516 / 433.332). That fell short of 3% for 60 net lines. Neither ships.
 - Z19 replayed pivots on four complex columns together. It gained 0.24% on factorization and lost 0.21% on inverse. The six-row aggregate changed by just +0.01%, so the ordered column loop stays.
