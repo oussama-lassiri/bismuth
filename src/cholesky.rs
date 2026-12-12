@@ -57,6 +57,7 @@ where T: Copy + PartialOrd + Add<Output = T> + Sub<Output = T> + Mul<Output = T>
             let block = &mut panel[j..];
             let m = n-j;
             let d = if m < 2*SINGLE { m } else { SINGLE };
+            let mut factored = false;
             if j != 0 {
                 // The last panel may be wider than SINGLE. Follow syrk_rec's
                 // splits to preserve the final addition on every diagonal leaf.
@@ -81,19 +82,29 @@ where T: Copy + PartialOrd + Add<Output = T> + Sub<Output = T> + Mul<Output = T>
                     (o.5)(true, false, d, j, zero-one, &prev[j..], lda, one, &mut u, d)
                 };
                 if packed {
+                    // Finish and factor the diagonal in compact storage. Copy back
+                    // the partial factor as well when the first bad pivot stops us.
                     for q in 0..d {
-                        let (group, col) = (leaf_end(q), &mut block[q*lda..][..d]);
-                        for i in q..group { col[i] = u[q*d+i]+col[i] }
-                        col[group..].copy_from_slice(&u[q*d+group..(q+1)*d]);
+                        for i in q..leaf_end(q) { u[q*d+i] = u[q*d+i]+block[q*lda+i] }
                     }
+                    let result = potrf(o, uplo, d, &mut u, d);
+                    for q in 0..d {
+                        block[q*lda+q..q*lda+d].copy_from_slice(&u[q*d+q..(q+1)*d]);
+                    }
+                    result.map_err(|i| i+j)?;
+                    factored = true;
                 } else { (o.1)(ColMajor, uplo, NoTrans, d, j, zero-one, &prev[j..], lda, one, block, lda); }
             }
-            potrf(o, uplo, d, block, lda).map_err(|i| i+j)?;
+            if !factored { potrf(o, uplo, d, block, lda).map_err(|i| i+j)?; }
             if m == d { return Ok(()) }
             if j != 0 {
                 (o.2)(ColMajor, NoTrans, Trans, m-d, d, j, zero-one, &prev[j+d..], lda, &prev[j..], lda, one, &mut block[d..], lda);
             }
-            for k in 0..d { for i in k..d { u[k+i*d] = block[i+k*lda]; } }
+            if factored {
+                for i in 0..d { for k in 0..i { u[k+i*d] = u[i+k*d]; } }
+            } else {
+                for i in 0..d { for k in 0..=i { u[k+i*d] = block[i+k*lda]; } }
+            }
             (o.0)(ColMajor, Side::Right, Uplo::Upper, NoTrans, Diag::NonUnit, m-d, d, one, &u, d, &mut block[d..], lda);
         }
         return Ok(());

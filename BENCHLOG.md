@@ -967,7 +967,15 @@ ZGETRI c64, 24 (24c) at 1024 / 2048 / 4096 (+4.63%). Median ms before 22.438 / 1
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.11 / 172.21. The upper-factor product reads U12 and only the active U22 triangle, saving two temporary dense copies up to order 2048 per block. Larger reductions retain their tiled copy. The extreme scalar path snapshots U12 before writeback. The independent audit requested single-worker coverage of the split reduction. This final test forces it and includes poisoned lower multipliers and overflow-scale inputs. First integrated trial +2.09% on one run. After the coverage fix, measured three complete passes per comparison. Complexity Tax passed. Paired controls P-Z2122-24c,ZCIb-24c,ZCIc-24c against P-Z23g-24c,P-Z23g2-24c,P-Z23g3-24c. Geometric mean throughput change +8.38% across 3 shapes. All measurements retained.
 ZGETRI c64, 24 (24c) at 1024 / 2048 / 4096 (+8.38%). Median ms before 21.173 / 107.480 / 655.993, after 20.167 / 98.220 / 591.917, OpenBLAS 17.134 / 107.979 / 797.822. Largest reported error 7.25e-15.
 
+## Row 104 (P-P7) factor Cholesky diagonal blocks in compact storage
+
+2026-12-12 · P-P7 on 44626af · tested tree `49d52c1c9c` · load 4.28 · gate PASS 21/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.97 / 171.75. Leave the updated diagonal block in the existing temporary array, factor it there, and copy back the active triangle even when a pivot fails. No new workspace. Verified against 152 cases at each CPU setting. Screening improved 2.28%, the integrated gain was smaller and 4096 slipped by 0.95%. Paired controls P-P5-1t against P-P7-1t. Geometric mean throughput change +0.81% across 3 shapes. All measurements retained.
+POTRF f64, 1 (1t) at 1024 / 2048 / 4096 (+0.81%). Median ms before 6.718 / 45.978 / 322.385, after 6.663 / 44.826 / 325.453, OpenBLAS 5.728 / 42.006 / 317.865. Largest reported error 4.89e-16.
+
 ## Killed hypotheses
+
+- P6 transposed the order of the unblocked lower update to walk a contiguous suffix. The isolated 1T POTRF gain was 0.96%, but adding it to compact diagonal factorization gained 1.46% vs compact alone at 2.28%. Kept the shorter compact version.
 
 - Z20 and Z20b, fused complex 4×4 short-panel update. Both release images were spill-free at this symbol, but the library assembly contained 48 vector stack references per variant. Explicit paired stores did not remove the materialized accumulator array. Both candidates were discarded before timing, including the untimed call-site probes.
 - Z24 exposed short final row strips to the existing three real products. It matched 925 outputs on each CPU setting. The 24-core ZGETRF medians 13.366 / 73.137 / 392.938 ms missed the target at 2048 and 4096 against the previous 13.694 / 59.542 / 334.303 ms integrated run. Retained the original cutoffs.
