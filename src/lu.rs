@@ -140,9 +140,11 @@ where T: Copy + Send + Sync + PartialOrd + Sub<Output = T> + Mul<Output = T> + D
         // For wide updates, use one pool dispatch for pivot propagation, the
         // solve and the snapshot of A12. Keep TRSM's exact column partitions.
         if t > 1 && (129..=256).contains(&n1) && c >= 128 {
-            let w = crate::level3::left_width(n1, c, t);
+            // Irregular c or n1 % 16 != 0 leaves left_width at 64+, so only a few workers get a chunk.
+            // Cap it at one 12-column-aligned share per worker; smaller old widths stay.
+            let w = crate::level3::left_width(n1, c, t).min(c.div_ceil(t).next_multiple_of(12));
             let work = std::sync::Mutex::new(r.chunks_mut(w*lda).zip(s[..n1*c].chunks_mut(w*n1)));
-            crate::pool::run(t, &|| loop {
+            crate::pool::run(t.min(c.div_ceil(w)), &|| loop {
                 let Some((x,y)) = work.lock().unwrap().next() else { break };
                 prepare(x,y);
             });

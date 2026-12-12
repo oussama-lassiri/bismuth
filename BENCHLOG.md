@@ -3374,6 +3374,31 @@ With both changes the shared-matrix cases reached 3.497× (12/12 faster) on 24 c
 
 The separate operation checks covered 26 cases at each core count. Their geometric mean elapsed time increased about 0.5% on both. The 24-core real solve at 335 and the one-core complex LU at 640 took 45.7% and 10.2% longer respectively. In three fresh pairs with alternating launch order their elapsed-time changes were +25.3% and -9.6%. A separate trace found neither calculation used the new branches. The archive retains all repeats and both comparisons.
 
+## Row 181 (P-L13b) distribute irregular LU panels across workers
+
+2026-12-13 · P-L13b on 068fe9c · tested tree `284279308d` · load 3.83 · gate PASS 90/120 vs main · 85 tests · 17 kernels with zero spills. The gate measured 86.08 and 174.96 GFLOP/s at 2048³ on one core for f64 and f32. Ticket +4/−2 in `src/lu.rs`.
+
+Preparing 175 columns after a 160-row panel previously made three jobs. The cap produces 15 jobs and requests at most 15 participants on 24 cores while preserving the original width for every reduction decision. Independent swaps, solves and copies fit each worker's columns. The multiplication still runs once across all columns. The two real precisions matched the starting build bit for bit in 112 padded or minimum-length cases each on one, eight and 24 cores, including 56 singular cases per precision.
+
+The first change limited column width alone. 2026-12-13 · P-L13 on 068fe9c · tested tree `0a9a7c7a6c` · load 6.32 · gate PASS 88/120 vs main · 85 tests · 17 kernels with zero spills. The gate measured 86.06 and 174.89 GFLOP/s at 2048³ on one core for f64 and f32. The standalone speed ratio was 1.04996028×, just below the goal at the recorded time precision. The second version also limits how many workers claim and join each preparation step. Sleeping workers may still receive a notification.
+
+The prespecified target was 1.05× across the ten factorization and solve rows below with a faster 335 solve. The result was **1.074× (9/10 cases faster)**. The five solves alone gave 1.081× (5/5 cases faster).
+
+All rows compare Bismuth against 068fe9c. The exported `bench_openblas` reuses the repository LAPACK modules, operands, reference checks and 24 physical cores. The supplemental harness uses 11 timed calls after one warmup, with reset outside the timer, to reduce noise for submillisecond solves. Each time is the median of three process medians. Group ratios are geometric means. Faster runs pair matching repeat numbers. All observations, including utilization warnings and thermal events, are retained. The older three-call scores remain tied to their original runs. Evidence is under `persistent/round5` and `persistent/results/R5{Baseall,L13real,L13breal}{1,2,3}-24c.*`.
+
+| Operation | Size | Prior ms | New ms | Prior/new | Faster runs | Max residual |
+|---|---:|---:|---:|---:|---:|---:|
+| GETRF | 301 | 0.513 | 0.512 | 1.002× | 2/3 | 4.59e-16 |
+| GETRF | 335 | 0.564 | 0.495 | 1.139× | 3/3 | 3.25e-16 |
+| GETRF | 367 | 0.640 | 0.640 | 1.000× | 1/3 | 3.23e-16 |
+| GETRF | 421 | 0.847 | 0.780 | 1.086× | 2/3 | 4.65e-16 |
+| GETRF | 479 | 1.119 | 1.003 | 1.116× | 3/3 | 3.25e-16 |
+| GESV | 301 | 0.574 | 0.512 | 1.121× | 3/3 | 2.51e-16 |
+| GESV | 335 | 0.603 | 0.597 | 1.010× | 2/3 | 3.21e-16 |
+| GESV | 367 | 0.672 | 0.634 | 1.060× | 3/3 | 2.76e-16 |
+| GESV | 421 | 0.903 | 0.852 | 1.060× | 3/3 | 3.02e-16 |
+| GESV | 479 | 1.219 | 1.051 | 1.160× | 3/3 | 2.6e-16 |
+
 ## Killed hypotheses
 
 - G27 and G27b, two trials of direct short products on incomplete tiles, one core. Each trial used three runs per build across 24 targets and eight controls. G27 gained 28.34% on the targets (+20.31% f64, +36.92% f32). The 128³ f64 control fell by 6.77%, from 68.68 to 64.03 GFLOP/s, with OpenBLAS at 69.58. G27b isolated the helper from the common driver and used the corrected fused output on edges. It gained 27.33% (+18.45% f64, +36.88% f32). The same control fell by 7.25%, from 68.65 to 63.67 GFLOP/s, with OpenBLAS at 69.59. All three G27b samples were below all three paired controls. The 128³ control bypasses the proposed path. The cause of the slowdown is unresolved. Both trials failed the 5% regression limit and stayed out of the library.
