@@ -3295,6 +3295,31 @@ Following the variable small-product result in row 177, we measured only the 1,0
 
 The independent checks on the final source and `600f683` both passed. They exercise overlapping read-only inputs, all layout and transpose pairs, minimal padded storage, zero and nonzero beta, and the two public batch forms. The 36,865-row f64 and 50,689-row f32 products each leave a final group of one row. The cases include row-major variants and a cancellation that distinguishes two reduction panels from one continuous sum.
 
+## Row 179 (P-BV1p) reuse a matrix across a strided batch of vectors
+
+2026-12-12 · P-BV1p on b82c99a · tested tree `d5e28aacdc` · load 3.32 · gate PASS 74/120 vs main · 85 tests · 17 kernels with zero spills. The gate measured 85.76 and 174.75 GFLOP/s at 2048³ on one core for f64 and f32. Ticket +26/−0 in `src/batch.rs`.
+
+Both layouts can combine vectors into one ordinary matrix product after checking the original leading dimensions, strides and extents. It requires a shared matrix, at least 48 vectors, output length at least 128, K above 128, and work at least 2²⁴. The combined output length and vector count cannot exceed 8192. This bounds the two shared panel sets to about 48 MiB plus alignment and rounding. Separate workspace and retained capacity from other calls are outside that bound.
+
+2026-12-12 · P-BV1 on b82c99a · tested tree `6ba10977af` · load 2.50 · gate PASS 72/120 vs main · 85 tests · 17 kernels with zero spills. The gate measured 85.85 and 174.68 GFLOP/s at 2048³ on one core for f64 and f32. The uncapped first candidate measured 3.476× (10/12 faster). I limited its reach before merging because a 65536×96×1024 f64 batch could otherwise request about 342 MiB of panels. The two versions have the same arithmetic on the target cases.
+
+Standalone BV1p reached **3.374× (10/12 faster)**, against the 1.20× target. For vectors, n counts the vectors in the batch. The table compares Bismuth b82c99a with BV1p on 24 physical cores. The supplemental `bench_openblas` driver uses warm, fixed inputs, alpha 1 and beta 0. OpenBLAS independently validates the output. The times are separate medians of three process medians, and the group ratio is their geometric mean across cases. Faster runs pair matching repeat numbers. Timing runs were serialized with cooling and kept even under thermal throttling. Evidence is under `persistent/round4` and `persistent/results/R4{Baseall,Boundedvector,Vectorvector}{1,2,3}-24t-g.*`.
+
+| m × n × k | Type | Before ms | After ms | Before GFLOP/s | After GFLOP/s | Speed ratio | Faster runs |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 256×256×256 NN | f64 | 0.11629 | 0.12515 | 288.55 | 268.11 | 0.929× | 1/3 |
+| 256×256×256 NN | f32 | 0.06623 | 0.06846 | 506.61 | 490.15 | 0.968× | 0/3 |
+| 512×128×512 NN | f64 | 0.28480 | 0.17403 | 235.64 | 385.61 | 1.636× | 3/3 |
+| 512×128×512 NN | f32 | 0.12476 | 0.08487 | 537.91 | 790.70 | 1.470× | 3/3 |
+| 1024×64×1024 NN | f64 | 1.00383 | 0.27838 | 133.71 | 482.13 | 3.606× | 3/3 |
+| 1024×64×1024 NN | f32 | 0.39453 | 0.14967 | 340.19 | 896.74 | 2.636× | 3/3 |
+| 2048×96×1024 NN | f64 | 3.00234 | 0.67235 | 134.11 | 598.87 | 4.465× | 3/3 |
+| 2048×96×1024 NN | f32 | 1.23167 | 0.34102 | 326.92 | 1180.73 | 3.612× | 3/3 |
+| 769×113×619 TN | f64 | 1.96100 | 0.21085 | 54.86 | 510.22 | 9.301× | 3/3 |
+| 769×113×619 TN | f32 | 1.11215 | 0.11562 | 96.73 | 930.47 | 9.619× | 3/3 |
+| 1333×72×977 TN | f64 | 3.59813 | 0.41245 | 52.12 | 454.70 | 8.724× | 3/3 |
+| 1333×72×977 TN | f32 | 2.03381 | 0.24202 | 92.21 | 774.87 | 8.403× | 3/3 |
+
 ## Killed hypotheses
 
 - G27 and G27b, two trials of direct short products on incomplete tiles, one core. Each trial used three runs per build across 24 targets and eight controls. G27 gained 28.34% on the targets (+20.31% f64, +36.92% f32). The 128³ f64 control fell by 6.77%, from 68.68 to 64.03 GFLOP/s, with OpenBLAS at 69.58. G27b isolated the helper from the common driver and used the corrected fused output on edges. It gained 27.33% (+18.45% f64, +36.88% f32). The same control fell by 7.25%, from 68.65 to 63.67 GFLOP/s, with OpenBLAS at 69.59. All three G27b samples were below all three paired controls. The 128³ control bypasses the proposed path. The cause of the slowdown is unresolved. Both trials failed the 5% regression limit and stayed out of the library.

@@ -52,6 +52,16 @@ fn strided<T: Copy + Send + Sync>(gemm: Gemm<T>, layout: Layout, ta: Transpose, 
     let tail = |len: usize, s: usize| if batch == 0 { usize::MAX } else { len.saturating_sub(off(s)) }; // 0: uniform only
     crate::check(layout, ta, tb, m, n, k, tail(a.len(), sa), lda, tail(b.len(), sb), ldb, tail(c.len(), sc), ldc);
     if batch == 0 || m == 0 || n == 0 { return; }
+    // Vectors (stride >= k) times one shared matrix: one GEMM with the vectors as columns (ColMajor) or rows (RowMajor),
+    // taken only when k > 128 and the merged output is wide and the work large, so the sum grouping stays as per item.
+    let col = layout == Layout::ColMajor;
+    let vecs = if col { sa == 0 && tb == Transpose::NoTrans && sb >= k } else { sb == 0 && ta == Transpose::NoTrans && sa >= k };
+    // Bound the two shared panel sets to about 48 MiB including the widest f64 reduction.
+    if major == 1 && vecs && k > 128 && batch >= 48 && minor >= 128 && minor.saturating_add(batch) <= 8192
+        && batch.saturating_mul(minor).saturating_mul(k) >= 1 << 24 {
+        let (mm, nn, lda, ldb) = if col { (m, batch, lda, sb) } else { (batch, n, sa, ldb) };
+        return gemm(layout, ta, tb, mm, nn, k, alpha, a, lda, b, ldb, beta, c, sc);
+    }
     // Item i's C is the i-th chunk of s (one item takes all of c, any stride; s >= extent >= 1 here). Trimming c to
     // batch * s makes chunks_mut(s) yield exactly batch items, since the last item starts inside c.
     let s = if batch == 1 { c.len() } else { sc };
@@ -111,4 +121,20 @@ fn plan_policy() {
     assert_eq!((plan(1, 4, 4, 4), plan(64, 8, 8, 8), plan(0, 0, 0, 0)), ((1, 1), (64, 1), (0, 1)));
     if t == 8 { assert_eq!((plan(2, 1024, 1024, 1024), plan(4, 1024, 1024, 1024)), ((2, 1), (1, 4))) }
     crate::pool::run(2, &|| assert_eq!(plan(4, 1024, 1024, 1024), (4, 1))); // nested: serial on the caller
+}
+#[test]
+fn vectors_as_columns() {
+    let (k, w, batch) = (1024, 256, 64); // 64 * 256 * 1024 = 2^24, the smallest merged work
+    let f = |n: usize| (0..n).map(|i| ((i * 7 % 13) as f64 - 6.0) / 7.0 + 0.1).collect::<Vec<f64>>(); // inexact: checks the sum grouping bitwise
+    for col in [true, false] {
+        let (layout, ta, tb, m, n) = if col { (Layout::ColMajor, Transpose::Trans, Transpose::NoTrans, w, 1) }
+            else { (Layout::RowMajor, Transpose::NoTrans, Transpose::Trans, 1, w) };
+        let (sv, sc) = (k + 3, w + 5); // pitches unlike the item leading dimensions k + 1 and w + 2; minimum lengths
+        let (shared, vecs, out) = (f((w - 1) * (k + 1) + k), f((batch - 1) * sv + k), f((batch - 1) * sc + w));
+        let (a, sa, b, sb) = if col { (&shared, 0, &vecs, sv) } else { (&vecs, sv, &shared, 0) };
+        let (mut got, mut want) = (out.clone(), out);
+        gemm_strided_batched_f64(layout, ta, tb, m, n, k, 1.5, a, k + 1, sa, b, k + 1, sb, -0.5, &mut got, w + 2, sc, batch);
+        for i in 0..batch { crate::gemm_f64(layout, ta, tb, m, n, k, 1.5, &a[i * sa..], k + 1, &b[i * sb..], k + 1, -0.5, &mut want[i * sc..], w + 2) }
+        assert_eq!(got, want);
+    }
 }
