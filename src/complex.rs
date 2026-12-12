@@ -274,6 +274,67 @@ unsafe fn bismuth_ukr_c64_4x2_sub(a: &[[f64;2]], lda: usize, b: &[[f64;6]],
         }
     }
 }
+/// Split `cols` columns of `rows` complex entries at pitch `ld` into tight re, im, re+im planes.
+/// Returns max(|re|+|im|) from +0, ignoring NaN and keeping infinity, as in `split`.
+/// # Safety
+/// Caller detected AVX2/FMA. T is f64. The asserts below bound every access.
+#[inline(never)]
+#[target_feature(enable = "avx2,fma")]
+unsafe fn bismuth_ukr_c64_4x1_split<T: Copy + 'static>(x: &[[T;2]], ld: usize, rows: usize, planes: &mut [T]) -> T {
+    use core::arch::x86_64::*;
+    assert_eq!(std::any::TypeId::of::<T>(), std::any::TypeId::of::<f64>());
+    let cols = planes.len() / (3*rows);
+    assert!(rows%4 == 0 && cols > 0 && 3*rows*cols == planes.len() && ld >= rows && (cols-1)*ld+rows <= x.len());
+    let (x, p, sign) = (x.as_ptr().cast::<f64>(), planes.as_mut_ptr().cast::<f64>(), _mm256_set1_pd(-0.));
+    let mut peak = _mm256_setzero_pd();
+    for j in 0..cols { for i in (0..rows).step_by(4) {
+        // SAFETY: T is f64. Entries j*ld+i..+4 lie in x, and plane offsets o < rows*cols per the asserts.
+        unsafe {
+            let (v, o) = (x.add(2*(j*ld+i)), j*rows+i);
+            let (lo, hi) = (_mm256_loadu_pd(v), _mm256_loadu_pd(v.add(4)));
+            // Unpacking yields rows 0,2,1,3; 0xd8 restores natural order.
+            let r = _mm256_permute4x64_pd::<0xd8>(_mm256_unpacklo_pd(lo, hi));
+            let d = _mm256_permute4x64_pd::<0xd8>(_mm256_unpackhi_pd(lo, hi));
+            _mm256_storeu_pd(p.add(o), r);
+            _mm256_storeu_pd(p.add(rows*cols+o), d);
+            _mm256_storeu_pd(p.add(2*rows*cols+o), _mm256_add_pd(r, d));
+            // Old value second: NaN magnitudes and ties retain it.
+            peak = _mm256_max_pd(_mm256_add_pd(_mm256_andnot_pd(sign, r), _mm256_andnot_pd(sign, d)), peak);
+        }
+    } }
+    let h = _mm_max_pd(_mm256_extractf128_pd::<1>(peak), _mm256_castpd256_pd128(peak));
+    let high = _mm_cvtsd_f64(_mm_max_sd(_mm_unpackhi_pd(h, h), h));
+    *(&high as &dyn std::any::Any).downcast_ref::<T>().unwrap()
+}
+/// C += alpha * (P1-P2, P3-P1-P2) over the three tight planes in `p`, four rows at a time.
+/// # Safety
+/// Caller detected AVX2/FMA. T is f64. The asserts below bound every access.
+#[inline(never)]
+#[target_feature(enable = "avx2,fma")]
+unsafe fn bismuth_ukr_c64_4x1_join<T: 'static>(p: &[T], rows: usize, c: &mut [[T;2]], ld: usize, alpha: [T;2]) {
+    use core::arch::x86_64::*;
+    let mn = p.len() / 3;
+    let cols = mn / rows;
+    assert!(rows%4 == 0 && cols > 0 && 3*rows*cols == p.len() && ld >= rows && (cols-1)*ld+rows <= c.len());
+    let [ar,ai] = *(&alpha as &dyn std::any::Any).downcast_ref::<[f64;2]>().unwrap();
+    let (c, p) = (c.as_mut_ptr().cast::<f64>(), p.as_ptr().cast::<f64>());
+    let (ar, ai) = (_mm256_set1_pd(ar), _mm256_set1_pd(ai));
+    for j in 0..cols { for i in (0..rows).step_by(4) {
+        // SAFETY: the downcast proves T is f64, plane offsets o < mn and T is f64. Entries j*ld+i..+4 lie in c, per the asserts.
+        unsafe {
+            let o = j*rows+i;
+            let (p1, p2, p3) = (_mm256_loadu_pd(p.add(o)), _mm256_loadu_pd(p.add(mn+o)), _mm256_loadu_pd(p.add(2*mn+o)));
+            let (r, d) = (_mm256_sub_pd(p1, p2), _mm256_sub_pd(_mm256_sub_pd(p3, p1), p2));
+            // Keep even zero products, for signed zeros and nonfinite planes.
+            let u = _mm256_permute4x64_pd::<0xd8>(_mm256_sub_pd(_mm256_mul_pd(ar, r), _mm256_mul_pd(ai, d)));
+            let v = _mm256_permute4x64_pd::<0xd8>(_mm256_add_pd(_mm256_mul_pd(ar, d), _mm256_mul_pd(ai, r)));
+            let x = c.add(2*(j*ld+i));
+            _mm256_storeu_pd(x, _mm256_add_pd(_mm256_loadu_pd(x), _mm256_unpacklo_pd(u, v)));
+            _mm256_storeu_pd(x.add(4), _mm256_add_pd(_mm256_loadu_pd(x.add(4)), _mm256_unpackhi_pd(u, v)));
+        }
+    } }
+}
+
 /// Runs `f(index, piece)` for every piece: serially, or when `big` on the pool, the disjoint `&mut` pieces handed out by a Mutex.
 fn each<P: Send>(big: bool, pieces: impl Iterator<Item = P> + Send, f: impl Fn(usize, P) + Sync) {
     if !big { return pieces.enumerate().for_each(|(q, p)| f(q, p)); }
@@ -431,8 +492,18 @@ fn gemm3m<T>(real: Real<T>, scratch: &'static std::thread::LocalKey<RefCell<Vec<
         if s.len() < len { s.resize(len, zero); }
         let (pa, rest) = s[..len].split_at_mut(3 * sa.min(len));
         let (pb, pc) = rest.split_at_mut(3 * sb.min(len));
-        let slow = prod && !(split(big && sa >= 16384, cw(ac, sa), if upper { c } else { a }, lda, ar, ac, ta == CTranspose::ConjTrans, false, pa)
-            * split(big && sb >= 16384, cw(bc, sb), shared.map_or(b, |(src,_)| &c[src..]), ldb, br, bc, tb == CTranspose::ConjTrans, upper, pb) * kf <= lim);
+        // A single worker converts four interleaved complex entries per step.
+        // Leave the global range test and all three real products in this driver.
+        let vector = prod && !upper && beta == [one, zero] && ta == CTranspose::NoTrans && tb == ta
+            && m%4 == 0 && k%4 == 0 && std::any::TypeId::of::<T>() == std::any::TypeId::of::<f64>()
+            && crate::pool::threads() == 1 && is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma");
+        let slow = if vector {
+            let b = shared.map_or(b, |(src,_)| &c[src..]);
+            // SAFETY: checked f64 type and ISA. Staging reads both full sources before writing C.
+            let (ma,mb) = unsafe { (bismuth_ukr_c64_4x1_split(a,lda,m,pa), bismuth_ukr_c64_4x1_split(b,ldb,k,pb)) };
+            !(ma * mb * kf <= lim)
+        } else { prod && !(split(big && sa >= 16384, cw(ac, sa), if upper { c } else { a }, lda, ar, ac, ta == CTranspose::ConjTrans, false, pa)
+            * split(big && sb >= 16384, cw(bc, sb), shared.map_or(b, |(src,_)| &c[src..]), ldb, br, bc, tb == CTranspose::ConjTrans, upper, pb) * kf <= lim) };
         if slow { return scalar(c) }
         // Every RHS read is complete before we take the writable row slice.
         let c = &mut c[out..];
@@ -526,6 +597,10 @@ fn gemm3m<T>(real: Real<T>, scratch: &'static std::thread::LocalKey<RefCell<Vec<
         } else if prod {
             for p in 0..3 { real(Layout::ColMajor, rt(ta), rt(tb), m, n, k, one, &pa[p * sa..][..sa], ar,
                 &pb[p * sb..][..sb], br, zero, &mut pc[p * mn..][..mn], m) }
+        }
+        if vector {
+            // SAFETY: vector requires AVX2/FMA and T=f64. All three m*n planes have been initialized.
+            return unsafe { bismuth_ukr_c64_4x1_join(pc,m,c,ldc,alpha) }
         }
         each(big && mn >= 16384, c.chunks_mut(cn * ldc).take(n.div_ceil(cn)), |q, cc| for jj in 0..cn.min(n - q * cn) {
             let col = &mut cc[jj * ldc..][..m];
@@ -792,4 +867,38 @@ fn shared_complex_update_groups_and_range() {
         assert!(!packed3m(m,n,k,&a,lda,&mut c,ld,false));
         for (x,y) in c.iter().zip(before) { assert_eq!(x.map(f64::to_bits),y.map(f64::to_bits)) }
     }
+}
+
+#[test]
+fn one_worker_plane_lanes_and_range() {
+    crate::pool::run(1, &|| {
+        use CTranspose::NoTrans;
+        let (m,n,k,la,lb,lc)=(12,5,4,15,7,17);
+        let mut a=vec![[f64::NAN;2];(k-1)*la+m];
+        let mut b=vec![[f64::NAN;2];(n-1)*lb+k];
+        let mut c=vec![[f64::NAN;2];(n-1)*lc+m];
+        for p in 0..k { for i in 0..m { a[p*la+i]=[i as f64-3.,p as f64+0.5]; } }
+        for j in 0..n {
+            for p in 0..k { b[j*lb+p]=[p as f64-1.,j as f64+0.25]; }
+            c[j*lc..j*lc+m].fill([1.,-2.]);
+        }
+        zgemm(Layout::ColMajor,NoTrans,NoTrans,m,n,k,[-0.75,1.25],&a,la,&b,lb,[1.,0.],&mut c,lc);
+        for (j,col) in c.chunks(lc).enumerate() {
+            for (i,&v) in col[..m].iter().enumerate() {
+                let (mut r,mut u)=(0.,0.);
+                for p in 0..k {
+                    let ([x,y],[s,t])=(a[p*la+i],b[j*lb+p]);
+                    r+=x*s-y*t; u+=x*t+y*s;
+                }
+                assert_eq!(v,[1.-0.75*r-1.25*u,-2.-0.75*u+1.25*r]);
+            }
+            assert!(col[m..].iter().flatten().all(|x| x.is_nan()));
+        }
+        // Separate peaks force a scalar dot. Three real products would drop the tiny imaginary term.
+        let h=2f64.powi(700);
+        a.fill([0.;2]); b.fill([0.;2]); c.fill([0.;2]);
+        a[0]=[h,0.]; b[0]=[1./h,2f64.powi(-764)]; b[(n-1)*lb+k-1]=[h,0.];
+        zgemm(Layout::ColMajor,NoTrans,NoTrans,m,n,k,[-1.,0.],&a,la,&b,lb,[1.,0.],&mut c,lc);
+        assert_eq!(c[0],[-1.,-2f64.powi(-64)]);
+    });
 }
