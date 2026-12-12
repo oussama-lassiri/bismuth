@@ -203,7 +203,11 @@ fn solve(n: usize, nrhs: usize, a: &[f64], b: &[f64], inverse: bool) -> Result<(
     if nb == 0 {
         return if a.iter().all(|v| v.is_finite()) { Ok((Vec::new(), 0.0, false)) } else { Err(n) };
     }
-    let (na, nbn) = (ninf(a, n, n), if inverse { 1. } else { ninf(b, n, nrhs) }); // NaN for a non-finite entry or overflow
+    // For large pooled solves, search for dominant pivots while computing the norm.
+    // The full inverse keeps partial pivoting for its initial f32 approximation.
+    let spec = !inverse && n >= 1024 && crate::pool::threads() >= 8;
+    let (na, cand) = if spec { pick(a, n) } else { (ninf(a, n, n), Vec::new()) };
+    let nbn = if inverse { 1. } else { ninf(b, n, nrhs) }; // NaN for a non-finite entry or overflow
     if !na.is_finite() || !nbn.is_finite() { return Err(n) }
     let mut x = vec![0.0; nb];
     let mut a32 = vec![0.0f32; nn];
@@ -211,8 +215,9 @@ fn solve(n: usize, nrhs: usize, a: &[f64], b: &[f64], inverse: bool) -> Result<(
     // For an inverse, materialize the f32 inverse of the LU factors once. Each
     // correction then applies them by one GEMM. All residuals use the original A.
     let explicit = inverse && n >= 128;
-    if down(a, 1.0, &mut a32) && getrf_f32(n, n, &mut a32, n, &mut ipiv).is_ok()
-        && (inverse || rank_clear(n, &a32, a, na, &ipiv)
+    let seeded = spec && ordered(n, a, na, &cand, &mut a32, &mut ipiv);
+    if (seeded || down(a, 1.0, &mut a32) && getrf_f32(n, n, &mut a32, n, &mut ipiv).is_ok())
+        && (inverse || seeded || rank_clear(n, &a32, a, na, &ipiv)
             || small_rank(n, a, na, &a32, &ipiv) || positive_part(n,a))
         && (!explicit || crate::getri_f32(n, &mut a32, n, &ipiv).is_ok()) {
         let mut solve = |r: &mut [f64], it: usize, norm: f64| {
@@ -398,6 +403,71 @@ fn ninf(m: &[f64], rows: usize, cols: usize) -> f64 {
     }
     s.into_iter().fold(0., |m, v| if !v.is_finite() { f64::NAN } else if v > m { v } else { m })
 }
+/// [`ninf`] of the square `a` with the same row strips and summation order. Each row also records the last
+/// column whose magnitude exceeds the sum before it. An entry above 0.51 times the row sum is always that column.
+fn pick(a: &[f64], n: usize) -> (f64, Vec<usize>) {
+    let (mut s, mut c) = (vec![0.0f64; n], vec![0usize; n]);
+    let t = crate::pool::threads();
+    let w = n.div_ceil(t).next_multiple_of(32);
+    let work = Mutex::new(s.chunks_mut(w).zip(c.chunks_mut(w)).enumerate());
+    crate::pool::run(t, &|| loop {
+        let Some((i, (sum, cand))) = work.lock().unwrap().next() else { break };
+        for (j, col) in a.chunks_exact(n).enumerate() {
+            for ((x, p), v) in sum.iter_mut().zip(cand.iter_mut()).zip(&col[i*w..]) {
+                let v = v.abs();
+                *p = if v > *x { j } else { *p };
+                *x += v;
+            }
+        }
+    });
+    (s.into_iter().fold(0., |m, v| if !v.is_finite() { f64::NAN } else if v > m { v } else { m }), c)
+}
+/// f32 LU of `P A` without pivots across tiles, where row `q[j]` of `A` holds a certified dominant entry in
+/// column `j`. False sends the caller to the ordinary cast and LU; `a32` and `ipiv` are then rewritten.
+fn ordered(n: usize, a: &[f64], na: f64, cand: &[usize], a32: &mut [f32], ipiv: &mut [usize]) -> bool {
+    use crate::{Diag::{NonUnit, Unit}, Side::{Left, Right}, Uplo::{Lower, Upper}};
+    if !(4. * f32::MIN_POSITIVE as f64 <= na && na <= f32::MAX as f64 / 4.) { return false }
+    let mut q = vec![usize::MAX; n];
+    for (i, &j) in cand.iter().enumerate() {
+        if !(a[i+j*n].abs() > 0.51 * na) || q[j] != usize::MAX { return false }
+        q[j] = i;
+    }
+    // The finite row norm bounds every entry by MAX_f32/4. The distinct
+    // dominant columns already prove the same rank criterion as rank_clear.
+    let work = Mutex::new(a32.chunks_mut(16*n).zip(a.chunks(16*n)));
+    crate::pool::run(crate::pool::threads(), &|| loop {
+        let Some((d, s)) = work.lock().unwrap().next() else { break };
+        for (d, s) in d.chunks_exact_mut(n).zip(s.chunks_exact(n)) {
+            for (d, &r) in d.iter_mut().zip(&q) { *d = s[r] as f32; }
+        }
+    });
+    // LAPACK swaps that bring row q[j] to position j.
+    let (mut at, mut pos): (Vec<usize>, Vec<usize>) = ((0..n).collect(), (0..n).collect());
+    for j in 0..n {
+        let p = pos[q[j]];
+        ipiv[j] = p;
+        at.swap(j, p);
+        (pos[at[j]], pos[at[p]]) = (j, p);
+    }
+    let (mut d, mut u, mut lp) = (vec![0f32; 256*256], Vec::new(), [0usize; 256]);
+    for k in (0..n).step_by(256) {
+        let b = 256.min(n-k);
+        let m = n-k-b;
+        let tile = &mut d[..b*b];
+        for (t, c) in tile.chunks_exact_mut(b).zip(a32[k*n..].chunks(n)) { t.copy_from_slice(&c[k..k+b]) }
+        if getrf_f32(b, b, tile, b, &mut lp[..b]).is_err()
+            || (0..b).any(|i| lp[i] != i || !tile[i*(b+1)].is_finite() || tile[i*(b+1)] == 0.) { return false }
+        for (t, c) in tile.chunks_exact(b).zip(a32[k*n..].chunks_mut(n)) { c[k..k+b].copy_from_slice(t) }
+        if m == 0 { break }
+        let (l, r) = a32.split_at_mut((k+b)*n);
+        crate::trsm_f32(ColMajor, Right, Upper, NoTrans, NonUnit, m, b, 1., tile, b, &mut l[k*n+k+b..], n);
+        crate::trsm_f32(ColMajor, Left, Lower, NoTrans, Unit, b, m, 1., tile, b, &mut r[k..], n);
+        u.resize(b*m, 0.);
+        for (x, c) in u.chunks_exact_mut(b).zip(r.chunks(n)) { x.copy_from_slice(&c[k..k+b]) }
+        crate::gemm_f32(ColMajor, NoTrans, NoTrans, m, m, b, -1., &l[k*n+k+b..], n, &u, b, 1., &mut r[k+b..], n);
+    }
+    true
+}
 /// `dst = (src * k) as f32`, on the pool for large inputs; false if any converted value is not finite.
 fn down(src: &[f64], k: f64, dst: &mut [f32]) -> bool {
     let ok = AtomicBool::new(true);
@@ -572,4 +642,38 @@ fn correction_crosses_plane_boundary() {
             assert_eq!(r[i+j*n], z(i)+2.*z(col(i)), "row {i}, column {j}");
         }
     }
+}
+
+#[test]
+fn ordered_seed_across_tile_boundaries() {
+    // PA=LU with a three-cycle. Both Schur updates change the next diagonal.
+    let n=513;
+    let mut a=vec![0.;n*n];
+    let row = |i| match i { 0=>512, 256=>0, 512=>256, _=>i };
+    for j in 0..n { a[row(j)+n*j]=2. }
+    for (i,j,x) in [(0,256,0.25), (256,0,0.25), (256,256,2.+1./32.),
+                    (256,512,0.25), (512,256,-0.25), (512,512,2.-1./32.)] {
+        a[row(i)+n*j]=x;
+    }
+    let (na,c)=pick(&a,n);
+    assert_eq!(na,ninf(&a,n,n));
+    let (mut lu,mut p)=(vec![f32::NAN;n*n],vec![usize::MAX;n]);
+    assert!(ordered(n,&a,na,&c,&mut lu,&mut p));
+    let mut orig:Vec<_>=(0..n).collect();
+    for (j,&i) in p.iter().enumerate() {
+        assert!((j..n).contains(&i));
+        orig.swap(i,j);
+        assert_eq!(orig[j],row(j));
+        for (i,&v) in lu[j*n..][..n].iter().enumerate() {
+            let want=match (i,j) {
+                (256,0)=>0.125, (512,256)=>-0.125, (0,256)|(256,512)=>0.25,
+                _ if i==j=>2., _=>0.,
+            };
+            assert_eq!(v,want,"factor ({i},{j})");
+        }
+    }
+    // A duplicated row cannot certify the rank.
+    for j in 0..n { a[row(256)+n*j]=a[row(0)+n*j] }
+    let (na,c)=pick(&a,n);
+    assert!(!ordered(n,&a,na,&c,&mut lu,&mut p));
 }

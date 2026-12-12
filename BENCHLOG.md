@@ -1413,7 +1413,111 @@ Paired controls P-Tscan-1t against P-T48-1t. Geometric mean throughput change +0
 TRSM f64, 1 (1t) at 1024 / 2048 / 4096 (+0.09%). Median ms before 15.600 / 117.034 / 895.411, after 15.595 / 116.931 / 894.029, OpenBLAS 16.224 / 122.420 / 941.385. Largest reported error 1.1e-15.
 TRSM f32, 1 (1t) at 1024 / 2048 / 4096 (-0.06%). Median ms before 7.604 / 56.214 / 425.519, after 7.621 / 55.917 / 427.611, OpenBLAS 7.213 / 53.711 / 412.143. Largest reported error 4.7e-07.
 
+## Row 143 (P-IR10s) certify a row permutation before blocked single-precision LU in verified solves
+
+2026-12-12 · P-IR10s on fa1ac3a · tested tree `f9a1f6be45` · load 2.04 · gate PASS 110/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.58 / 175.00. For a solve with n ≥ 1024 and at least eight workers, identify a potential dominant column during the row norm scan. The f32 factorization can gather the rows once and work in 256-column blocks when a distinct pivot in each row exceeds 0.51 times the matrix infinity norm and the norm passes the f32 range checks. Local pivoting or an invalid factorization triggers a fresh ordinary f32 LU. Verification still uses the original f64 inputs and a full residual, with f64 LU on failure. Inversion keeps the previous route.
+
+Sol reviewed the permutation, certificate, update bounds, integration with the width fix, and tests. The 513-square test uses a three-cycle spanning three tiles and compares every LU entry independently. Both a wrong pivot and a halved update failed on one and eight workers. Another 21 systems per worker configuration covered the final short panels, including n = 1216 with 192 trailing columns. All 42 stayed on the mixed path, with maximum independently checked residual 4.65e-16. The target is verified solve throughput on the two 24-core rows. The benchmark counts the median of three calls and checks the final output in each parent run.
+
+Paired controls P-IR8-24c,P-IR8b-24c,P-IR8c-24c against P-IR10s-24c,IR10svTrial2-24c,IR10svTrial3-24c. Geometric mean throughput change +10.36% across 2 shapes. All measurements retained.
+SOLVE_IR f64, 24 (24c) at 2048 / 4096 (+10.36%). Median ms before 12.118 / 61.123, after 10.834 / 56.136, OpenBLAS 17.760 / 108.446. Largest reported error 7.31e-16.
+
+Paired controls IR10svBase1-24c,IR10svBase2-24c,IR10svBase3-24c against P-IR10s-24c,IR10svTrial2-24c,IR10svTrial3-24c. Geometric mean throughput change +2.00% across 9 shapes. All measurements retained.
+GESV f64, 24 (24c) at 1024 / 2048 / 4096 (-0.92%). Median ms before 3.323 / 14.504 / 85.475, after 3.273 / 14.434 / 89.644, OpenBLAS 5.485 / 17.760 / 108.446. Largest reported error 4.99e-16.
+INVERSE f64, 24 (24c) at 2048 / 4096 (-0.30%). Median ms before 34.128 / 227.647, after 34.376 / 227.368, OpenBLAS 69.311 / 548.227. Largest reported error 1.2e-15.
+SOLVE_IR f64, 24 (24c) at 2048 / 4096 (+13.85%). Median ms before 12.950 / 60.877, after 10.834 / 56.136, OpenBLAS 17.760 / 108.446. Largest reported error 7.31e-16.
+INVERSE_IR f64, 24 (24c) at 2048 / 4096 (-2.34%). Median ms before 96.204 / 554.818, after 100.727 / 555.593, OpenBLAS 69.311 / 548.227. Largest reported error 1.87e-15.
+
+Runs `P-IR8-24c,P-IR8b-24c,P-IR8c-24c`
+
+24 (24c), 3 runs. Times are medians, residuals are maxima over the checked outputs. No checked output reported fallback. † marks low utilization in at least one run.
+
+| n | Operation | Precision | OpenBLAS f64 ms | Bismuth ms | Speedup | Maximum relative residual |
+|---:|:---|:---|---:|---:|---:|---:|
+| 2048 | Solve | Pure f64 † | 17.417 | 14.874 | 1.171× | 3.882e-16 |
+| 2048 | Solve | Verified IR † | 17.417 | 12.118 | 1.437× | 6.446e-16 |
+| 2048 | Inverse from A | Pure f64 † | 68.959 | 33.968 | 2.030× | 8.717e-16 |
+| 2048 | Inverse from A | Verified IR † | 68.959 | 96.735 | 0.713× | 1.491e-15 |
+| 4096 | Solve | Pure f64 † | 112.443 | 82.742 | 1.359× | 4.989e-16 |
+| 4096 | Solve | Verified IR † | 112.443 | 61.123 | 1.840× | 6.881e-16 |
+| 4096 | Inverse from A | Pure f64 † | 556.085 | 226.432 | 2.456× | 1.197e-15 |
+| 4096 | Inverse from A | Verified IR | 556.085 | 551.145 | 1.009× | 1.803e-15 |
+
+Runs `IR10svBase1-24c,IR10svBase2-24c,IR10svBase3-24c`
+
+24 (24c), 3 runs. Times are medians, residuals are maxima over the checked outputs. No checked output reported fallback. † marks low utilization in at least one run.
+
+| n | Operation | Precision | OpenBLAS f64 ms | Bismuth ms | Speedup | Maximum relative residual |
+|---:|:---|:---|---:|---:|---:|---:|
+| 2048 | Solve | Pure f64 † | 17.292 | 14.504 | 1.192× | 3.882e-16 |
+| 2048 | Solve | Verified IR † | 17.292 | 12.950 | 1.335× | 6.446e-16 |
+| 2048 | Inverse from A | Pure f64 † | 69.628 | 34.128 | 2.040× | 8.715e-16 |
+| 2048 | Inverse from A | Verified IR † | 69.628 | 96.204 | 0.724× | 1.422e-15 |
+| 4096 | Solve | Pure f64 † | 107.093 | 85.475 | 1.253× | 4.989e-16 |
+| 4096 | Solve | Verified IR † | 107.093 | 60.877 | 1.759× | 6.881e-16 |
+| 4096 | Inverse from A | Pure f64 † | 502.525 | 227.647 | 2.207× | 1.197e-15 |
+| 4096 | Inverse from A | Verified IR | 502.525 | 554.818 | 0.906× | 1.873e-15 |
+
+Runs `P-IR10s-24c,IR10svTrial2-24c,IR10svTrial3-24c`
+
+24 (24c), 3 runs. Times are medians, residuals are maxima over the checked outputs. No checked output reported fallback. † marks low utilization in at least one run.
+
+| n | Operation | Precision | OpenBLAS f64 ms | Bismuth ms | Speedup | Maximum relative residual |
+|---:|:---|:---|---:|---:|---:|---:|
+| 2048 | Solve | Pure f64 † | 17.760 | 14.434 | 1.230× | 3.882e-16 |
+| 2048 | Solve | Verified IR † | 17.760 | 10.834 | 1.639× | 6.438e-16 |
+| 2048 | Inverse from A | Pure f64 † | 69.311 | 34.376 | 2.016× | 8.715e-16 |
+| 2048 | Inverse from A | Verified IR † | 69.311 | 100.727 | 0.688× | 1.422e-15 |
+| 4096 | Solve | Pure f64 † | 108.446 | 89.644 | 1.210× | 4.989e-16 |
+| 4096 | Solve | Verified IR † | 108.446 | 56.136 | 1.932× | 7.309e-16 |
+| 4096 | Inverse from A | Pure f64 † | 548.227 | 227.368 | 2.411× | 1.197e-15 |
+| 4096 | Inverse from A | Verified IR | 548.227 | 555.593 | 0.987× | 1.873e-15 |
+
+This raises solve throughput 13.85% across the two targets against interleaved controls and 10.36% against the previous recorded mixed-solve series, clearing the 3% threshold on both sizes separately. The inverse code does not enter this path. Its mixed timing varied by −2.34% across the same runs, with 2048 remaining well behind OpenBLAS. The measurements include all CPU-utilization warnings.
+
 ## Killed hypotheses
+
+- IR10. The first large-matrix preordering path accelerated solves but missed on inversion. The unchanged pure f64 solve also slowed down in the same sessions. Retain every sample and restrict the next candidate to solving linear systems. Even when the measured inverse changes, both methods still verify against the original matrix.
+
+Paired controls IR10vBase1-24c,IR10vBase2-24c,IR10vBase3-24c against IR10vTrial1-24c,IR10vTrial2-24c,IR10vTrial3-24c. Geometric mean throughput change -2.45% across 9 shapes. All measurements retained.
+GESV f64, 24 (24c) at 1024 / 2048 / 4096 (-8.79%). Median ms before 3.265 / 14.662 / 85.879, after 3.346 / 14.991 / 108.021, OpenBLAS 3.810 / 17.150 / 115.359. Largest reported error 4.99e-16.
+INVERSE f64, 24 (24c) at 2048 / 4096 (+0.30%). Median ms before 34.152 / 231.183, after 34.381 / 228.268, OpenBLAS 69.415 / 551.955. Largest reported error 1.2e-15.
+SOLVE_IR f64, 24 (24c) at 2048 / 4096 (+8.67%). Median ms before 11.883 / 61.036, after 11.068 / 55.493, OpenBLAS 17.150 / 115.359. Largest reported error 7.52e-16.
+INVERSE_IR f64, 24 (24c) at 2048 / 4096 (-5.78%). Median ms before 96.975 / 555.788, after 97.025 / 625.787, OpenBLAS 69.415 / 551.955. Largest reported error 1.67e-15.
+
+Control with ordinary f32 LU
+
+24 (24c), 3 runs. Times are medians, residuals are maxima over the checked outputs. No checked output reported fallback. † marks low utilization in at least one run.
+
+| n | Operation | Precision | OpenBLAS f64 ms | Bismuth ms | Speedup | Maximum relative residual |
+|---:|:---|:---|---:|---:|---:|---:|
+| 2048 | Solve | Pure f64 † | 17.416 | 14.662 | 1.188× | 3.882e-16 |
+| 2048 | Solve | Verified IR † | 17.416 | 11.883 | 1.466× | 6.446e-16 |
+| 2048 | Inverse from A | Pure f64 † | 69.447 | 34.152 | 2.033× | 8.717e-16 |
+| 2048 | Inverse from A | Verified IR † | 69.447 | 96.975 | 0.716× | 1.491e-15 |
+| 4096 | Solve | Pure f64 † | 108.511 | 85.879 | 1.264× | 4.989e-16 |
+| 4096 | Solve | Verified IR † | 108.511 | 61.036 | 1.778× | 6.881e-16 |
+| 4096 | Inverse from A | Pure f64 † | 533.048 | 231.183 | 2.306× | 1.197e-15 |
+| 4096 | Inverse from A | Verified IR | 533.048 | 555.788 | 0.959× | 1.803e-15 |
+
+Candidate with a distinct dominant column in each row
+
+24 (24c), 3 runs. Times are medians, residuals are maxima over the checked outputs. No checked output reported fallback. † marks low utilization in at least one run.
+
+| n | Operation | Precision | OpenBLAS f64 ms | Bismuth ms | Speedup | Maximum relative residual |
+|---:|:---|:---|---:|---:|---:|---:|
+| 2048 | Solve | Pure f64 † | 17.150 | 14.991 | 1.144× | 3.882e-16 |
+| 2048 | Solve | Verified IR † | 17.150 | 11.068 | 1.550× | 6.166e-16 |
+| 2048 | Inverse from A | Pure f64 † | 69.415 | 34.381 | 2.019× | 8.717e-16 |
+| 2048 | Inverse from A | Verified IR † | 69.415 | 97.025 | 0.715× | 1.481e-15 |
+| 4096 | Solve | Pure f64 † | 115.359 | 108.021 | 1.068× | 4.989e-16 |
+| 4096 | Solve | Verified IR † | 115.359 | 55.493 | 2.079× | 7.520e-16 |
+| 4096 | Inverse from A | Pure f64 † | 551.955 | 228.268 | 2.418× | 1.197e-15 |
+| 4096 | Inverse from A | Verified IR | 551.955 | 625.787 | 0.882× | 1.667e-15 |
+
+- Z59 and Z60. Staging split complex components in the lower unit substitution at n = 16 kept 1,221 cases bitwise identical on each of one and eight workers. The four-RHS version raised one-core ZGETRF throughput 1.07% overall, but at 1024 it took 41.547 ms against the previous 41.021 and OpenBLAS 39.286. The eight-RHS attempt generated 32 scalar multiplies and 24 vector stack references in compiler assembly. It failed the spill check before timing. Retain the previous substitution.
+- Qduo and QduoB. Broadcast three pairs of f32 B values per K step and use duplicated even and odd A rows. Intrinsics forced two accumulators onto the stack (rsp−72 and rsp−40). Explicit register assignment restored 12 FMAs and zero vector spills in both assembly views and passed 1,920 scalar FMA checks. The eight-worker pilot delivered 1121.38 / 1024.03 GFLOP/s at 1024 / 2048 against 1128.48 / 1169.84 for the original and 1147.80 / 1031.19 for OpenBLAS in the candidate run. Both libraries ran at much lower sampled clocks in the second 2048 comparison. No evidence of the intended 2% gain. Discard both variants.
 
 - T47, pack solved f32 RHS panels once across all recursive levels. An independent one-core check matched 80 targeted cases and 368 wider cases per precision also matched at one and eight workers. This did not buy the required 3%.
 Paired controls P-Tscan-1t against T47-1t. Geometric mean throughput change -0.91% across 6 shapes. All measurements retained.
