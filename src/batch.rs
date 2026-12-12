@@ -1,15 +1,19 @@
 //! Batched GEMM: many products with uniform shapes and flags, spread across the pool. Each item goes straight to the
-//! public single-call entry point, which runs serially (thread-local buffers) inside a pool job.
+//! public single-call entry point, which runs serially (thread-local buffers) inside a pool job, or with its own
+//! parallelism when `plan` keeps a few expensive items on the caller.
 use crate::{Layout, Transpose};
 use std::sync::Mutex;
 type Gemm<T> = fn(Layout, Transpose, Transpose, usize, usize, usize, T, &[T], usize, &[T], usize, T, &mut [T], usize);
-/// (g, participants): all items as one chunk on the caller when there is one thread or one item (a lone large GEMM
-/// keeps its own parallelism) or the total work batch * m * n * max(k, 1) is under 2^20; else chunks of g items on
-/// the pool, participants capped at the chunk count.
+/// (g, participants): all items as one chunk on the caller when there is one thread or one item, the total work
+/// batch * m * n * max(k, 1) is under 2^20, or a few expensive items (batch <= threads / 3, threads >= 8, m, n, k >=
+/// 256 and m * n * k >= 2^26) would leave most of the pool idle; on the caller each item's GEMM keeps its own
+/// parallelism. Else chunks of g items on the pool, each item serial, participants capped at the chunk count.
 fn plan(batch: usize, m: usize, n: usize, k: usize) -> (usize, usize) {
     let threads = crate::pool::threads();
     let work = batch.saturating_mul(m).saturating_mul(n).saturating_mul(k.max(1));
-    if threads == 1 || batch == 1 || work < 1 << 20 { return (batch, 1); }
+    let item = m.saturating_mul(n).saturating_mul(k);
+    let few = threads >= 8 && batch <= threads / 3 && m.min(n).min(k) >= 256 && item >= 1 << 26;
+    if threads == 1 || batch == 1 || work < 1 << 20 || few { return (batch, 1); }
     let g = (batch / (8 * threads)).max(1);
     (g, threads.min(batch.div_ceil(g)))
 }
@@ -59,7 +63,8 @@ fn strided<T: Copy + Send + Sync>(gemm: Gemm<T>, layout: Layout, ta: Transpose, 
     });
 }
 /// Batched [`crate::gemm_f64`]: `C[i] <- alpha * op(A[i]) * op(B[i]) + beta * C[i]` for every i, with one shape, one
-/// set of flags and one set of leading dimensions for the whole batch (CBLAS semantics per item). Items run in parallel.
+/// set of flags and one set of leading dimensions for the whole batch (CBLAS semantics per item). Items run in parallel,
+/// or in turn with each product parallel when they are few and large.
 ///
 /// # Panics
 /// If `a`, `b` and `c` differ in length, or any item fails [`crate::gemm_f64`]'s checks; all are checked before any work.
@@ -92,4 +97,18 @@ pub fn gemm_strided_batched_f32(layout: Layout, transa: Transpose, transb: Trans
         alpha: f32, a: &[f32], lda: usize, stride_a: usize, b: &[f32], ldb: usize, stride_b: usize, beta: f32,
         c: &mut [f32], ldc: usize, stride_c: usize, batch: usize) {
     strided(crate::gemm_f32, layout, transa, transb, m, n, k, alpha, a, lda, stride_a, b, ldb, stride_b, beta, c, ldc, stride_c, batch)
+}
+#[test]
+fn plan_policy() {
+    let t = crate::pool::threads(); // 8 under the 8-core test mask; the old policy is the fallback elsewhere
+    let old = |b: usize| if t == 1 { (b, 1) } else { let g = (b / (8 * t)).max(1); (g, t.min(b.div_ceil(g))) };
+    let own = |b: usize| if t >= 8 && b <= t / 3 { (b, 1) } else { old(b) };
+    assert_eq!(plan(2, 1024, 1024, 1024), own(2));
+    assert_eq!(plan(2, 512, 512, 512), own(2));
+    assert_eq!(plan(t / 3 + 1, 1024, 1024, 1024), old(t / 3 + 1)); // too many items
+    assert_eq!(plan(2, 256, 256, 256), old(2)); // 2^24 per item
+    assert_eq!(plan(2, 1 << 15, 1 << 15, 128), old(2)); // k < 256
+    assert_eq!((plan(1, 4, 4, 4), plan(64, 8, 8, 8), plan(0, 0, 0, 0)), ((1, 1), (64, 1), (0, 1)));
+    if t == 8 { assert_eq!((plan(2, 1024, 1024, 1024), plan(4, 1024, 1024, 1024)), ((2, 1), (1, 4))) }
+    crate::pool::run(2, &|| assert_eq!(plan(4, 1024, 1024, 1024), (4, 1))); // nested: serial on the caller
 }

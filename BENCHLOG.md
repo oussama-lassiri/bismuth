@@ -3247,6 +3247,33 @@ SHA-256 of each run log follows in measurement order.
 
 </details>
 
+## Row 177 (P-BXL1b) use all available workers for a few large products
+
+2026-12-12 · P-BXL1b on 600f683 · tested tree `381941c46e` · load 2.29 · gate PASS 31/120 vs main · ticket +25/−6 in `src/batch.rs`.
+
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 86.07 / 174.86. All 84 release tests passed. Both pointer and strided batches call the ordinary product on the caller when there are at least eight workers, items number at most one third of the workers, all dimensions are at least 256 and each item has at least 2²⁶ terms. Each such product can use the entire pool. Short and numerous batches retain the previous policy. A unit test covers eligibility, the previous policy and nesting. With 24 cores, the target was at least twice the throughput on the ten large batch rows. The 1,024 small items are an unchanged-path control.
+
+The first BXL1 gate passed on 600f683 with 28 changed lines, load 5.09, tree `db282dc7d8` and 2048³ 1T 85.83 / 174.50 GFLOP/s. All ten larger cases won all three paired runs. Nine cleared the 2× target. Four 1,024³ single-precision products took 5.10, 6.60 and 10.48 ms with the new policy, giving 1.955× against the prior 12.90 ms median. The final patch added a public documentation correction only. The second series increased the warmup from 50 to 100 ms and each sample from 30 to 100 ms minimum for every case. The threshold and all inputs stayed fixed. Both series are retained. The table uses the longer samples.
+
+These measurements compare Bismuth before and after the change on the same 24 physical cores. The supplemental `bench_openblas` driver uses warm, fixed inputs, alpha 1 and beta 0. Each number is the median of three process medians, with the comparison call timed first in the second run. OpenBLAS provides independent validation only. The two Bismuth call patterns agreed bit for bit in every validation. We retained all runs, including thermal throttling. Evidence is under `persistent/round3` and `persistent/results/R3Long{Ref,New}{1,2,3}-g.*`.
+
+| Count × square side | Type | Before ms | After ms | Before GFLOP/s | After GFLOP/s | Speed ratio | After wins |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 1024 × 32 | f64 | 0.0982 | 0.1018 | 683.07 | 659.25 | 0.965× | 1/3 |
+| 1024 × 32 | f32 | 0.0560 | 0.0700 | 1199.05 | 958.87 | 0.800× | 1/3 |
+| 8 × 512 | f64 | 9.2248 | 3.0760 | 232.79 | 698.14 | 2.999× | 3/3 |
+| 8 × 512 | f32 | 4.7543 | 1.5310 | 451.69 | 1402.66 | 3.105× | 3/3 |
+| 2 × 512 | f64 | 3.3516 | 0.7543 | 160.18 | 711.77 | 4.444× | 3/3 |
+| 2 × 512 | f32 | 1.7570 | 0.3806 | 305.56 | 1410.53 | 4.616× | 3/3 |
+| 2 × 1024 | f64 | 25.6714 | 5.2487 | 167.31 | 818.30 | 4.891× | 3/3 |
+| 2 × 1024 | f32 | 12.5214 | 2.5434 | 343.01 | 1688.65 | 4.923× | 3/3 |
+| 4 × 1024 | f64 | 31.8519 | 10.5680 | 269.68 | 812.83 | 3.014× | 3/3 |
+| 4 × 1024 | f32 | 13.8912 | 6.8557 | 618.37 | 1252.96 | 2.026× | 3/3 |
+| 2 × 2048 | f64 | 202.0332 | 40.6293 | 170.07 | 845.69 | 4.973× | 3/3 |
+| 2 × 2048 | f32 | 99.2776 | 19.2537 | 346.10 | 1784.58 | 5.156× | 3/3 |
+
+The small-batch path retained the same scheduling policy. Its double-precision and single-precision medians took 3.6% and 25.0% longer in the second series. Single-precision times varied from 0.0547 to 0.2474 ms on the candidate and 0.0557 to 0.0714 ms on the base. The first series showed a 1.8% single-precision slowdown. These controls are separate from the ten targets.
+
 ## Killed hypotheses
 
 - G27 and G27b, two trials of direct short products on incomplete tiles, one core. Each trial used three runs per build across 24 targets and eight controls. G27 gained 28.34% on the targets (+20.31% f64, +36.92% f32). The 128³ f64 control fell by 6.77%, from 68.68 to 64.03 GFLOP/s, with OpenBLAS at 69.58. G27b isolated the helper from the common driver and used the corrected fused output on edges. It gained 27.33% (+18.45% f64, +36.88% f32). The same control fell by 7.25%, from 68.65 to 63.67 GFLOP/s, with OpenBLAS at 69.59. All three G27b samples were below all three paired controls. The 128³ control bypasses the proposed path. The cause of the slowdown is unresolved. Both trials failed the 5% regression limit and stayed out of the library.
