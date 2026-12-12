@@ -856,6 +856,28 @@ Isolated timing protocol, 24 cores. Each entry gives milliseconds and Bismuth’
 | 4096 | Solve | 114.555 | 100.815, 4.989e-16 | 64.482, 6.881e-16 |
 | 4096 | Inverse from A | 469.960 | 249.584, 1.197e-15 | 584.333, 1.803e-15 |
 
+## Row 89 (P-Auto3) add verified adaptive solves for systems with dominant pivots
+
+2026-12-12 · P-Auto3 on b78495e · tested tree `8baf78e924` · load 9.53 · gate PASS 116/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.14 / 172.29. Optional solve_f64_auto uses permuted Jacobi only with a distinct pivot in each row, a bounded row ratio and a verified f64 residual. It allows twelve iterations, then uses verified LU. The opt-in bench_dominance auto command includes an independent OpenBLAS residual, verifies each family’s execution path, and leaves the original 110 rows unchanged. LU input reset is outside timing. Both verified solvers include allocation. The time is the median of three calls, and the residual and path describe the last timed call. The control is the existing solve_f64_ir on the identical problem. An earlier source-identical solver pilot passed the checks now being added to solver_correctness, including the slow-convergence path.
+
+| Cores | Family | n | OpenBLAS f64 | Bismuth f64 LU | Verified IR | Adaptive | Path | Adaptive vs OB |
+|---:|:---|---:|---:|---:|---:|---:|:---|---:|
+| 1 | dominant | 1024 | 11.999 ms, 6.8119e-16 | 11.595 ms, 3.088e-16 | 8.025 ms, 6.868e-16 | 1.969 ms, 9.467e-16 | Jacobi × 9 | 6.09× |
+| 1 | dominant | 2048 | 85.298 ms, 1.0497e-15 | 82.058 ms, 3.878e-16 | 52.398 ms, 7.320e-16 | 11.222 ms, 1.025e-15 | Jacobi × 8 | 7.60× |
+| 1 | dominant | 4096 | 646.859 ms, 1.4961e-15 | 631.440 ms, 5.060e-16 | 366.180 ms, 7.513e-16 | 57.222 ms, 7.079e-16 | Jacobi × 8 | 11.30× |
+| 1 | general | 1024 | 11.598 ms, 1.9360e-16 | 11.193 ms, 9.434e-17 | 8.061 ms, 1.554e-16 | 8.483 ms, 1.554e-16 | F32Lu | 1.37× |
+| 1 | general | 2048 | 84.479 ms, 2.0103e-16 | 81.577 ms, 9.395e-17 | 50.437 ms, 8.070e-15 | 52.684 ms, 8.070e-15 | F32Lu | 1.60× |
+| 1 | general | 4096 | 642.103 ms, 2.1137e-16 | 623.814 ms, 5.524e-17 | 367.352 ms, 1.123e-16 | 376.640 ms, 1.123e-16 | F32Lu | 1.70× |
+| 24 | dominant | 1024 | 3.897 ms, 6.7709e-16 | 3.473 ms, 3.285e-16 | 2.561 ms, 6.867e-16 | 0.861 ms, 9.467e-16 | Jacobi × 9 | 4.53× |
+| 24 | dominant | 2048 | 16.939 ms, 1.0503e-15 | 15.651 ms, 3.882e-16 | 12.441 ms, 6.446e-16 | 2.082 ms, 1.025e-15 | Jacobi × 8 | 8.14× |
+| 24 | dominant | 4096 | 114.653 ms, 1.5256e-15 | 95.687 ms, 4.989e-16 | 64.403 ms, 6.881e-16 | 17.821 ms, 7.079e-16 | Jacobi × 8 | 6.43× |
+| 24 | general | 1024 | 3.537 ms, 2.0441e-16 | 3.316 ms, 1.101e-16 | 2.354 ms, 7.807e-15 | 2.501 ms, 7.807e-15 | F32Lu | 1.41× |
+| 24 | general | 2048 | 16.735 ms, 2.0535e-16 | 15.521 ms, 9.602e-17 | 12.317 ms, 1.285e-16 | 12.723 ms, 1.285e-16 | F32Lu | 1.32× |
+| 24 | general | 4096 | 112.557 ms, 2.2556e-16 | 99.508 ms, 5.345e-17 | 63.833 ms, 1.217e-16 | 67.548 ms, 1.217e-16 | F32Lu | 1.67× |
+
+Geometric mean throughput against verified IR across the 6 dominant cases improved by 345.54%. Including every LU fallback case, the change was +106.40%.
+
 ## Killed hypotheses
 
 - Tiny-RHS pre-scaling. A normal pivot near the smallest f64 could hide 12.5% solution error in a rounded zero residual. Scaling both inputs avoided that loss but caused overflow during factorization of a 2^925 Wilkinson block. The correction-only path passes both tests. No timing credit for either rejected attempt.

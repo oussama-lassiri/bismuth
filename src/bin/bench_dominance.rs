@@ -1,4 +1,4 @@
-//! `bench_dominance [category ...]` (none = all): OpenBLAS (`bismuth::dl`) vs bismuth in pinned 1t/8p/24c children.
+//! `bench_dominance [category ...]` (none = standard suite, auto = optional solver comparison): OpenBLAS (`bismuth::dl`) vs bismuth in pinned 1t/8p/24c children.
 #[cfg(not(feature = "bench"))] fn main() { panic!("enable the bench feature") }
 #[cfg(feature = "bench")] fn main() { bench::run() }
 #[cfg(feature = "bench")]
@@ -23,6 +23,7 @@ fn rows(cat: &str, th: &str) {
             for n in [1024,2048,4096] { match cat {
                 "getrf" => lapack::lu(th,n),
                 "solve" => real::solves(th,n),
+                "auto" => real::adaptive(th,n),
                 "chol" => spd::run(th,n),
                 "pivot" => pivot::run(th,n),
                 "zlu" => z::run(th,n),
@@ -154,9 +155,13 @@ fn rows_gemm(th: &str) {
         |c| unsafe { sg(102, 111, 111, ni, ni, ni, 1.0, a32.as_ptr(), ni, b32.as_ptr(), ni, 0.0, c.as_mut_ptr(), ni) },
         |c| gemm_f32(ColMajor, NoTrans, NoTrans, n, n, n, 1.0, &a32, n, &b32, n, 0.0, c, n));
 }
-fn is_lapack(cat: &str) -> bool { matches!(cat, "zlu" | "pivot" | "chol" | "solve" | "getrf") }
+fn is_lapack(cat: &str) -> bool { matches!(cat, "auto" | "zlu" | "pivot" | "chol" | "solve" | "getrf") }
 pub fn run() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| matches!(a.as_str(), "-h" | "--help")) {
+        println!("bench_dominance [category ...]\nStandard suite (default)  {}\nOptional category  auto (dominant and general solves)", CATS.join(" "));
+        return
+    }
     if args.first().is_some_and(|a| a == "--suite") { // child: --suite <name> <category ...>
         let (cpus, cats) = (suite_cpus(&args[1]), &args[2..]); let th = cpus.len(); // both libraries get these CPUs
         let ob = if cats == ["nested1"] { 1 } else { th };
@@ -174,6 +179,9 @@ pub fn run() {
     }
     let cats: Vec<&str> = if args.is_empty() { CATS.to_vec() } else { args.iter().map(String::as_str).collect() };
     println!("# bismuth bench_dominance\nOpenBLAS BLAS   = {} ({})", Lib::blas().path(), corename());
+    if cats.contains(&"auto") {
+        println!("auto compares permuted dominant and general dense solves. LU resets inputs outside timing. IR and auto include allocation.");
+    }
     println!("All worker pools park before each warmup. Timing excludes that wait.");
     println!("Order alternates by precision or caller count. TRSM includes both RHS resets.");
     println!("load = {}", std::fs::read_to_string("/proc/loadavg").unwrap_or_default());

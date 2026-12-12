@@ -23,7 +23,7 @@ pub use lu::{getri_f32, getri_f64, gesv_f32, gesv_f64, getrf_f32, getrf_f64, get
 pub mod cholesky;
 pub use cholesky::{potrf_f32, potrf_f64, potri_f32, potri_f64, potrs_f32, potrs_f64};
 pub mod refine;
-pub use refine::{solve_f64_ir, invert_f64_ir};
+pub use refine::{solve_f64_auto, SolvePath, solve_f64_ir, invert_f64_ir};
 pub mod pivot;
 pub use pivot::{getrf_full_piv};
 pub mod zlu;

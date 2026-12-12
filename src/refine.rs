@@ -5,6 +5,74 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::Mutex;
 const TARGET: f64 = 1e-14; // refinement stops here; a residual up to 1e-13 sqrt(n) is still accepted as verified
 const CORRECTIONS: usize = 5; // after the initial solve
+
+/// Method that produced a verified solution in [`solve_f64_auto`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SolvePath {
+    /// Jacobi iteration after assigning each row to a distinct dominant column.
+    Jacobi { steps: usize },
+    /// Single-precision LU with double-precision residuals and corrections.
+    F32Lu,
+    /// Double-precision LU and residuals.
+    F64Lu,
+}
+
+/// Solve a packed column-major system with the same checks, residual and errors as
+/// [`solve_f64_ir`]. For one RHS, first try permuted Jacobi if each dominant
+/// entry exceeds the sum of the others by a factor of at least 4/3.
+/// At most 12 iterations run. A fresh double-precision residual must pass
+/// the same normwise backward-error bound. This does not bound forward error.
+/// Unqualified or slow systems and multiple RHS use the usual verified LU path.
+pub fn solve_f64_auto(n: usize, nrhs: usize, a: &[f64], b: &[f64]) -> Result<(Vec<f64>, f64, SolvePath), usize> {
+    if n > 0 && nrhs == 1 {
+        let nn = n.checked_mul(n).expect("bismuth::solve_f64_auto: n * n overflows usize");
+        if let Some(out) = jacobi(n, &a[..nn], &b[..n]) { return Ok(out) }
+    }
+    solve_f64_ir(n, nrhs, a, b).map(|(x, r, high)| (x, r, if high { SolvePath::F64Lu } else { SolvePath::F32Lu }))
+}
+
+fn jacobi(n: usize, a: &[f64], b: &[f64]) -> Option<(Vec<f64>, f64, SolvePath)> {
+    let (mut sums, mut max, mut piv) = (vec![0.;n], vec![0.;n], vec![0;n]);
+    let t = if a.len() >= 1 << 20 { crate::pool::threads() } else { 1 };
+    let w = n.div_ceil(t).next_multiple_of(32);
+    let work = Mutex::new(sums.chunks_mut(w).zip(max.chunks_mut(w)).zip(piv.chunks_mut(w)).enumerate());
+    crate::pool::run(t, &|| loop {
+        let Some((i, ((sum, mx), p))) = work.lock().unwrap().next() else { break };
+        for (j, col) in a.chunks_exact(n).enumerate() {
+            let values = &col[i*w..][..sum.len()];
+            for k in 0..sum.len() {
+                let v = values[k].abs();
+                sum[k] += v;
+                if v > mx[k] { mx[k] = v; p[k] = j; }
+            }
+        }
+    });
+    // With distinct pivots the permuted iteration contracts in infinity norm.
+    let mut seen = vec![false;n];
+    for i in 0..n {
+        if !sums[i].is_finite() || !max[i].is_normal() || sums[i]/max[i] > 1.75 || seen[piv[i]] { return None }
+        seen[piv[i]] = true;
+    }
+    let (na, nb) = (sums.into_iter().fold(0., f64::max), ninf(b,n,1));
+    if !nb.is_finite() || (nb > 0. && nb < n as f64 * f64::MIN_POSITIVE) { return None }
+    let (mut x, mut r, mut prev) = (vec![0.;n], b.to_vec(), f64::INFINITY);
+    for steps in 1..=12 {
+        for (i,&j) in piv.iter().enumerate() { x[j] += r[i]/a[i+j*n]; }
+        r.copy_from_slice(b);
+        gemm_f64(ColMajor, NoTrans, NoTrans, n, 1, n, -1., a, n, &x, n, 1., &mut r, n);
+        let (num, nx) = (ninf(&r,n,1), ninf(&x,n,1));
+        let den = na * nx + nb;
+        if !num.is_finite() || !den.is_finite() { return None }
+        let rel = if num == 0. { 0. } else { num / den };
+        if rel <= 2e-15 && (0..n).all(|i| r[i].abs() <= TARGET * (max[i]*nx + b[i].abs())) {
+            return Some((x, rel, SolvePath::Jacobi { steps }))
+        }
+        if num >= prev { break }
+        prev = num;
+    }
+    None
+}
+
 /// Solves `A X = B` (`A` column-major `n x n`, `B` column-major `n x nrhs`, both packed). Returns `X`, the achieved
 /// relative residual `||B - A X||_inf / (||A||_inf ||X||_inf + ||B||_inf)` and whether the f64 fallback was used.
 /// `Err(j)`: `A` is singular in f64 (`U[j][j]` exactly zero, 0-based). `Err(n)`: non-finite input, or no answer

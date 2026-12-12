@@ -5,7 +5,21 @@ type Sv = unsafe extern "C" fn(&i32,&i32,*mut f64,&i32,*mut i32,*mut f64,&i32,&m
 type Ri = unsafe extern "C" fn(&i32,*mut f64,&i32,*const i32,*mut f64,&i32,&mut i32);
 
 pub(super) fn solves(th: &str, n: usize) {
-    let (a,d,mut info) = (matrix(n),n as i32,-1);
+    compare(th, n, matrix(n), None)
+}
+
+// Opt-in comparisons only. Use both the main suite's permuted dominant
+// system and a dense system with no dominant columns or rows.
+pub(super) fn adaptive(th: &str, n: usize) {
+    compare(th,n,matrix(n),Some("dominant"));
+    let mut a = rand(n*n, 8209);
+    for v in &mut a { *v /= (n as f64).sqrt() }
+    for i in 0..n { a[i*(n+1)] += 2.; }
+    compare(th,n,a,Some("general"));
+}
+
+fn compare(th: &str, n: usize, a: Vec<f64>, kind: Option<&str>) {
+    let (d,mut info) = (n as i32,-1);
     let mut system = a.clone();
     system.extend(rand(n,93));
     let (mut op, mut bp) = (vec![0;n], vec![0;n]);
@@ -24,8 +38,24 @@ pub(super) fn solves(th: &str, n: usize) {
     });
     let solve_err = |x: &[f64]| residual(n,&a,x,system[n*n..].to_vec(),false);
     let (xe, tol) = (solve_err(&x[n*n..]), 1e-12*(n as f64).sqrt());
-    report("gesv",n,"f64",th,ot,bt,[xe,solve_err(&y[n*n..])],tol);
+    let label = |s: &str| match kind { Some(k) => format!("{s}_{k}"), None => s.to_owned() };
+    report(&label("gesv"),n,"f64",th,ot,bt,[xe,solve_err(&y[n*n..])],tol);
     drop((x,y));
+    if kind.is_some() {
+        let rhs = &system[n*n..];
+        let (times,(out,res,high)) = measure(|| bismuth::solve_f64_ir(n,1,&a,rhs).unwrap());
+        println!("{} {n}: internal {res:e}, fallback {high}", label("solve_ir"));
+        let err = solve_err(&out);
+        assert!(res.is_finite() && res <= tol/10. && err < tol/10.);
+        report(&label("solve_ir"),n,"f64",th,ot,times,[xe,err],tol);
+        let (times,(out,res,path)) = measure(|| bismuth::solve_f64_auto(n,1,&a,rhs).unwrap());
+        assert_eq!(matches!(path,bismuth::SolvePath::Jacobi { .. }),kind == Some("dominant"));
+        println!("{} {n}: internal {res:e}, path {path:?}", label("solve_auto"));
+        let err = solve_err(&out);
+        assert!(res.is_finite() && res <= tol/10. && err < tol/10.);
+        report(&label("solve_auto"),n,"f64",th,ot,times,[xe,err],tol);
+        return
+    }
     let (mut factors,mut work) = (a.clone(),vec![0.;n*128]);
     wait_idle();
     factor(n,&mut factors,&mut op,rf);
