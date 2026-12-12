@@ -57,7 +57,29 @@ where T: Copy + PartialOrd + Add<Output = T> + Sub<Output = T> + Mul<Output = T>
             let block = &mut panel[j..];
             let m = n-j;
             let d = if m < 2*SINGLE { m } else { SINGLE };
-            if j != 0 { (o.1)(ColMajor, uplo, NoTrans, d, j, zero-one, &prev[j..], lda, one, block, lda); }
+            if j != 0 {
+                // A 192-column update splits into four 48-row diagonal leaves in
+                // syrk_rec. Preserve their post-reduction addition, while all
+                // off-diagonal entries start from C as in the recursive GEMMs.
+                let packed = d == SINGLE && {
+                    // In the first panel, fma(-1, sum, -0) has the sign of
+                    // -sum even when sum is zero, just like beta-zero GEMM.
+                    let neg_zero = zero * (zero-one);
+                    for q in 0..d {
+                        let group = (q/48+1)*48;
+                        u[q*d+q..q*d+group].fill(neg_zero);
+                        u[q*d+group..(q+1)*d].copy_from_slice(&block[q*lda+group..q*lda+d]);
+                    }
+                    (o.5)(true, false, d, j, zero-one, &prev[j..], lda, one, &mut u, d)
+                };
+                if packed {
+                    for q in 0..d {
+                        let (group, col) = ((q/48+1)*48, &mut block[q*lda..][..d]);
+                        for i in q..group { col[i] = u[q*d+i]+col[i] }
+                        col[group..].copy_from_slice(&u[q*d+group..(q+1)*d]);
+                    }
+                } else { (o.1)(ColMajor, uplo, NoTrans, d, j, zero-one, &prev[j..], lda, one, block, lda); }
+            }
             potrf(o, uplo, d, block, lda).map_err(|i| i+j)?;
             if m == d { return Ok(()) }
             if j != 0 {
@@ -419,4 +441,20 @@ fn product_counts_absolute_underflow() {
         potri_f64(u, n, &mut a, n).unwrap();
         assert_eq!(a[id(1,0)].to_bits(), 3);
     }
+}
+
+#[test]
+fn signed_zero_in_serial_diagonal_panel() {
+    crate::pool::run(1, &|| {
+        const N: usize = 576;
+        let mut a = vec![0.0f64; N*N];
+        for i in 0..N { a[i*(N+1)] = 1.; }
+        let at = 192*N+193;
+        a[at] = -0.;
+        let mut b: Vec<_> = a.iter().map(|&x| x as f32).collect();
+        potrf_f64(Uplo::Lower, N, &mut a, N).unwrap();
+        potrf_f32(Uplo::Lower, N, &mut b, N).unwrap();
+        assert_eq!(a[at].to_bits(), (-0f64).to_bits());
+        assert_eq!(b[at].to_bits(), (-0f32).to_bits());
+    });
 }

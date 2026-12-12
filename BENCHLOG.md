@@ -920,7 +920,16 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.93 / 172.44. An eight-lane m
 ZGETRF c64, 24 (24c) at 1024 / 2048 / 4096 (+7.96%). Median ms before 14.061 / 60.290 / 410.010, after 14.249 / 59.058 / 328.219, OpenBLAS 9.720 / 48.296 / 425.085. Largest reported error 1.54e-13.
 ZGETRI c64, 24 (24c) at 1024 / 2048 / 4096 (+7.26%). Median ms before 24.392 / 124.007 / 709.557, after 22.824 / 113.122 / 673.719, OpenBLAS 18.907 / 108.621 / 796.994. Largest reported error 7.25e-15.
 
+## Row 97 (P-P4) pack serial Cholesky diagonal updates and defer the original triangle
+
+2026-12-12 · P-P4 on d649a14 · tested tree `4a4cc71ede` · load 6.12 · gate PASS 51/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.11 / 172.42. For lower one-worker factors, pack the full 192-row update while preserving the previous 48-row diagonal leaves’ final addition. The first prototype initialized the new scratch with positive zero, which changed a signed zero. The corrected negative-zero initialization passes a dedicated two-precision regression and matched prior output bitwise in 152 cases. Public nonzero-beta SYRK still uses its existing path. Paired controls P-Z14s-ctrA-1t,P-Z14s-ctrB-1t against P-P4-1t. Geometric mean throughput change +4.80% across 3 shapes. All measurements retained.
+POTRF f64, 1 (1t) at 1024 / 2048 / 4096 (+4.80%). Median ms before 7.271 / 48.669 / 335.122, after 6.987 / 45.559 / 323.667, OpenBLAS 5.735 / 41.897 / 318.715. Largest reported error 4.89e-16.
+
 ## Killed hypotheses
+
+- P3 transposed the off-diagonal panel and used a left solve. Across two controls and the trial, one-core POTRF lost 1.54%. Bismuth took 7.695 / 47.949 / 336.753 ms at 1024 / 2048 / 4096 vs 7.271 / 48.669 / 335.122. P4 keeps the existing right solve.
+- H11 lifted the worker cap and bypassed the first-pack contention check for triangular inverse products. Multicore POTRI lost 6.13%, taking 4.581 / 18.239 / 120.707 ms against P-H10's 4.009 / 17.884 / 116.370.
 
 - Qridge tried 128×18 compute tiles instead of 48×48 to improve B reuse. The geometric mean of the four 8P rows fell 1.24% over three runs. At 2048³ the f64 and f32 medians were 559.72 and 1,162.93 GFLOP/s against 571.53 and 1,192.97 for OpenBLAS.
 

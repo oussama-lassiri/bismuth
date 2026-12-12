@@ -127,23 +127,24 @@ fn avx2_f32(ta: bool, tb: bool, m: usize, n: usize, k: usize, alpha: f32, a: &[f
 }
 /// Column-major SYRK triangle `C <- alpha*op(A)*op(A)^T + beta*C` (op(A) = A^T when `tr`) on gemm's packed
 /// path, only the `lower` / upper triangle read or written. Sizes validated by the caller. Returns false, touching
-/// nothing, unless AVX2+FMA, n >= 256, n*n*k >= 2^24 and alpha != 0, k > 0 (that path is then certain).
+/// nothing, unless AVX2+FMA, a sufficiently large update and alpha != 0, k > 0 (that path is then certain).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn syrk_f64(lower: bool, tr: bool, n: usize, k: usize, alpha: f64, a: &[f64], lda: usize, beta: f64, c: &mut [f64], ldc: usize) -> bool {
-    if !syrk_ok(n, k, alpha == 0.0) { return false; }
+    if !syrk_ok(n, k, alpha == 0.0, beta != 0.0) { return false; }
     gemm::<f64, 8, 6, 384>(f64::mul_add, bismuth_ukr_f64_8x6, bismuth_ukr_f64_8x4_direct::<false>, bismuth_ukr_f64_8x4_direct::<true>, bismuth_ukr_f64_8x6_direct, &BUF64, &SHB64, Some(lower), None, tr, !tr, n, n, k, alpha, a, lda, a, lda, beta, c, ldc);
     true
 }
 /// Single-precision [`syrk_f64`].
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn syrk_f32(lower: bool, tr: bool, n: usize, k: usize, alpha: f32, a: &[f32], lda: usize, beta: f32, c: &mut [f32], ldc: usize) -> bool {
-    if !syrk_ok(n, k, alpha == 0.0) { return false; }
+    if !syrk_ok(n, k, alpha == 0.0, beta != 0.0) { return false; }
     gemm::<f32, 16, 6, 512>(f32::mul_add, bismuth_ukr_f32_16x6, bismuth_ukr_f32_16x4_direct::<false>, bismuth_ukr_f32_16x4_direct::<true>, bismuth_ukr_f32_16x6_direct, &BUF32, &SHB32, Some(lower), None, tr, !tr, n, n, k, alpha, a, lda, a, lda, beta, c, ldc);
     true
 }
 /// SYRK uses the packed path in both drivers because ta != tb.
-fn syrk_ok(n: usize, k: usize, alpha_zero: bool) -> bool {
-    !alpha_zero && k > 0 && n >= 256 && n.saturating_mul(n).saturating_mul(k) >= 1 << 24
+fn syrk_ok(n: usize, k: usize, alpha_zero: bool, update: bool) -> bool {
+    !alpha_zero && k > 0 && ((n >= 256 && n.saturating_mul(n).saturating_mul(k) >= 1 << 24)
+        || (update && n >= 192 && crate::pool::threads() == 1))
         && std::ptr::eq(ops(), &AVX2_FMA)
 }
 /// Full parallel jobs. Copy whole A cache lines and stream packed B in output order.
