@@ -2614,6 +2614,56 @@ On 24 physical cores the geometric mean speedup over the previous version was 1.
 
 The frozen gate and all 81 release tests passed.
 
+## Row 169 (P-G26) divide medium products into bounded private rectangles
+
+2026-12-12 · P-G26 on 11d6e25 · tested tree `b6333c6d53` · load 6.80 · gate PASS 31/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.88 / 174.97. For medium products with at least twelve participants requested, split both output axes into disjoint rectangles when four row bands fit and the private output is at most 32 KiB. Workers take one rectangle at a time and release the lock before computing. Beta zero skips the gather. The existing serial kernel path retains the full K reduction and pads only its private buffers.
+
+The target was +5% geometric throughput on the eligible 24-core cases. Across all 33 eligible cases the measured gain was 43.55%. Each table below includes all cases, including unaffected controls. The comparison uses the same G25T binaries as the previous experiment. Sol reviewed the ownership and edge handling. We compared 7,644 products with the prior code and checked both precisions and both transpose flags with independent OpenBLAS calls, including the 16-worker path.
+
+#### No transposes
+
+On 24 physical cores the geometric mean speedup over the previous version was 1.053× across 30 cases. Bismuth led OpenBLAS in 2 of 30 before and 6 of 30 after. Each entry is the median of three reported throughputs. Values are GFLOP/s, with larger numbers better.
+
+| Rows × columns × reduction | f64 before | f64 after | OpenBLAS f64 | f32 before | f32 after | OpenBLAS f32 |
+|:--|--:|--:|--:|--:|--:|--:|
+| 79×79×79 | 61.75 | 61.88 | 61.03 | 101.09 | 101.07 | 116.89 |
+| 81×81×81 | 63.55 | 66.87 | 79.73 | 105.90 | 106.85 | 177.33 |
+| 91×91×91 | 74.87 | 74.97 | 95.31 | 119.29 | 118.81 | 189.25 |
+| 99×99×99 | 100.95 | 102.96 | 118.55 | 158.01 | 160.41 | 239.84 |
+| 111×111×111 | 136.29 | 120.08 | 181.02 | 194.63 | 195.43 | 376.29 |
+| 125×125×125 | 144.99 | 126.76 | 228.00 | 221.27 | 171.55 | 387.77 |
+| 133×133×133 | 133.78 | 151.73 | 280.32 | 225.41 | 211.71 | 508.69 |
+| 141×141×141 | 149.84 | 180.67 | 190.34 | 235.96 | 235.11 | 325.06 |
+| 166×166×166 | 182.36 | 225.73 | 193.75 | 284.20 | 339.83 | 286.17 |
+| 193×193×193 | 196.69 | 245.71 | 287.25 | 328.91 | 398.97 | 445.51 |
+| 211×211×211 | 185.61 | 226.80 | 296.16 | 371.31 | 458.73 | 418.22 |
+| 239×239×239 | 250.33 | 315.32 | 304.52 | 444.78 | 557.76 | 566.45 |
+| 251×251×251 | 262.07 | 300.65 | 297.55 | 471.94 | 524.00 | 586.37 |
+| 259×259×259 | 275.20 | 276.08 | 294.32 | 384.56 | 379.80 | 684.11 |
+| 271×271×271 | 300.02 | 287.59 | 305.61 | 480.99 | 410.67 | 729.04 |
+
+#### At least one transpose
+
+On 24 physical cores the geometric mean speedup over the previous version was 1.532× across 24 cases. Bismuth led OpenBLAS in 1 of 24 before and 1 of 24 after. Each entry is the median of three reported throughputs. Values are GFLOP/s, with larger numbers better.
+
+| Rows × columns × reduction | f64 before | f64 after | OpenBLAS f64 | f32 before | f32 after | OpenBLAS f32 |
+|:--|--:|--:|--:|--:|--:|--:|
+| 93×101×64 | 66.70 | 66.80 | 108.37 | 104.09 | 105.23 | 196.43 |
+| 168×107×63 | 106.24 | 109.65 | 156.16 | 161.17 | 177.28 | 324.39 |
+| 257×191×257 | 69.45 | 164.28 | 330.66 | 89.81 | 213.84 | 381.25 |
+| 148×214×99 | 150.38 | 172.46 | 219.07 | 209.35 | 231.28 | 329.75 |
+| 103×121×220 | 144.38 | 156.49 | 129.66 | 206.25 | 216.21 | 243.20 |
+| 192×177×261 | 64.82 | 167.49 | 249.13 | 85.21 | 232.14 | 520.59 |
+| 224×112×208 | 46.23 | 116.44 | 228.77 | 58.26 | 175.46 | 409.72 |
+| 160×333×231 | 275.21 | 311.41 | 356.35 | 504.40 | 511.79 | 546.25 |
+| 207×162×352 | 59.02 | 154.12 | 288.56 | 75.63 | 184.88 | 544.26 |
+| 176×592×92 | 277.57 | 282.08 | 372.20 | 474.16 | 433.89 | 581.85 |
+| 544×128×171 | 192.53 | 252.30 | 264.69 | 361.38 | 457.11 | 650.97 |
+| 326×191×197 | 74.90 | 155.85 | 329.92 | 99.07 | 237.57 | 459.71 |
+
+The frozen gate and all 81 release tests passed.
+
 ## Killed hypotheses
 
 - G21 used the shared workspace at smaller sizes. Initial screening gained 73% across the eight-core cases and 31% across the 24-core cases but lost on small single-precision products. G22 gave groups of columns private storage instead. The repeated 30-case tests gained 210.88% on eight cores and 52.98% on 24. G24 extended the approach to transposed inputs. G25 used the available workers instead of an eight-worker limit. G25T measures the combined design against the same parent on both lists.

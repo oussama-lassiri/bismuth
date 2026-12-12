@@ -412,6 +412,37 @@ fn drive<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T
     if tri.is_none() && cut.is_none() && m.min(n) >= 80 &&
         k <= KC && (1<<19..1<<24).contains(&work) && m*k <= (1<<20)/size_of::<T>() {
         let t = crate::pool::threads().min(n.div_ceil(NR)).min(work >> 17);
+        // A whole copy of A per worker costs more than the output on narrow
+        // strips. Split both axes on micro-tile boundaries, keeping the local
+        // output within 32 KiB. Only external edges can be incomplete.
+        if t >= 12 {
+            let h = m.div_ceil(4).next_multiple_of(MR);
+            let w = n.div_ceil(t/4).next_multiple_of(NR);
+            let bands = m.div_ceil(h);
+            if bands == 4 && h*w <= 32768/size_of::<T>() {
+                let queue = Mutex::new(((0..m).step_by(h).flat_map(|i| (0..n).step_by(w).map(move |j| (i,j))),
+                    c.chunks_mut(ldc).take(n).map(|col| col[..m].chunks_mut(h)).collect::<Vec<_>>()));
+                return run(t, || {
+                    let mut tile = vec![zero; h*w];
+                    let mut cols = Vec::with_capacity(w);
+                    loop {
+                        let (i,j) = {
+                            let mut q = queue.lock().unwrap();
+                            let Some((i,j)) = q.0.next() else { break };
+                            cols.extend(q.1[j..(j+w).min(n)].iter_mut().map(|x| x.next().unwrap()));
+                            (i,j)
+                        };
+                        let rows = h.min(m-i);
+                        if beta != zero {
+                            for (a,y) in tile.chunks_mut(h).zip(&cols) { a[..rows].copy_from_slice(y) }
+                        }
+                        serial::<T,MR,NR,false,false>(ukr,buf,rows,cols.len(),k,kb,mb,
+                            (rsa,csa,rsb,csb),alpha,&a[i*rsa..],&b[j*csb..],beta,&mut tile,h,false);
+                        for (x,y) in cols.drain(..).zip(tile.chunks(h)) { x.copy_from_slice(&y[..rows]) }
+                    }
+                });
+            }
+        }
         if t > 1 {
             // Advance B by its effective column stride, including for Trans.
             // Align boundaries to the original packed columns. Only the last
