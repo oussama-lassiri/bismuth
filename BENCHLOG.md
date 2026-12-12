@@ -1111,7 +1111,24 @@ Paired controls Z28ctrl-24c,Z28ctrl2-24c,Z28ctrl3-24c against P-Z28local-24c,P-Z
 ZGETRF c64, 24 (24c) at 1024 / 2048 / 4096 (+5.04%). Median ms before 13.599 / 56.493 / 318.256, after 12.289 / 54.467 / 315.194, OpenBLAS 10.070 / 48.598 / 345.807. Largest reported error 1.54e-13.
 ZGETRI c64, 24 (24c) at 1024 / 2048 / 4096 (+0.06%). Median ms before 20.172 / 99.732 / 591.902, after 20.059 / 99.449 / 595.914, OpenBLAS 17.486 / 138.059 / 801.927. Largest reported error 7.25e-15.
 
+## Row 121 (P-T28) recognize explicitly normalized triangular factors
+
+2026-12-12 · P-T28 on d4098f5 · tested tree `5bc97259b5` · load 3.33 · gate PASS 5/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.98 / 174.90. The standard TRSM suite passes NonUnit with all diagonal entries equal to +1. A stored normalized factor can skip division after a scan shared across four or more RHS. Implicit Unit never reads the diagonal. All 336 ordinary, normalized and late-mismatch cases per type matched bit for bit at both one and eight workers. Observed the following on the standard suite.
+
+Paired controls T26ctrl-1t against P-T28-1t. Geometric mean throughput change +1.19% across 6 shapes. All measurements retained.
+TRSM f64, 1 (1t) at 1024 / 2048 / 4096 (+0.91%). Median ms before 15.786 / 117.706 / 894.219, after 15.608 / 115.320 / 898.459, OpenBLAS 16.255 / 121.176 / 940.168. Largest reported error 1.1e-15.
+TRSM f32, 1 (1t) at 1024 / 2048 / 4096 (+1.47%). Median ms before 7.838 / 57.761 / 426.562, after 7.623 / 57.043 / 425.046, OpenBLAS 7.219 / 53.581 / 413.479. Largest reported error 4.7e-07.
+
+A separate diagnostic used pivots 1 + abs(random), identical for both libraries. These are control runs outside the standard suite. One trial at f32 1024 took 11.020 ms. Alternating the order across three runs retained it and showed no repeatable regression or material benefit for general pivots.
+
+Paired controls T28g0-1t,T28g0b-1t,T28g0c-1t against T28g1-1t,T28g1b-1t,T28g1c-1t. Geometric mean throughput change +0.27% across 6 shapes. All measurements retained.
+TRSM f64, 1 (1t) at 1024 / 2048 / 4096 (+0.05%). Median ms before 15.735 / 115.779 / 896.456, after 15.716 / 115.723 / 896.691, OpenBLAS 16.288 / 121.231 / 939.027. Largest reported error 1.1e-15.
+TRSM f32, 1 (1t) at 1024 / 2048 / 4096 (+0.49%). Median ms before 7.811 / 57.534 / 425.984, after 7.696 / 57.394 / 427.136, OpenBLAS 7.216 / 54.033 / 411.185. Largest reported error 4.7e-07.
+
 ## Killed hypotheses
+
+- Qown kept each participant near the band containing its A packs across K phases, retaining work stealing. The one- and eight-worker probes matched 96 outputs per type. Three 8P repeats gave 558.43 / 1134.02 GFLOP/s at 1024 and 567.30 / 1176.54 at 2048, −0.33% overall relative to P-Qstrip. Three of the four rows regressed.
 
 - Smaller single-core Cholesky panels P10 (144 columns) and P11 (128) changed POTRF throughput by −0.21% and −3.35% relative to 192 columns. Control 6.238 / 42.844 / 308.056 ms, P10 6.119 / 42.994 / 314.955, P11 6.330 / 43.812 / 328.774. Both passed 92 cases per precision, including padded reconstruction and failure checks. The extra updates outweighed any diagonal saving.
 

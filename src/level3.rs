@@ -82,7 +82,10 @@ where T: Copy + PartialEq + Add<Output = T> + Sub<Output = T> + Mul<Output = T> 
         if alpha == zero { return; }
     }
     let direct = (is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")).then_some(direct);
-    rec(g, s, (left, lower != tr, lower, transa, diag == Diag::Unit, one, leaf, &direct), d, o, a, lda, b, ldb);
+    // A normalized triangular factor may have its diagonal explicitly stored.
+    // Amortize the check across RHS vectors. An implicit diagonal is never read.
+    let unit = diag == Diag::Unit || (o >= 4 && (0..d).all(|j| a[j*lda+j] == one));
+    rec(g, s, (left, lower != tr, lower, transa, unit, one, leaf, &direct), d, o, a, lda, b, ldb);
 }
 
 /// Column-major solve on dimension `d` (`o`: B's other one); `p` = (left, op(A) lower, stored lower, transa, unit, one, leaf, direct).
