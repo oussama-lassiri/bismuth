@@ -5,6 +5,18 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-12 · Large batches and tall dense products
+
+On `astra-interim`, [BENCHLOG rows 177–178](BENCHLOG.md#row-177-p-bxl1b-use-all-available-workers-for-a-few-large-products) record the two local changes after `600f683`. Ticket BXL1b is `8e729b8`. GXL1 is identified by its tested tree `2bfcb06901`. The earlier published comparisons and the scores in DOMINANCE.md and BREADTH.md refer to the revisions shown there. No frozen file, public interface, dependency, kernel or shipped benchmark changed.
+
+- **Large batches.** Both real batch interfaces let each product use the available cores when there are few products and each has enough work. The longer-sample comparison against the starting Bismuth build gave 2.03× to 5.16× throughput across the ten target cases. Two double-precision products of side 2,048 went from 202.03 to 40.63 ms (4.97×). The first series missed the 2× target on one case. Four products of side 1,024 in single precision reached 1.955× in the first series and 2.026× in the second.
+- **Small-batch control.** The 1,024 single-precision products of side 32 took 25% longer in the longer batch series. The isolated check with both changes took 18% less time. The slowdown did not repeat, and no small-product gain is claimed.
+- **Tall matrices.** The ordinary multiplication can process groups of rows while keeping the original column strides. The 65,536 × 1,024 by 1,024 × 1,024 case went from 224.98 to 164.58 ms (1.37×) in double precision and 101.94 to 79.59 ms (1.28×) in single precision. The 49,157 × 817 by 817 × 1,031 case went from 128.29 to 98.59 ms (1.30×) in double precision. The single-precision version remained on its old path.
+- **Checks.** All 84 release tests and the frozen gate passed. The probes compared the two batch APIs and both layouts on minimally backed padded views. The large tests checked a one-row final group, cancellation across two reduction panels, zero and nonzero beta and untouched padding. All validation results for the two Bismuth call patterns agreed bit for bit. The supplemental drivers compare Bismuth revisions on the same 24 physical cores with warm inputs. OpenBLAS supplies reference answers. Thermal throttling occurred and all samples were retained.
+- **Evidence.** On the original host, `/home/oussama/.t3/scratch/bismuth-coordinator/persistent/round3/bismuth-large-products.zip` contains both batch series, the tall series, gate logs, input hashes, test drivers and a replay checker. During the tall measurements the launcher file was extended to support the next suite. Bash reported an extra `done` on exit after the final result was validated. All six expected logs were complete and verified independently. The executable and timings were unaffected.
+
+Check other worker counts, matrix shapes and competing callers before widening the conditions. The production library retains grow-only scratch buffers. The lower active storage estimate does not guarantee a lower measured process peak.
+
 ## 2026-12-12 · Verification on standard and additional inputs
 
 The measured Rust revision is [`d168407`](https://github.com/oussama-lassiri/bismuth/commit/d168407b9f62e3b6ab08caab2675d713f428e2c5). It is on private `main`. The report follows in a documentation-only commit. Use [DOMINANCE.md](DOMINANCE.md) for all operations, residuals and timing rules. [BENCHLOG.md](BENCHLOG.md) retains the gate data, the three individual measurements for each pair and rejected experiments.

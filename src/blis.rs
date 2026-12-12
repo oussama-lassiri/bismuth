@@ -294,6 +294,23 @@ fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T,
         buf: &'static std::thread::LocalKey<RefCell<(Vec<T>, Vec<T>)>>, shb: &'static Mutex<(Vec<T>, Vec<T>)>, tri: Option<bool>, cut: Option<bool>, ta: bool, tb: bool, m: usize, n: usize, k: usize,
         alpha: T, a: &[T], lda: usize, b: &[T], ldb: usize, beta: T, c: &mut [T], ldc: usize)
     where T: Copy + PartialEq + From<i8> + core::ops::Add<Output = T> + core::ops::Mul<Output = T> + Send + Sync {
+    // Tall dense NN products whose two packed A panels (all rows) far exceed cache: hand drive successive
+    // row groups of 4 * 48 rows per worker, so the active packed storage stays bounded. Each C element keeps
+    // its k-blocks (kb depends only on k) and kernel order; B, alpha and beta are unchanged.
+    if (512..=2048).contains(&n) && (768..=2048).contains(&k) && m >= 16 * n.max(k)
+        && tri.is_none() && cut.is_none() && !ta && !tb && alpha != T::from(0) {
+        let t = crate::pool::threads();
+        let kb = k.div_ceil(k.div_ceil(KC));
+        let bytes = m.saturating_mul(kb).saturating_mul(2 * size_of::<T>());
+        if (16..=32).contains(&t) && bytes >= 192 << 20 {
+            let group = 4 * 48 * t;
+            for i in (0..m).step_by(group) {
+                drive::<T,MR,NR,KC>(fma, ukr, dir, dirp, dir6, buf, shb, None, None,
+                    false, false, group.min(m - i), n, k, alpha, &a[i..], lda, b, ldb, beta, &mut c[i..], ldc);
+            }
+            return;
+        }
+    }
     drive::<T,MR,NR,KC>(fma, ukr, dir, dirp, dir6, buf, shb, tri, cut.map(Cut::Lower),
         ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
 }

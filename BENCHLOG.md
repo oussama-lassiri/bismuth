@@ -3274,6 +3274,27 @@ These measurements compare Bismuth before and after the change on the same 24 ph
 
 The small-batch path retained the same scheduling policy. Its double-precision and single-precision medians took 3.6% and 25.0% longer in the second series. Single-precision times varied from 0.0547 to 0.2474 ms on the candidate and 0.0557 to 0.0714 ms on the base. The first series showed a 1.8% single-precision slowdown. These controls are separate from the ten targets.
 
+## Row 178 (P-GXL1) bound active packing for large, tall dense products
+
+2026-12-12 · P-GXL1 on 8e729b8 · tested tree `2bfcb06901` · load 1.19 · gate PASS 48/120 vs main · ticket +17/−0 in `src/blis.rs`.
+
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 86.09 / 174.72. All 84 release tests passed. In column-major coordinates the path requires two untransposed dense inputs, 16–32 workers, 512–2,048 output columns, reduction length 768–2,048 and at least 16 times the larger of those dimensions in rows. It splits when two left-hand packing buffers would require at least 192 MiB, into 192 rows per worker per group. Original strides and reduction panels are preserved. For 65,536 × 1,024 × 1,024 in double precision this reduces the two active left panels from 342 MiB to about 24 MiB. Allocations can retain their high-water mark. The target was at least 10% more throughput on both 65,536-row products and the odd double-precision product. These measurements used the BXL1 batch source before the final two-line documentation update in both builds. All executable source lines match. This suite calls ordinary multiplication directly. The odd single-precision control stays below the storage threshold.
+
+These measurements compare Bismuth before and after the change on the same 24 physical cores. The supplemental `bench_openblas` driver uses warm, fixed inputs, alpha 1 and beta 0. Each number is the median of three process medians, with the comparison call timed first in the second run. OpenBLAS provides independent validation only. The two Bismuth call patterns agreed bit for bit in every validation. We retained all runs, including thermal throttling. Evidence is under `persistent/round3` and `persistent/results/R3Tall{Ref,New}{1,2,3}-g.*`.
+
+| m × n × k | Type | Before ms | After ms | Before GFLOP/s | After GFLOP/s | Speed ratio | After wins |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 65536 × 1024 × 1024 | f64 | 224.9801 | 164.5834 | 610.89 | 835.07 | 1.367× | 3/3 |
+| 65536 × 1024 × 1024 | f32 | 101.9367 | 79.5858 | 1348.28 | 1726.93 | 1.281× | 3/3 |
+| 49157 × 1031 × 817 | f64 | 128.2858 | 98.5902 | 645.53 | 839.97 | 1.301× | 3/3 |
+| 49157 × 1031 × 817 | f32 | 54.6731 | 54.5327 | 1514.69 | 1518.58 | 1.003× | 2/3 |
+
+### Small-batch recheck with both changes
+
+Following the variable small-product result in row 177, we measured only the 1,024 products of side 32, reversing the build order within each pair. With the same 100 ms warmup and minimum sample duration, three runs on 24 cores gave 0.1020 → 0.0987 ms for f64 and 0.0675 → 0.0555 ms for f32 against `600f683`. The slowdown did not repeat. The two comparisons differ in both workload mix and build, so the results do not establish a consistent change for small products. See `persistent/results/R3Small{Ref,New}{1,2,3}-g.*`.
+
+The independent checks on the final source and `600f683` both passed. They exercise overlapping read-only inputs, all layout and transpose pairs, minimal padded storage, zero and nonzero beta, and the two public batch forms. The 36,865-row f64 and 50,689-row f32 products each leave a final group of one row. The cases include row-major variants and a cancellation that distinguishes two reduction panels from one continuous sum.
+
 ## Killed hypotheses
 
 - G27 and G27b, two trials of direct short products on incomplete tiles, one core. Each trial used three runs per build across 24 targets and eight controls. G27 gained 28.34% on the targets (+20.31% f64, +36.92% f32). The 128³ f64 control fell by 6.77%, from 68.68 to 64.03 GFLOP/s, with OpenBLAS at 69.58. G27b isolated the helper from the common driver and used the corrected fused output on edges. It gained 27.33% (+18.45% f64, +36.88% f32). The same control fell by 7.25%, from 68.65 to 63.67 GFLOP/s, with OpenBLAS at 69.59. All three G27b samples were below all three paired controls. The 128³ control bypasses the proposed path. The cause of the slowdown is unresolved. Both trials failed the 5% regression limit and stayed out of the library.
