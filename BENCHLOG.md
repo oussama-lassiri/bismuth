@@ -1776,6 +1776,25 @@ With initial identity writes removed for explicit seeds
 
 The paired four-case throughput change was +1.31%. General dense at 4096 moved from 410.469 to 416.179 ms, a 1.37% throughput loss. All four checked medians remained ahead of the unverified comparison, and three had at least one utilization warning.
 
+## Row 155 (P-PHBand) emit solved Cholesky rows into the packed panel history
+
+2026-12-12 · P-PHBand on f5de9bf · tested tree `1a9945bda2` · load 6.08 · gate PASS 92/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 86.04 / 175.04. On the one-worker lower f64 Cholesky path, solve 32 consecutive rows at a time and emit each solved vector to the existing packed history while writing the factor. The whole 192-column right solve finishes for those rows before moving on. The 96-term update keeps its 64+32 split. The shorter joins keep one dot each. The 4096 case stays on the prior algorithm. No extra heap scratch. The new private micro-kernel uses separate multiply and subtract, with zero vector spills and zero fused operations in both compiler assembly and the final linked executable.
+
+The whole-panel prototype matched 1,994 worktree cases. Mutating the history store caused 1,486 mismatches. It measured 5.621 / 40.172 / 312.210 ms on three one-core controls against OpenBLAS 5.711 / 41.853 / 317.145. Its 4096 result missed the research estimate. The 32-row variant passed 148 comparisons per precision, 85 checks of failure, padding, reuse and concurrent calls, plus 126 history and range checks. Sol reviewed the original micro-kernel, the strip changes and the permanent cancellation tests. A mutant merging 64+32 returned −1 instead of zero. The relevant tests passed at one and eight workers. Separately, a forced scalar build exposed pre-existing zero-sign and subnormal discrepancies in two earlier Cholesky tests. Those also occur outside this AVX2-only path and are being tracked independently.
+
+Net +78 lines. The two targets were 1024 and 2048. Against P-PHist2 they gained 4.10% and 4.23% in throughput. Against the immediate paired control they gained 3.18% and 4.06%. Both individually clear the 3% threshold. The 1024 median missed a research estimate of 5.630 ms by 0.007 ms. Bismuth led OpenBLAS in all nine warmed factorization pairs.
+
+In an additional first-call diagnostic, three fresh processes per build ran the same factorization before timing the steady state. The first result had to match the final one. At 1024 the medians moved from 7.050 to 6.828 ms against 6.972 for OpenBLAS in the latter runs. At 2048 they moved from 45.886 to 44.907 ms against 43.085. The warmed win at 2048 does not extend to first use. These diagnostic calls do not enter the score.
+
+Paired controls PHBandFBase1-1t,PHBandFBase2-1t,PHBandFBase3-1t against P-PHBand-1t,PHBandFTrial2-1t,PHBandFTrial3-1t. Geometric mean throughput change +1.57% across 6 shapes. All measurements retained.
+POTRF f64, 1 (1t) at 1024 / 2048 / 4096 (+2.90%). Median ms before 5.816 / 41.104 / 313.091, after 5.637 / 39.500 / 308.509, OpenBLAS 5.737 / 41.955 / 317.233. Largest reported error 4.89e-16.
+POTRI f64, 1 (1t) at 1024 / 2048 / 4096 (+0.26%). Median ms before 12.688 / 87.260 / 620.099, after 12.619 / 87.283 / 618.445, OpenBLAS 13.515 / 90.030 / 666.403. Largest reported error 1.72e-15.
+
+Paired controls P-PHist2-1t,PH2vTrial2-1t,PH2vTrial3-1t against P-PHBand-1t,PHBandFTrial2-1t,PHBandFTrial3-1t. Geometric mean throughput change +1.50% across 6 shapes. All measurements retained.
+POTRF f64, 1 (1t) at 1024 / 2048 / 4096 (+2.86%). Median ms before 5.868 / 41.172 / 309.394, after 5.637 / 39.500 / 308.509, OpenBLAS 5.737 / 41.955 / 317.233. Largest reported error 4.89e-16.
+POTRI f64, 1 (1t) at 1024 / 2048 / 4096 (+0.16%). Median ms before 12.627 / 87.434 / 619.896, after 12.619 / 87.283 / 618.445, OpenBLAS 13.515 / 90.030 / 666.403. Largest reported error 1.72e-15.
+
 ## Killed hypotheses
 
 - Z62 converted only the shared-row update that writes beneath a solved panel. Its first single-core ZGETRF run at 1024 took 42.951 ms versus the earlier 41.021 ms. The same candidate reduced the measured time to recombine three planes in an instrumented build, so three alternating pairs were run without instrumentation. ZGETRF throughput improved 3.26% over 1024 / 2048 / 4096, with the 1024 median moving from 40.902 to 39.021 ms. ZGETRI changed −0.15% across these sizes. This prototype duplicated the three-product driver and covered a smaller set of calls than Z63.

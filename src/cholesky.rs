@@ -33,9 +33,10 @@ pub fn potrf_f64(uplo: Uplo, n: usize, a: &mut [f64], lda: usize) -> Result<(), 
     potrf(if hist { &HIST_OPS } else { &F64 }, uplo, n, a, lda)
 }
 thread_local!(static HIST: std::cell::RefCell<(Vec<f64>, (usize, usize, usize, usize))> = const { std::cell::RefCell::new((Vec::new(), (0, 0, 0, 0))) });
-// F64 with the panel products (slots 2 and 5) read from one packed copy of the solved prefix. One-worker
-// diagonal children (< 384) never use those slots; any other call falls through to F64 unchanged.
-const HIST_OPS: Ops<f64> = (F64.0, F64.1, hist_gemm, F64.3, F64.4, hist_syrk, F64.6, F64.7);
+// F64 with the panel products (slots 2 and 5) read from one packed copy of the solved prefix, which the 192-column
+// right solve (slot 0) writes as it goes. Diagonal children (< 384) never use slots 2 and 5 and never solve 192
+// columns; any other call falls through to F64 unchanged.
+const HIST_OPS: Ops<f64> = (hist_trsm, F64.1, hist_gemm, F64.3, F64.4, hist_syrk, F64.6, F64.7);
 /// History H (64-byte aligned): L(r + t, p) at H[r^2/2 + 8p + t], r % 8 == 0, t < 8, p < r. Record: (root n, root
 /// address, lda, columns appended). Runs `f` on (H, record) only if `ok` holds; a miss falls back for good.
 fn with_hist(ok: impl FnOnce(&(usize, usize, usize, usize)) -> bool, f: impl FnOnce(&mut [f64], &mut (usize, usize, usize, usize))) -> bool {
@@ -69,6 +70,80 @@ fn hist_gemm(l: crate::Layout, ta: Transpose, tb: Transpose, m: usize, d: usize,
         && ldc == ld && done == j && d % 8 == 0 && j + d + m == n, |h, r| hist_product(h, j, (j + d, r.0), (j, j + d), c, ldc)) {
         F64.2(l, ta, tb, m, d, j, alpha, a, lda, b, ldb, beta, c, ldc)
     }
+}
+/// X U = B for B = rows done + 192..n of columns done..done + 192 (U = L^T of that panel's diagonal, ld 192), with
+/// trsm's values, also storing X in H. Any other call (diagonal children included) goes to F64.0 before the record.
+#[allow(clippy::too_many_arguments)]
+fn hist_trsm(l: crate::Layout, s: Side, up: Uplo, t: Transpose, dg: Diag, m: usize, d: usize, alpha: f64, u: &[f64], ldu: usize, b: &mut [f64], ldb: usize) {
+    let (bp, bl) = (b.as_ptr() as usize, b.len()); // validated before the first store
+    if !(d == 192 && ldu == 192 && l == ColMajor && s == Side::Right && up == Uplo::Upper && t == NoTrans && dg == Diag::NonUnit
+        && alpha == 1. && m >= 192 && m % 8 == 0 && u.len() >= 192 * 192) || !with_hist(|&(n, root, ld, done)| ldb == ld
+        && done + 192 + m == n && bp == root + 8 * (done * ld + done + 192) && bl >= 191 * ld + m, |h, r| {
+        let unit = (0..192).all(|k| u[k * 193] == 1.); // as trsm: o = m >= 4 checks every pivot once
+        // Complete the solve on each 32-row strip while its right-hand sides and packed rows fit in L2.
+        for start in (r.3 + 192..r.0).step_by(32) {
+            emit_solve(h, (r.3, start, r.0.min(start + 32)), (0, 192), unit, u, b, ldb);
+        }
+        r.3 += 192; // every row of the panel is now in H: the next hist_syrk append is empty
+    }) { F64.0(l, s, up, t, dg, m, d, alpha, u, ldu, b, ldb) }
+}
+/// Columns c..c + w of X U = B in trsm's forward right halving (192, 96, 48, 24 = 8 + 16, 16 = 8 + 8). Each join
+/// subtracts H x U with gemm's direct NN tiles: K cut at 64 (only the 96 join), widths 6, else 4, from the target start.
+fn emit_solve(h: &mut [f64], (j, start, end): (usize, usize, usize), (c, w): (usize, usize), unit: bool, u: &[f64], b: &mut [f64], ld: usize) {
+    if w == 8 {
+        for i in (start..end).step_by(8) {
+            let z = i * i / 2 + 8 * (j + c); // L(i + t, j + c + k) at H[z + 8k + t]; z + 64 <= (i + 8)^2 / 2 <= n^2 / 2
+            // SAFETY: AVX2+FMA (potrf_f64 dispatch); checked slices: U's 8x8 block at (c, c), rows i + e.. of B's
+            // columns c..c + 8 (7 ld + 4) and 60 doubles of H. H, U and B are disjoint allocations or columns.
+            for e in [0, 4] { unsafe { bismuth_ukr_f64_4x8_emit(unit, &u[c * 193..][..7 * 193 + 1], &mut b[i + e - j - 192 + c * ld..][..7 * ld + 4], ld, &mut h[z + e..][..60]) } }
+        }
+        return
+    }
+    let d1 = if w > 16 { w / 2 / 8 * 8 } else { w / 2 };
+    emit_solve(h, (j, start, end), (c, d1), unit, u, b, ld);
+    let (to, tl) = (c + d1, w - d1);
+    let wd = |jr: usize| if tl - jr >= 10 || tl - jr == 6 { 6 } else { 4 };
+    for pc in (0..d1).step_by(64) {
+        let kc = 64.min(d1 - pc);
+        let mut jr = 0;
+        while jr < tl {
+            let w = wd(jr);
+            for i in (start..end).step_by(8) {
+                // A columns j + c + pc.. are solved (left child); U rows c + pc.., columns to + jr..; B rows i...
+                let a = h[i * i / 2 + 8 * (j + c + pc)..][..8 * kc].as_ptr();
+                let y = b[i - j - 192 + (to + jr) * ld..][..(w - 1) * ld + 8].as_mut_ptr();
+                let x = u[c + pc + (to + jr) * 192..][..(w - 1) * 192 + kc].as_ptr();
+                // SAFETY: AVX2+FMA (potrf_f64 dispatch); spans 8kc (ld 8), (w-1)192 + kc and (w-1)ld + 8 checked
+                // above. H, U and B are disjoint; the read H columns were stored before this write of B.
+                unsafe { if w == 6 { crate::ukr::bismuth_ukr_f64_8x6_direct(kc, a, 8, x, 192, y, ld, -1., 1.) }
+                    else { crate::ukr::bismuth_ukr_f64_8x4_direct::<false>(kc, a, 8, x, 192, y, ld, -1., 1.) } }
+            }
+            jr += w;
+        }
+    }
+    emit_solve(h, (j, start, end), (to, tl), unit, u, b, ld);
+}
+/// Rows 0..4 of columns 0..8 of X U = B as trsm's d = 8 right leaf: x_k = b_k / U(k, k) unless unit, then
+/// b_t - U(k, t) x_k for t > k (no FMA). Column k goes to b[k ld..] and to h[8k..].
+/// # Safety
+/// AVX2+FMA. Slice lengths are asserted.
+#[inline(never)]
+#[target_feature(enable = "avx2,fma")]
+unsafe fn bismuth_ukr_f64_4x8_emit(unit: bool, u: &[f64], b: &mut [f64], ld: usize, h: &mut [f64]) {
+    use core::arch::x86_64::*;
+    assert!(u.len() > 7 * 193 && b.len() >= 7 * ld + 4 && h.len() >= 60);
+    let mut v = [_mm256_setzero_pd(); 8];
+    // SAFETY: k ld + 4 <= 7 ld + 4 <= b.len() for k < 8.
+    for (k, v) in v.iter_mut().enumerate() { *v = unsafe { _mm256_loadu_pd(b.as_ptr().add(k * ld)) } }
+    for k in 0..8 {
+        if !unit { v[k] = _mm256_div_pd(v[k], _mm256_set1_pd(u[k * 193])) }
+        for t in k + 1..8 { v[t] = _mm256_sub_pd(v[t], _mm256_mul_pd(_mm256_set1_pd(u[k + 192 * t]), v[k])) }
+    }
+    // SAFETY: B as for the loads; 8k + 4 <= 60 <= h.len().
+    for (k, v) in v.into_iter().enumerate() { unsafe {
+        _mm256_storeu_pd(b.as_mut_ptr().add(k * ld), v);
+        _mm256_storeu_pd(h.as_mut_ptr().add(8 * k), v);
+    } }
 }
 /// C(i - r.0, q - s.0) -= L(i, 0..k) . L(q, 0..k) for i in r, q in s, i >= q, per balanced K block, as blis `serial`.
 fn hist_product(h: &[f64], k: usize, r: (usize, usize), s: (usize, usize), c: &mut [f64], ldc: usize) {
@@ -628,9 +703,12 @@ fn single_worker_cholesky_preserves_panel_cancellation() {
     crate::pool::run(1, &|| {
         // A cut before the second term loses the unit value in the second partial.
         // Exercise both the diagonal and rectangular updates in minimally backed storage.
-        for (j, cut) in [(384,192), (576,288), (576,384)] {
-            let (n, ld, h) = (j+384, j+387, 2f64.powi(55));
-            for row in [j+1, j+193] {
+        // The first three cases hit the in-panel right solve. Its 96-term dot
+        // splits at 64, while the 48-term dot starting at 96 stays continuous.
+        for (j, cut) in [(96,63), (96,64), (144,120), (384,192), (576,288), (576,384)] {
+            let n = if j < 192 { 384 } else { j+384 };
+            let (ld, h) = (n+3, 2f64.powi(55));
+            for row in if j < 192 { [192, n-1] } else { [j+1, j+193] } {
                 let mut a = vec![f64::NAN; (n-1)*ld+n];
                 for q in 0..n {
                     a[q*ld+q] = 1.;
@@ -644,7 +722,7 @@ fn single_worker_cholesky_preserves_panel_cancellation() {
                 }
                 let mut fallback = a.clone();
                 potrf_f64(Uplo::Lower,n,&mut a,ld).unwrap();
-                assert_eq!(a[j*ld+row], if cut == 288 { 0. } else { -1. });
+                assert_eq!(a[j*ld+row], if cut == 64 || cut == 288 { 0. } else { -1. });
                 HIST.with(|s| {
                     let held = s.borrow_mut();
                     assert_eq!(held.1,(n,a.as_ptr() as usize,ld,n-192));
