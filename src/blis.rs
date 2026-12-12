@@ -407,6 +407,25 @@ fn drive<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T
     let (kb, mb) = (k.div_ceil(k.div_ceil(KC)), m.div_ceil(m.div_ceil(MC)).next_multiple_of(MR)); // even blocks; mb < MC + MR
     // Match the direct reduction's 64-term partials, including its short tail.
     let kb = if short && n <= m { kb.min(64) } else { kb };
+    // If A fits a private cache, let each worker pack its own copy and
+    // finish a whole group of output columns without another pool barrier.
+    if tri.is_none() && cut.is_none() && m.min(n) >= 80 &&
+        k <= KC && (1<<19..1<<24).contains(&work) && m*k <= (1<<20)/size_of::<T>() {
+        let t = crate::pool::threads().min(n.div_ceil(NR)).min(work >> 17);
+        if t > 1 {
+            // Advance B by its effective column stride, including for Trans.
+            // Align boundaries to the original packed columns. Only the last
+            // strip can contain an incomplete six-column tile.
+            let step = n.div_ceil(t).next_multiple_of(NR);
+            let todo = Mutex::new(c.chunks_mut(step*ldc).take(n.div_ceil(step)).enumerate());
+            return run(t, || loop {
+                let Some((q, dst)) = ({ todo.lock().unwrap().next() }) else { break };
+                let j = q*step;
+                serial::<T,MR,NR,false,false>(ukr,buf,m,step.min(n-j),k,kb,mb,
+                    (rsa,csa,rsb,csb),alpha,a,&b[j*csb..],beta,dst,ldc,false);
+            });
+        }
+    }
     let threads = if work >= 1 << 24 { crate::pool::threads() } else { 1 };
     // Keep at least 2^21 terms per participant on moderate dense products.
     // Extra pool workers would contend with simultaneous callers running serially.

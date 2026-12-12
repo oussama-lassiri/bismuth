@@ -2527,7 +2527,98 @@ Times are medians of three trials in ms. Error is the largest reported by the ca
 
 The frozen gate and all 81 release tests passed.
 
+## Row 168 (P-G25T) share medium products across private column panels
+
+2026-12-12 · P-G25T on 0bb446f · tested tree `980d49e805` · load 5.03 · gate PASS 19/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 86.12 / 175.12. For medium products with one reduction panel and up to 1 MiB of A data, give each worker a group of output columns and private packing scratch. Align column cuts to the six-column kernel. Use the actual stride of B, including when transposed. A caller that finds the pool busy can complete the work alone.
+
+Sol reviewed all four transpose combinations and both benchmark lists. Comparing both layouts and precisions on one, eight and sixteen CPUs gave 7,644 bitwise matches including padding. All 1,044 independent OpenBLAS comparisons passed, with a worst error of 1.22% of the permitted value. Simultaneous callers also passed. The two benchmark exports share the same library. Each table includes all the control sizes. The first list uses two ordinary inputs. The second rotates through transposing the first, the second and both inputs, with identical settings for the two libraries.
+
+#### No transposes
+
+On 8 P-cores the geometric mean speedup over the previous version was 3.069× across 30 cases. Bismuth led OpenBLAS in 1 of 30 before and 20 of 30 after. Each entry is the median of three reported throughputs. Values are GFLOP/s, with larger numbers better.
+
+| Rows × columns × reduction | f64 before | f64 after | OpenBLAS f64 | f32 before | f32 after | OpenBLAS f32 |
+|:--|--:|--:|--:|--:|--:|--:|
+| 79×79×79 | 61.89 | 61.68 | 60.65 | 100.42 | 101.11 | 117.16 |
+| 81×81×81 | 60.53 | 162.15 | 78.61 | 98.50 | 227.26 | 181.05 |
+| 91×91×91 | 62.33 | 181.94 | 95.79 | 104.72 | 242.45 | 194.68 |
+| 99×99×99 | 65.94 | 251.50 | 120.32 | 108.92 | 321.23 | 244.39 |
+| 111×111×111 | 69.06 | 288.21 | 184.21 | 121.26 | 382.07 | 372.50 |
+| 125×125×125 | 70.41 | 319.38 | 229.98 | 125.51 | 427.58 | 415.77 |
+| 133×133×133 | 70.26 | 332.65 | 279.92 | 123.35 | 548.66 | 477.76 |
+| 141×141×141 | 71.63 | 380.80 | 286.63 | 131.32 | 545.60 | 549.19 |
+| 166×166×166 | 74.23 | 373.92 | 319.11 | 135.38 | 594.08 | 677.08 |
+| 193×193×193 | 73.30 | 383.50 | 327.60 | 136.88 | 583.42 | 711.58 |
+| 211×211×211 | 74.49 | 371.33 | 268.86 | 138.84 | 735.61 | 792.43 |
+| 239×239×239 | 77.08 | 477.95 | 358.47 | 166.43 | 823.00 | 803.96 |
+| 251×251×251 | 76.24 | 427.30 | 406.83 | 158.77 | 745.91 | 823.35 |
+| 259×259×259 | 349.21 | 296.14 | 377.91 | 547.89 | 550.49 | 759.44 |
+| 271×271×271 | 338.66 | 341.47 | 389.89 | 603.02 | 612.29 | 864.36 |
+
+On 24 physical cores the geometric mean speedup over the previous version was 1.738× across 30 cases. Bismuth led OpenBLAS in 1 of 30 before and 1 of 30 after. Each entry is the median of three reported throughputs. Values are GFLOP/s, with larger numbers better.
+
+| Rows × columns × reduction | f64 before | f64 after | OpenBLAS f64 | f32 before | f32 after | OpenBLAS f32 |
+|:--|--:|--:|--:|--:|--:|--:|
+| 79×79×79 | 61.98 | 61.67 | 60.82 | 100.85 | 100.95 | 116.93 |
+| 81×81×81 | 60.54 | 67.98 | 79.15 | 98.50 | 107.40 | 179.77 |
+| 91×91×91 | 62.33 | 76.46 | 95.61 | 104.74 | 135.23 | 191.91 |
+| 99×99×99 | 65.87 | 105.22 | 119.48 | 109.17 | 160.78 | 238.24 |
+| 111×111×111 | 69.03 | 142.50 | 178.32 | 121.20 | 198.25 | 369.21 |
+| 125×125×125 | 70.39 | 142.69 | 228.01 | 125.51 | 221.28 | 405.17 |
+| 133×133×133 | 70.25 | 154.05 | 281.63 | 123.44 | 224.33 | 517.01 |
+| 141×141×141 | 71.62 | 158.94 | 207.39 | 131.21 | 234.99 | 345.88 |
+| 166×166×166 | 74.26 | 187.74 | 193.05 | 135.43 | 280.10 | 285.63 |
+| 193×193×193 | 73.39 | 200.08 | 291.60 | 136.86 | 328.73 | 445.62 |
+| 211×211×211 | 74.44 | 220.60 | 295.63 | 139.13 | 371.67 | 484.78 |
+| 239×239×239 | 77.11 | 214.64 | 303.97 | 159.38 | 442.84 | 474.79 |
+| 251×251×251 | 76.04 | 264.95 | 297.91 | 157.83 | 466.50 | 543.67 |
+| 259×259×259 | 272.21 | 280.61 | 293.12 | 402.35 | 391.78 | 700.90 |
+| 271×271×271 | 297.17 | 250.50 | 305.82 | 433.74 | 436.42 | 600.46 |
+
+#### At least one transpose
+
+On 8 P-cores the geometric mean speedup over the previous version was 4.174× across 24 cases. Bismuth led OpenBLAS in 0 of 24 before and 14 of 24 after. Each entry is the median of three reported throughputs. Values are GFLOP/s, with larger numbers better.
+
+| Rows × columns × reduction | f64 before | f64 after | OpenBLAS f64 | f32 before | f32 after | OpenBLAS f32 |
+|:--|--:|--:|--:|--:|--:|--:|
+| 93×101×64 | 63.23 | 153.65 | 113.60 | 103.61 | 205.54 | 195.71 |
+| 168×107×63 | 70.13 | 256.54 | 156.17 | 124.05 | 344.23 | 314.18 |
+| 257×191×257 | 78.26 | 391.67 | 360.58 | 150.76 | 589.25 | 753.13 |
+| 148×214×99 | 70.90 | 341.59 | 288.51 | 122.60 | 451.03 | 553.49 |
+| 103×121×220 | 67.97 | 331.68 | 248.47 | 124.79 | 404.09 | 432.00 |
+| 192×177×261 | 73.59 | 373.86 | 344.82 | 155.82 | 589.57 | 753.82 |
+| 224×112×208 | 71.91 | 297.97 | 292.59 | 131.82 | 445.24 | 678.18 |
+| 160×333×231 | 75.59 | 491.54 | 370.50 | 167.58 | 899.54 | 847.92 |
+| 207×162×352 | 82.95 | 351.92 | 339.18 | 157.30 | 556.15 | 748.06 |
+| 176×592×92 | 76.30 | 465.04 | 430.02 | 147.11 | 793.17 | 885.78 |
+| 544×128×171 | 74.92 | 402.88 | 458.23 | 149.00 | 766.87 | 811.53 |
+| 326×191×197 | 74.90 | 403.67 | 374.94 | 137.20 | 579.06 | 804.53 |
+
+On 24 physical cores the geometric mean speedup over the previous version was 1.282× across 24 cases. Bismuth led OpenBLAS in 0 of 24 before and 1 of 24 after. Each entry is the median of three reported throughputs. Values are GFLOP/s, with larger numbers better.
+
+| Rows × columns × reduction | f64 before | f64 after | OpenBLAS f64 | f32 before | f32 after | OpenBLAS f32 |
+|:--|--:|--:|--:|--:|--:|--:|
+| 93×101×64 | 63.24 | 66.84 | 106.69 | 103.29 | 105.96 | 196.38 |
+| 168×107×63 | 70.11 | 108.69 | 156.29 | 124.08 | 158.84 | 313.23 |
+| 257×191×257 | 78.23 | 69.45 | 327.40 | 134.13 | 89.73 | 375.48 |
+| 148×214×99 | 70.93 | 154.54 | 202.31 | 122.56 | 214.29 | 325.07 |
+| 103×121×220 | 67.97 | 135.70 | 129.64 | 129.11 | 209.88 | 284.57 |
+| 192×177×261 | 73.53 | 64.82 | 295.10 | 155.76 | 85.29 | 518.06 |
+| 224×112×208 | 71.87 | 46.04 | 229.56 | 131.84 | 58.38 | 404.79 |
+| 160×333×231 | 75.58 | 276.40 | 352.47 | 167.60 | 503.92 | 546.69 |
+| 207×162×352 | 81.68 | 56.25 | 233.99 | 157.30 | 75.75 | 340.95 |
+| 176×592×92 | 76.29 | 278.94 | 369.81 | 147.19 | 478.78 | 581.98 |
+| 544×128×171 | 74.94 | 192.33 | 263.61 | 148.91 | 357.61 | 624.70 |
+| 326×191×197 | 74.94 | 69.76 | 266.87 | 137.21 | 99.03 | 460.64 |
+
+The frozen gate and all 81 release tests passed.
+
 ## Killed hypotheses
+
+- G21 used the shared workspace at smaller sizes. Initial screening gained 73% across the eight-core cases and 31% across the 24-core cases but lost on small single-precision products. G22 gave groups of columns private storage instead. The repeated 30-case tests gained 210.88% on eight cores and 52.98% on 24. G24 extended the approach to transposed inputs. G25 used the available workers instead of an eight-worker limit. G25T measures the combined design against the same parent on both lists.
+- G23a packed once for two consecutive short reductions per output tile. Across 20 cases the eight-core screen lost 1.97% overall and 6.36% on the eight affected comparisons. On 24 cores it gained 6.49% overall, but Bismuth’s wins against OpenBLAS fell from 13 to 10. The extra traversal was dropped. These single passes were screening only.
+- Z65 and Z65s staged 32 complex rows with a stride of 36 for a single participant. The initial unpaired Z65 screen suggested a 3.34% factorization gain. The restricted Z65s version lost 2.64% across the three matched one-core factorization cases. Median times at 1024, 2048 and 4096 went from 39.016, 272.158 and 1966.346 ms to 42.233, 273.216 and 1960.618 ms. OpenBLAS took 39.355, 310.337 and 2244.459 ms. Inversion controls lost 1.28%. The largest reported errors were 1.52e-13 and 7.27e-15, respectively. Neither variant ships.
 
 - T55 split a multiple-of-twelve prefix off irregular solves. It gained 2.32% across the 48 one-core examples in screening, below its 5% target. T56 kept the original reductions on incomplete rectangles and passed the matched test.
 
