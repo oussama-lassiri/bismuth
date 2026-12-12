@@ -242,13 +242,22 @@ fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T,
     let (kb, mb) = (k.div_ceil(k.div_ceil(KC)), m.div_ceil(m.div_ceil(MC)).next_multiple_of(MR)); // even blocks; mb < MC + MR
     let work = m.saturating_mul(n).saturating_mul(k);
     let threads = if work >= 1 << 24 { crate::pool::threads() } else { 1 };
+    // Keep at least 2^21 terms per participant on moderate dense products.
+    // Extra pool workers would contend with simultaneous callers running serially.
+    let threads = if tri.is_none() && work < 1<<26 { threads.min((work >> 21).max(1)) } else { threads };
+    // Below 2^26 queueing on a busy shared buffer costs more than running serially, so only take it if free.
+    let guard = if threads <= 1 { None } else if work < 1 << 26 && tri.is_none() {
+        match shb.try_lock() { Ok(g) => Some(g), Err(TryLockError::Poisoned(e)) => Some(e.into_inner()), Err(TryLockError::WouldBlock) => None }
+    } else { Some(shb.lock().unwrap_or_else(|e| e.into_inner())) };
     // When the columns of B form a handful of contiguous streams, keep the
     // normal K partition and pack only A. All tiles are full for these dimensions.
     // Four-wide endings fuse beta*C rather than alpha*sum. Use them only
     // when both multiplications are exact, including on later K blocks.
     let units = (alpha == one || alpha == T::from(-1)) && (beta == zero || beta == one || beta == T::from(-1));
-    if threads == 1 && !ta && !tb && m % MR == 0 && (n % NR == 0 || (n % 4 == 0 && units))
+    if guard.is_none() && !ta && !tb && m % MR == 0 && (n % NR == 0 || (n % 4 == 0 && units))
         && m <= 2 * MC && k > 128 {
+        // The shared panels are busy. Limit fresh per-caller scratch to one A panel.
+        let mb = if threads > 1 { MR } else { mb };
         return buf.with_borrow_mut(|(pa, _)| {
             for pc in (0..k).step_by(kb) {
                 let (kc, bt) = (kb.min(k - pc), if pc == 0 { beta } else { one });
@@ -283,10 +292,6 @@ fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T,
             }
         });
     }
-    // Below 2^26 queueing on a busy shared buffer costs more than running serially, so only take it if free.
-    let guard = if threads <= 1 { None } else if work < 1 << 26 && tri.is_none() {
-        match shb.try_lock() { Ok(g) => Some(g), Err(TryLockError::Poisoned(e)) => Some(e.into_inner()), Err(TryLockError::WouldBlock) => None }
-    } else { Some(shb.lock().unwrap_or_else(|e| e.into_inner())) };
     if let Some(mut v) = guard {
         // Per k block: pack A (m x kc, MR-row panels) and B (kc x n, NR-column panels) once, shared by all participants,
         // then compute MT x NT tiles of C (edge tiles smaller). Panel ir/MR of A starts at ir*kc, panel jr/NR of B at jr*kc.
