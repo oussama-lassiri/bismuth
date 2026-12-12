@@ -142,7 +142,10 @@ where T: Copy + Send + Sync + PartialOrd + Sub<Output = T> + Mul<Output = T> + D
         } else { prepare(r, &mut s[..n1*c]); }
         gemm(ColMajor, NoTrans, NoTrans, m - n1, c, n1, zero - one, &lf[n1..], lda, &s[..n1 * c], n1, one, &mut r[n1..], lda);
     };
-    if t > 1 && (64..=128).contains(&n1) && n2 >= 64 && m.saturating_mul(n1).saturating_mul(n2) >= 1 << 21 {
+    let work = m.saturating_mul(n1).saturating_mul(n2);
+    // Tall, short panels can pay for four workers even when the update is only 32 columns wide.
+    if t > 1 && ((64..=128).contains(&n1) && n2 >= 64 && work >= 1 << 21
+              || n1 == 32 && n2 >= 32 && n2 <= 64 && work >= 1 << 20) {
         let w = match n2.div_ceil(t) { 0..=8 => 8, 9..=12 => 12, c => c.div_ceil(12).min(4) * 12 };
         strips(r, lda, n2, w, &upd); // independent column strips, each with its own A12 scratch
     } else { upd(r, n2, s) }

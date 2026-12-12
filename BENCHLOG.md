@@ -985,7 +985,16 @@ GETRF f64, 24 (24c) at 1024 / 2048 / 4096 (+6.06%). Median ms before 3.294 / 15.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.98 / 172.31. Serial updates use the existing triangular kernel with a structural zero cutoff. Very small diagonals use the original grouping. The regression test failed at two minimum subnormals instead of one with the guard removed, then passed for both triangles. The independent inverse product check passed 60 cases per precision with largest scaled error 0.090. Paired controls P-P7-1t against P-H15s-1t. Geometric mean throughput change +5.13% across 3 shapes. All measurements retained.
 POTRI f64, 1 (1t) at 1024 / 2048 / 4096 (+5.13%). Median ms before 14.755 / 96.335 / 659.232, after 13.882 / 91.165 / 637.278, OpenBLAS 13.100 / 90.181 / 680.562. Largest reported error 1.72e-15.
 
+## Row 107 (P-L8) split tall LU panels into shorter independent updates
+
+2026-12-12 · P-L8 on 4458b21 · tested tree `caa5984cb5` · load 4.34 · gate PASS 5/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.83 / 172.02. A 32-column reduction has a single fused partial even when column partitioning switches between packed and direct calls. Missed pivots, singular reports and padding would fail the bitwise checks. The eight-worker 144-case suite and 104 additional tall cases on each of two, three and eight workers passed. The pilot gained 5.55%. The first integrated 24-core samples carried low-utilization flags. Paired controls P-L7-24c,LU8a-24c,LU8d-24c against P-L8-24c,LU8b-24c,LU8c-24c. Geometric mean throughput change +4.05% across 3 shapes. All measurements retained.
+GETRF f64, 24 (24c) at 1024 / 2048 / 4096 (+4.05%). Median ms before 3.051 / 13.972 / 85.176, after 3.003 / 13.456 / 79.773, OpenBLAS 3.683 / 16.508 / 100.928. Largest reported error 4.76e-16.
+
 ## Killed hypotheses
+
+- T23 and T23b put eight right-solve columns in four-wide AVX2 registers. Both passed disassembly and spill checks. Direct tile addressing reduced the four kernels from 3,647 to 2,623 bytes. Single-core POTRF 1024 / 2048 measured 6.545 / 45.244 ms against 6.718 / 45.978, then 6.447 / 44.466 ms against 6.663 / 44.826. Both missed the 5% goal. No new kernels retained.
+- Trows kept 192 right-hand sides together through a full solve. It matched 152 cases bitwise, but 1T POTRF gained only 0.13% at 1024–4096, with a regression at 2048.
 
 - P6 transposed the order of the unblocked lower update to walk a contiguous suffix. The isolated 1T POTRF gain was 0.96%, but adding it to compact diagonal factorization gained 1.46% vs compact alone at 2.28%. Kept the shorter compact version.
 
