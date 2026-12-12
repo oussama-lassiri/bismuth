@@ -1,7 +1,7 @@
 //! Double-complex LU with partial pivoting (`zgetrf`) and solves (`zgetrs`) on interleaved `[re, im]` column-major
 //! storage. The factorization halves columns recursively (Toledo, Gustavson): almost all flops go to [`zgemm`]; only
-//! panels with at most 8 pivots are eliminated by scalar code. Triangular solves bisect the triangle and update with [`zgemm`]
-//! for wide right-hand sides, and use scalar substitution for narrow ones or small blocks. No `unsafe`.
+//! panels with at most 8 pivots use rank-one updates. Triangular solves bisect the triangle and update with [`zgemm`]
+//! for wide right-hand sides, and use scalar substitution for narrow ones or small blocks.
 #![allow(clippy::too_many_arguments)]
 use crate::{zgemm, CTranspose::{self, ConjTrans, NoTrans, Trans}, Layout::ColMajor};
 type C = [f64; 2];
@@ -125,6 +125,7 @@ fn rec(s: &mut Vec<C>, m: usize, n: usize, a: &mut [C], lda: usize, ipiv: &mut [
     let k = m.min(n);
     if k <= 8 { // unblocked: pivot, swap the panel's rows, scale below the pivot, rank-1 update the panel's rest
         let mut info = Ok(());
+        let vector = m >= 16 && is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma");
         for j in 0..k {
             let col = &a[j * lda..][..m];
             let (mut p, mut best) = (j, cabs1(col[j]));
@@ -172,7 +173,13 @@ fn rec(s: &mut Vec<C>, m: usize, n: usize, a: &mut [C], lda: usize, ipiv: &mut [
             } else { for v in &mut *below { *v = div(*v, d) } }
             for c in trailing.chunks_mut(lda).take(n - 1 - j) {
                 let f = c[j];
-                for (x, &l) in c[j + 1..m].iter_mut().zip(&*below) { *x = sub(*x, mul(l, f)) }
+                let out = &mut c[j+1..m];
+                let copied = if vector {
+                    // SAFETY: AVX2 and FMA checked above. Rows match and come from disjoint columns.
+                    unsafe { crate::ukr::bismuth_ukr_c64_2x1_sub(out, below, f) }
+                    out.len() / 2 * 2
+                } else { 0 };
+                for (x, &l) in out[copied..].iter_mut().zip(&below[copied..]) { *x = sub(*x, mul(l, f)) }
             }
         }
         return info;

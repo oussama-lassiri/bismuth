@@ -1019,6 +1019,13 @@ POTRI f64, 1 (1t) at 1024 / 2048 / 4096 (+2.48%). Median ms before 13.079 / 90.6
 2026-12-12 · P-Zprobe on a056927 · tested tree `8764bd3cb0` · load 4.31 · gate PASS 9/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 86.11 / 175.11. The untimed parent now checks a tall rank-one update with an odd number of rows after the first pivot, including its scalar tail. The row count is made opaque to code generation so the linked kernel will retain its general loop. All timed benchmark children, inputs, schedules, and measurement code are unchanged.
 
+## Row 113 (P-Z26) update interleaved pairs in the complex LU panel
+
+2026-12-12 · P-Z26 on 046c50f · tested tree `18686309dd` · load 3.42 · gate PASS 32/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.99 / 174.99. Each AVX2 pair uses two packed multiplies, add/subtract and a separate subtraction. All 925 outputs at each of one and eight workers matched the preceding implementation. Library assembly and both integrated executables show no vector spills. Making the preflight length opaque preserved the same 97-byte loop in both executables. Trial ZGETRF gained 3.96% vs an adjacent control. Paired controls WSbase-24c against P-Z26-24c. Geometric mean throughput change +3.03% across 6 shapes. All measurements retained.
+ZGETRF c64, 24 (24c) at 1024 / 2048 / 4096 (+4.16%). Median ms before 13.857 / 58.646 / 326.855, after 12.928 / 56.797 / 320.092, OpenBLAS 10.726 / 48.698 / 346.488. Largest reported error 1.54e-13.
+ZGETRI c64, 24 (24c) at 1024 / 2048 / 4096 (+1.91%). Median ms before 20.187 / 98.522 / 600.756, after 19.365 / 97.776 / 596.157, OpenBLAS 17.584 / 109.226 / 864.554. Largest reported error 7.25e-15.
+
 ## Killed hypotheses
 
 - T24 streamed large solved RHS blocks without a copy, keeping A in 512-row panels. All 176 comparisons per worker count matched. The six 1T TRSM rows changed by −0.65%, including −2.28% on f64 (+1.00% f32). Kept the prior large TRSM path.

@@ -234,3 +234,22 @@ direct6!(/// Direct NN kernel: C[0..8, 0..6] = alpha * A[0..8, 0..k] * B[0..k, 0
 direct6!(/// Same for f32 with a 16x6 tile.
     fn bismuth_ukr_f32_16x6_direct, f32, 8, _mm256_setzero_ps, _mm256_set1_ps, _mm256_loadu_ps, _mm256_storeu_ps,
     _mm256_broadcast_ss, _mm256_fmadd_ps, _mm256_mul_ps);
+
+/// Interleaved complex rank-one update, two rows per register. Keep
+/// multiplication, addition and subtraction separate, as in scalar LU.
+/// # Safety
+/// Caller has detected AVX2 and FMA.
+#[inline(never)]
+#[target_feature(enable = "avx2,fma")]
+pub(crate) unsafe fn bismuth_ukr_c64_2x1_sub(x: &mut [[f64;2]], l: &[[f64;2]], f: [f64;2]) {
+    let (a,b) = (_mm256_set1_pd(f[0]), _mm256_set1_pd(f[1]));
+    for (x,l) in x.as_chunks_mut::<2>().0.iter_mut().zip(l.as_chunks::<2>().0) {
+        // SAFETY: Each disjoint chunk contains exactly four initialized doubles.
+        unsafe {
+            let v = _mm256_loadu_pd(l.as_ptr().cast());
+            let p = _mm256_addsub_pd(_mm256_mul_pd(v,a), _mm256_mul_pd(_mm256_permute_pd::<5>(v),b));
+            let c = _mm256_loadu_pd(x.as_ptr().cast());
+            _mm256_storeu_pd(x.as_mut_ptr().cast(), _mm256_sub_pd(c,p));
+        }
+    }
+}
