@@ -312,7 +312,7 @@ fn drive<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T
     }
     if !ta && n == 1 { // matrix-vector: R-row strips of contiguous A columns, no packing or padded tiles
         const R: usize = 128;
-        // The packed path's balanced k-blocks; each partial is written back like its edge tile: alpha*s (+ beta_p*C).
+        // The packed path's balanced k-blocks; each partial uses the same writeback as a packed tile.
         let kb = k.div_ceil(k.div_ceil(KC));
         let gemv = |i0: usize, cc: &mut [T]| {
             let mut part = [zero; R]; // caller-owned accumulators: the kernel streams them, no heap
@@ -322,7 +322,11 @@ fn drive<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T
                 // SAFETY: gemm's caller is an AVX2+FMA backend, so both features are detected (the kernel only indexes slices).
                 unsafe { bismuth_ukr_gemv(fma, &a[i0 + p0 * lda..], lda, &b[if tb { p0 * ldb } else { p0 }..], if tb { ldb } else { 1 }, kb.min(k - p0), s) }
                 let bt = if p0 == 0 { beta } else { one };
-                for (x, &s) in cc.iter_mut().zip(&*s) { *x = if bt == zero { alpha * s } else { alpha * s + bt * *x }; }
+                for (x, &s) in cc.iter_mut().zip(&*s) {
+                    *x = if bt == zero { alpha*s } else if alpha == one || alpha == T::from(-1) {
+                        alpha*s + bt* *x
+                    } else { fma(alpha, s, bt* *x) };
+                }
             }
         };
         if m.saturating_mul(k) >= 1 << 20 && m >= 4 * R && crate::pool::threads() > 1 {
@@ -980,4 +984,48 @@ fn short_wide_products_preserve_direct_arithmetic() {
     c[504*512] = h;
     gemm_f64(ColMajor,NoTrans,NoTrans,512,512,64,1.,&a,512,&vec![1.; 512*64],64,2.,&mut c,512);
     assert_eq!(c[504*512], 2f64.mul_add(h, -f64::MAX));
+}
+
+#[test]
+fn partial_tiles_fuse_alpha_like_the_interior() {
+    if !std::ptr::eq(ops(), &AVX2_FMA) { return }
+    fn check<T: Copy + Into<f64>>(g: GemmFn<T>, cast: fn(f64) -> T, max: f64, (m,n,k): (usize,usize,usize)) {
+        let ld = m + 3;
+        let mut a = vec![cast(0.); (k-1)*ld+m];
+        a[..m].fill(cast(1.5));
+        let mut b = vec![cast(1.); k*n];
+        let mut c = vec![cast(-7.); (n-1)*ld+m];
+        let sign = |j| if j % 2 == 0 { 1. } else { -1. };
+        for (j,col) in c.chunks_mut(ld).enumerate() {
+            b[j*k] = cast(sign(j));
+            col[..m].fill(cast(-sign(j)*(max/2.)));
+        }
+        // Scaling the dot separately overflows, while the fused result is exact.
+        g(false,false,m,n,k,cast(max),&a,ld,&b,k,cast(2.),&mut c,ld);
+        for (j,col) in c.chunks(ld).enumerate() {
+            for &v in &col[..m] { assert_eq!(v.into(), sign(j)*(max/2.)); }
+            for &v in &col[m..] { assert_eq!(v.into(), -7.); }
+        }
+    }
+    let both = |dims| {
+        check(gemm_f32, |v| v as f32, f32::MAX as f64, dims);
+        check(gemm_f64, |v| v, f64::MAX, dims);
+    };
+    crate::pool::run(1, &|| both((17,13,96)));
+    for dims in [(1,1,3),(129,1,96),(17,13,129),(145,143,131),(257,259,255)] { both(dims) }
+
+    // Two K panels, including tiles that cross the diagonal or the bottom corner.
+    let (n,k,ld) = (257,513,260);
+    let mut a = vec![0.; n*k];
+    a[..n].fill(1.);
+    a[n..3*n].fill(0.5);
+    for lo in [true,false] {
+        let active = |i,j| i < n && if lo { i >= j } else { i <= j };
+        let mut c = vec![-7.; (n-1)*ld+n];
+        for (u,x) in c.iter_mut().enumerate() { if active(u%ld,u/ld) { *x = -f64::MAX/2.; } }
+        assert!(syrk_f64(lo,false,n,k,f64::MAX,&a,n,2.,&mut c,ld));
+        for (u,&x) in c.iter().enumerate() {
+            assert_eq!(x, if active(u%ld,u/ld) { f64::MAX/2. } else { -7. });
+        }
+    }
 }

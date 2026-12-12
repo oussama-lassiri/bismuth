@@ -2846,6 +2846,15 @@ This table isolates the correction on G26 before combining it with G28. Entries 
 
 The frozen gate and all 81 release tests passed.
 
+## Row 174 (P-G29v) keep scaled matrix-vector cancellation finite
+
+2026-12-12 · P-G29v on f7e23a4 · tested tree `eacaf4dbae` · load 1.87 · gate PASS 52/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 86.02 / 174.21. Use a fused writeback on vector-shaped products with nonunit alpha and nonzero effective beta. This closes the same overflow case in the one-column driver. Both signs of zero beta still skip the old output, and unit signs retain their existing calculation.
+
+The new permanent regression covers both precisions, one and 129 rows with one column, incomplete dense tiles, both triangles of a 257 by 257 symmetric update with 513 terms, and padding. It passed under one, eight and sixteen CPUs. The complete-tile result MAX/2 is the analytical expectation. An earlier edge-only version of the test failed on the old packed driver with infinity. Restoring only the separate vector multiply and add at the one-column call also produced infinity for the f32 case.
+
+The frozen gate and all 82 release tests passed.
+
 ## Killed hypotheses
 
 - G29t tried to fix the output scaling of incomplete tiles on top of G27. Against G27, three one-core runs across 32 cases gave −2.28% overall, −2.56% in f64 and −2.00% in f32. It kept the old shared edge access through raw pointers, which failed the source audit. G29p instead moves only the boundary into checked slots and leaves G27 out.
