@@ -199,3 +199,51 @@ fn rank_and_empty_rhs() {
     }
     assert!(solve_f64_ir(1,0,&[1.],&[]).unwrap().0.is_empty());
 }
+
+#[test]
+fn checked_f64_inverse() {
+    use bismuth::{invert_f64_checked as inverse, Layout::ColMajor, Transpose::NoTrans};
+    assert_eq!(inverse(0,&[]), Ok((vec![],0.)));
+    let unchecked = |n, a: &[f64]| {
+        let (mut x, mut piv, mut r) = (a.to_vec(), vec![0;n], eye(n));
+        bismuth::getrf_f64(n,n,&mut x,n,&mut piv).unwrap();
+        bismuth::getri_f64(n,&mut x,n,&piv).unwrap();
+        bismuth::gemm_f64(ColMajor,NoTrans,NoTrans,n,n,n,-1.,a,n,&x,n,1.,&mut r,n);
+        let raw = ninf(&r,n,n);
+        (raw/(1.+ninf(a,n,n)*ninf(&x,n,n)),raw)
+    };
+    let a = [5.,1.,1.,0.19999999999999998];
+    let (rel,raw) = unchecked(2,&a);
+    assert!(rel < 1e-14 && raw >= 1.);
+    assert_eq!(inverse(2,&a),Err(2));
+    let h = 2f64.powi(1023);
+    assert_eq!(inverse(2,&[1.,1.,h,-h]), Err(2)); // finite input, LU pivot overflows
+    assert_eq!(inverse(2,&[1.,2.,2.,4.]), Err(1));
+    for v in [f64::NAN,f64::INFINITY,f64::NEG_INFINITY,f64::from_bits(1)] {
+        assert_eq!(inverse(1,&[v]), Err(1));
+    }
+    // Wilkinson growth takes GETRI over tolerance and forces an f64 correction.
+    let n = 12;
+    let a: Vec<_> = (0..n*n).map(|p| {
+        let (i,j) = (p%n,p/n);
+        if i == j || j == n-1 { 1. } else if i > j { -0.99 } else { 0. }
+    }).collect();
+    assert!(unchecked(n,&a).0 > 1e-14);
+    let (x,err) = inverse(n,&a).unwrap();
+    let raw = resid(&a,&x,&eye(n),n,n);
+    assert!((0.0..1e-15).contains(&err) && raw < 1e-14);
+    let mut seed = 8159;
+    for (n, kappa, scale) in [(7,1.,-800),(65,1e10,0),(129,1e3,800),(257,1e2,0)] {
+        let mut a = conditioned(n,kappa,&mut seed);
+        for col in a.chunks_exact_mut(n) { col.rotate_left(1); }
+        for v in &mut a { *v *= 2f64.powi(scale); }
+        a.push(f64::NAN);
+        let (x,err) = inverse(n,&a).unwrap();
+        assert_eq!(x.len(),n*n);
+        let a = &a[..n*n];
+        let raw = resid(a,&x,&eye(n),n,n);
+        let rel = raw/(ninf(a,n,n)*ninf(&x,n,n)+1.);
+        assert!((0.0..=1e-14).contains(&err) && raw < 1. && rel <= 1e-14,
+            "n={n} relative={rel:e} internal={err:e} raw={raw:e}");
+    }
+}

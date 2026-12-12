@@ -1509,6 +1509,11 @@ The growth stress test found 1,010 initial residuals above 1e-14 corrected to ta
 
 The raw residual guard also rejected 533 finite 2×2 candidates with finite LU and inverse entries whose scaled residuals alone would have passed.
 
+## Row 148 (P-CKtests2) exercise checked inversion, rejection and correction recovery
+
+2026-12-12 · P-CKtests2 on d0d4609 · tested tree `02c1c43950` · load 8.49 · gate PASS 68/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.95 / 174.86. The direct GETRF + GETRI estimate exceeds 1e-14 on a Wilkinson matrix. The checked result is below 1e-15, with a second independent Dot2 check. Finite LU and inverse entries can still violate the raw residual limit in a 2×2 near-singular system. Tests cover that case, pivot overflow, singularity, odd sizes, 2^±800 scaling, and restoration after a failed or worsening correction. Sol requested the bare control and independent rejection tests. Both AVX2 and forced portable paths passed. Three mutations disabling corrections, removing the raw residual guard or dropping the retained iterate all failed. The benchmark executable differs in metadata, but the compiled .text matches P-CK2 (SHA-256 prefix ca6860bdf185ec17).
+
 ## Killed hypotheses
 
 - IR11, experimental mixed factor correction. One sweep repaired the f32 LU of PA with original f64 panels before f64 GETRI, followed by the same full f64 residual and fallback. This differs from the requested f32 first inverse, so it was evaluated only in scratch. The 2049 full-cutoff probe took the repair path with 1,664 swaps crossing blocks and independent residual 2.393e-15. Rejection, local pivots, 1e-6 perturbation, and singular and nonfinite cases passed. Three interleaved 24-core runs gained 28.03% across the two inverse rows versus the ordinary IR control but missed OpenBLAS on both median times. The measured false fallback flag means no f64 fallback, and alone cannot distinguish repair from a retry through ordinary f32 inversion. The simpler optional checked f64 route was faster on both sizes. All values below include low-utilization runs and occasional clock drops. The OpenBLAS inverse timing starts from A and excludes residual checking.

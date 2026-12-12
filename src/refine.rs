@@ -353,15 +353,17 @@ pub fn invert_f64_checked(n: usize, a: &[f64]) -> Result<(Vec<f64>, f64), usize>
     Ok((x,res))
 }
 #[test]
-fn keep_verified_inverse_on_worse_correction() {
-    let (mut x, mut steps) = (vec![0.], 0);
-    let first = 1. + 256. * f64::EPSILON;
-    let err = refine(1,1,&[1.],&[],1.,1.,&mut x,true,&mut |r,it,_| {
-        steps += 1;
-        r[0] = if it == 0 { first } else { -r[0] };
-        true
-    });
-    assert_eq!((steps, x[0], err), (2, first, Some((first - 1.) / (first + 1.))));
+fn keep_verified_inverse_on_worse_or_failed_correction() {
+    for fail in [false,true] {
+        let (mut x, mut steps) = (vec![0.], 0);
+        let first = 1. + 256. * f64::EPSILON;
+        let err = refine(1,1,&[1.],&[],1.,1.,&mut x,true,&mut |r,it,_| {
+            steps += 1;
+            r[0] = if it == 0 { first } else { -r[0] };
+            !(fail && it == 1)
+        });
+        assert_eq!((steps, x[0], err), (2, first, Some((first - 1.) / (first + 1.))));
+    }
 }
 /// Transform independent strips, retaining finite checks on every element.
 fn strips(x: &mut [f64], f: impl Fn(usize, &mut [f64]) -> bool + Sync) -> bool {
