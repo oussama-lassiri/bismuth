@@ -186,7 +186,22 @@ where T: Copy + Send + Sync + Into<f64> + PartialOrd + Sub<Output = T> + Mul<Out
     if n == 0 { return Ok(()) }
     o.4.with(|s| {
         let s = &mut *s.borrow_mut();
-        trtri(o, s, n, a, lda);
+        let t = crate::pool::threads();
+        if n >= 512 && t > 1 {
+            // Parents consume the original diagonal blocks first. Once all
+            // cross-block solves have joined, the small subtrees are independent.
+            let mut work = Vec::new();
+            trtri(o, s, n, a, lda, Some(&mut work));
+            let workers = t.min(work.len());
+            let jobs = std::sync::Mutex::new(work.into_iter());
+            crate::pool::run(workers, &|| {
+                let mut tmp = Vec::new();
+                loop {
+                    let Some((n, block)) = jobs.lock().unwrap().next() else { break };
+                    trtri(o, &mut tmp, n, block, lda, None);
+                }
+            });
+        } else { trtri(o, s, n, a, lda, None); }
         // Wider panels let many threads share the trailing update. Limit scratch to n × 512.
         let nb = if crate::pool::threads() > 1 { (n / 128 * 32).clamp(64, 512).min(n) } else { n.min(192) };
         if s.len() < n * nb { s.resize(n * nb, zero) }
@@ -239,8 +254,12 @@ where T: Copy + Send + Sync + Into<f64> + PartialOrd + Sub<Output = T> + Mul<Out
 }
 /// Inverts the upper triangle of the `n x n` block in place (non-unit, LAPACK `trtri`); the strict lower part stays.
 /// `U12 := -U11^-1 U12 U22^-1` by two TRSMs on the original diagonal blocks, then both blocks recurse.
-fn trtri<T>(o: Ops<T>, s: &mut Vec<T>, n: usize, a: &mut [T], lda: usize)
-where T: Copy + Into<f64> + PartialOrd + Sub<Output = T> + Mul<Output = T> + Div<Output = T> {
+fn trtri<'a,T>(o: Ops<T>, s: &mut Vec<T>, n: usize, a: &'a mut [T], lda: usize,
+                mut pending: Option<&mut Vec<(usize, &'a mut [T])>>)
+where T: Copy + Send + Sync + Into<f64> + PartialOrd + Sub<Output = T> + Mul<Output = T> + Div<Output = T> {
+    if n <= 256 {
+        if let Some(jobs) = pending { jobs.push((n,a)); return }
+    }
     let ((_, trsm, _, one, _), zero) = (o, o.3 - o.3);
     if n <= 8 { // column j: x = -d * T x with T the already inverted leading block, i ascending in place
         for j in 0..n {
@@ -258,10 +277,22 @@ where T: Copy + Into<f64> + PartialOrd + Sub<Output = T> + Mul<Output = T> + Div
     let (l, r) = a.split_at_mut(n1 * lda);
     trsm(ColMajor, Left, Uplo::Upper, NoTrans, Diag::NonUnit, n1, n2, zero - one, l, lda, r, lda);
     if s.len() < n2 * n2 { s.resize(n2 * n2, zero) }
-    for j in 0..n2 { s[j * n2..][..n2].copy_from_slice(&r[n1 + j * lda..][..n2]) } // U22 copied out: shares columns with U12
+    // U22 shares columns with U12. Copy only its upper triangle.
+    if n2 >= 512 && crate::pool::threads() > 1 {
+        let jobs = std::sync::Mutex::new(s[..n2*n2].chunks_mut(16*n2).enumerate());
+        crate::pool::run(n2.div_ceil(16).min(crate::pool::threads()), &|| loop {
+            let Some((q, part)) = jobs.lock().unwrap().next_back() else { break };
+            for (i,col) in part.chunks_mut(n2).enumerate() {
+                let j = 16*q + i;
+                col[..=j].copy_from_slice(&r[n1+j*lda..][..=j]);
+            }
+        });
+    } else {
+        for j in 0..n2 { s[j*n2..][..=j].copy_from_slice(&r[n1+j*lda..][..=j]) }
+    }
     trsm(ColMajor, crate::Side::Right, Uplo::Upper, NoTrans, Diag::NonUnit, n1, n2, one, &s[..n2 * n2], n2, r, lda);
-    trtri(o, s, n1, l, lda);
-    trtri(o, s, n2, &mut r[n1..], lda);
+    trtri(o, s, n1, l, lda, pending.as_deref_mut());
+    trtri(o, s, n2, &mut r[n1..], lda, pending);
 }
 
 /// Pair the smallest magnitude with the largest before applying the third factor in an inverse leaf.

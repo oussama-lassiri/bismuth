@@ -1218,9 +1218,76 @@ ZGETRI c64, 24 (24c) at 1024 / 2048 / 4096 (+2.28%). Median ms before 17.326 / 9
 2026-12-12 · P-Repeats on 07097fb · tested tree `4e089cc4f8` · load 6.18 · gate PASS 49/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.79 / 174.63. The companion script forwards the LOC cap, runs the frozen gate, runs two more identical Cargo invocations and retains all three raw logs. Only MULTIRUN PASS verifies all 78 samples. Tested a one-line cap, missing, duplicate, nonfinite and wrong-thread inputs. Each failed. All 26 saved medians reproduced. The solver and throughput binaries are unchanged. This host gave 23/26 wins. Paired medians follow, OpenBLAS then Bismuth in GFLOP/s.
 
+```text
+Small (1T)               16x16x16        f64 n=3 OB    42.98 BI    59.71  138.9%
+Small (1T)               16x16x16        f32 n=3 OB    69.90 BI   109.27  156.3%
+Small (1T)               32x32x32        f64 n=3 OB    59.31 BI    78.47  132.3%
+Small (1T)               32x32x32        f32 n=3 OB   112.81 BI   154.76  137.2%
+Small (1T)               64x64x64        f64 n=3 OB    62.80 BI    74.32  118.3%
+Small (1T)               64x64x64        f32 n=3 OB   132.34 BI   147.47  111.4%
+Skinny (1T)              4096x16x64      f64 n=3 OB    43.19 BI    58.14  134.6%
+Skinny (1T)              4096x16x64      f32 n=3 OB   104.30 BI   128.29  123.0%
+Skinny (1T)              16x4096x64      f64 n=3 OB    36.42 BI    45.64  125.3%
+Skinny (1T)              16x4096x64      f32 n=3 OB   104.84 BI   148.56  141.7%
+Skinny (1T)              1024x32x1024    f64 n=3 OB    54.35 BI    58.26  107.2%
+Skinny (1T)              1024x32x1024    f32 n=3 OB   108.40 BI   118.71  109.5%
+Large (1T)               512x512x512     f64 n=3 OB    73.83 BI    81.52  110.4%
+Large (1T)               512x512x512     f32 n=3 OB   166.05 BI   167.10  100.6%
+Large (1T)               1024x1024x1024  f64 n=3 OB    75.64 BI    85.45  113.0%
+Large (1T)               1024x1024x1024  f32 n=3 OB   166.45 BI   171.69  103.1%
+Large (1T)               2048x2048x2048  f64 n=3 OB    76.13 BI    85.66  112.5%
+Large (1T)               2048x2048x2048  f32 n=3 OB   166.96 BI   174.63  104.6%
+Large (24 cores, 8P+16E) 1024x1024x1024  f64 n=3 OB   531.21 BI   826.14  155.5%
+Large (24 cores, 8P+16E) 1024x1024x1024  f32 n=3 OB  1114.26 BI  1663.62  149.3%
+Large (24 cores, 8P+16E) 2048x2048x2048  f64 n=3 OB   569.15 BI   848.26  149.0%
+Large (24 cores, 8P+16E) 2048x2048x2048  f32 n=3 OB  1142.39 BI  1788.45  156.6%
+Large (8 P-cores)        1024x1024x1024  f64 n=3 OB   539.53 BI   554.92  102.9%
+Large (8 P-cores)        1024x1024x1024  f32 n=3 OB  1145.20 BI  1141.23   99.7%
+Large (8 P-cores)        2048x2048x2048  f64 n=3 OB   575.91 BI   573.47   99.6%
+Large (8 P-cores)        2048x2048x2048  f32 n=3 OB  1197.78 BI  1187.94   99.2%
+```
 
+## Row 131 (P-I56) invert independent upper triangle blocks on the worker pool
+
+2026-12-12 · P-I56 on 6fcd150 · tested tree `1d92e29c44` · load 3.26 · gate PASS 43/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.91 / 174.31. Copy the upper triangular factor in disjoint column strips. After the parent solves have joined, invert the independent diagonal blocks of at most 256 rows in parallel with private scratch. Both stages and their interaction passed hostile review. At one and eight workers, 36 cases per precision matched exactly. The standalone inverse starts from existing factors. The full inverse starts from A.
+
+Paired controls I4-24c,I4b-24c,I4c-24c against I56-24c. Geometric mean throughput change +2.98% across 7 shapes. All measurements retained.
+GETRI f64, 24 (24c) at 1024 / 2048 / 4096 (+5.67%). Median ms before 4.261 / 21.860 / 154.448, after 3.909 / 21.067 / 148.041, OpenBLAS 10.166 / 52.552 / 367.235. Largest reported error 1.25e-15.
+INVERSE f64, 24 (24c) at 2048 / 4096 (+4.34%). Median ms before 35.720 / 238.361, after 34.081 / 229.463, OpenBLAS 79.326 / 464.398. Largest reported error 1.2e-15.
+INVERSE_IR f64, 24 (24c) at 2048 / 4096 (-2.23%). Median ms before 98.303 / 625.989, after 100.895 / 638.028, OpenBLAS 79.326 / 464.398. Largest reported error 1.8e-15.
+
+Isolated timing protocol, 24 cores. Each entry gives milliseconds and Bismuth’s independent normalized residual.
+
+| n | Operation | OpenBLAS f64 ms | Bismuth pure f64 ms, residual | Bismuth verified IR ms, residual |
+|---:|:---|---:|---:|---:|
+| 2048 | Solve | 16.926 | 14.700, 3.882e-16 | 14.348, 6.446e-16 |
+| 2048 | Inverse from A | 79.326 | 34.081, 8.717e-16 | 100.895, 1.491e-15 |
+| 4096 | Solve | 129.649 | 87.450, 4.989e-16 | 59.603, 6.881e-16 |
+| 4096 | Inverse from A | 464.398 | 229.463, 1.197e-15 | 638.028, 1.803e-15 |
+
+After integration, three 24-core solve suites against three control runs gave the following medians.
+
+Paired controls I4-24c,I4b-24c,I4c-24c against P-I56-24c,P-I56b-24c,P-I56c-24c. Geometric mean throughput change +3.28% across 7 shapes. All measurements retained.
+GETRI f64, 24 (24c) at 1024 / 2048 / 4096 (+4.37%). Median ms before 4.261 / 21.860 / 154.448, after 4.088 / 20.733 / 149.288, OpenBLAS 10.021 / 52.410 / 364.921. Largest reported error 1.25e-15.
+INVERSE f64, 24 (24c) at 2048 / 4096 (+3.36%). Median ms before 35.720 / 238.361, after 34.405 / 231.624, OpenBLAS 69.380 / 557.341. Largest reported error 1.2e-15.
+INVERSE_IR f64, 24 (24c) at 2048 / 4096 (+1.57%). Median ms before 98.303 / 625.989, after 97.498 / 611.797, OpenBLAS 69.380 / 557.341. Largest reported error 1.8e-15.
+
+Median of 3 runs on 24 (24c), with maximum independently checked Bismuth residuals.
+
+| n | Operation | OpenBLAS f64 ms | Bismuth pure f64 ms, residual | Bismuth verified IR ms, residual |
+|---:|:---|---:|---:|---:|
+| 2048 | Solve | 17.018 | 14.936, 3.88e-16 | 11.933, 6.45e-16 |
+| 2048 | Inverse from A | 69.380 | 34.405, 8.72e-16 | 97.498, 1.49e-15 |
+| 4096 | Solve | 115.747 | 90.428, 4.99e-16 | 60.032, 6.88e-16 |
+| 4096 | Inverse from A | 557.341 | 231.624, 1.20e-15 | 611.797, 1.80e-15 |
 
 ## Killed hypotheses
+
+- Z37r. Four RHS per complex substitution shared row loads across two pivots. The 717-byte kernel was spill-free in both dumps, bitwise probes passed on one and eight workers, and the 24-core geometric means fell 3.56% for ZGETRF and 3.32% for ZGETRI against the P-Z34v medians. Rejected, including the 60 net lines.
+- T37. Block snapshots reduced temporary f32 storage from 32 MiB to 8 MiB at 4096². Both types matched all 208 cases on one and eight workers. One-worker TRSM f32 took 7.618 / 57.097 / 425.996 ms vs 7.541 / 55.423 / 425.933, a 1.33% throughput loss. f64 lost 0.43%. Removed.
+- P17. Shared B packing for trapezoidal Cholesky updates ran at 6.039 / 44.328 / 320.926 ms vs 6.130 / 43.056 / 313.589 on one core, down 1.24%. P8 also lost 0.34%. Retired fused trapezoidal updates.
+- Qcontig and Qbatch. A diagnostic IR-outermost loop violates SPEC §6.1 and stays out. It measured 1159.83 / 1195.32 GF/s for 8P f32. Claiming three adjacent jobs with the prescribed loop order yielded 1144.32 / 1176.44 vs P-Qstrip 1143.39 / 1185.51. Dropped both.
 
 - Qt1a replaced L1 lookahead by L2 hints. The six-run interleaved comparison on eight P-cores lost 1.71%, 1.86%, 1.83% and 1.48% in 1024 f64/f32 and 2048 f64/f32 order. Both kernels were spill-free. Preserve L1 prefetch.
 - T36 specialized packed single-precision TRSM subtraction. One-core times were 7.484 / 55.594 / 424.277 ms at 1024 / 2048 / 4096 vs 7.541 / 55.423 / 425.933. The +0.28% change did not justify the new kernel.
