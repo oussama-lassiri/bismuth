@@ -62,27 +62,77 @@ type GemmFn<T> = fn(bool, bool, usize, usize, usize, T, &[T], usize, &[T], usize
 /// Per-process backend: one whole monomorphized driver per type, so its kernels stay direct, compile-time-constant calls.
 struct ArchOps { f64: GemmFn<f64>, f32: GemmFn<f32> }
 static AVX2_FMA: ArchOps = ArchOps { f64: avx2_f64, f32: avx2_f32 };
-static REFERENCE: ArchOps = ArchOps { f64: portable::<f64>, f32: portable::<f32> };
-/// Scalar backend: [`crate::reference::gemm`], except k > 512 sums each 512-deep slice of op(A)*op(B) in scratch
-/// before adding it to C, so small terms are not lost against a large running C.
+static REFERENCE: ArchOps = ArchOps {
+    f64: |ta,tb,m,n,k,g,a,da,b,db,s,c,dc| portable(ta,tb,m,n,k,g,a,da,b,db,s,c,dc,f64::mul_add,|x| x),
+    f32: |ta,tb,m,n,k,g,a,da,b,db,s,c,dc| portable(ta,tb,m,n,k,g,a,da,b,db,s,c,dc,f32::mul_add,|x| x as f32),
+};
+/// Reference arithmetic in 512-term panels. Repair individual results when
+/// rounding each product separately risks overflow or loss of subnormals.
 #[allow(clippy::too_many_arguments)]
 fn portable<T>(ta: bool, tb: bool, m: usize, n: usize, k: usize, alpha: T, a: &[T], lda: usize,
-               b: &[T], ldb: usize, beta: T, c: &mut [T], ldc: usize)
-    where T: Copy + PartialEq + From<i8> + core::ops::Add<Output = T> + core::ops::Mul<Output = T> {
+               b: &[T], ldb: usize, beta: T, c: &mut [T], ldc: usize, fma: fn(T,T,T)->T, cast: fn(f64)->T)
+    where T: Copy + PartialEq + From<i8> + Into<f64> + core::ops::Add<Output = T> + core::ops::Mul<Output = T> {
     const KB: usize = 512;
-    let zero = T::from(0);
-    if m == 0 || n == 0 || k <= KB || alpha == zero {
+    let (zero, one) = (T::from(0), T::from(1));
+    if m == 0 || n == 0 || k == 0 || alpha == zero {
         return crate::reference::gemm(ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc);
     }
-    let mut s = vec![zero; m];
+    let tiny = if std::mem::size_of::<T>() == 8 { f64::MIN_POSITIVE } else { f32::MIN_POSITIVE as f64 };
+    let limit = KB as f64 * tiny;
+    // Negate the complete dot so a zero Cholesky update gives -0.
+    let flip = alpha == T::from(-1) && beta == zero;
+    let g = if flip { one } else { alpha };
+    let mut tmp = [zero; 128];
     for j in 0..n {
-        for p in (0..k).step_by(KB) {
-            // Column j of op(B), reduction indices p..p+kb, including the final short block.
-            let (ao, bo) = (if ta { p } else { p * lda }, if tb { j + p * ldb } else { p + j * ldb });
-            crate::reference::gemm(ta, tb, m, 1, KB.min(k - p), alpha, &a[ao..], lda, &b[bo..], ldb, zero, &mut s, m);
-            for (x, &v) in c[j * ldc..j * ldc + m].iter_mut().zip(&s) {
-                // First slice applies beta; beta == 0 never reads C (BLAS semantics).
-                *x = if p > 0 { *x + v } else if beta == zero { v } else { beta * *x + v };
+        let b = &b[if tb { j } else { j*ldb }..];
+        for (r, ys) in c[j*ldc..][..m].chunks_mut(128).enumerate() {
+            let a = &a[if ta { r*128*lda } else { r*128 }..];
+            let term = |i: usize, q: usize| {
+                let x = a[if ta { q+i*lda } else { i+q*lda }];
+                let y = b[if tb { q*ldb } else { q }];
+                let v = g*y;
+                if g != one && (v == zero || !v.into().is_finite()) { (x*y,g) } else { (x,v) }
+            };
+            let (mut seed, mut lost) = ([zero;128], [false;128]);
+            if beta != zero { for (t,&x) in seed.iter_mut().zip(ys.iter()) { *t = beta*x; } }
+            let s = &mut tmp[..ys.len()];
+            for p in (0..k).step_by(KB) {
+                let w = KB.min(k-p);
+                let aa = &a[if ta { p } else { p*lda }..];
+                let bb = &b[if tb { p*ldb } else { p }..];
+                // Only an unsplit reduction starts with beta*C. Longer ones add complete partials.
+                let initial = if k<=KB { beta } else { zero };
+                if initial != zero { s.copy_from_slice(ys); }
+                crate::reference::gemm(ta,tb,s.len(),1,w,g,aa,lda,bb,ldb,initial,s,s.len());
+                for (i,(x,&v)) in ys.iter_mut().zip(s.iter()).enumerate() {
+                    let mut t = v;
+                    if !v.into().is_finite() || v.into().abs() <= limit {
+                        let mut acc = if initial == zero { zero } else { seed[i] };
+                        for q in p..p+w {
+                            let (u,z) = term(i,q);
+                            let h = u*z;
+                            let small = h.into().abs() <= tiny && u != zero && z != zero;
+                            lost[i] |= small;
+                            // Include every term of a nonnegative panel in the replay range.
+                            acc = if h.into().abs() <= limit || !h.into().is_finite() { fma(u,z,acc) } else { acc+h };
+                        }
+                        if acc.into().is_finite() { t = acc; }
+                    }
+                    *x = if k<=KB || (p==0 && beta==zero) { t } else if p==0 { seed[i]+t } else { *x+t };
+                }
+            }
+            for (i,x) in ys.iter_mut().enumerate() {
+                if lost[i] && (*x).into().abs() <= k as f64*tiny {
+                    // Round tiny cancellations and cross-panel underflow once. Never regroup a
+                    // normal-scale cancellation or change a single nonnegative panel of squares.
+                    let terms = std::iter::once((seed[i],one)).chain((0..k).map(|p| term(i,p)));
+                    let (mut pos,mut neg) = (false,false);
+                    if terms.clone().all(|(u,v)| {
+                        if u!=zero && v!=zero { if (u.into()<0.)==(v.into()<0.) { pos=true } else { neg=true } }
+                        (u*v).into().abs() <= tiny
+                    }) && (k>KB || pos && neg) { *x = cast(-crate::cholesky::inverse_dot(terms,one)); }
+                }
+                if flip { *x = T::from(-1) * *x; }
             }
         }
     }

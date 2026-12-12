@@ -537,10 +537,10 @@ where T: Copy + PartialOrd + Add<Output = T> + Sub<Output = T> + Mul<Output = T>
 
 /// For extreme scales, accumulate the dot exactly before dividing. Write |x| = m * 2^(e-1074),
 /// with a 53-bit integer m even for subnormals (no hidden bit then). A product spans at most
-/// three radix-2^64 digits. At most sqrt(isize::MAX) terms fit in a square slice, so each i128
-/// digit has ample headroom and 67 digits cover 4196 product bits plus all carries.
+/// three radix-2^64 digits. Even a rectangular f32/f64 dot plus its seed has at most 2^61 terms.
+/// Each contributes <2^65 to a digit, so i128 and 67 digits cover 4196 product bits plus carries.
 #[cold]
-fn inverse_dot<T: Into<f64>>(terms: impl Iterator<Item = (T, T)>, diagonal: T) -> f64 {
+pub(crate) fn inverse_dot<T: Into<f64>>(terms: impl Iterator<Item = (T, T)>, diagonal: T) -> f64 {
     let parts = |x: f64| {
         let (b, h) = (x.abs().to_bits(), 1u64 << 52);
         (((b % h) + if b >= h { h } else { 0 }) as u128, (b >> 52).saturating_sub(1) as usize)

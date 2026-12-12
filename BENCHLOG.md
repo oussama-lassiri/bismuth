@@ -1795,6 +1795,15 @@ Paired controls P-PHist2-1t,PH2vTrial2-1t,PH2vTrial3-1t against P-PHBand-1t,PHBa
 POTRF f64, 1 (1t) at 1024 / 2048 / 4096 (+2.86%). Median ms before 5.868 / 41.172 / 309.394, after 5.637 / 39.500 / 308.509, OpenBLAS 5.737 / 41.955 / 317.233. Largest reported error 4.89e-16.
 POTRI f64, 1 (1t) at 1024 / 2048 / 4096 (+0.16%). Median ms before 12.627 / 87.434 / 619.896, after 12.619 / 87.283 / 618.445, OpenBLAS 13.515 / 90.030 / 666.403. Largest reported error 1.72e-15.
 
+## Row 156 (P-Scalar) recover range-sensitive scalar products without regrouping ordinary dots
+
+2026-12-12 · P-Scalar on dd8c755 · tested tree `fb7b983144` · load 2.54 · gate PASS 86/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 86.16 / 174.65. The x86-64 build with AVX2 and FMA dispatch forced off in a scratch copy exposed four range or sign failures. The portable adapter still calls the frozen reference implementation and retains its 512-term grouping for ordinary arithmetic. It now replays individual nonfinite or near-underflow outputs, changes scaling order if the original scaled factor overflowed or vanished, and uses the existing wide Cholesky sum for exclusively tiny signed cancellations and tiny sums spanning panels. For a negative unit update with zero beta it negates the completed sum. Zero beta never reads C. No kernel changes or new unsafe operations.
+
+Two earlier repair designs were discarded. Per-term fusion alone left one subnormal unit instead of zero on a cancelling four-term dot. Exact repair of an entire affected panel could undo a large cancellation and overflow upon adding the last panel. Limiting the exact sum to tiny inputs avoids regrouping the large terms. A two-square f32 control also caught an incomplete replay, returning 8,392,705 units instead of 8,392,706. The corrected replay passed this control and the adjacent range cases on one and eight CPUs. This is a correctness change, with no speed claim for machines lacking AVX2.
+
+The combined portable checks, including the follow-up regression test, passed 77 release tests. The fallback was exercised on the current x86-64 host by forcing feature detection off only in a separate source copy. The unmodified gate verifies the normally dispatched release build.
+
 ## Killed hypotheses
 
 - Z62 converted only the shared-row update that writes beneath a solved panel. Its first single-core ZGETRF run at 1024 took 42.951 ms versus the earlier 41.021 ms. The same candidate reduced the measured time to recombine three planes in an instrumented build, so three alternating pairs were run without instrumentation. ZGETRF throughput improved 3.26% over 1024 / 2048 / 4096, with the 1024 median moving from 40.902 to 39.021 ms. ZGETRI changed −0.15% across these sizes. This prototype duplicated the three-product driver and covered a smaller set of calls than Z63.
