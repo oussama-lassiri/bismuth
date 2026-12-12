@@ -153,7 +153,57 @@ where T: Copy + PartialOrd + Add<Output = T> + Sub<Output = T> + Mul<Output = T>
         });
     }
     trtri(o, range, l, n, a, lda, &mut w, n, cutoff);
-    lauum(o, uplo == Uplo::Lower, n, &w, n, a, lda); Ok(())
+    if cutoff == 0 || !product(o, uplo, n, &w, a, lda, range.2) {
+        lauum(o, l, n, &w, n, a, lda);
+    }
+    Ok(())
+}
+/// One row block of W^T W at a time (column block for Upper). Earlier rows of the current
+/// block are zero. A single GEMM covers all preceding columns, avoiding repeated small updates.
+fn product<T>(o: &Ops<T>, uplo: Uplo, n: usize, w: &[T], c: &mut [T], ldc: usize, cast: fn(f64) -> T) -> bool
+where T: Copy + Send + Sync + Into<f64> + Sub<Output = T> {
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    let (one, zero, l) = (o.4, o.4 - o.4, uplo == Uplo::Lower);
+    let (eps, tiny, max) = if std::mem::size_of::<T>() == 8 { (f64::EPSILON, f64::MIN_POSITIVE, f64::MAX) }
+        else { (f32::EPSILON as f64, f32::MIN_POSITIVE as f64, f32::MAX as f64) };
+    let (mut norm, corrections) = (vec![0.; n], AtomicUsize::new(0));
+    const NB: usize = 256;
+    for i in (0..n).step_by(NB) {
+        let (r, b, z) = (n-i, NB.min(n-i), &w[i+i*n..]);
+        (o.1)(ColMajor, uplo, Trans, b, r, one, z, n, zero, &mut c[i+i*ldc..], ldc);
+        for j in i..i+b {
+            // Small squares lost in a longer dot can conceal overflow. Keep the original
+            // grouping for squared norms in the top binade or a nonfinite result.
+            let diagonal = c[j+j*ldc].into();
+            if !(diagonal >= 0. && diagonal < max * 0.5) { return false }
+            norm[j] = diagonal.sqrt();
+        }
+        if i > 0 && l {
+            (o.2)(ColMajor, Trans, NoTrans, b, i, r, one, z, n, &w[i..], n, zero, &mut c[i..], ldc);
+        } else if i > 0 {
+            (o.2)(ColMajor, Trans, NoTrans, i, b, r, one, &w[i..], n, z, n, zero, &mut c[i*ldc..], ldc);
+        }
+        // Regrouping can lose a small term before huge opposite products cancel. Recompute
+        // dots at or below n·eps times the column norms plus n times the smallest normal value.
+        // For zero-rich matrices bound this extra work to O(n²), then use the original grouping.
+        let first = if l { 0 } else { i };
+        let queue = std::sync::Mutex::new(c[first*ldc..].chunks_mut(8*ldc).take((i+b-first).div_ceil(8)).enumerate());
+        crate::pool::run(crate::pool::threads(), &|| while corrections.load(Relaxed) <= n {
+            let Some((q, cols)) = queue.lock().unwrap().next() else { break };
+            let start = first+q*8;
+            for (j, col) in (start..i+b).zip(cols.chunks_mut(ldc)) {
+                let rows = if l { i.max(j+1)..i+b } else { 0..j };
+                let limit = (n as f64 * eps) * norm[j];
+                for (p, x) in rows.clone().zip(&mut col[rows]) {
+                    if (*x).into().abs() > limit * norm[p] + n as f64 * tiny { continue }
+                    if corrections.fetch_add(1, Relaxed) >= n { return }
+                    *x = cast(-inverse_dot((p.max(j)..n).map(|k| (w[k+p*n], w[k+j*n])), one));
+                }
+            }
+        });
+        if corrections.load(Relaxed) > n { return false }
+    }
+    true
 }
 /// The `l` triangle of `C <- W^T W`, `W = [X 0; Y Z]` lower in owned zero-padded scratch: C11 = X^T X + Y^T Y,
 /// C21 = Z^T Y (upper: C12 = Y^T Z), C22 = Z^T Z. Split reductions change the rounding order.
@@ -314,4 +364,68 @@ fn inverse_preserves_small_entry() {
     assert!((a[1]/-1e-50-1.).abs() < 1e-14);
     let h = 2f64.powi(650);
     assert_eq!(inverse_dot([(h,1.),(h,-1.)].into_iter(), 2f64.powi(-400)), 0.);
+}
+
+#[test]
+fn inverse_cancels_before_dividing() {
+    for uplo in [Uplo::Lower, Uplo::Upper] {
+        let (n, id, mut a) = (33, at(uplo == Uplo::Lower, 36), vec![0.; 32*36+33]);
+        for i in 0..n { a[id(i,i)] = 1. }
+        let (h, t) = (2f64.powi(650), 2f64.powi(350));
+        (a[id(1,0)], a[id(1,1)], a[id(16,0)], a[id(16,1)], a[id(16,16)]) = (h, h, h, h, 2f64.powi(-400));
+        (a[id(17,2)], a[id(18,2)], a[id(19,2)], a[id(19,17)], a[id(19,18)]) = (-1., -1., 1., t, -t);
+        potri_f64(uplo, n, &mut a, 36).unwrap();
+        assert!(a.iter().all(|x| x.is_finite()));
+        assert_eq!((a[id(16,16)], a[id(16,0)], a[id(19,2)]), (2f64.powi(800), 0., -1.));
+    }
+}
+
+#[test]
+fn product_cancels_across_panels() {
+    // L = I − N + N² with N³ = 0. The final row of W = I+N is all ones.
+    // The (1,0) inverse dot is 1 + H − H + 1 and all other columns share the last row.
+    for uplo in [Uplo::Upper, Uplo::Lower] {
+        let (n, id, h) = (512, at(uplo == Uplo::Lower, 512), 2f64.powi(350));
+        let mut a = vec![0.; n*n];
+        for i in 0..n { a[id(i,i)] = 1. }
+        for (i, v) in [(2, 1.), (128, h), (129, -h)] { a[id(i,0)] = -v; a[id(i,1)] = -1.; }
+        for j in 2..n-1 { a[id(n-1,j)] = -1.; }
+        a[id(n-1,1)] = 2.;
+        potri_f64(uplo, n, &mut a, n).unwrap();
+        assert_eq!(a[id(1,0)], 2.);
+    }
+}
+
+#[test]
+fn inverse_rounds_once_and_preserves_panels() {
+    crate::pool::run(1, &|| for u in [Uplo::Upper, Uplo::Lower] {
+        let id = at(u == Uplo::Lower, 4);
+        let mut a = [0.; 16];
+        for i in 0..4 { a[id(i,i)] = 1.; }
+        (a[id(1,0)], a[id(2,0)]) = (-1., -1.);
+        (a[id(3,0)], a[id(3,1)], a[id(3,2)]) = (2f64.powi(970), -2f64.powi(918), f64::MAX);
+        potri_f64(u, 4, &mut a, 4).unwrap();
+        assert_eq!(a[id(3,0)], -f64::MAX);
+        let (n, id, h) = (384, at(u == Uplo::Lower, 384), 2f64.powi(60));
+        let mut a = vec![0.; n*n];
+        for i in 0..n { a[id(i,i)] = 1.; }
+        for (k,x) in [(159,h), (160,-h), (161,1.)] { a[id(k,96)] = -1.; a[id(192,k)] = x; }
+        potri_f64(u, n, &mut a, n).unwrap();
+        assert_eq!(a[id(192,96)], -1.);
+    });
+}
+
+#[test]
+fn product_counts_absolute_underflow() {
+    for u in [Uplo::Upper, Uplo::Lower] {
+        let (n, id) = (512, at(u == Uplo::Lower, 512));
+        let mut a = vec![0.; n*n];
+        for i in 0..n { a[id(i,i)] = 1.; }
+        (a[0], a[id(1,1)]) = (2f64.powi(537), 2f64.powi(537));
+        for (i,x) in [(2,1.), (64,0.5), (65,1.), (66,0.5)] { a[id(i,0)] = -1.; a[id(i,1)] = -x; }
+        for j in 2..n-1 { a[id(n-1,j)] = -1.; }
+        (a[id(n-1,0)], a[id(n-1,1)]) = (3.875, 2.875);
+        potri_f64(u, n, &mut a, n).unwrap();
+        assert_eq!(a[id(1,0)].to_bits(), 3);
+    }
 }

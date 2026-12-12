@@ -809,7 +809,15 @@ POTRI f64, 1 (1t) at 1024 / 2048 / 4096 (+15.91%). Median ms before 17.640 / 125
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.06 / 172.45. The small and exceptional-range branches retain H5r arithmetic. Worker slices are disjoint. Pool participation still falls below the requested CPU count on these rows. Paired controls P-H5r-24c against P-H6r-24c. Geometric mean throughput change +21.66% across 3 shapes. All measurements retained.
 POTRI f64, 24 (24c) at 1024 / 2048 / 4096 (+21.66%). Median ms before 9.777 / 35.479 / 169.044, after 7.225 / 29.639 / 152.077, OpenBLAS 3.726 / 17.710 / 110.521. Largest reported error 1.28e-15.
 
+## Row 83 (P-L7s) consolidate triangular Gram updates with range and cancellation checks
+
+2026-12-12 · P-L7s on 7a741bc · tested tree `ff2efc6b34` · load 3.82 · gate PASS 116/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.01 / 172.33. The new parallel path computes the stored half of WᵀW. It retries the original order near overflow and checks ambiguous cancellations. All three 24-core POTRI rows improve, but OpenBLAS remains faster. Net +114 code lines. Paired controls P-H6r-24c against P-L7s-24c. Geometric mean throughput change +48.07% across 3 shapes. All measurements retained.
+POTRI f64, 24 (24c) at 1024 / 2048 / 4096 (+48.07%). Median ms before 7.225 / 29.639 / 152.077, after 4.479 / 18.635 / 120.188, OpenBLAS 3.610 / 17.751 / 108.136. Largest reported error 1.83e-15.
+
 ## Killed hypotheses
+
+- L7k, L7r. The first cancellation bound rounded to zero on subnormal products. A second bound missed loss of a near-overflow sum of squares. Both failed numerical review. L7s preserves the earlier reduction for large diagonal magnitudes and accounts for absolute underflow.
 
 - H2, H2b. Two solves in place of triangular inversion products lost representable f32 terms. At n=33 with diagonal 1e-4, 1e8, 1e-8 on rows 0,16,17 the first solve rounded 2e-46 to zero. A fourth-power screen did not catch the loss. Rejected before timing.
 - Hfix and H3guard. Per-term scaling could turn a cancelling dot into infinity minus infinity. A 288-row case also overflowed only under split accumulation. These failed review before timing. The replacement computes the exceptional-range sum in an integer accumulator and rounds the quotient once.
