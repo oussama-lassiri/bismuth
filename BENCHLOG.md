@@ -781,7 +781,26 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.90 / 172.07. An AVX2 transpo
 TRSM f64, 1 (1t) at 1024 / 2048 / 4096 (+0.95%). Median ms before 17.666 / 120.217 / 915.320, after 17.067 / 120.459 / 919.183, OpenBLAS 16.208 / 121.426 / 943.976. Largest reported error 1.1e-15.
 TRSM f32, 1 (1t) at 1024 / 2048 / 4096 (+2.31%). Median ms before 8.671 / 61.515 / 447.327, after 8.279 / 59.705 / 450.725, OpenBLAS 7.202 / 53.583 / 411.016. Largest reported error 4.7e-07.
 
+## Row 80 (P-IR46) synthesize identity strips and reuse storage in verified inversion
+
+2026-12-12 · P-IR46 on 9322d21 · tested tree `b04d918ddb` · load 3.20 · gate PASS 70/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.00 / 171.33. A clean solve keeps its original update and the inverse skips a dense identity buffer. The candidate must still satisfy a fresh f64 check on the original input and an unscaled residual below one. Paired controls P-T14-24c,P-T14b-24c,P-T14c-24c against P-IR46-24c,P-IR46b-24c,P-IR46c-24c. Geometric mean throughput change +11.89% across 4 shapes. All measurements retained.
+SOLVE_IR f64, 24 (24c) at 2048 / 4096 (-1.34%). Median ms before 12.249 / 63.935, after 12.413 / 64.817, OpenBLAS 16.902 / 114.849. Largest reported error 6.88e-16.
+INVERSE_IR f64, 24 (24c) at 2048 / 4096 (+26.90%). Median ms before 128.151 / 780.388, after 99.632 / 623.349, OpenBLAS 68.902 / 552.998. Largest reported error 1.8e-15.
+
+Isolated timing protocol, 24 cores. Each entry gives milliseconds and Bismuth’s independent normalized residual.
+
+| n | Operation | OpenBLAS f64 ms | Bismuth pure f64 ms, residual | Bismuth verified IR ms, residual |
+|---:|:---|---:|---:|---:|
+| 2048 | Solve | 17.102 | 16.004, 3.882e-16 | 12.291, 6.446e-16 |
+| 2048 | Inverse from A | 69.139 | 40.649, 8.717e-16 | 99.632, 1.491e-15 |
+| 4096 | Solve | 107.557 | 95.588, 4.989e-16 | 64.096, 6.881e-16 |
+| 4096 | Inverse from A | 468.929 | 304.767, 1.197e-15 | 574.026, 1.803e-15 |
+
 ## Killed hypotheses
+
+- IR45, in-place swaps for every initial iterate. The gate passed, but the paired 24-core solve medians rose from 12.249 / 63.935 ms to 12.520 / 75.999 ms (−9.28% throughput across 2048 / 4096). Verified inverse medians fell from 128.151 / 780.388 to 101.920 / 562.744 ms (+32.05%). IR46 keeps the swap and parallel scan specific to the inverse.
+- I3, bulk LU copies and final slice swaps. Across five 24-core inverse rows the geometric mean fell 3.02%. Retained the existing swaps.
 
 - Replacing iteration by fixed-size scalar transposes in the substitution leaves (T13) left 514 scalar moves in the f32 eight-column function. f32 throughput slipped 0.63% on one core, to 8.841 / 61.628 / 447.496 ms at 1024 / 2048 / 4096. Drop those scalar changes in favor of a register transpose.
 

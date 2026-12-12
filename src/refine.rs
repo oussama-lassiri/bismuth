@@ -16,10 +16,10 @@ fn solve(n: usize, nrhs: usize, a: &[f64], b: &[f64], inverse: bool) -> Result<(
     let nn = n.checked_mul(n).expect("bismuth::solve_f64_ir: n * n overflows usize");
     let nb = n.checked_mul(nrhs).expect("bismuth::solve_f64_ir: n * nrhs overflows usize");
     assert!(a.len() >= nn, "bismuth::solve_f64_ir: a has {} elements, needs {nn}", a.len());
-    assert!(b.len() >= nb, "bismuth::solve_f64_ir: b has {} elements, needs {nb}", b.len());
-    let (a, b) = (&a[..nn], &b[..nb]);
+    assert!(inverse || b.len() >= nb, "bismuth::solve_f64_ir: b has {} elements, needs {nb}", b.len());
+    let (a, b) = (&a[..nn], if inverse { &[][..] } else { &b[..nb] });
     if nb == 0 { return Ok((Vec::new(), 0.0, false)) }
-    let (na, nbn) = (ninf(a, n, n), ninf(b, n, nrhs)); // NaN for a non-finite entry or overflow
+    let (na, nbn) = (ninf(a, n, n), if inverse { 1. } else { ninf(b, n, nrhs) }); // NaN for a non-finite entry or overflow
     if !na.is_finite() || !nbn.is_finite() { return Err(n) }
     let mut x = vec![0.0; nb];
     let mut a32 = vec![0.0f32; nn];
@@ -34,7 +34,11 @@ fn solve(n: usize, nrhs: usize, a: &[f64], b: &[f64], inverse: bool) -> Result<(
                 return correct(n, r, norm, &mut a32, &ipiv);
             }
             if explicit && it == 0 {
-                r.iter_mut().zip(&a32).for_each(|(x, &v)| *x = v as f64);
+                return strips(r, |i, col| {
+                    let mut ok = true;
+                    for (x, &v) in col.iter_mut().zip(&a32[i..]) { *x = v as f64; ok &= v.is_finite(); }
+                    ok
+                });
             } else {
                 let s = r.iter().fold(0.0f64, |m, v| m.max(v.abs()));
                 let mut r32 = vec![0.0f32; r.len()];
@@ -68,15 +72,25 @@ fn correct(n: usize, r: &mut [f64], norm: f64, m: &mut [f32], piv: &[usize]) -> 
     for (i,&j) in piv.iter().enumerate() { q.swap(i,j); }
     let h: Vec<_> = (0..n).map(|i| r[i*(n+1)]).collect();
     let t = if r.len() >= 1 << 18 { crate::pool::threads() } else { 1 };
-    let work = Mutex::new(r.chunks_mut(n).enumerate());
-    crate::pool::run(t, &|| loop {
-        let Some((j, col)) = work.lock().unwrap().next() else { break };
-        for (z, &v) in col.iter_mut().zip(&h) { *z *= 1. + h[j] + v; }
-        col[j] = h[j] * (1. + h[j]);
-    });
+    // Produce the f32 off-diagonal plane as we form Z. Each worker owns
+    // both representations of a column, and rejects nonfinite cast results.
     let mut w = vec![0f32; r.len()];
-    if !down(r, 1./norm, &mut w) { return false; }
-    for i in 0..n { w[i*(n+1)] = 0.; }
+    let scale = 1. / norm;
+    let ok = AtomicBool::new(true);
+    let work = Mutex::new(r.chunks_mut(n).zip(w.chunks_mut(n)).enumerate());
+    crate::pool::run(t, &|| loop {
+        let Some((j, (col, dst))) = work.lock().unwrap().next() else { break };
+        let mut finite = true;
+        for ((z, &v), d) in col.iter_mut().zip(&h).zip(&mut *dst) {
+            *z *= 1. + h[j] + v;
+            *d = (*z * scale) as f32;
+            finite &= d.is_finite();
+        }
+        col[j] = h[j] * (1. + h[j]);
+        dst[j] = 0.;
+        if !finite { ok.store(false, Relaxed); }
+    });
+    if !ok.load(Relaxed) { return false; }
     let e: Vec<_> = (0..n).map(|i| std::mem::take(&mut m[i+q[i]*n])).collect();
     let mut y = vec![0f32; r.len()];
     crate::gemm_f32(ColMajor, NoTrans, NoTrans, n,n,n,1.,m,n,&w,n,0.,&mut y,n);
@@ -89,21 +103,33 @@ fn correct(n: usize, r: &mut [f64], norm: f64, m: &mut [f32], piv: &[usize]) -> 
             let Some((j, col)) = work.lock().unwrap().next() else { break };
             v.copy_from_slice(col);
             let d = std::mem::take(&mut v[j]);
+            let mut finite = true;
             for i in 0..n {
                 col[i] = y[i+j*n] as f64 * norm + m[i+j*n] as f64 * d + e[i] as f64 * v[q[i]];
+                finite &= col[i].is_finite();
             }
+            if !finite { ok.store(false, Relaxed); }
         }
     });
-    r.iter().all(|v| v.is_finite())
+    ok.into_inner()
 }
 
 /// Requires the unscaled infinity norm of the inverse residual to be below one as well.
 /// Inverts the packed column-major `n x n` matrix `A`: [`solve_f64_ir`] with `B = I`; same results and errors.
 pub fn invert_f64_ir(n: usize, a: &[f64]) -> Result<(Vec<f64>, f64, bool), usize> {
-    let nn = n.checked_mul(n).expect("bismuth::invert_f64_ir: n * n overflows usize");
-    let mut eye = vec![0.0; nn];
-    (0..n).for_each(|i| eye[i * n + i] = 1.0);
-    solve(n, n, a, &eye, true)
+    // The identity is generated directly in residual storage.
+    solve(n, n, a, &[], true)
+}
+/// Transform independent strips, retaining finite checks on every element.
+fn strips(x: &mut [f64], f: impl Fn(usize, &mut [f64]) -> bool + Sync) -> bool {
+    if x.len() < 1<<18 || crate::pool::threads() == 1 { return f(0,x); }
+    let it = Mutex::new(x.chunks_mut(1<<15).enumerate());
+    let ok = AtomicBool::new(true);
+    crate::pool::run(crate::pool::threads(), &|| loop {
+        let Some((i, part)) = it.lock().unwrap().next() else { break };
+        if !f(i<<15, part) { ok.store(false, Relaxed); }
+    });
+    ok.into_inner()
 }
 /// From `x = 0`: one initial solve plus up to [`CORRECTIONS`], each a `solve` of the f64 residual. Keeps the best
 /// iterate; stops at [`TARGET`], on a non-finite value, a zero denominator, or stagnation (residual not halved).
@@ -113,7 +139,10 @@ fn refine(n: usize, nrhs: usize, a: &[f64], b: &[f64], na: f64, nb: f64, x: &mut
           inverse: bool, solve: &mut dyn FnMut(&mut [f64], usize, f64) -> bool) -> Option<f64> {
     let (mut r, mut best, mut prev) = (vec![0.0; x.len()], None::<(Vec<f64>, f64)>, f64::INFINITY);
     for it in 0..=CORRECTIONS + 1 {
-        r.copy_from_slice(b);
+        if inverse {
+            if it != 0 { strips(&mut r, |_, part| { part.fill(0.); true }); }
+            for i in 0..n { r[i*(n+1)] = 1.; }
+        } else { r.copy_from_slice(b); }
         if it > 0 { gemm_f64(ColMajor, NoTrans, NoTrans, n, nrhs, n, -1.0, a, n, x, n, 1.0, &mut r, n); } // x is exactly zero before the first solve.
         let (num, nx) = if it == 0 { (nb, 0.) } else { (ninf(&r, n, nrhs), ninf(x, n, nrhs)) };
         if !num.is_finite() || !nx.is_finite() { break }
@@ -129,7 +158,14 @@ fn refine(n: usize, nrhs: usize, a: &[f64], b: &[f64], na: f64, nb: f64, x: &mut
         }
         if res <= TARGET || it == CORRECTIONS + 1 || res > 0.5 * prev || !solve(&mut r, it, num) { break }
         prev = res;
-        x.iter_mut().zip(&r).for_each(|(x, d)| *x += d);
+        if !inverse {
+            x.iter_mut().zip(&r).for_each(|(x, d)| *x += d);
+        } else if it == 0 { std::mem::swap(x, &mut r); } else {
+            strips(x, |i, part| {
+                part.iter_mut().zip(&r[i..]).for_each(|(x,d)| *x += d);
+                true
+            });
+        }
     }
     let (bx, res) = best?;
     *x = bx;
