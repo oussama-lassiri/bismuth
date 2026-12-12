@@ -85,9 +85,16 @@ where T: Copy + Send + Sync + PartialOrd + Sub<Output = T> + Mul<Output = T> + D
     chk("getrf", "a", a.len(), lda, m, n);
     assert!(ipiv.len() >= m.min(n), "bismuth::getrf: ipiv has {} elements, needs {}", ipiv.len(), m.min(n));
     if m == 0 || n == 0 { return Ok(()) }
-    o.4.with(|s| rec(o, &mut s.borrow_mut(), m, n, a, lda, &mut ipiv[..m.min(n)]))
+    let piv = &mut ipiv[..m.min(n)];
+    // Whole row tiles keep the compact diagonal and the original panel on the same reduction tree.
+    let plan = m==n && n%16==0 && (1024..=8192).contains(&n) && crate::pool::threads()>=8 && predict(o,n,a,lda,piv);
+    o.4.with(|s| fact(o,&mut s.borrow_mut(),m,n,a,lda,piv,plan))
 }
 fn rec<T>(o: Ops<T>, s: &mut Vec<T>, m: usize, n: usize, a: &mut [T], lda: usize, ipiv: &mut [usize]) -> Result<(), usize>
+where T: Copy + Send + Sync + PartialOrd + Sub<Output = T> + Mul<Output = T> + Div<Output = T> {
+    fact(o,s,m,n,a,lda,ipiv,false)
+}
+fn fact<T>(o: Ops<T>, s: &mut Vec<T>, m: usize, n: usize, a: &mut [T], lda: usize, ipiv: &mut [usize], plan: bool) -> Result<(), usize>
 where T: Copy + Send + Sync + PartialOrd + Sub<Output = T> + Mul<Output = T> + Div<Output = T> {
     let ((gemm, trsm, abs, one, _), k, zero) = (o, m.min(n), o.3 - o.3);
     if k <= 8 { // unblocked: pivot, swap the panel's rows, scale below the pivot, rank-1 update the panel's rest
@@ -120,7 +127,8 @@ where T: Copy + Send + Sync + PartialOrd + Sub<Output = T> + Mul<Output = T> + D
              else { n1.min((k / 384 * 8).max(384)) }; // a single K panel through k < 18,816
     let n2 = n - n1;
     let ((l, r), (p1, p2)) = (a.split_at_mut(n1 * lda), ipiv.split_at_mut(n1));
-    let e1 = rec(o, s, m, n1, l, lda, p1);
+    let keep = plan && n1==256 && predicted_panel(o,s,m,l,lda,p1);
+    let e1 = if keep { Ok(()) } else { rec(o, s, m, n1, l, lda, p1) };
     let (lf, p1, t) = (&*l, &*p1, crate::pool::threads());
     let upd = |r: &mut [T], c: usize, s: &mut Vec<T>| { // the update of `c` columns of `r`, `lda` unchanged
         if s.len() < n1*c { s.resize(n1*c, zero) }
@@ -149,7 +157,8 @@ where T: Copy + Send + Sync + PartialOrd + Sub<Output = T> + Mul<Output = T> + D
         let w = match n2.div_ceil(t) { 0..=8 => 8, 9..=12 => 12, c => c.div_ceil(12).min(4) * 12 };
         strips(r, lda, n2, w, &upd); // independent column strips, each with its own A12 scratch
     } else { upd(r, n2, s) }
-    let e2 = rec(o, s, m - n1, n2, &mut r[n1..], lda, p2).map_err(|j| j + n1);
+    if keep { for i in p2.iter_mut() { *i -= n1; } }
+    let e2 = fact(o, s, m - n1, n2, &mut r[n1..], lda, p2, keep).map_err(|j| j + n1);
     for p in p2.iter_mut() { *p += n1 }
     plaswp(l, lda, n1, p2, n1);
     e1.and(e2)
@@ -321,4 +330,109 @@ fn invalid_pivots_leave_rhs_unchanged() {
         getrs_f64(NoTrans,2,1,&[1.,0.,0.,1.],2,&[2,1],&mut b,3)));
     assert!(bad.is_err());
     assert_eq!(b,[1.,2.,3.]);
+}
+
+// Predict the pivots of strictly column-dominant matrices up to row permutation.
+// Confirm the partial pivot bounds on each actual panel before committing it.
+fn predict<T>(o: Ops<T>, n: usize, a: &[T], lda: usize, piv: &mut [usize]) -> bool
+where T: Copy + Send + Sync + PartialOrd + Sub<Output=T> + Mul<Output=T> + Div<Output=T> {
+    use crate::pool;
+    use std::sync::Mutex;
+    let ((_,_,abs,one,_),zero) = (o,o.3-o.3);
+    let pivot = |c:&[T]| {
+        let (mut sums, mut peaks) = ([zero;8],[zero;8]);
+        for x in c.chunks(8) { for (h,&v) in x.iter().enumerate() {
+            let w = abs(v);
+            sums[h] = sums[h] - w;
+            if w > peaks[h] { peaks[h] = w }
+        } }
+        let mx = peaks.into_iter().fold(zero,|a,b| if a>b { a } else { b });
+        let rest = sums.into_iter().fold(zero,|a,b| a-b) - mx;
+        let sq = mx*mx;
+        // A 3:2 margin absorbs summation error. Exclude extreme scales.
+        if !(mx-rest > rest/(one-(zero-one)) && sq>zero && sq-sq==zero) { return n }
+        c.iter().position(|&x| abs(x)==mx).unwrap()
+    };
+    if pivot(&a[..n]) == n { return false }
+    let mut order = vec![n;n];
+    let jobs = Mutex::new(order.chunks_mut(16).zip(a.chunks(16*lda)));
+    pool::run(pool::threads(),&|| loop {
+        let Some((q,cols)) = jobs.lock().unwrap().next() else { break };
+        for (i,c) in q.iter_mut().zip(cols.chunks(lda)) { *i = pivot(&c[..n]); }
+    });
+    let (mut at,mut pos): (Vec<usize>,Vec<usize>) = ((0..n).collect(),(0..n).collect());
+    for (j,&i) in order.iter().enumerate() {
+        if i == n || pos[i] < j { return false }
+        let p = pos[i]; piv[j]=p;
+        at.swap(j,p);
+        (pos[at[j]],pos[at[p]]) = (j,p);
+    }
+    true
+}
+
+// Use the existing U12 workspace as a tentative panel. No change to A on a
+// miss, including a tie or an unexpected swap in the diagonal tile.
+fn predicted_panel<T>(o: Ops<T>, s:&mut Vec<T>, m:usize, a:&mut [T], lda:usize, piv:&[usize]) -> bool
+where T: Copy + Send + Sync + PartialOrd + Sub<Output=T> + Mul<Output=T> + Div<Output=T> {
+    use crate::pool;
+    use std::sync::{Mutex,atomic::{AtomicBool, Ordering::Relaxed}};
+    let ((_,trsm,abs,one,_),zero)=(o,o.3-o.3);
+    let (b,t)=(piv.len(),pool::threads());
+    if s.len()<m*b { s.resize(m*b,zero); }
+    let p=&mut s[..m*b];
+    let jobs=Mutex::new(p.chunks_mut(8*m).zip(a.chunks(8*lda)));
+    pool::run(t,&|| loop {
+        let Some((buf,cols))=jobs.lock().unwrap().next() else { break };
+        for (x,y) in buf.chunks_mut(m).zip(cols.chunks(lda)) { x.copy_from_slice(&y[..m]); }
+        laswp(buf,m,buf.len()/m,piv,0,false);
+    });
+    let (mut d,mut lp)=(vec![zero;b*b],vec![0;b]);
+    for (x,y) in d.chunks_mut(b).zip(p.chunks(m)) { x.copy_from_slice(&y[..b]) }
+    if rec(o,&mut Vec::new(),b,b,&mut d,b,&mut lp).is_err() || (0..b).any(|j| lp[j]!=j) { return false }
+    // Match the root of the original 256-column LU panel. Its 128-term NN
+    // update on complete row tiles uses 64+64 on AVX2, one dot otherwise.
+    // A single right solve would change that grouping on short row strips.
+    let h=b/2;
+    let (x,y)=p.split_at_mut(m*h);
+    let solve=|u:&[T],r:&mut [T]| trsm(ColMajor,crate::Side::Right,Uplo::Upper,NoTrans,Diag::NonUnit,m-b,h,one,u,b,&mut r[b..],m);
+    solve(&d,x);
+    let jobs=Mutex::new(y.chunks_mut(8*m).zip(d[b*h..].chunks(8*b)));
+    pool::run(t,&|| loop {
+        let Some((r,u))=jobs.lock().unwrap().next() else { break };
+        (o.0)(ColMajor,NoTrans,NoTrans,m-b,8,h,zero-one,&x[b..],m,u,b,one,&mut r[b..],m);
+    });
+    solve(&d[h*(b+1)..],y);
+    let valid=AtomicBool::new(true);
+    let jobs=Mutex::new(p.chunks_mut(8*m).zip(d.chunks(8*b)).enumerate());
+    pool::run(t,&|| loop {
+        let Some((q,(cols,tile)))=jobs.lock().unwrap().next() else { break };
+        for (i,(c,x)) in cols.chunks_mut(m).zip(tile.chunks(b)).enumerate() {
+            c[..b].copy_from_slice(x);
+            let (u,l)=c.split_at(8*q+i+1);
+            if !u.iter().all(|&x| x-x==zero) || !l.iter().all(|&x| abs(x)<one) { valid.store(false,Relaxed); break }
+        }
+    });
+    if !valid.into_inner() { return false }
+    let jobs=Mutex::new(p.chunks(8*m).zip(a.chunks_mut(8*lda)));
+    pool::run(t,&|| loop {
+        let Some((buf,cols))=jobs.lock().unwrap().next() else { break };
+        for (x,y) in buf.chunks(m).zip(cols.chunks_mut(lda)) { y[..m].copy_from_slice(x); }
+    });
+    true
+}
+
+#[test]
+fn predicted_panel_keeps_half_ulp_updates_and_rejects_ties() {
+    let (m,ld)=(1024,1027);
+    let mut a=vec![0.;255*ld+m];
+    for j in 0..256 { a[j*(ld+1)]=1.; }
+    for j in [0,64] { a[512+j*ld]=2f64.powi(-30); a[j+128*ld]=2f64.powi(-26); }
+    a[512+128*ld]=3./16.;
+    let (mut control,mut piv)=(a.clone(),vec![0;256]);
+    rec(O64,&mut Vec::new(),m,256,&mut control,ld,&mut piv).unwrap();
+    assert!(predicted_panel(O64,&mut Vec::new(),m,&mut a,ld,&piv));
+    assert_eq!(a,control);
+    a[512]=1.; let before=a.clone();
+    assert!(!predicted_panel(O64,&mut Vec::new(),m,&mut a,ld,&piv));
+    assert_eq!(a,before);
 }

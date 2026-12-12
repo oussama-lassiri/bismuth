@@ -1550,7 +1550,134 @@ Three 24-core runs of the integrated build, using separate method medians and th
 | General dense | 4096 | Inverse mixed IR from A † | 456.390 | 900.632 | 0.507× | 1.347e-16 | 6.637e-17 |
 | General dense | 4096 | Inverse checked f64 from A † | 456.390 | 481.603 | 0.948× | 1.347e-16 | 6.267e-17 |
 
+## Row 150 (P-L10) verify predicted LU pivots one panel at a time (P-L10)
+
+2026-12-12 · P-L10 on e5c8f5b · tested tree `a15a6a2492` · load 1.74 · gate PASS 120/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.98 / 174.51. Predict swaps for strongly column-dominant square matrices up to row permutation with at least eight workers, complete 16-row tiles and 1024–8192 rows. The precheck is only a prediction. A tentative 256-column panel must keep every block pivot, every upper entry must be finite and each multiplier must have magnitude strictly below one. A miss or tie leaves the panel untouched for the ordinary pivot scan. The two half solves keep the original NN reduction split. At 4096 in f64 the existing U12 scratch rises from 7.5 to 8 MiB, plus a 512 KiB diagonal tile and the solve workers’ temporary storage.
+
+Sol verified both the corrected grouping and the refusal path. Scratch comparisons against the previous build found identical pivots and factors on 20 cases per precision with eight workers, comparing exceptional NaNs by class. The largest relative reconstruction errors were 7.23e-16 for f64 and 3.08e-7 for f32. Separate checks forced a wrong prediction, a tied pivot and late singularities on minimal padded storage. The new half-ULP regression fails with the original single right solve. The candidate timing executable and the gate executable have the same code section (SHA-256 prefix `46e4add4e9cd946c`).
+
+The target was the geometric mean of the three 24-core GETRF rows. Relative to P-L8 (3.003 / 13.456 / 79.773 ms), throughput rose 3.40%. The 1024 case alone was 3.6% slower. Against three fresh controls from e5c8f5b the 1024 result was flat and the two larger rows improved. The three 1024 measurements were 4.684, 3.059 and 3.115 ms. The high first result remains in the series. These inputs are permuted dominant matrices. Other matrices use regular partial pivoting if screening fails.
+
+Paired controls L10vBase1-24c,L10vBase2-24c,L10vBase3-24c against L10e-24c,L10eb-24c,L10ec-24c. Geometric mean throughput change +3.46% across 11 shapes. All measurements retained.
+GETRF f64, 24 (24c) at 1024 / 2048 / 4096 (+6.13%). Median ms before 3.118 / 13.784 / 81.104, after 3.115 / 12.360 / 75.731, OpenBLAS 3.765 / 16.305 / 101.250. Largest reported error 4.76e-16.
+GESV f64, 24 (24c) at 1024 / 2048 / 4096 (+6.59%). Median ms before 3.311 / 15.121 / 83.615, after 3.245 / 13.299 / 80.092, OpenBLAS 3.815 / 17.021 / 114.685. Largest reported error 4.99e-16.
+GETRI f64, 24 (24c) at 1024 / 2048 / 4096 (-0.99%). Median ms before 4.227 / 20.730 / 146.966, after 4.136 / 21.385 / 150.000, OpenBLAS 8.764 / 52.588 / 363.215. Largest reported error 1.25e-15.
+INVERSE f64, 24 (24c) at 2048 / 4096 (+1.72%). Median ms before 34.095 / 223.971, after 32.716 / 225.575, OpenBLAS 69.118 / 467.382. Largest reported error 1.2e-15.
+
+Control solve and inverse results
+
+24 (24c), 3 runs. Times are medians, residuals are maxima over the checked outputs. No checked output reported fallback. † marks low utilization in at least one run.
+
+| n | Operation | Precision | OpenBLAS f64 ms | Bismuth ms | Speedup | Maximum relative residual |
+|---:|:---|:---|---:|---:|---:|---:|
+| 2048 | Solve | Pure f64 † | 17.288 | 15.121 | 1.143× | 3.882e-16 |
+| 2048 | Solve | Verified IR † | 17.288 | 10.725 | 1.612× | 6.438e-16 |
+| 2048 | Inverse from A | Pure f64 † | 68.697 | 34.095 | 2.015× | 8.715e-16 |
+| 2048 | Inverse from A | Verified IR † | 68.697 | 97.494 | 0.705× | 1.422e-15 |
+| 4096 | Solve | Pure f64 † | 106.228 | 83.615 | 1.270× | 4.989e-16 |
+| 4096 | Solve | Verified IR † | 106.228 | 56.848 | 1.869× | 7.309e-16 |
+| 4096 | Inverse from A | Pure f64 † | 478.406 | 223.971 | 2.136× | 1.197e-15 |
+| 4096 | Inverse from A | Verified IR | 478.406 | 575.424 | 0.831× | 1.873e-15 |
+
+Corrected panel results
+
+24 (24c), 3 runs. Times are medians, residuals are maxima over the checked outputs. No checked output reported fallback. † marks low utilization in at least one run.
+
+| n | Operation | Precision | OpenBLAS f64 ms | Bismuth ms | Speedup | Maximum relative residual |
+|---:|:---|:---|---:|---:|---:|---:|
+| 2048 | Solve | Pure f64 † | 17.021 | 13.299 | 1.280× | 3.882e-16 |
+| 2048 | Solve | Verified IR † | 17.021 | 11.220 | 1.517× | 6.438e-16 |
+| 2048 | Inverse from A | Pure f64 † | 69.118 | 32.716 | 2.113× | 8.715e-16 |
+| 2048 | Inverse from A | Verified IR † | 69.118 | 99.342 | 0.696× | 1.422e-15 |
+| 4096 | Solve | Pure f64 † | 114.685 | 80.092 | 1.432× | 4.989e-16 |
+| 4096 | Solve | Verified IR † | 114.685 | 66.893 | 1.714× | 7.309e-16 |
+| 4096 | Inverse from A | Pure f64 † | 467.382 | 225.575 | 2.072× | 1.197e-15 |
+| 4096 | Inverse from A | Verified IR | 467.382 | 554.415 | 0.843× | 1.873e-15 |
+
+
+The separate integrated gate run took 3.032 / 12.163 / 76.756 ms against OpenBLAS 3.774 / 17.020 / 107.639, maximum error 4.761e-16. Mixed solve time at 4096 varied from 55.997 to 66.953 ms in the candidate series and fell back to 55.290 ms in the gate run. Its ordered f32 seed factors only 256-wide or smaller diagonal tiles, outside this dispatch. Keep the slower three-run median when comparing these series.
+
+24 (24c), 1 run. Times are medians, residuals are maxima over the checked outputs. No checked output reported fallback. † marks low utilization in at least one run.
+
+| n | Operation | Precision | OpenBLAS f64 ms | Bismuth ms | Speedup | Maximum relative residual |
+|---:|:---|:---|---:|---:|---:|---:|
+| 2048 | Solve | Pure f64 † | 16.768 | 13.387 | 1.253× | 3.882e-16 |
+| 2048 | Solve | Verified IR † | 16.768 | 10.552 | 1.589× | 6.438e-16 |
+| 2048 | Inverse from A | Pure f64 | 68.690 | 32.859 | 2.090× | 8.715e-16 |
+| 2048 | Inverse from A | Verified IR | 68.690 | 94.745 | 0.725× | 1.422e-15 |
+| 4096 | Solve | Pure f64 † | 114.350 | 80.491 | 1.421× | 4.989e-16 |
+| 4096 | Solve | Verified IR † | 114.350 | 55.290 | 2.068× | 7.309e-16 |
+| 4096 | Inverse from A | Pure f64 † | 464.032 | 227.678 | 2.038× | 1.197e-15 |
+| 4096 | Inverse from A | Verified IR | 464.032 | 552.264 | 0.840× | 1.873e-15 |
+
 ## Killed hypotheses
+
+- L9, full-copy pivot prediction. On 24 cores, f64 GETRF at 1024 / 2048 / 4096 took 6.463 / 19.740 / 118.369 ms against 3.054 / 13.767 / 81.138 before, a 39.1% geometric throughput loss. Its 4096-square trial also added a 128 MiB matrix plus panel scratch. Discarded the full copy. The first L10 panel prototype passed residual checks and averaged 14.53% higher GETRF throughput, but one right solve rounded away a half-ULP term in a different order. Only the corrected, two-half solve qualifies. The four supplementary tables below retain the unshipped solver trials and their controls.
+
+<details><summary>Unshipped LU experiments and their independent solve and inverse checks</summary>
+
+L9 full-copy control
+
+24 (24c), 1 run. Times are medians, residuals are maxima over the checked outputs. No checked output reported fallback. † marks low utilization in at least one run.
+
+| n | Operation | Precision | OpenBLAS f64 ms | Bismuth ms | Speedup | Maximum relative residual |
+|---:|:---|:---|---:|---:|---:|---:|
+| 2048 | Solve | Pure f64 † | 17.050 | 14.665 | 1.163× | 3.882e-16 |
+| 2048 | Solve | Verified IR † | 17.050 | 10.463 | 1.630× | 6.438e-16 |
+| 2048 | Inverse from A | Pure f64 † | 69.535 | 34.368 | 2.023× | 8.715e-16 |
+| 2048 | Inverse from A | Verified IR † | 69.535 | 97.608 | 0.712× | 1.422e-15 |
+| 4096 | Solve | Pure f64 † | 129.992 | 108.929 | 1.193× | 4.989e-16 |
+| 4096 | Solve | Verified IR † | 129.992 | 55.033 | 2.362× | 7.309e-16 |
+| 4096 | Inverse from A | Pure f64 † | 548.492 | 230.367 | 2.381× | 1.197e-15 |
+| 4096 | Inverse from A | Verified IR | 548.492 | 629.945 | 0.871× | 1.873e-15 |
+
+L9 full-copy trial
+
+24 (24c), 1 run. Times are medians, residuals are maxima over the checked outputs. No checked output reported fallback. † marks low utilization in at least one run.
+
+| n | Operation | Precision | OpenBLAS f64 ms | Bismuth ms | Speedup | Maximum relative residual |
+|---:|:---|:---|---:|---:|---:|---:|
+| 2048 | Solve | Pure f64 † | 16.896 | 20.840 | 0.811× | 3.882e-16 |
+| 2048 | Solve | Verified IR † | 16.896 | 10.785 | 1.567× | 6.438e-16 |
+| 2048 | Inverse from A | Pure f64 † | 69.218 | 41.803 | 1.656× | 8.717e-16 |
+| 2048 | Inverse from A | Verified IR † | 69.218 | 102.093 | 0.678× | 1.414e-15 |
+| 4096 | Solve | Pure f64 † | 116.188 | 125.856 | 0.923× | 4.989e-16 |
+| 4096 | Solve | Verified IR † | 116.188 | 55.346 | 2.099× | 7.309e-16 |
+| 4096 | Inverse from A | Pure f64 † | 546.079 | 269.564 | 2.026× | 1.197e-15 |
+| 4096 | Inverse from A | Verified IR | 546.079 | 678.035 | 0.805× | 1.547e-15 |
+
+L10 initial panel control
+
+24 (24c), 3 runs. Times are medians, residuals are maxima over the checked outputs. No checked output reported fallback. † marks low utilization in at least one run.
+
+| n | Operation | Precision | OpenBLAS f64 ms | Bismuth ms | Speedup | Maximum relative residual |
+|---:|:---|:---|---:|---:|---:|---:|
+| 2048 | Solve | Pure f64 † | 17.288 | 15.121 | 1.143× | 3.882e-16 |
+| 2048 | Solve | Verified IR † | 17.288 | 10.725 | 1.612× | 6.438e-16 |
+| 2048 | Inverse from A | Pure f64 † | 68.697 | 34.095 | 2.015× | 8.715e-16 |
+| 2048 | Inverse from A | Verified IR † | 68.697 | 97.494 | 0.705× | 1.422e-15 |
+| 4096 | Solve | Pure f64 † | 106.228 | 83.615 | 1.270× | 4.989e-16 |
+| 4096 | Solve | Verified IR † | 106.228 | 56.848 | 1.869× | 7.309e-16 |
+| 4096 | Inverse from A | Pure f64 † | 478.406 | 223.971 | 2.136× | 1.197e-15 |
+| 4096 | Inverse from A | Verified IR | 478.406 | 575.424 | 0.831× | 1.873e-15 |
+
+L10 before the reduction-order repair
+
+24 (24c), 3 runs. Times are medians, residuals are maxima over the checked outputs. No checked output reported fallback. † marks low utilization in at least one run.
+
+| n | Operation | Precision | OpenBLAS f64 ms | Bismuth ms | Speedup | Maximum relative residual |
+|---:|:---|:---|---:|---:|---:|---:|
+| 2048 | Solve | Pure f64 † | 17.418 | 12.751 | 1.366× | 3.883e-16 |
+| 2048 | Solve | Verified IR † | 17.418 | 12.452 | 1.399× | 6.438e-16 |
+| 2048 | Inverse from A | Pure f64 † | 79.632 | 31.963 | 2.491× | 8.716e-16 |
+| 2048 | Inverse from A | Verified IR † | 79.632 | 119.941 | 0.664× | 1.418e-15 |
+| 4096 | Solve | Pure f64 † | 110.935 | 79.772 | 1.391× | 4.989e-16 |
+| 4096 | Solve | Verified IR † | 110.935 | 55.501 | 1.999× | 7.309e-16 |
+| 4096 | Inverse from A | Pure f64 † | 463.659 | 224.699 | 2.063× | 1.197e-15 |
+| 4096 | Inverse from A | Verified IR | 463.659 | 557.330 | 0.832× | 1.615e-15 |
+
+</details>
 
 - T52 staged each small diagonal leaf and the untransposed f32 off-diagonal updates once per 64/128-row solve. A short sequence of completed subtrees retained the original update order. All 160 cases per precision and worker setting matched bitwise on one and eight workers. Sol found no static blocker. One-core f32 TRSM at 1024 / 2048 / 4096 took 7.509 / 56.789 / 424.847 ms versus the 7.541 / 55.423 / 425.933 controls and OpenBLAS 7.225 / 53.494 / 414.973 ms. Geometric throughput fell 0.58% and the 51 new lines missed the threshold. Dropped.
 
