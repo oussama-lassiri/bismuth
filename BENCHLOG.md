@@ -1371,7 +1371,46 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.54 / 174.73. Conformance cha
 TRSM f64, 1 (1t) at 1024 / 2048 / 4096 (-0.53%). Median ms before 15.586 / 115.425 / 894.347, after 15.600 / 117.034 / 895.411, OpenBLAS 16.303 / 121.870 / 940.519. Largest reported error 1.1e-15.
 TRSM f32, 1 (1t) at 1024 / 2048 / 4096 (-0.71%). Median ms before 7.541 / 55.423 / 425.933, after 7.604 / 56.214 / 425.519, OpenBLAS 7.204 / 53.929 / 412.525. Largest reported error 4.7e-07.
 
+## Row 140 (P-Z51) share packed complex LU planes and skip proved multiplier scans
+
+2026-12-12 · P-Z51 on a619859 · tested tree `34af852587` · load 4.29 · gate PASS 120/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.70 / 173.31. Two joined passes prepare three planes per input and subtract complete 32×16 or 16×16 tiles with the existing real kernels. Full range checks precede any writes. LU can reuse its multiplier proof. A failed bound returns to the original path. Targeted 24-core ZGETRF gained 9.13% against P-Z45 and 10.54% against P-Tscan in alternating pairs. This clears the 3% threshold. Source and bounds reviewed. Each of 202 targeted, 1,021 solve and 640 factor cases matched at one and eight workers. The cancellation checks detect an incorrect 128-term split, a skipped range decision and a bad panel origin. The inverse never enters this new source-row dispatch, but the 4096 control showed large variation. Keep all observations. The separate upper-triangular optimization is required for publication of this group.
+
+Paired controls Z51vBase1-24c,Z51vBase2-24c,Z51vBase3-24c against P-Z51-24c,Z51vTrial2-24c,Z51vTrial3-24c. Geometric mean throughput change +2.44% across 6 shapes. All measurements retained.
+ZGETRF c64, 24 (24c) at 1024 / 2048 / 4096 (+10.54%). Median ms before 11.767 / 51.786 / 302.819, after 9.724 / 48.158 / 291.743, OpenBLAS 10.198 / 48.433 / 344.452. Largest reported error 1.54e-13.
+ZGETRI c64, 24 (24c) at 1024 / 2048 / 4096 (-5.06%). Median ms before 16.195 / 91.566 / 613.071, after 16.461 / 92.693 / 696.321, OpenBLAS 17.478 / 108.164 / 794.413. Largest reported error 7.25e-15.
+Paired controls Z45vTrial1-24c,Z45vTrial2-24c,Z45vTrial3-24c against P-Z51-24c,Z51vTrial2-24c,Z51vTrial3-24c. Geometric mean throughput change +1.58% across 6 shapes. All measurements retained.
+ZGETRF c64, 24 (24c) at 1024 / 2048 / 4096 (+9.13%). Median ms before 11.246 / 51.676 / 305.500, after 9.724 / 48.158 / 291.743, OpenBLAS 10.198 / 48.433 / 344.452. Largest reported error 1.54e-13.
+ZGETRI c64, 24 (24c) at 1024 / 2048 / 4096 (-5.44%). Median ms before 16.138 / 94.826 / 586.950, after 16.461 / 92.693 / 696.321, OpenBLAS 17.478 / 108.164 / 794.413. Largest reported error 7.25e-15.
+
+Paired controls Z51vBase1-1t,Z51vBase2-1t,Z51vBase3-1t against Z51vTrial1-1t,Z51vTrial2-1t,Z51vTrial3-1t. Geometric mean throughput change +0.76% across 6 shapes. All measurements retained.
+ZGETRF c64, 1 (1t) at 1024 / 2048 / 4096 (+1.53%). Median ms before 42.935 / 281.274 / 2022.518, after 41.021 / 280.477 / 2028.087, OpenBLAS 39.561 / 310.697 / 2242.739. Largest reported error 1.52e-13.
+ZGETRI c64, 1 (1t) at 1024 / 2048 / 4096 (-0.01%). Median ms before 85.253 / 569.718 / 4084.225, after 85.519 / 567.611 / 4087.938, OpenBLAS 86.242 / 653.645 / 5085.944. Largest reported error 7.27e-15.
+
 ## Killed hypotheses
+
+- Z48a used one shared maximum while packing complex LU operands. A 24-core screen measured 10.085 / 51.008 / 297.740 ms for 1024 / 2048 / 4096. Independent four-lane maxima in Z48b improved the first two median times to 9.969 / 48.384 ms over three alternating pairs against 11.412 / 52.211 ms on a1086a0. The untouched 4096 inverse control varied from 591 to 696 ms, with a 15% median loss. The 1T 1024 factorization rose from 40.988 to 41.718 ms. Rejected that build. The separate multiplier-bound experiment uses the subsequent P-Z45 invariant.
+- Z49 also applied the packed tiles on one worker. Complex LU measured 41.517 / 293.126 / 2075.723 ms, down 2.40% in throughput from the 07097fb control. Keep the existing serial path.
+- IR9 reconstructed the f64 iterate in the correction buffer from the original f32 inverse. All 98 inverse and rejection cases matched on one and eight workers. The two-size 24-core inverse throughput fell 3.47% against the three P-IR8 controls. The earlier fused write and reset trial IR7 also missed. Retired both under the same verification criteria.
+
+Isolated timing protocol, 24 cores. Each entry gives milliseconds and Bismuth’s independent normalized residual.
+
+| n | Operation | OpenBLAS f64 ms | Bismuth pure f64 ms, residual | Bismuth verified IR ms, residual |
+|---:|:---|---:|---:|---:|
+| 2048 | Solve | 16.976 | 14.788, 3.882e-16 | 11.822, 6.446e-16 |
+| 2048 | Inverse from A | 69.342 | 34.011, 8.717e-16 | 100.370, 1.491e-15 |
+| 4096 | Solve | 114.425 | 84.358, 4.989e-16 | 72.942, 6.881e-16 |
+| 4096 | Inverse from A | 468.461 | 228.329, 1.197e-15 | 570.020, 1.803e-15 |
+
+- P20, co-pack A and B in 24-row groups for narrow one-core diagonal SYRK. Exact on 148 cases per precision. One-core POTRF 6.119 / 43.001 / 323.574 ms vs P15c three-base medians 6.182 / 42.939 / 311.114. The largest size regressed 4% in latency and the three-size geomean slowed 1.01%. Rejected.
+- Z50, extend the serial upper-right zero cut by splitting multiplies into smaller full-width GEMMs on multiple workers. One 24c ZGETRI suite slowed 4.35% vs P-Z45, with 4096 at 681.624 ms. The same run was slow in untouched ZGETRF at 368.558 ms. Retain the data and test a different approach, pruning the work inside the original blocked multiply.
+- P21, reuse the eight-stream contiguous B packer in serial SYRK. All 148 Cholesky cases per precision bitwise exact. POTRF 6.107 / 43.202 / 316.512 ms against 6.182 / 42.939 / 311.114. Geometric mean −0.37%. The two one-core packing trials stop here.
+- R5 and R6, direct 16×3 subtraction on f64 right TRSM with and without a staged 16×64 A block. R5 POTRF 6.222 / 44.801 / 316.832 ms on one core versus 6.182 / 42.939 / 311.114 (−2.21%). R6 produced 810 exact right solves, 148 bitwise Cholesky matches per type and 12 FMAs without spills in the added kernel. The proposal needed 0.27 / 0.65 ms saved at 1024 / 2048. Three alternating pairs saved 0.141 / 0.186 ms. Neither merits a new kernel.
+Paired controls R6vBase1-1t,R6vBase2-1t,R6vBase3-1t against R6vTrial1-1t,R6vTrial2-1t,R6vTrial3-1t. Geometric mean throughput change +0.45% across 6 shapes. All measurements retained.
+POTRF f64, 1 (1t) at 1024 / 2048 / 4096 (+0.94%). Median ms before 6.140 / 42.792 / 312.464, after 5.999 / 42.606 / 312.318, OpenBLAS 5.722 / 41.825 / 317.277. Largest reported error 4.89e-16.
+POTRI f64, 1 (1t) at 1024 / 2048 / 4096 (-0.03%). Median ms before 12.532 / 88.070 / 622.975, after 12.554 / 88.194 / 621.659, OpenBLAS 13.534 / 89.938 / 671.800. Largest reported error 1.72e-15.
+
+- Qlead and Qnear varied the f32 A-panel hint distance from the existing 512 bytes to 1,024 and 256. Six alternating 8P trials per variant compared three candidate observations with three unmodified controls. Qlead moved 1024 f64 / f32 and 2048 f64 / f32 by +0.48 / +0.43 / +0.39 / −0.36%. Qnear moved them by −0.15 / −0.17 / −6.44 / +0.59%. The last comparison used 1191.45 vs 1198.51 GFLOP/s at 2048 f32. Frequency dips affected both controls and trials. No consistent improvement. Keep the 512-byte hint.
 
 - QwideIn. A packed f32 8×12 kernel paired adjacent B broadcasts and used no SIMD stack slots in assembly or disassembly. All 8064 scalar kernel cases and 440 full-buffer cases at each worker count matched. The extra specialization grew executable text by 31,064 bytes. Eight-core f32 throughput at 1024³ and 2048³ fell 1.6% and 1.5% to 1122.55 and 1163.92 GFLOP/s over three runs. This fails the complexity requirement. Dropped the isolated trial.
 - Z46. On one worker, fusing the three complex sums for short, wide substitutions passed 1,021 exact checks at both one and eight workers. ZGETRF took 43.567 / 283.789 / 2079.558 ms, down 2.98% versus RecentFair. Kept the wide update on dense real GEMMs.
