@@ -1213,7 +1213,19 @@ Paired controls P-Z32t-24c,P-Z32t2-24c,P-Z32t3-24c against P-Z34v-24c,P-Z34v2-24
 ZGETRF c64, 24 (24c) at 1024 / 2048 / 4096 (+0.19%). Median ms before 11.626 / 53.281 / 307.716, after 11.597 / 53.292 / 306.664, OpenBLAS 10.155 / 48.502 / 344.833. Largest reported error 1.54e-13.
 ZGETRI c64, 24 (24c) at 1024 / 2048 / 4096 (+2.28%). Median ms before 17.326 / 92.750 / 587.671, after 16.036 / 93.250 / 590.258, OpenBLAS 17.577 / 108.597 / 793.227. Largest reported error 7.25e-15.
 
+## Row 130 (P-Repeats) validate three complete throughput runs from any checkout
+
+2026-12-12 · P-Repeats on 07097fb · tested tree `4e089cc4f8` · load 6.18 · gate PASS 49/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.79 / 174.63. The companion script forwards the LOC cap, runs the frozen gate, runs two more identical Cargo invocations and retains all three raw logs. Only MULTIRUN PASS verifies all 78 samples. Tested a one-line cap, missing, duplicate, nonfinite and wrong-thread inputs. Each failed. All 26 saved medians reproduced. The solver and throughput binaries are unchanged. This host gave 23/26 wins. Paired medians follow, OpenBLAS then Bismuth in GFLOP/s.
+
+
+
 ## Killed hypotheses
+
+- Qt1a replaced L1 lookahead by L2 hints. The six-run interleaved comparison on eight P-cores lost 1.71%, 1.86%, 1.83% and 1.48% in 1024 f64/f32 and 2048 f64/f32 order. Both kernels were spill-free. Preserve L1 prefetch.
+- T36 specialized packed single-precision TRSM subtraction. One-core times were 7.484 / 55.594 / 424.277 ms at 1024 / 2048 / 4096 vs 7.541 / 55.423 / 425.933. The +0.28% change did not justify the new kernel.
+- P16 split the 192-column right solve into in-place strips. One-core POTRF 6.182 / 42.912 / 308.900 ms changed +0.68% vs P-P12 and lost the two smaller sizes. Combined with the P14 scratch-copy attempt, this ends the strip experiment.
+- Z38 specialized magnitude extraction. Against the 07097fb suite, 24-core complex LU fell 1.99% and inverse from factors rose 4.79% with a slow 4096 control. Z39 vectorized short updates. It gained only 0.54% on LU vs the three P-Z34v controls, regressed 1024 to 11.778 ms from 11.597 and did not link its kernel in the gate executable. Neither was accepted.
 
 - Z34u extended the 128-column complex inverse strip path through 4096 rows. Three runs cut 1024 from 17.326 to 16.152 ms but raised 4096 from 587.671 to 596.603. The accepted version keeps the old schedule above 2048.
 - Z35 composed deferred complex LU pivot swaps into cycles. All 15 minimum-length and padded probes matched at one and eight workers. Even with about 30% fewer row moves on eligible replays, 24-core ZGETRF took 11.597 / 53.961 / 304.983 ms versus 11.626 / 53.281 / 307.716 (−0.04% overall). It missed the 3% threshold, so the simpler ordered replay stays.
