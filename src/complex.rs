@@ -364,6 +364,31 @@ fn gemm3m<T>(real: Real<T>, scratch: &'static std::thread::LocalKey<RefCell<Vec<
             }
             return;
         }
+        // A wide NN product with 65..128 terms must stay wider than tall
+        // to retain its single reduction. If column strips would leave workers
+        // idle, keep all columns and distribute whole row tiles of each plane.
+        const H: usize = 16;
+        if spread && (65..=128).contains(&k) && n > m && m >= 64 && m%H == 0
+            && 3*(n/(m+4)) < crate::pool::threads() {
+            each(true, pc.chunks_mut(H*n), |q, tile| {
+                let (p,r) = (q/(m/H), (q%(m/H))*H);
+                real(Layout::ColMajor, rt(ta), rt(tb), H, n, k, one, &pa[p*sa+r..][..(k-1)*ar+H], ar,
+                    &pb[p*sb..][..sb], br, zero, tile, H);
+            });
+            each(true, c.chunks_mut(cn*ldc).take(n.div_ceil(cn)), |q, cols| {
+                for (j,col) in cols.chunks_mut(ldc).take(cn.min(n-q*cn)).enumerate() {
+                    for (t,x) in col[..m].chunks_mut(H).enumerate() {
+                        let j0 = (t*n+q*cn+j)*H;
+                        for (l,v) in x.iter_mut().enumerate() {
+                            let i = j0+l;
+                            let (r,d) = (pc[i],pc[mn+i]);
+                            *v = ax(prior(v),r-d,pc[2*mn+i]-r-d);
+                        }
+                    }
+                }
+            });
+            return
+        }
         if spread {
             // Preserve blis::gemm's reduction boundaries. For k=65..128 a wide direct
             // product must stay wider than m (otherwise direct uses 64-term chunks).
@@ -456,8 +481,10 @@ fn full_range_and_real_reduction_boundaries() {
     use CTranspose::NoTrans;
     // A partial last slab, two 64-wide partials versus a continuous sum, and a
     // packed product that must not turn into the n <= 32 direct case.
-    for (m, n, k) in [(128, 524, 128), (256, 124, 128), (128, 132, 256), (129, 260, 96), (576, 60, 128)] {
-        let (a, mut b) = (vec![[1., 0.]; m * k], vec![[0., 0.]; n * k]);
+    for (m, n, k) in [(128, 136, 128), (128, 524, 128), (256, 124, 128), (128, 132, 256),
+                       (129, 260, 96), (576, 60, 128)] {
+        let a: Vec<_> = (0..m*k).map(|p| [1. + (p%m) as f64, 0.]).collect();
+        let mut b = vec![[0., 0.]; n * k];
         for (j, col) in b.chunks_mut(k).enumerate() {
             let h = 2f64.powi(55);
             (col[0][0], col[64][0], col[65][0]) = if j % 2 == 0 { (h, -h, 1.) } else { (1., h, -h) };

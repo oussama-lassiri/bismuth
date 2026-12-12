@@ -1126,7 +1126,18 @@ Paired controls T28g0-1t,T28g0b-1t,T28g0c-1t against T28g1-1t,T28g1b-1t,T28g1c-1
 TRSM f64, 1 (1t) at 1024 / 2048 / 4096 (+0.05%). Median ms before 15.735 / 115.779 / 896.456, after 15.716 / 115.723 / 896.691, OpenBLAS 16.288 / 121.231 / 939.027. Largest reported error 1.1e-15.
 TRSM f32, 1 (1t) at 1024 / 2048 / 4096 (+0.49%). Median ms before 7.811 / 57.534 / 425.984, after 7.696 / 57.394 / 427.136, OpenBLAS 7.216 / 54.033 / 411.185. Largest reported error 4.7e-07.
 
+## Row 122 (P-Z29t) distribute wide complex updates across intact reduction rows
+
+2026-12-12 · P-Z29t on 648c11d · tested tree `bb1ec583d9` · load 2.99 · gate PASS 31/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 86.11 / 174.54. On short wide products with 65 through 128 terms, splitting the RHS too narrowly changes the real GEMM accumulation order. Assigning rows instead keeps the one continuous reduction and exposes more jobs. The new cancellation case has row-dependent input and minimal storage. The standalone comparison matched 1,021 cases at one and eight workers. The primary target is the 24-core complex factorization. The 1024 and 2048 factorization and 1024 inverse remain behind OpenBLAS.
+
+Paired controls P-Z28local-24c,P-Z28local2-24c,P-Z28local3-24c against P-Z29t-24c,P-Z29t2-24c,P-Z29t3-24c. Geometric mean throughput change +2.43% across 6 shapes. All measurements retained.
+ZGETRF c64, 24 (24c) at 1024 / 2048 / 4096 (+3.46%). Median ms before 12.289 / 54.467 / 315.194, after 11.492 / 54.130 / 306.245, OpenBLAS 9.876 / 48.721 / 349.640. Largest reported error 1.54e-13.
+ZGETRI c64, 24 (24c) at 1024 / 2048 / 4096 (+1.42%). Median ms before 20.059 / 99.449 / 595.914, after 19.150 / 99.612 / 597.417, OpenBLAS 17.432 / 107.896 / 800.373. Largest reported error 7.25e-15.
+
 ## Killed hypotheses
+
+- QBwarm prefetched B toward L2 one reduction ahead during the existing A stream. All 20 symbols passed spill scans in compiler assembly and the final binary. Both precisions agreed exactly in 96 comparisons at one and eight workers. The four 8P medians were 559.73, 1128.92, 467.86 and 1175.19 GFLOP/s, −5.10% geometric mean versus P-Qstrip. Even setting aside the unusually slow 2048 f64 pair, both f32 pairs regressed.
 
 - Qown kept each participant near the band containing its A packs across K phases, retaining work stealing. The one- and eight-worker probes matched 96 outputs per type. Three 8P repeats gave 558.43 / 1134.02 GFLOP/s at 1024 and 567.30 / 1176.54 at 2048, −0.33% overall relative to P-Qstrip. Three of the four rows regressed.
 
