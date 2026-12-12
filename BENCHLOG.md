@@ -797,7 +797,17 @@ Isolated timing protocol, 24 cores. Each entry gives milliseconds and Bismuth’
 | 4096 | Solve | 107.557 | 95.588, 4.989e-16 | 64.096, 6.881e-16 |
 | 4096 | Inverse from A | 468.929 | 304.767, 1.197e-15 | 574.026, 1.803e-15 |
 
+## Row 81 (P-H5r) omit zero rectangles in triangular inversion and protect extreme products
+
+2026-12-12 · P-H5r on f199d7d · tested tree `6fd81298aa` · load 2.74 · gate PASS 120/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.89 / 171.68. Both triangles use the backend's balanced panel boundaries. Exceptional inputs switch to exponent-aligned products with one final rounding of the quotient. Verified representable underflow, overflow and cancellation cases on the original minimum-length storage. Net +90 code lines. Paired controls P-G18-1t against P-H5r-1t. Geometric mean throughput change +15.91% across 3 shapes. All measurements retained.
+POTRI f64, 1 (1t) at 1024 / 2048 / 4096 (+15.91%). Median ms before 17.640 / 125.164 / 906.657, after 16.941 / 106.926 / 709.641, OpenBLAS 13.164 / 89.949 / 666.115. Largest reported error 1.28e-15.
+
 ## Killed hypotheses
+
+- H2, H2b. Two solves in place of triangular inversion products lost representable f32 terms. At n=33 with diagonal 1e-4, 1e8, 1e-8 on rows 0,16,17 the first solve rounded 2e-46 to zero. A fourth-power screen did not catch the loss. Rejected before timing.
+- Hfix and H3guard. Per-term scaling could turn a cancelling dot into infinity minus infinity. A 288-row case also overflowed only under split accumulation. These failed review before timing. The replacement computes the exceptional-range sum in an integer accumulator and rounds the quotient once.
+- POTRF width searches. Varying parallel panels (P2) lost 0.67%, and single-worker variable width (SS1) lost 4.63%. SY4 applied packed SYRK directly to one-panel Schur updates with nonzero beta and lost 10.64% against P2 on 24 cores. Kept the prior factorization.
 
 - IR45, in-place swaps for every initial iterate. The gate passed, but the paired 24-core solve medians rose from 12.249 / 63.935 ms to 12.520 / 75.999 ms (−9.28% throughput across 2048 / 4096). Verified inverse medians fell from 128.151 / 780.388 to 101.920 / 562.744 ms (+32.05%). IR46 keeps the swap and parallel scan specific to the inverse.
 - I3, bulk LU copies and final slice swaps. Across five 24-core inverse rows the geometric mean fell 3.02%. Retained the existing swaps.

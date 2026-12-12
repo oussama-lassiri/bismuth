@@ -28,10 +28,10 @@ pub fn potrs_f32(uplo: Uplo, n: usize, nrhs: usize, a: &[f32], lda: usize, b: &m
     potrs(&F32, uplo, n, nrhs, a, lda, b, ldb)
 }
 /// Overwrites the factor from [`potrf_f64`] with that triangle of `A^-1`; `Err(j)`, nothing written, on a bad factor
-/// diagonal. Cost: out-of-place TRTRI on GEMM (~n^3/3 FMA) + recursive LAUUM (~n^3/6) and n^2 scratch, vs LAPACK's n^3/3.
-pub fn potri_f64(uplo: Uplo, n: usize, a: &mut [f64], lda: usize) -> Result<(), usize> { potri(&F64, uplo, n, a, lda) }
+/// diagonal. Cost: out-of-place TRTRI on triangular K panels (~n^3/6 FMA) + recursive LAUUM (~n^3/6) and n^2 scratch, vs LAPACK's n^3/3.
+pub fn potri_f64(uplo: Uplo, n: usize, a: &mut [f64], lda: usize) -> Result<(), usize> { potri(&F64, (1e-150, 1e90, |x| x), uplo, n, a, lda) }
 /// Single-precision [`potri_f64`].
-pub fn potri_f32(uplo: Uplo, n: usize, a: &mut [f32], lda: usize) -> Result<(), usize> { potri(&F32, uplo, n, a, lda) }
+pub fn potri_f32(uplo: Uplo, n: usize, a: &mut [f32], lda: usize) -> Result<(), usize> { potri(&F32, (1e-18, 1e6, |x| x as f32), uplo, n, a, lda) }
 fn check(name: &str, len: usize, ld: usize, rows: usize, cols: usize) {
     assert!(ld >= rows.max(1), "bismuth::cholesky: ld{name}={ld} < {}", rows.max(1));
     if rows == 0 || cols == 0 { return }
@@ -123,13 +123,13 @@ fn potrs<T: Copy>(o: &Ops<T>, uplo: Uplo, n: usize, nrhs: usize, a: &[T], lda: u
     let ts = if uplo == Uplo::Lower { [NoTrans, Trans] } else { [Trans, NoTrans] }; // L then L^T; U^T then U
     for t in ts { (o.0)(ColMajor, Side::Left, uplo, t, Diag::NonUnit, n, nrhs, o.4, a, lda, b, ldb) }
 }
-fn potri<T>(o: &Ops<T>, uplo: Uplo, n: usize, a: &mut [T], lda: usize) -> Result<(), usize>
+fn potri<T: Into<f64>>(o: &Ops<T>, range: (f64, f64, fn(f64) -> T), uplo: Uplo, n: usize, a: &mut [T], lda: usize) -> Result<(), usize>
 where T: Copy + PartialOrd + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output = T> {
     let zero = o.4 - o.4; check("A", a.len(), lda, n, n);
     if let Some(j) = (0..n).find(|&j| bad(a[j + j * lda], zero)) { return Err(j) } else if n == 0 { return Ok(()) }
     // W = L^-1 (dense, zero above the diagonal); A^-1 = L^-T L^-1 = U^-1 U^-T = W^T W, either triangle.
     let mut w = vec![zero; n * n];
-    trtri(o, uplo == Uplo::Lower, n, a, lda, &mut w, n);
+    trtri(o, range, uplo == Uplo::Lower, n, a, lda, &mut w, n);
     lauum(o, uplo == Uplo::Lower, n, &w, n, a, lda); Ok(())
 }
 /// The `l` triangle of `C <- W^T W`, `W = [X 0; Y Z]` lower in owned zero-padded scratch: C11 = X^T X + Y^T Y,
@@ -157,28 +157,116 @@ fn trmm<T: Copy + Sub<Output = T>>(o: &Ops<T>, l: bool, m: usize, k: usize, z: &
     g(m1, m2, &z[m1..], &y[m1..], one, c);
     trmm(o, l, m2, k, &z[m1 + m1 * ldz..], ldz, &y[m1..], ldy, &mut c[if l { m1 } else { m1 * ldc }..], ldc);
 }
-/// `W <- L^-1` out of place: invert L11 and L22, then W21 = -X22 (L21 X11) by two GEMMs.
-fn trtri<T>(o: &Ops<T>, l: bool, n: usize, a: &[T], lda: usize, w: &mut [T], ldw: usize)
+/// `W <- L^-1` out of place. Report whether W contains magnitudes outside the GEMM range.
+fn trtri<T: Into<f64>>(o: &Ops<T>, (small, large, cast): (f64, f64, fn(f64) -> T), l: bool, n: usize,
+            a: &[T], lda: usize, w: &mut [T], ldw: usize) -> bool
 where T: Copy + PartialOrd + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output = T> {
     let (one, zero, id) = (o.4, o.4 - o.4, at(l, lda));
+    // Reserve room for two-factor products at the low end and two matrix products at the high end.
+    let wide = |x: T| { let x = x.into().abs(); (x != 0.) & ((x < small) | !(x <= large)) };
+    let wide_slice = |xs: &[T]| xs.iter().fold(false, |risk, &x| risk | wide(x));
     if n <= 32 {
+        let source_wide = (0..n).any(|j| wide_slice(if l { &a[j*lda+j..][..n-j] } else { &a[j*lda..][..j+1] }));
+        let mut inverse_wide = false;
         for j in 0..n {
             w[j + j * ldw] = one / a[id(j, j)];
+            inverse_wide |= wide(w[j + j * ldw]);
             for i in j + 1..n {
                 let d = one / a[id(i,i)];
-                w[i + j * ldw] = (j..i).fold(zero, |s, k|
-                    s - crate::lu::scaled_product(a[id(i,k)], w[k+j*ldw], d, zero));
+                w[i + j * ldw] = if source_wide || inverse_wide || wide(d) {
+                    cast(inverse_dot((j..i).map(|k| (a[id(i,k)], w[k+j*ldw])), a[id(i,i)]))
+                } else {
+                    (j..i).fold(zero, |s, k| s - crate::lu::scaled_product(a[id(i,k)], w[k+j*ldw], d, zero))
+                };
+                inverse_wide |= wide(w[i + j * ldw]);
             }
         }
-        return;
+        return inverse_wide;
     }
     let (n1, n2) = (n / 2 / 16 * 16, n - n / 2 / 16 * 16);
-    trtri(o, l, n1, a, lda, w, ldw);
-    trtri(o, l, n2, &a[n1 + n1 * lda..], lda, &mut w[n1 + n1 * ldw..], ldw);
-    let (mut t, (ta, off)) = (vec![zero; n2 * n1], if l { (NoTrans, n1) } else { (Trans, n1 * lda) }); // L21 = A21 | U12^T
-    (o.2)(ColMajor, ta, NoTrans, n2, n1, n1, one, &a[off..], lda, w, ldw, zero, &mut t, n2);
+    let inverse_wide = trtri(o, (small, large, cast), l, n1, a, lda, w, ldw)
+        | trtri(o, (small, large, cast), l, n2, &a[n1+n1*lda..], lda, &mut w[n1+n1*ldw..], ldw);
+    let (off, rows, cols) = if l { (n1, n2, n1) } else { (n1 * lda, n1, n2) };
+    let wide_cross = |w: &[T]| n < ldw && (0..n1).any(|j| wide_slice(&w[j*ldw+n1..][..n2])); // report to parent only
+    if inverse_wide || (0..cols).any(|j| wide_slice(&a[off+j*lda..][..rows])) {
+        for (j, col) in w.chunks_mut(ldw).take(n1).enumerate() {
+            for i in n1..n {
+                col[i] = cast(inverse_dot((j..i).map(|k| (a[id(i,k)], col[k])), a[id(i,i)]));
+            }
+        }
+        return inverse_wide || wide_cross(w);
+    }
+    // W21 = −W22 (L21 W11). Keep BLIS's balanced K boundaries and skip only whole zero
+    // rectangles. If a separate short tail could select direct NN (64-term chunks), stay dense.
+    let panels = |k: usize| {
+        let kc = if std::mem::size_of::<T>() == 8 { 384 } else { 512 };
+        let b = k.div_ceil(k.div_ceil(kc));
+        let packed = is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma");
+        let step = if !packed || (k-1)%b < 128 { k } else { b };
+        (0..k).step_by(step).map(move |p| (p, step.min(k-p), if p == 0 { zero } else { one }))
+    };
+    let (mut t, ta) = (vec![zero; n2 * n1], if l { NoTrans } else { Trans });
+    for (p, d, beta) in panels(n1) {
+        (o.2)(ColMajor, ta, NoTrans, n2, p+d, d, one, &a[off + p * if l { lda } else { 1 }..], lda,
+              &w[p..], ldw, beta, &mut t, n2);
+    }
     let (w0, w1) = w.split_at_mut(n1 * ldw);
-    (o.2)(ColMajor, NoTrans, NoTrans, n2, n1, n2, zero - one, &w1[n1..], ldw, &t, n2, zero, &mut w0[n1..], ldw);
+    for (p, d, beta) in panels(n2) {
+        (o.2)(ColMajor, NoTrans, NoTrans, n2-p, n1, d, zero-one, &w1[n1+p+p*ldw..], ldw,
+              &t[p..], n2, beta, &mut w0[n1+p..], ldw);
+    }
+    wide_cross(w)
+}
+
+/// For extreme scales, accumulate the dot exactly before dividing. Write |x| = m * 2^(e-1074),
+/// with a 53-bit integer m even for subnormals (no hidden bit then). A product spans at most
+/// three radix-2^64 digits. At most sqrt(isize::MAX) terms fit in a square slice, so each i128
+/// digit has ample headroom and 67 digits cover 4196 product bits plus all carries.
+#[cold]
+fn inverse_dot<T: Into<f64>>(terms: impl Iterator<Item = (T, T)>, diagonal: T) -> f64 {
+    let parts = |x: f64| {
+        let (b, h) = (x.abs().to_bits(), 1u64 << 52);
+        (((b % h) + if b >= h { h } else { 0 }) as u128, (b >> 52).saturating_sub(1) as usize)
+    };
+    let (mut a, mut special) = ([0i128; 67], 0.);
+    for (x, y) in terms {
+        let (x, y) = (x.into(), y.into());
+        if !x.is_finite() || !y.is_finite() { special -= x*y; continue }
+        if x == 0. || y == 0. { continue }
+        let ((u, i), (v, j)) = (parts(x), parts(y));
+        let (p, k, shift) = (u*v, (i+j+1)/64, (i+j+1)%64);
+        let (lo, hi) = (((p as u64) as u128) << shift, (p >> 64) << shift);
+        let sign = if (x < 0.) == (y < 0.) { 1 } else { -1 };
+        a[k] += sign * (lo as u64 as i128);
+        a[k+1] += sign * ((lo >> 64) as i128 + hi as u64 as i128);
+        a[k+2] += sign * (hi >> 64) as i128;
+    }
+    if special != 0. { return special }
+    // The accumulator holds twice the numerator (one guard bit). Normalize the magnitude,
+    // divide all digits, and keep the remainder in the sticky bit for nearest-even rounding.
+    for k in 0..66 { a[k+1] += a[k] >> 64; a[k] = a[k] as u64 as i128; }
+    let negative = a[66] < 0;
+    if negative {
+        let mut carry = 0;
+        for v in &mut a { carry -= *v; *v = carry as u64 as i128; carry >>= 64; }
+    }
+    let ((d, e), mut rem) = (parts(diagonal.into()), 0u128);
+    for v in a.iter_mut().rev() {
+        let x = (rem << 64) | *v as u128;
+        (*v, rem) = ((x/d) as i128, x%d);
+    }
+    let bits = a.iter().rposition(|&x| x != 0).map_or(0, |k| 64*k + 128 - a[k].leading_zeros() as usize);
+    let (precision, floor) = if std::mem::size_of::<T>() == 8 { (53, e) } else { (24, e+925) };
+    let s = floor.max(bits.saturating_sub(precision+1)); // f64/f32 least units are 2^-1074 and 2^-149
+    let (k, b) = (s/64, s%64);
+    let x = (a[k+1] as u128) << 64 | a[k] as u128;
+    let sticky = rem != 0 || x % (1 << b) != 0 || a[..k].iter().any(|&v| v != 0);
+    let q = x >> b;
+    let rounded = (q >> 1) + u128::from(q & 1 != 0 && (sticky || q & 2 != 0));
+    let power = |e: i32| f64::from_bits(((e + 1023) as u64) << 52);
+    let exp = (s-e) as i32 - 1074;
+    let y = rounded as f64 * power(exp.clamp(-1022, 1024)) * power((exp+1022).min(0));
+    if negative { y } else { -y }
 }
 
 #[test]
@@ -187,4 +275,6 @@ fn inverse_preserves_small_entry() {
     potri_f64(Uplo::Lower,2,&mut a,2).unwrap();
     assert_eq!(a[2],17.);
     assert!((a[1]/-1e-50-1.).abs() < 1e-14);
+    let h = 2f64.powi(650);
+    assert_eq!(inverse_dot([(h,1.),(h,-1.)].into_iter(), 2f64.powi(-400)), 0.);
 }
