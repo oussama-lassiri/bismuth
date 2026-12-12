@@ -1001,7 +1001,16 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.99 / 171.26. The eight-core 
 2026-12-12 · P-RKZtest on 4209178 · tested tree `0f6518f237` · load 5.57 · gate PASS 9/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.82 / 172.42. Two 769-row cases use minimally backed, padded columns. The analytic reconstruction and inverse check reach the multicore size thresholds, including a one-row final strip, and remain valid on a single worker. This is coverage only.
 
+## Row 110 (P-H16b) simplify magnitude ordering in real inverse leaves
+
+2026-12-12 · P-H16b on 83d1566 · tested tree `2ec5f7f674` · load 8.44 · gate PASS 19/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.23 / 172.20. Compare exact magnitudes after widening, retaining the original factor order including ties and unordered comparisons. Both multiplies stay in the input precision. The first screen gained 1.94%, then the order-preserving version gained 2.32%. The LU and Cholesky comparison covered 462 cases per precision on one and eight workers with no bitwise mismatches for finite results. Paired controls P-H15s-1t against P-H16b-1t. Geometric mean throughput change +2.35% across 3 shapes. All measurements retained.
+POTRI f64, 1 (1t) at 1024 / 2048 / 4096 (+2.35%). Median ms before 13.882 / 91.165 / 637.278, after 13.079 / 90.684 / 634.251, OpenBLAS 13.124 / 89.868 / 669.677. Largest reported error 1.72e-15.
+
 ## Killed hypotheses
+
+- Removing the intermediate TRSM snapshot in favor of packing directly from the solved rows passed 112 exact comparisons per worker count, but Tshared lost 0.94% across 1T f32 and f64. The f32 times of 7.934 / 57.990 / 428.815 ms at 1024 / 2048 / 4096 included a slower 2048 case. No extra packed-driver branch retained.
+- Qfull skipped per-tile edge checks on complete parallel jobs. Four eight-core medians changed −2.79% versus P-Qstrip. The 2048 f32 paired rates both dipped to 1,032.16 and 1,035.38 GFLOP/s. The additional dense loop was dropped.
 
 - T23 and T23b put eight right-solve columns in four-wide AVX2 registers. Both passed disassembly and spill checks. Direct tile addressing reduced the four kernels from 3,647 to 2,623 bytes. Single-core POTRF 1024 / 2048 measured 6.545 / 45.244 ms against 6.718 / 45.978, then 6.447 / 44.466 ms against 6.663 / 44.826. Both missed the 5% goal. No new kernels retained.
 - Trows kept 192 right-hand sides together through a full solve. It matched 152 cases bitwise, but 1T POTRF gained only 0.13% at 1024–4096, with a regression at 2048.

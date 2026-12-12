@@ -298,7 +298,7 @@ where T: Copy + PartialOrd + Add<Output = T> + Sub<Output = T> + Mul<Output = T>
                 w[i + j * ldw] = if source_wide || inverse_wide || wide(d) {
                     cast(inverse_dot((j..i).map(|k| (a[id(i,k)], w[k+j*ldw])), a[id(i,i)]))
                 } else {
-                    (j..i).fold(zero, |s, k| s - crate::lu::scaled_product(a[id(i,k)], w[k+j*ldw], d, zero))
+                    (j..i).fold(zero, |s, k| s - crate::lu::scaled_product(a[id(i,k)], w[k+j*ldw], d))
                 };
                 inverse_wide |= wide(w[i + j * ldw]);
             }

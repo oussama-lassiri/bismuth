@@ -177,7 +177,7 @@ pub fn getri_f32(n: usize, a: &mut [f32], lda: usize, ipiv: &[usize]) -> Result<
     getri(O32, n, a, lda, ipiv)
 }
 fn getri<T>(o: Ops<T>, n: usize, a: &mut [T], lda: usize, ipiv: &[usize]) -> Result<(), usize>
-where T: Copy + PartialOrd + Sub<Output = T> + Mul<Output = T> + Div<Output = T> {
+where T: Copy + Into<f64> + PartialOrd + Sub<Output = T> + Mul<Output = T> + Div<Output = T> {
     chk("getri", "a", a.len(), lda, n, n);
     assert!(ipiv.len() >= n, "bismuth::getri: ipiv has {} elements, needs {n}", ipiv.len());
     if let Some(i) = (0..n).find(|&i| ipiv[i] < i || ipiv[i] >= n) { panic!("bismuth::getri: ipiv[{i}]={} outside {i}..{n}", ipiv[i]) }
@@ -207,7 +207,7 @@ where T: Copy + PartialOrd + Sub<Output = T> + Mul<Output = T> + Div<Output = T>
 /// Inverts the upper triangle of the `n x n` block in place (non-unit, LAPACK `trtri`); the strict lower part stays.
 /// `U12 := -U11^-1 U12 U22^-1` by two TRSMs on the original diagonal blocks, then both blocks recurse.
 fn trtri<T>(o: Ops<T>, s: &mut Vec<T>, n: usize, a: &mut [T], lda: usize)
-where T: Copy + PartialOrd + Sub<Output = T> + Mul<Output = T> + Div<Output = T> {
+where T: Copy + Into<f64> + PartialOrd + Sub<Output = T> + Mul<Output = T> + Div<Output = T> {
     let ((_, trsm, _, one, _), zero) = (o, o.3 - o.3);
     if n <= 8 { // column j: x = -d * T x with T the already inverted leading block, i ascending in place
         for j in 0..n {
@@ -215,7 +215,7 @@ where T: Copy + PartialOrd + Sub<Output = T> + Mul<Output = T> + Div<Output = T>
             a[j + j * lda] = d;
             for i in 0..j {
                 a[i + j * lda] = (i..j).fold(zero, |acc, l|
-                    acc - scaled_product(a[i + l * lda], a[l + j * lda], d, zero));
+                    acc - scaled_product(a[i + l * lda], a[l + j * lda], d));
             }
         }
         return;
@@ -232,11 +232,12 @@ where T: Copy + PartialOrd + Sub<Output = T> + Mul<Output = T> + Div<Output = T>
 }
 
 /// Pair the smallest magnitude with the largest before applying the third factor in an inverse leaf.
-pub(crate) fn scaled_product<T>(u: T, v: T, d: T, zero: T) -> T
-where T: Copy + PartialOrd + Sub<Output = T> + Mul<Output = T> {
-    let abs = |x: T| if x < zero { zero - x } else { x };
-    let (a,b) = if abs(u) < abs(v) { (u,v) } else { (v,u) };
-    if abs(d) < abs(a) { (d*b)*a } else if abs(d) > abs(b) { (d*a)*b } else { (a*b)*d }
+#[inline]
+pub(crate) fn scaled_product<T: Copy + Into<f64> + Mul<Output = T>>(u: T, v: T, d: T) -> T {
+    // Widening f32 magnitudes is exact. Keep both multiplies in the input type.
+    let (x, y, z) = (u.into().abs(), v.into().abs(), d.into().abs());
+    let (a, b, small, large) = if x < y { (u, v, x, y) } else { (v, u, y, x) };
+    if z < small { (d*b)*a } else if z > large { (d*a)*b } else { (a*b)*d }
 }
 
 #[test]
