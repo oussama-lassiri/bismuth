@@ -1813,6 +1813,11 @@ Comparison with replay enabled on every eligible output found 2,880 matching res
 
 The full forced scalar LU test at orders through 2048 also completed in 63.37 s with the screen, compared with 209.88 s for the earlier replay implementation. These diagnostics shared the host with other test jobs and are excluded from the comparison with OpenBLAS.
 
+## Row 158 (P-ScalarTest) exercise scalar overflow, signed zeros and subnormal rounding on AVX2 hosts
+
+2026-12-12 · P-ScalarTest on 881492a · tested tree `f1904253e4` · load 2.56 · gate PASS 47/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 86.23 / 174.52. The new test calls the portable dispatch table directly even on AVX2 hosts. It checks all four transpose pairs at minimum backing length, poisoned C and padding, signed zero, a finite scaled epilogue, a 514-term dot which distinguishes 512-term partials, half-unit underflow across a panel boundary and f32 sum-of-squares rounding. The previous replay fails the two-square check by one subnormal unit. The original implementation also fails the fused overflow case.
+
 ## Killed hypotheses
 
 - Z62 converted only the shared-row update that writes beneath a solved panel. Its first single-core ZGETRF run at 1024 took 42.951 ms versus the earlier 41.021 ms. The same candidate reduced the measured time to recombine three planes in an instrumented build, so three alternating pairs were run without instrumentation. ZGETRF throughput improved 3.26% over 1024 / 2048 / 4096, with the 1024 median moving from 40.902 to 39.021 ms. ZGETRI changed −0.15% across these sizes. This prototype duplicated the three-product driver and covered a smaller set of calls than Z63.

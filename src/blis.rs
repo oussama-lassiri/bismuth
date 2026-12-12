@@ -779,3 +779,50 @@ fn gram_starts_at_first_live_panel() {
         }
     }
 }
+
+#[test]
+fn scalar_guarded_reductions() {
+    // Use the portable table even on a machine that has AVX2 and FMA.
+    let g = REFERENCE.f64;
+    let (h, pad) = (2f64.powi(1023), f64::NAN);
+    for ta in [false, true] { for tb in [false, true] {
+        let (da, db) = (if ta { 1 } else { 3 }, if tb { 3 } else { 1 });
+        let (mut a, mut b) = (vec![pad; 513*da+1], vec![pad; 513*db+1]);
+        for q in 0..514 { a[q*da]=0.; b[q*db]=1.; }
+        a[0]=-h; a[da]=h; b[db]=2.;
+        let mut c = [pad, 7.];
+        let (lda, ldb) = (if ta {515} else {da}, if tb {db} else {515});
+        g(ta,tb,1,1,514,1.,&a,lda,&b,ldb,-0.,&mut c,3);
+        assert_eq!(c, [h, 7.]);
+        // The last two terms cancel before the final panel is added to the first.
+        a[0]=1.; a[da]=0.; b[db]=1.; a[512*da]=h; a[513*da]=-h;
+        g(ta,tb,1,1,514,1.,&a,lda,&b,ldb,0.,&mut c,3);
+        assert_eq!(c, [1., 7.]);
+    } }
+    let mut c = [-f64::MAX / 2.];
+    g(false,false,1,1,1,f64::MAX,&[1.5],1,&[1.],1,2.,&mut c,1);
+    assert_eq!(c[0], f64::MAX/2.);
+    g(false,false,1,1,1,-1.,&[0.],1,&[1.],1,0.,&mut c,1);
+    assert_eq!(c[0].to_bits(), (-0f64).to_bits());
+    // Incremental FMA would round 1+0.5 to two units and leave one unit after cancellation.
+    let r = 2f64.powi(-537);
+    g(false,false,1,1,4,1.,&[r,r/2.,-r/2.,-r],1,&[r;4],4,0.,&mut c,1);
+    assert_eq!(c[0], 0.);
+    let (mut aa, bb) = ([0.;513], [1.;513]);
+    aa[..4].copy_from_slice(&[h,2f64.powi(970),-h,f64::from_bits(1)]);
+    aa[512]=f64::MAX;
+    g(false,false,1,1,513,1.,&aa,1,&bb,513,0.,&mut c,1);
+    assert_eq!(c[0], f64::MAX);
+    aa.fill(0.);
+    aa[511..].fill(r/2.);
+    g(false,false,1,1,513,1.,&aa,1,&[r;513],513,0.,&mut c,1);
+    assert_eq!(c[0].to_bits(), 1);
+    let (w, mut y) = (2f32.powi(-75), [f32::NAN]);
+    // The exact sum is two subnormal units. Rounding each product first loses both halves.
+    (REFERENCE.f32)(false,false,1,1,3,1.,&[w,2.*w,w],1,&[w;3],3,0.,&mut y,1);
+    assert_eq!(y[0].to_bits(), 2);
+    // The second square is a normal product halfway between two floats.
+    let x = [1.5*w,4097.*w];
+    (REFERENCE.f32)(false,false,1,1,2,1.,&x,1,&x,2,0.,&mut y,1);
+    assert_eq!(y[0].to_bits(), 8_392_706);
+}
