@@ -209,7 +209,9 @@ where T: Copy + PartialOrd + Add<Output = T> + Sub<Output = T> + Mul<Output = T>
         });
     }
     trtri(o, range, l, n, a, lda, &mut w, n, cutoff);
-    let gram = t == 1 && n >= 256 && (o.7)(l, n, &w, a, lda);
+    // Up to 2048 both precisions keep W zero above its diagonal. The
+    // large parallel cross product can reuse that space beyond this range.
+    let gram = (t == 1 && n >= 256 || cutoff != 0 && n <= 2048) && (o.7)(l, n, &w, a, lda);
     if (!gram && cutoff == 0) || !product(o, uplo, n, &w, a, lda, range.2, gram) {
         lauum(o, l, n, &w, n, a, lda);
     }

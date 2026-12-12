@@ -1339,7 +1339,17 @@ Paired controls H17pvA1-24c,H17pvA2-24c,H17pvA3-24c against H18-24c,H18b-24c,H18
 POTRF f64, 24 (24c) at 1024 / 2048 / 4096 (-1.28%). Median ms before 1.577 / 5.633 / 33.015, after 1.556 / 5.704 / 34.346, OpenBLAS 2.374 / 7.733 / 47.768. Largest reported error 5.66e-16.
 POTRI f64, 24 (24c) at 1024 / 2048 / 4096 (+9.35%). Median ms before 3.803 / 17.705 / 97.110, after 3.567 / 14.507 / 96.632, OpenBLAS 3.732 / 17.759 / 107.816. Largest reported error 1.83e-15.
 
+## Row 135 (P-H18) use parallel triangular Gram products for mid-sized Cholesky inverses
+
+2026-12-12 · P-H18 on 226fe4d · tested tree `c5f186ef5c` · load 2.88 · gate PASS 4/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 86.02 / 174.70. Use the checked parallel path at 512 through 2048 where the inverse factor's unused triangle remains zero. The same cancellation and extreme-range guards still protect the output. Sol reviewed the trigger separately from the packed driver. The 1024 case varied from 3.371 to 4.050 ms, including one loss against OpenBLAS. The 4096 path is unchanged. The two targeted medians improved by 14.8% in geometric mean throughput. The unmodified POTRF control varied as shown.
+Paired controls H17pvA1-24c,H17pvA2-24c,H17pvA3-24c against P-H18-24c,P-H18b-24c,P-H18c-24c. Geometric mean throughput change +4.35% across 6 shapes. All measurements retained.
+POTRF f64, 24 (24c) at 1024 / 2048 / 4096 (-1.40%). Median ms before 1.577 / 5.633 / 33.015, after 1.577 / 5.724 / 33.895, OpenBLAS 1.721 / 7.718 / 47.352. Largest reported error 5.66e-16.
+POTRI f64, 24 (24c) at 1024 / 2048 / 4096 (+10.44%). Median ms before 3.803 / 17.705 / 97.110, after 3.417 / 14.628 / 97.126, OpenBLAS 3.650 / 17.539 / 106.909. Largest reported error 1.83e-15.
+
 ## Killed hypotheses
+
+- R2. Copying groups of eight solved panels in the serial right triangular update matched all 148 comparisons for each precision. One-core Cholesky factorization took 6.024 / 42.638 / 317.064 ms at 1024 / 2048 / 4096, versus 6.130 / 43.056 / 313.589 ms for the controls. The 0.54% geometric gain with a slower largest case did not justify the separate 34-line dispatch. No change retained.
 
 - S3 tried the same 32 by 3 tile for general scalars. LLVM spilled the scaling vector twice, so it did not enter the benchmark. The restricted additive case below uses 12 accumulator vectors with no scaling register.
 
