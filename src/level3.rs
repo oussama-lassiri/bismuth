@@ -255,10 +255,14 @@ fn leaf16_f32(fwd: bool, unit: bool, c: &[[f32; 16]; 16], b: &mut [f32], ldb: us
 }
 
 /// Transpose one 8x8 RHS tile. Rows are contiguous during substitution.
-#[inline]
-#[target_feature(enable = "avx2")]
-fn transpose8(a: &[f32], lda: usize, b: &mut [f32], ldb: usize) {
+/// # Safety
+/// Caller detected AVX2 and FMA. Both views span eight rows by eight columns.
+#[inline(never)]
+#[target_feature(enable = "avx2,fma")]
+unsafe fn bismuth_ukr_f32_8x8_transpose(a: &[f32], lda: usize, b: &mut [f32], ldb: usize) {
     use core::arch::x86_64::*;
+    assert!(lda >= 8 && lda <= a.len().saturating_sub(8)/7);
+    assert!(ldb >= 8 && ldb <= b.len().saturating_sub(8)/7);
     let mut v = [_mm256_setzero_ps(); 8];
     for (j, x) in v.iter_mut().enumerate() {
         let c = &a[j*lda..][..8];
@@ -319,7 +323,9 @@ fn group16<const L: usize>(fwd: bool, unit: bool, c: &[[f32; 16]; 16], b: &mut [
     let mut v = [[0f32; L]; 16];
     for q in b.chunks_mut(L * ldb).take(o / L) {
         if L == 8 {
-            for r in [0, 8] { transpose8(&q[r..], ldb, &mut v[r..].as_flattened_mut(), L) }
+            // SAFETY: group16 requires AVX2/FMA, L is 8, and each of the
+            // eight live RHS columns has at least 16 rows in the source.
+            for r in [0, 8] { unsafe { bismuth_ukr_f32_8x8_transpose(&q[r..], ldb, &mut v[r..].as_flattened_mut(), L) } }
         } else {
             for (l, x) in q.chunks(ldb).enumerate() { for (r, &xi) in v.iter_mut().zip(x) { r[l] = xi } }
         }
@@ -340,7 +346,9 @@ fn group16<const L: usize>(fwd: bool, unit: bool, c: &[[f32; 16]; 16], b: &mut [
             }
         }
         if L == 8 {
-            for r in [0, 8] { transpose8(v[r..].as_flattened(), L, &mut q[r..], ldb) }
+            // SAFETY: group16 requires AVX2/FMA, L is 8, and each of the
+            // eight live RHS columns has at least 16 rows in the destination.
+            for r in [0, 8] { unsafe { bismuth_ukr_f32_8x8_transpose(v[r..].as_flattened(), L, &mut q[r..], ldb) } }
         } else {
             for (l, x) in q.chunks_mut(ldb).enumerate() { for (xi, r) in x.iter_mut().zip(&v) { *xi = r[l] } }
         }

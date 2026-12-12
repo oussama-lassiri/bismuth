@@ -1364,6 +1364,13 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 86.06 / 174.54. The finite Smit
 ZGETRF c64, 24 (24c) at 1024 / 2048 / 4096 (+2.55%). Median ms before 11.737 / 52.799 / 308.952, after 11.246 / 51.676 / 305.500, OpenBLAS 10.437 / 48.973 / 343.592. Largest reported error 1.54e-13.
 ZGETRI c64, 24 (24c) at 1024 / 2048 / 4096 (-0.35%). Median ms before 15.971 / 93.451 / 595.463, after 16.138 / 94.826 / 586.950, OpenBLAS 17.515 / 108.298 / 789.999. Largest reported error 7.25e-15.
 
+## Row 139 (P-Tscan) expose the checked RHS transpose to the frozen spill scan
+
+2026-12-12 · P-Tscan on f9fd9c9 · tested tree `1db1cba144` · load 4.62 · gate PASS 18/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.54 / 174.73. Conformance change only. The f32 transpose now has a named, non-inlined AVX2/FMA tile with checked slice offsets. The frozen gate sees 22 linked kernel variants. Compiler and linked assembly show zero vector spills, and the linked transpose disassembly matches the reviewed one byte for byte. All 160 bitwise cases per precision matched at one and eight workers. Single-worker timing is within 1% in aggregate, with no speedup claimed. Paired controls P-T30-1t,TT30b-1t,TT30c-1t against P-Tscan-1t. Geometric mean throughput change -0.62% across 6 shapes. All measurements retained.
+TRSM f64, 1 (1t) at 1024 / 2048 / 4096 (-0.53%). Median ms before 15.586 / 115.425 / 894.347, after 15.600 / 117.034 / 895.411, OpenBLAS 16.303 / 121.870 / 940.519. Largest reported error 1.1e-15.
+TRSM f32, 1 (1t) at 1024 / 2048 / 4096 (-0.71%). Median ms before 7.541 / 55.423 / 425.933, after 7.604 / 56.214 / 425.519, OpenBLAS 7.204 / 53.929 / 412.525. Largest reported error 4.7e-07.
+
 ## Killed hypotheses
 
 - QwideIn. A packed f32 8×12 kernel paired adjacent B broadcasts and used no SIMD stack slots in assembly or disassembly. All 8064 scalar kernel cases and 440 full-buffer cases at each worker count matched. The extra specialization grew executable text by 31,064 bytes. Eight-core f32 throughput at 1024³ and 2048³ fell 1.6% and 1.5% to 1122.55 and 1163.92 GFLOP/s over three runs. This fails the complexity requirement. Dropped the isolated trial.
