@@ -217,13 +217,39 @@ where T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output
     solve_strip(g, s, p, sl, o, &a[so + so * lda..], lda, &mut b[off(so)..], ldb, width);
     let blk = if lower { &a[d1..] } else { &a[d1 * lda..] }; // the only non-zero off-diagonal block
     if let Some((mr, dir, dir6)) = direct.filter(|&(mr, _, _)|
-        left && ta == NoTrans && tl % mr == 0 && o % 4 == 0 &&
-            (sl <= 128 || (d <= 1024 && width > 32 && crate::pool::threads() == 1))) {
+        left && ta == NoTrans && ((tl % mr == 0 && o % 4 == 0 &&
+            (sl <= 128 || (d <= 1024 && width > 32 && crate::pool::threads() == 1))) ||
+            (sl <= 128 && tl >= mr && o >= 12 && crate::pool::threads() == 1))) {
+        // An incomplete rectangle used one packed reduction. Compute just
+        // its edges in overlapping private tiles and write each live lane once.
+        let complete = tl % mr == 0 && o % 4 == 0;
+        let (tl,o) = if complete { (tl,o) } else {
+            let (rows,cols) = (tl/mr*mr, o/6*6);
+            let mut tile = [zero; 96];
+            for j in (0..o).step_by(6) {
+                let col = j.min(o-6);
+                let first = if j < cols { rows } else { 0 };
+                for i in (first..tl).step_by(mr) {
+                    let row = i.min(tl-mr);
+                    let a = &blk[row..][..(sl-1)*lda+mr];
+                    let x = &b[so+col*ldb..][..5*ldb+sl];
+                    // SAFETY: AVX2/FMA detected. Checked slices cover mr by sl
+                    // and sl by six. The private output holds mr*6 <= 96.
+                    unsafe { dir6(sl, a.as_ptr(), lda, x.as_ptr(), ldb, tile.as_mut_ptr(), mr, one, zero) }
+                    for q in j..(j+6).min(o) {
+                        let y = &mut b[to+q*ldb..][i..(i+mr).min(tl)];
+                        let sums = &tile[(q-col)*mr+i-row..];
+                        for (v,&sum) in y.iter_mut().zip(sums) { *v = *v - sum }
+                    }
+                }
+            }
+            (rows,cols)
+        };
         // X and Y share a column stride, but occupy disjoint row ranges.
         // Match direct NN's narrow reductions, then the packed driver's balanced K panels.
         let ptr = b.as_mut_ptr();
         let limit = if mr == 8 { 384 } else { 512 };
-        let kb = if sl <= 128 && width <= tl && width % 4 == 0 { 64 } else { sl.div_ceil(sl.div_ceil(limit)) };
+        let kb = if complete && sl <= 128 && width <= tl && width % 4 == 0 { 64 } else { sl.div_ceil(sl.div_ceil(limit)) };
         for pc in (0..sl).step_by(kb) {
             let kc = kb.min(sl - pc);
             // Pack the smaller, read-only A block just once for all RHS columns.
@@ -628,4 +654,44 @@ fn left_solve_keeps_long_dots_in_short_rhs_strips() {
             }
         }
     }
+}
+
+#[test]
+fn incomplete_solve_keeps_one_dot_through_both_edges() {
+    // Cutting after 64 terms loses the small contribution in the second sum.
+    // Vary it across both indices to detect a missed or repeated edge write.
+    crate::pool::run(1, &|| {
+        for (d, n) in [(247, 96), (256, 99), (257, 96), (257, 132), (247, 101)] {
+            let (ld, mid) = (d + 5, d / 16 * 8);
+            for up in [Uplo::Upper, Uplo::Lower] {
+                // 257 by 96 already checks the lower split in both precisions.
+                if (d, n, up) == (247, 96, Uplo::Lower) { continue }
+                let (s, r) = if up == Uplo::Lower { (0, mid..d) } else { (mid, 0..mid) };
+                let mut a = vec![0.; (d-1)*ld+d];
+                for i in 0..d { a[i*(ld+1)] = f64::NAN }
+                for i in r.clone() {
+                    // At 247 by 96 the upper f64 tile is complete and can split.
+                    // Use a value that loses the unit only in f32 for that shape.
+                    let h = 2f64.powi(if (d,n) == (247,96) { 40 } else { 70 });
+                    for (p, v) in [(0,h), (64,-h), (65,(i+1) as f64)] { a[(s+p)*ld+i] = v }
+                }
+                let mut b = vec![f64::NAN; (n-1)*ld+d];
+                for (j, x) in b.chunks_mut(ld).enumerate() {
+                    x[..d].fill(0.);
+                    x[s] = 1.; x[s+64] = 1.; x[s+65] = (j+1) as f64;
+                }
+                let mut c = b.iter().map(|&v| v as f32).collect::<Vec<_>>();
+                let f = a.iter().map(|&v| v as f32).collect::<Vec<_>>();
+                trsm_f64(Layout::ColMajor, Side::Left, up, NoTrans, Diag::Unit, d, n, 1., &a, ld, &mut b, ld);
+                trsm_f32(Layout::ColMajor, Side::Left, up, NoTrans, Diag::Unit, d, n, 1., &f, ld, &mut c, ld);
+                for (j, (x, y)) in b.chunks(ld).zip(c.chunks(ld)).enumerate() {
+                    for i in r.clone() {
+                        let expect = -(((i+1)*(j+1)) as f64);
+                        assert_eq!((x[i], f64::from(y[i])), (expect, expect));
+                    }
+                    assert!(x[d..].iter().all(|v| v.is_nan()) && y[d..].iter().all(|v| v.is_nan()));
+                }
+            }
+        }
+    })
 }

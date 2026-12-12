@@ -2438,7 +2438,98 @@ The frozen gate and all 80 release tests passed.
 
 Orders 351, 447 and 1031 all end with incomplete row groups. The additional factorization speedups on those three cases were 1.094×, 1.176× and 1.220×. The table retains all eight multiples of eight as well. Across all 11 orders together, Z66 and Z67 improved factorization throughput by 23.4% over their original control. Inversion throughput changed by +1.2% in the control comparison.
 
+## Row 167 (P-T56final) solve incomplete triangular updates with checked private edge tiles
+
+2026-12-12 · P-T56final on b3e2289 · tested tree `334dd5b0d7` · load 5.59 · gate PASS 72/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.67 / 174.89. For short triangular updates with incomplete rows or columns, compute the boundary in a private tile. Store only the outstanding cells. Keep the original continuous reduction, including within a worker job. This reuses the existing AVX2/FMA kernels and at most 96 scratch values.
+
+The single-core target is a 5% geometric mean gain across all 48 development cases, including all controls. The 15b949c comparison changes only the operation size list and this implementation. The regular comparison uses 0370a65. The new test covers both triangles and both precisions on minimum-length padded slices. Forcing a cut after 64 terms makes it fail. Dropping the completeness guard also fails the upper f32 case at 247 by 96. The upper f64 tile for that shape is complete, so its test value is chosen to remain exactly representable across the split. Independent comparisons at one and eight workers matched all 3,744 results, including padding.
+
+#### Uneven systems on one core
+
+The full size range had 48 comparisons, with a 1.180× geometric mean speedup over the previous code. Bismuth led OpenBLAS on 14 before and 24 after, with 24 wins in all three trials. The candidate had 0 low-use warnings across 144 measurements.
+
+f32 had 24 comparisons, with a 1.183× geometric mean speedup over the previous code. Bismuth led OpenBLAS on 0 before and 0 after, with 0 wins in all three trials. The candidate had 0 low-use warnings across 72 measurements.
+
+f64 had 24 comparisons, with a 1.177× geometric mean speedup over the previous code. Bismuth led OpenBLAS on 14 before and 24 after, with 24 wins in all three trials. The candidate had 0 low-use warnings across 72 measurements.
+
+Times are medians of three trials in ms. Error is the largest reported by the candidate across those trials. The last column counts warnings on either library in each pair of measurements.
+
+| Operation | Size | Type | OpenBLAS before | Bismuth before | OpenBLAS after | Bismuth after | Before / after Bismuth | Error | Warnings before / after |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|
+| TRSM | 93x93 | f64 | 0.024 | 0.029 | 0.024 | 0.021 | 1.381× | 4.2e-16 | 0 / 0 |
+| TRSM | 93x93 | f32 | 0.010 | 0.024 | 0.010 | 0.019 | 1.263× | 1.1e-07 | 0 / 0 |
+| TRSM | 97x97 | f64 | 0.026 | 0.031 | 0.026 | 0.023 | 1.348× | 4.2e-16 | 0 / 0 |
+| TRSM | 97x97 | f32 | 0.010 | 0.025 | 0.010 | 0.020 | 1.250× | 1.7e-07 | 0 / 0 |
+| TRSM | 103x103 | f64 | 0.032 | 0.034 | 0.032 | 0.025 | 1.360× | 4.1e-16 | 0 / 0 |
+| TRSM | 103x103 | f32 | 0.014 | 0.031 | 0.014 | 0.024 | 1.292× | 1.7e-07 | 0 / 0 |
+| TRSM | 114x114 | f64 | 0.039 | 0.045 | 0.037 | 0.033 | 1.364× | 4.2e-16 | 0 / 0 |
+| TRSM | 114x114 | f32 | 0.016 | 0.033 | 0.016 | 0.026 | 1.269× | 2.2e-07 | 0 / 0 |
+| TRSM | 125x125 | f64 | 0.050 | 0.058 | 0.051 | 0.041 | 1.415× | 4.2e-16 | 0 / 0 |
+| TRSM | 125x125 | f32 | 0.021 | 0.040 | 0.021 | 0.031 | 1.290× | 2.2e-07 | 0 / 0 |
+| TRSM | 133x133 | f64 | 0.058 | 0.064 | 0.060 | 0.049 | 1.306× | 4.2e-16 | 0 / 0 |
+| TRSM | 133x133 | f32 | 0.024 | 0.044 | 0.024 | 0.036 | 1.222× | 2.2e-07 | 0 / 0 |
+| TRSM | 143x143 | f64 | 0.073 | 0.072 | 0.073 | 0.055 | 1.309× | 4.1e-16 | 0 / 0 |
+| TRSM | 143x143 | f32 | 0.032 | 0.054 | 0.032 | 0.042 | 1.286× | 1.7e-07 | 0 / 0 |
+| TRSM | 161x161 | f64 | 0.093 | 0.098 | 0.094 | 0.080 | 1.225× | 4.2e-16 | 0 / 0 |
+| TRSM | 161x161 | f32 | 0.039 | 0.076 | 0.039 | 0.058 | 1.310× | 2.2e-07 | 0 / 0 |
+| TRSM | 191x191 | f64 | 0.157 | 0.151 | 0.159 | 0.118 | 1.280× | 4.2e-16 | 0 / 0 |
+| TRSM | 191x191 | f32 | 0.068 | 0.116 | 0.069 | 0.091 | 1.275× | 1.7e-07 | 0 / 0 |
+| TRSM | 205x205 | f64 | 0.188 | 0.187 | 0.185 | 0.154 | 1.214× | 4.2e-16 | 0 / 0 |
+| TRSM | 205x205 | f32 | 0.076 | 0.131 | 0.076 | 0.106 | 1.236× | 2.3e-07 | 0 / 0 |
+| TRSM | 223x223 | f64 | 0.218 | 0.220 | 0.215 | 0.183 | 1.202× | 4.2e-16 | 0 / 0 |
+| TRSM | 223x223 | f32 | 0.101 | 0.168 | 0.101 | 0.127 | 1.323× | 2.3e-07 | 0 / 0 |
+| TRSM | 251x251 | f64 | 0.290 | 0.307 | 0.298 | 0.260 | 1.181× | 6.3e-16 | 0 / 0 |
+| TRSM | 251x251 | f32 | 0.138 | 0.187 | 0.138 | 0.161 | 1.161× | 2.3e-07 | 0 / 0 |
+| TRSM | 257x257 | f64 | 0.321 | 0.330 | 0.312 | 0.287 | 1.150× | 4.2e-16 | 0 / 0 |
+| TRSM | 257x257 | f32 | 0.139 | 0.192 | 0.140 | 0.168 | 1.143× | 2.3e-07 | 0 / 0 |
+| TRSM | 289x289 | f64 | 0.480 | 0.447 | 0.480 | 0.420 | 1.064× | 4.2e-16 | 0 / 0 |
+| TRSM | 289x289 | f32 | 0.191 | 0.296 | 0.192 | 0.256 | 1.156× | 2.3e-07 | 0 / 0 |
+| TRSM | 317x317 | f64 | 0.618 | 0.572 | 0.620 | 0.527 | 1.085× | 6.3e-16 | 0 / 0 |
+| TRSM | 317x317 | f32 | 0.256 | 0.393 | 0.256 | 0.333 | 1.180× | 2.3e-07 | 0 / 0 |
+| TRSM | 367x367 | f64 | 0.926 | 0.887 | 0.927 | 0.790 | 1.123× | 4.2e-16 | 0 / 0 |
+| TRSM | 367x367 | f32 | 0.401 | 0.558 | 0.402 | 0.495 | 1.127× | 2.3e-07 | 0 / 0 |
+| TRSM | 399x399 | f64 | 1.161 | 1.082 | 1.161 | 1.000 | 1.082× | 4.3e-16 | 0 / 0 |
+| TRSM | 399x399 | f32 | 0.504 | 0.701 | 0.504 | 0.601 | 1.166× | 2.3e-07 | 0 / 0 |
+| TRSM | 447x447 | f64 | 1.581 | 1.485 | 1.586 | 1.380 | 1.076× | 4.3e-16 | 0 / 0 |
+| TRSM | 447x447 | f32 | 0.698 | 0.930 | 0.696 | 0.813 | 1.144× | 3.4e-07 | 0 / 0 |
+| TRSM | 511x511 | f64 | 2.326 | 2.222 | 2.340 | 2.112 | 1.052× | 8.6e-16 | 0 / 0 |
+| TRSM | 511x511 | f32 | 1.023 | 1.189 | 1.022 | 1.135 | 1.048× | 3.4e-07 | 0 / 0 |
+| TRSM | 601x601 | f64 | 3.560 | 3.451 | 3.549 | 3.363 | 1.026× | 4.3e-16 | 0 / 0 |
+| TRSM | 601x601 | f32 | 1.561 | 2.090 | 1.562 | 1.897 | 1.102× | 2.3e-07 | 0 / 0 |
+| TRSM | 767x767 | f64 | 7.157 | 6.625 | 7.145 | 6.434 | 1.030× | 4.3e-16 | 0 / 0 |
+| TRSM | 767x767 | f32 | 3.250 | 3.967 | 3.238 | 3.699 | 1.072× | 2.3e-07 | 0 / 0 |
+| TRSM | 991x991 | f64 | 14.672 | 14.108 | 14.711 | 13.518 | 1.044× | 6.5e-16 | 0 / 0 |
+| TRSM | 991x991 | f32 | 6.820 | 7.534 | 6.781 | 7.058 | 1.067× | 2.3e-07 | 0 / 0 |
+| TRSM | 1023x1023 | f64 | 16.250 | 15.982 | 16.214 | 15.459 | 1.034× | 6.4e-16 | 0 / 0 |
+| TRSM | 1023x1023 | f32 | 7.407 | 8.311 | 7.419 | 7.914 | 1.050× | 3.5e-07 | 0 / 0 |
+| TRSM | 1031x1031 | f64 | 16.725 | 15.875 | 16.411 | 15.051 | 1.055× | 4.3e-16 | 0 / 0 |
+| TRSM | 1031x1031 | f32 | 7.612 | 8.424 | 7.629 | 8.100 | 1.040× | 3.5e-07 | 0 / 0 |
+
+#### Standard sizes on one core
+
+The full size range had 6 comparisons, with a 1.002× geometric mean speedup over the previous code. Bismuth led OpenBLAS on 3 before and 3 after, with 3 wins in all three trials. The candidate had 0 low-use warnings across 18 measurements.
+
+f32 had 3 comparisons, with a 1.002× geometric mean speedup over the previous code. Bismuth led OpenBLAS on 0 before and 0 after, with 0 wins in all three trials. The candidate had 0 low-use warnings across 9 measurements.
+
+f64 had 3 comparisons, with a 1.001× geometric mean speedup over the previous code. Bismuth led OpenBLAS on 3 before and 3 after, with 3 wins in all three trials. The candidate had 0 low-use warnings across 9 measurements.
+
+Times are medians of three trials in ms. Error is the largest reported by the candidate across those trials. The last column counts warnings on either library in each pair of measurements.
+
+| Operation | Size | Type | OpenBLAS before | Bismuth before | OpenBLAS after | Bismuth after | Before / after Bismuth | Error | Warnings before / after |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|
+| TRSM | 1024x1024 | f64 | 16.262 | 15.645 | 16.226 | 15.638 | 1.000× | 4.3e-16 | 0 / 0 |
+| TRSM | 1024x1024 | f32 | 7.210 | 7.769 | 7.207 | 7.742 | 1.003× | 2.3e-07 | 0 / 0 |
+| TRSM | 2048x2048 | f64 | 121.352 | 115.577 | 121.345 | 115.406 | 1.001× | 8.7e-16 | 0 / 0 |
+| TRSM | 2048x2048 | f32 | 53.705 | 56.140 | 53.552 | 55.919 | 1.004× | 4.7e-07 | 0 / 0 |
+| TRSM | 4096x4096 | f64 | 936.576 | 889.987 | 936.297 | 888.205 | 1.002× | 1.1e-15 | 0 / 0 |
+| TRSM | 4096x4096 | f32 | 412.669 | 424.893 | 411.725 | 425.592 | 0.998× | 4.7e-07 | 0 / 0 |
+
+The frozen gate and all 81 release tests passed.
+
 ## Killed hypotheses
+
+- T55 split a multiple-of-twelve prefix off irregular solves. It gained 2.32% across the 48 one-core examples in screening, below its 5% target. T56 kept the original reductions on incomplete rectangles and passed the matched test.
 
 - Z64 tested a one-column complex solve on one core. Screening at 1024, 2048 and 4096 gave +2.70% for factorization and −0.13% for inversion. The 54-line candidate missed the 3% threshold. The later 57-line version with a process-affinity guard was left unmerged and unmeasured.
 - SY5 reduced the strip size of short symmetric updates. Across 16 orders on 24 cores, screening gave +2.81% for Cholesky factorization, −0.50% for inversion and +1.14% overall. The loss at order 240 was about 39%. Retain the original split. These screens are diagnostics and do not enter a published win count.
