@@ -322,11 +322,12 @@ fn ztrtri(s: &mut Vec<C>, n: usize, a: &mut [C], lda: usize) {
     let n2 = n - n1;
     let (l, r) = a.split_at_mut(n1 * lda);
     ztrtri(s, n2, &mut r[n1..], lda);
-    s.clear(); s.reserve(n1 * n2);
-    let mut t = vec![ZERO; n2 * n2]; // U12 and upper U22^-1 copied out
-    for j in 0..n2 { s.extend_from_slice(&r[j * lda..][..n1]); t[j * n2..][..=j].copy_from_slice(&r[n1 + j * lda..][..=j]) }
-    crate::complex::neg_upper(n1, n2, s, &t, r, lda);
-    drop(t);
+    if !crate::complex::inplace_upper(n1, n2, r, lda) {
+        s.clear(); s.reserve(n1 * n2);
+        let mut t = vec![ZERO; n2 * n2]; // U12 and upper U22^-1 copied out
+        for j in 0..n2 { s.extend_from_slice(&r[j * lda..][..n1]); t[j * n2..][..=j].copy_from_slice(&r[n1 + j * lda..][..=j]) }
+        crate::complex::neg_upper(n1, n2, s, &t, r, lda);
+    }
     trs(s, false, false, NoTrans, n1, n2, l, lda, r, lda);
     ztrtri(s, n1, l, lda);
 }

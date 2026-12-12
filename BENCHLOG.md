@@ -961,7 +961,16 @@ POTRI f64, 24 (24c) at 1024 / 2048 / 4096 (+5.13%). Median ms before 3.885 / 17.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.06 / 171.76. Right-to-left solves still use all RHS columns. Copy disjoint W columns in batches and replay the permutation on independent 128-row strips. The audit and all 925 outputs per worker setting agreed, including solve flags, minimum storage and extreme values. Pilot +3.36%. The first integrated 2048 result was 127.838 ms, so both versions were repeated in alternating order. All samples retained, including a 759.394 ms result at 4096. Paired controls MidFair-24c,ZCIa-24c,ZCId-24c against P-Z2122-24c,ZCIb-24c,ZCIc-24c. Geometric mean throughput change +4.63% across 3 shapes. All measurements retained.
 ZGETRI c64, 24 (24c) at 1024 / 2048 / 4096 (+4.63%). Median ms before 22.438 / 112.972 / 674.621, after 21.173 / 107.480 / 655.993, OpenBLAS 17.628 / 108.628 / 793.270. Largest reported error 7.25e-15.
 
+## Row 103 (P-Z23g) split complex inversion panels directly from their shared storage
+
+2026-12-12 · P-Z23g on 9d44bbc · tested tree `0902ab6631` · load 5.22 · gate PASS 96/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.11 / 172.21. The upper-factor product reads U12 and only the active U22 triangle, saving two temporary dense copies up to order 2048 per block. Larger reductions retain their tiled copy. The extreme scalar path snapshots U12 before writeback. The independent audit requested single-worker coverage of the split reduction. This final test forces it and includes poisoned lower multipliers and overflow-scale inputs. First integrated trial +2.09% on one run. After the coverage fix, measured three complete passes per comparison. Complexity Tax passed. Paired controls P-Z2122-24c,ZCIb-24c,ZCIc-24c against P-Z23g-24c,P-Z23g2-24c,P-Z23g3-24c. Geometric mean throughput change +8.38% across 3 shapes. All measurements retained.
+ZGETRI c64, 24 (24c) at 1024 / 2048 / 4096 (+8.38%). Median ms before 21.173 / 107.480 / 655.993, after 20.167 / 98.220 / 591.917, OpenBLAS 17.134 / 107.979 / 797.822. Largest reported error 7.25e-15.
+
 ## Killed hypotheses
+
+- Z20 and Z20b, fused complex 4×4 short-panel update. Both release images were spill-free at this symbol, but the library assembly contained 48 vector stack references per variant. Explicit paired stores did not remove the materialized accumulator array. Both candidates were discarded before timing, including the untimed call-site probes.
+- Z24 exposed short final row strips to the existing three real products. It matched 925 outputs on each CPU setting. The 24-core ZGETRF medians 13.366 / 73.137 / 392.938 ms missed the target at 2048 and 4096 against the previous 13.694 / 59.542 / 334.303 ms integrated run. Retained the original cutoffs.
 
 - Qpair transposed two K rows in parallel six-column packing using safe slice pairs. Over three 8P runs the geometric mean fell 0.21%, with 2048³ f64/f32 570.31/1176.38 vs OpenBLAS 575.90/1193.97. One 1024³ f64 sample fell to 227.73, retained.
 - T22 added a second level of grouping above the 96-column strip, keeping all grouped RHS widths above 128. It slowed the six one-worker TRSM rows by 0.86% geometrically and f32 by 1.07%. Retained the existing groups.

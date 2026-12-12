@@ -50,6 +50,21 @@ pub(crate) fn neg_upper(m: usize, n: usize, a: &[[f64; 2]], b: &[[f64; 2]], c: &
 }
 const TILE: usize = 2048;
 
+enum FromC { Rows(usize, usize), Upper }
+/// Compute -U12 U22 in the U12 rows. All reads finish before writeback.
+/// Larger blocks still use copies, since tiled reductions revisit the inputs.
+pub(crate) fn inplace_upper(m: usize, n: usize, c: &mut [[f64;2]], ld: usize) -> bool {
+    if m.max(n) > TILE { return false }
+    assert!(ld >= m+n);
+    let width = if n > 384 && crate::pool::threads() == 1
+        && c.chunks(ld).take(n).flat_map(|x| &x[..m]).fold(true, |v, z| v & z[0].is_finite() & z[1].is_finite()) {
+        n.div_ceil(n.div_ceil(384))
+    } else { 0 };
+    gemm3m(crate::gemm_f64, &S64, [f64::MAX / 8.0, n as f64], width, Some(FromC::Upper), Layout::ColMajor,
+        CTranspose::NoTrans, CTranspose::NoTrans, m, n, n, [-1.,0.], &[], ld, &[], ld, [0.;2], c, ld);
+    true
+}
+
 /// In-place complex LU update: subtract op(A) times rows src..src+k from
 /// rows dst..dst+m in each column. The row ranges must be disjoint.
 #[allow(clippy::too_many_arguments)]
@@ -64,7 +79,7 @@ pub(crate) fn update_rows(copy: &mut Vec<[f64;2]>, ta: CTranspose, m: usize, n: 
         for col in b.chunks(ld).take(n) { copy.extend_from_slice(&col[src..src+k]) }
         zgemm(Layout::ColMajor, ta, CTranspose::NoTrans, m, n, k, neg, a, lda, copy, k, one, &mut b[dst..], ld);
     } else {
-        gemm3m(crate::gemm_f64, &S64, [f64::MAX / 8.0, k as f64], 0, Some((src,dst)), Layout::ColMajor,
+        gemm3m(crate::gemm_f64, &S64, [f64::MAX / 8.0, k as f64], 0, Some(FromC::Rows(src,dst)), Layout::ColMajor,
             ta, CTranspose::NoTrans, m, n, k, neg, a, lda, &[], ld, one, b, ld)
     }
 }
@@ -78,7 +93,7 @@ fn each<P: Send>(big: bool, pieces: impl Iterator<Item = P> + Send, f: impl Fn(u
 /// re, im, re + im (ld = rows) in `planes`, column chunks of `cw`; `conj` negates im (so the sum becomes re - im);
 /// returns max(|re| + |im|) over `x` (NaN ignored, inf kept).
 #[allow(clippy::too_many_arguments)]
-fn split<T>(big: bool, cw: usize, x: &[[T; 2]], ld: usize, rows: usize, cols: usize, conj: bool, planes: &mut [T]) -> T
+fn split<T>(big: bool, cw: usize, x: &[[T; 2]], ld: usize, rows: usize, cols: usize, conj: bool, upper: bool, planes: &mut [T]) -> T
     where T: Copy + PartialOrd + From<i8> + Add<Output = T> + Neg<Output = T> + Send + Sync {
     let (re, rest) = planes.split_at_mut(rows * cols);
     let (im, sum) = rest.split_at_mut(rows * cols);
@@ -89,6 +104,12 @@ fn split<T>(big: bool, cw: usize, x: &[[T; 2]], ld: usize, rows: usize, cols: us
         let mut peaks = [T::from(0); 4];
         for (j, ((re, im), sum)) in re.chunks_mut(rows).zip(im.chunks_mut(rows)).zip(sum.chunks_mut(rows)).enumerate() {
             let col = &x[(q * cw + j) * ld..][..rows];
+            let (re, im, sum, col) = if upper {
+                // The lower triangle contains unrelated LU multipliers.
+                let d = q*cw + j + 1;
+                for p in [&mut *re, &mut *im, &mut *sum] { p[d..].fill(T::from(0)); }
+                (&mut re[..d], &mut im[..d], &mut sum[..d], &col[..d])
+            } else { (re, im, sum, col) };
             let (r4, rt) = re.as_chunks_mut::<4>();
             let (i4, it) = im.as_chunks_mut::<4>();
             let (s4, st) = sum.as_chunks_mut::<4>();
@@ -116,13 +137,16 @@ fn split<T>(big: bool, cw: usize, x: &[[T; 2]], ld: usize, rows: usize, cols: us
 }
 /// The 3M core for T = f64 / f32 over the real GEMM `real` (crate::gemm_f64 / gemm_f32); `[lim, kf]` = [MAX / 8, k] in T.
 #[allow(clippy::too_many_arguments)]
-fn gemm3m<T>(real: Real<T>, scratch: &'static std::thread::LocalKey<RefCell<Vec<T>>>, [lim, kf]: [T; 2], upper_width: usize, shared: Option<(usize, usize)>, layout: Layout,
+fn gemm3m<T>(real: Real<T>, scratch: &'static std::thread::LocalKey<RefCell<Vec<T>>>, [lim, kf]: [T; 2], upper_width: usize, sources: Option<FromC>, layout: Layout,
              transa: CTranspose, transb: CTranspose, m: usize, n: usize, k: usize, alpha: [T; 2], a: &[[T; 2]], lda: usize,
              b: &[[T; 2]], ldb: usize, beta: [T; 2], c: &mut [[T; 2]], ldc: usize)
     where T: Copy + PartialOrd + From<i8> + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Neg<Output = T> + Send + Sync {
     let rt = |t: CTranspose| if t == CTranspose::NoTrans { Transpose::NoTrans } else { Transpose::Trans };
+    let upper = matches!(sources, Some(FromC::Upper));
+    let shared = sources.map(|s| match s { FromC::Rows(i,j) => (i,j), FromC::Upper => (m,0) });
+    let alen = if upper { c.len() } else { a.len() };
     let (blen, out) = shared.map_or((b.len(), 0), |(src,dst)| (c.len()-src, dst));
-    crate::check(layout, rt(transa), rt(transb), m, n, k, a.len(), lda, blen, ldb, c.len()-out, ldc);
+    crate::check(layout, rt(transa), rt(transb), m, n, k, alen, lda, blen, ldb, c.len()-out, ldc);
     // Row-major C = op(A) op(B) is column-major C^T = op(B)^T op(A)^T; each operand keeps its own flag (ConjTrans too).
     let (ta, tb, m, n, a, lda, b, ldb) = match layout {
         Layout::ColMajor => (transa, transb, m, n, a, lda, b, ldb),
@@ -139,10 +163,19 @@ fn gemm3m<T>(real: Real<T>, scratch: &'static std::thread::LocalKey<RefCell<Vec<
     let bt = |l: usize, j: usize| if tb == CTranspose::NoTrans { l + j * ldb } else { j + l * ldb };
     // Range-sensitive products need one continuous scalar sum across all reduction blocks.
     let scalar = |dst: &mut [[T; 2]]| {
+        // Unlike the plane products, scalar dots read A throughout writeback.
+        let saved;
+        let a = if upper {
+            saved = dst.chunks(ldc).take(k).flat_map(|col| &col[..m]).copied().collect::<Vec<_>>();
+            &saved[..]
+        } else { a };
         let cj = |t, v: [T; 2]| if t == CTranspose::ConjTrans { [v[0], -v[1]] } else { v };
         for j in 0..n { for i in 0..m {
             let mut s = [zero; 2];
-            for l in 0..k { let (x, y) = (cj(ta, a[at(i,l)]), cj(tb, match shared { Some((src,_)) => dst[src+bt(l,j)], None => b[bt(l,j)] }));
+            for l in 0..k { let x = cj(ta, a[if upper { i+l*m } else { at(i,l) }]);
+                let y = cj(tb, match shared {
+                    Some(_) if upper && l > j => [zero;2],
+                    Some((src,_)) => dst[src+bt(l,j)], None => b[bt(l,j)] });
                 s = [s[0] + (x[0] * y[0] - x[1] * y[1]), s[1] + (x[0] * y[1] + x[1] * y[0])]; }
             let x = &mut dst[out + i + j * ldc];
             *x = ax(prior(x), s[0], s[1]);
@@ -207,8 +240,8 @@ fn gemm3m<T>(real: Real<T>, scratch: &'static std::thread::LocalKey<RefCell<Vec<
         if s.len() < len { s.resize(len, zero); }
         let (pa, rest) = s[..len].split_at_mut(3 * sa.min(len));
         let (pb, pc) = rest.split_at_mut(3 * sb.min(len));
-        let slow = prod && !(split(big && sa >= 16384, cw(ac, sa), a, lda, ar, ac, ta == CTranspose::ConjTrans, pa)
-            * split(big && sb >= 16384, cw(bc, sb), shared.map_or(b, |(src,_)| &c[src..]), ldb, br, bc, tb == CTranspose::ConjTrans, pb) * kf <= lim);
+        let slow = prod && !(split(big && sa >= 16384, cw(ac, sa), if upper { c } else { a }, lda, ar, ac, ta == CTranspose::ConjTrans, false, pa)
+            * split(big && sb >= 16384, cw(bc, sb), shared.map_or(b, |(src,_)| &c[src..]), ldb, br, bc, tb == CTranspose::ConjTrans, upper, pb) * kf <= lim);
         if slow { return scalar(c) }
         // Every RHS read is complete before we take the writable row slice.
         let c = &mut c[out..];
@@ -409,7 +442,7 @@ fn split_peak_covers_each_lane_and_tail() {
         for i in 0..rows {
             let mut y = vec![0.; 3 * cols * rows];
             x[ld * 2 + i] = [-10., -4.];
-            assert_eq!(split(true, 2, &x, ld, rows, cols, true, &mut y), 14.);
+            assert_eq!(split(true, 2, &x, ld, rows, cols, true, false, &mut y), 14.);
             assert_eq!(y[2 * rows + i + 2 * cols * rows], -6.);
             x[ld * 2 + i] = [1., -2.];
         }
@@ -458,4 +491,40 @@ fn shared_rows_match_disjoint_complex_updates() {
             } }
         }
     }
+}
+
+#[test]
+fn shared_upper_keeps_multipliers_out_of_the_product() {
+    let poison = [f64::from_bits(0x7ff0000000000007), -0.];
+    for (m,n) in [(16,16), (24,17), (72,128), (256,257), (48,396)] {
+        for extreme in [false,true] {
+            if extreme && m == 256 { continue }
+            let check = || {
+                let ld = m+n+3;
+                let mut r = vec![poison; ld*(n-1)+m+n];
+                let mut a = vec![[0.;2]; m*n];
+                let mut b = vec![[0.;2]; n*n];
+                for j in 0..n {
+                    for i in 0..m { a[j*m+i] = [(i+3*j) as f64/19., (2*i+j) as f64/11.]; }
+                    for i in 0..=j { b[j*n+i] = [(i+5*j) as f64/13., -(j as f64)/17.]; }
+                    if extreme {
+                        // Large magnitudes in different K positions force the scalar path.
+                        if j == 0 { a[0] = [1e200,0.]; }
+                        if j == 1 { b[n+1] = [0.,1e200]; }
+                    }
+                    r[j*ld..][..m].copy_from_slice(&a[j*m..][..m]);
+                    r[j*ld+m..][..=j].copy_from_slice(&b[j*n..][..=j]);
+                }
+                let mut want = r.clone();
+                neg_upper(m,n,&a,&b,&mut want,ld);
+                assert!(inplace_upper(m,n,&mut r,ld));
+                for (i,(x,y)) in r.iter().zip(want).enumerate() {
+                    if i%ld < m { assert!(x.iter().all(|v| v.is_finite())); }
+                    assert_eq!(x.map(f64::to_bits), y.map(f64::to_bits), "{m} by {n} at {i}");
+                }
+            };
+            if n > 384 && !extreme { crate::pool::run(1, &check) } else { check() }
+        }
+    }
+    assert!(!inplace_upper(16,TILE+1,&mut [],TILE+17));
 }
