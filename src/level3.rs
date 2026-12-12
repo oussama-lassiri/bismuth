@@ -51,7 +51,7 @@ pub fn trsm_f32(layout: Layout, side: Side, uplo: Uplo, transa: Transpose, diag:
 
 /// LU also uses this width to interleave swaps and copies with each independent solve.
 pub(crate) fn left_width(d: usize, o: usize, t: usize) -> usize {
-    // Keep the same k reduction on all columns. Below these aligned splits each child has k <= 64.
+    // Prefer full groups of six columns, leaving only a short final strip.
     let mut cw = 64.max(o.div_ceil(4 * t));
     if cw == 64 && d % 16 == 0 && o % 4 == 0 {
         cw = o.div_ceil(3 * t).next_multiple_of(12).min(64);
@@ -93,6 +93,15 @@ where T: Copy + PartialEq + Add<Output = T> + Sub<Output = T> + Mul<Output = T> 
 fn rec<T>(g: Gemm<T>, s: &mut Vec<T>, p: (bool, bool, bool, Transpose, bool, T, Option<Leaf<T>>, &Option<Direct<T>>), d: usize, o: usize,
           a: &[T], lda: usize, b: &mut [T], ldb: usize)
 where T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output = T> + Send + Sync {
+    solve_strip(g, s, p, d, o, a, lda, b, ldb, o)
+}
+
+/// The direct update's K partition depends on the unsplit RHS width. A narrow
+/// worker slice must not turn a single dot into two independently rounded sums.
+#[allow(clippy::too_many_arguments)]
+fn solve_strip<T>(g: Gemm<T>, s: &mut Vec<T>, p: (bool, bool, bool, Transpose, bool, T, Option<Leaf<T>>, &Option<Direct<T>>), d: usize, o: usize,
+          a: &[T], lda: usize, b: &mut [T], ldb: usize, width: usize)
+where T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output = T> + Send + Sync {
     let ((left, lo, lower, ta, unit, one, leaf, direct), zero) = (p, p.5 - p.5);
     let t = if !left && (64..=1024).contains(&d) && o >= 128 { crate::pool::threads() } else { 1 }; // 1 inside a job
     if t > 1 { // rows of B are independent: each participant solves h-row strips on private contiguous scratch
@@ -119,7 +128,7 @@ where T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output
         let pieces = std::sync::Mutex::new(b.chunks_mut(cw * ldb).take(o.div_ceil(cw)).enumerate());
         return crate::pool::run(t, &|| { let mut s = Vec::new(); loop {
             let Some((i, x)) = ({ let x = pieces.lock().unwrap().next(); x }) else { break }; // lock released before solving
-            rec(g, &mut s, p, d, cw.min(o - i * cw), a, lda, x, ldb);
+            solve_strip(g, &mut s, p, d, cw.min(o - i * cw), a, lda, x, ldb, width);
         } });
     }
     // Keep repeated small solves on a group of RHS columns resident while the direct updates reuse the same A.
@@ -183,16 +192,16 @@ where T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output
     let d1 = if d > 16 { d / 2 / 8 * 8 } else { d / 2 }; // Solve block [so, so + sl), update [to, to + tl), solve that.
     let (so, sl, to, tl) = if fwd { (0, d1, d1, d - d1) } else { (d1, d - d1, 0, d1) };
     let off = |i: usize| if left { i } else { i * ldb };
-    rec(g, s, p, sl, o, &a[so + so * lda..], lda, &mut b[off(so)..], ldb);
+    solve_strip(g, s, p, sl, o, &a[so + so * lda..], lda, &mut b[off(so)..], ldb, width);
     let blk = if lower { &a[d1..] } else { &a[d1 * lda..] }; // the only non-zero off-diagonal block
     if let Some((mr, dir, dir6)) = direct.filter(|&(mr, _, _)|
         left && ta == NoTrans && tl % mr == 0 && o % 4 == 0 &&
-            (sl <= 128 || (d <= 1024 && o > 32 && crate::pool::threads() == 1))) {
+            (sl <= 128 || (d <= 1024 && width > 32 && crate::pool::threads() == 1))) {
         // X and Y share a column stride, but occupy disjoint row ranges.
         // Match direct NN's narrow reductions, then the packed driver's balanced K panels.
         let ptr = b.as_mut_ptr();
         let limit = if mr == 8 { 384 } else { 512 };
-        let kb = if sl <= 128 && o <= tl { 64 } else { sl.div_ceil(sl.div_ceil(limit)) };
+        let kb = if sl <= 128 && width <= tl && width % 4 == 0 { 64 } else { sl.div_ceil(sl.div_ceil(limit)) };
         for pc in (0..sl).step_by(kb) {
             let kc = kb.min(sl - pc);
             // Pack the smaller, read-only A block just once for all RHS columns.
@@ -239,7 +248,7 @@ where T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output
         let (x, y) = if so == 0 { (&*b0, b1) } else { (&*b1, b0) };
         g(Layout::ColMajor, NoTrans, ta, o, tl, sl, zero - one, x, ldb, blk, lda, one, y, ldb);
     }
-    rec(g, s, p, tl, o, &a[to + to * lda..], lda, &mut b[off(to)..], ldb);
+    solve_strip(g, s, p, tl, o, &a[to + to * lda..], lda, &mut b[off(to)..], ldb, width);
 }
 
 /// f32 [`Leaf`] with AVX2+FMA (else 0): the same values as halving into two d = 8 leaves around the f32 GEMM update.
@@ -509,4 +518,30 @@ fn normalized_solve_cancels_the_first_column() {
             assert!(col[n..].iter().all(|&x| x == -123.));
         }
     });
+}
+
+#[test]
+fn parallel_substitution_does_not_split_the_dot() {
+    // At 256 rows and 192 columns the 128-term update is a single reduction.
+    // The last two terms overflow if a worker starts a fresh sum at 64.
+    let (d, n, ld) = (256, 192, 259);
+    let mut a = vec![0f32; (d-1)*ld+d];
+    for j in 0..d { a[j*ld+j] = f32::NAN; }
+    let h = 2f32.powi(127);
+    for (j, v) in [(0,-h), (64,h), (65,h)] { a[j*ld+128] = v; }
+    for row in [false, true] {
+        let mut b = vec![f32::NAN; (n-1)*ld+d];
+        for x in b.chunks_mut(ld) {
+            x[..d].fill(0.);
+            for j in [0,64,65] { x[j] = 1.; }
+        }
+        let (layout, side, up, m, n) = if row { (Layout::RowMajor, Side::Right, Uplo::Upper, n, d) }
+            else { (Layout::ColMajor, Side::Left, Uplo::Lower, d, n) };
+        trsm_f32(layout, side, up, NoTrans, Diag::Unit, m, n, 1., &a, ld, &mut b, ld);
+        for x in b.chunks(ld) {
+            assert_eq!(x[128], -h);
+            assert!(x[..d].iter().all(|v| v.is_finite()));
+            assert!(x[d..].iter().all(|v| v.is_nan()));
+        }
+    }
 }
