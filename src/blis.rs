@@ -517,7 +517,13 @@ fn drive<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T
             }
         });
     }
-    if let Some(mut v) = guard {
+    // Stage partial tiles across the K blocks. The right edge owns the corner,
+    // the bottom owns the remaining partial row, and a full column panel can
+    // touch at most two diagonal tiles since MR >= NR. Bound extra storage.
+    let right = if n % NR == 0 { 0 } else { m.div_ceil(MR) };
+    let bottom = if m % MR == 0 { 0 } else { n / NR };
+    let fringe = right + bottom + if tri.is_some() { 2 * (n / NR) } else { 0 };
+    if let Some(mut v) = guard.filter(|_| fringe <= (8 << 20) / size_of::<Mutex<[T;96]>>()) {
         let seen = if probe { conflicts.load(Relaxed) } else { 0 };
         // Per k block: pack A (m x kc, MR-row panels) and B (kc x n, NR-column panels) once, shared by all participants,
         // then compute MT x NT tiles of C (edge tiles smaller). Panel ir/MR of A starts at ir*kc, panel jr/NR of B at jr*kc.
@@ -529,6 +535,35 @@ fn drive<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T
         let (sa, sb, blocks) = ((mp * MR * kb).next_multiple_of(al), (np * NR * kb).next_multiple_of(al), k.div_ceil(kb));
         if va.len() < 2 * sa + al { va.resize(2 * sa + al, zero); }
         if vb.len() < 2 * sb + al { vb.resize(2 * sb + al, zero); }
+        assert!(MR >= NR);
+        let edge = |i: usize, j: usize| {
+            if j + NR > n { Some(i / MR) }
+            else if i + MR > m { Some(right + j / NR) }
+            else if tri.is_some() && i + MR > j && j + NR > i {
+                Some(right + bottom + 2 * (j / NR) + (i / MR - j / MR))
+            } else { None }
+        };
+        let mut tiles: Vec<_> = (0..fringe).map(|_| Mutex::new([zero;96])).collect();
+        let transfer = |c: &mut [T], tiles: &mut [Mutex<[T;96]>], load: bool| {
+            for (p, slot) in tiles.iter_mut().enumerate() {
+                let (i,j) = if p < right { (p*MR, n/NR*NR) }
+                    else if p < right + bottom { (m/MR*MR, (p-right)*NR) }
+                    else {
+                        let q = p-right-bottom;
+                        let j = q/2*NR;
+                        ((j/MR + q%2)*MR, j)
+                    };
+                // The second diagonal slot may be unused or part of the bottom edge.
+                if i >= m || edge(i,j) != Some(p) { continue }
+                let t = slot.get_mut().unwrap();
+                for col in j..n.min(j+NR) { for row in i..m.min(i+MR) {
+                    if tri.is_some_and(|lo| if lo { row < col } else { row > col }) { continue }
+                    let (x,y) = (&mut c[col*ldc+row], &mut t[(col-j)*MR + row-i]);
+                    if load { *y = *x } else { *x = *y }
+                }}
+            }
+        };
+        if beta != zero { transfer(c, &mut tiles, true); }
         let (oa, ob, (tm, tn), cp) = (va.as_ptr().align_offset(64), vb.as_ptr().align_offset(64), (m.div_ceil(MT), n.div_ceil(NT)), CPtr(c.as_mut_ptr()));
         // A private queue per row band keeps packed A panels in a worker's L2. Any
         // participant can steal at tile granularity, including the caller running alone.
@@ -612,19 +647,15 @@ fn drive<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T
                     let act = |i: usize, j: usize| tri.is_none_or(|lo| if lo { ir + i >= jr + j } else { ir + i <= jr + j });
                     let (lc, uc) = (act(mr - 1, 0), act(0, nr - 1));
                     if !lc && !uc { continue; }
-                    if mr == MR && nr == NR && lc && uc {
-                        // SAFETY: AVX2+FMA detected; ukr is MR x NR; ap/bp hold MR*kc / NR*kc; the tile's last element
-                        // (jr+NR-1)*ldc+ir+MR-1 <= ldc*(n-1)+m-1, and C tiles (so micro-tiles) are disjoint across workers.
-                        unsafe { ukr(kc, ap, bp, cp.at(c0), ldc, alpha, beta_p) }
+                    if let Some(p) = edge(ir,jr) {
+                        let mut t = tiles[p].lock().unwrap();
+                        // SAFETY: AVX2/FMA, packed inputs as above. The exclusive
+                        // tile contains MR*NR <= 96 values and persists across phases.
+                        unsafe { ukr(kc, ap, bp, t.as_mut_ptr(), MR, alpha, beta_p) }
                     } else {
-                        let mut t = [zero; 96];
-                        // SAFETY: AVX2+FMA detected; ap/bp as above; t holds MR rows x NR columns at ldc = MR (MR*NR <= 96).
-                        unsafe { ukr(kc, ap, bp, t.as_mut_ptr(), MR, alpha, zero) }
-                        for (j, i) in (0..nr).flat_map(|j| (0..mr).map(move |i| (j, i))).filter(|&(j, i)| act(i, j)) {
-                            // SAFETY: c0+j*ldc+i is inside this worker's tile (i < mr, j < nr), so inside the validated
-                            // C length, and no other worker touches it; beta_p == 0.0 never reads C (may be NaN).
-                            unsafe { let x = cp.at(c0 + j * ldc + i); *x = if beta_p == zero { t[j * MR + i] } else { t[j * MR + i] + beta_p * *x }; }
-                        }
+                        // SAFETY: AVX2/FMA and packed inputs as above. Only full active tiles
+                        // reach this call. Each worker owns disjoint live cells of C.
+                        unsafe { ukr(kc, ap, bp, cp.at(c0), ldc, alpha, beta_p) }
                     }
                 }
             };
@@ -635,6 +666,7 @@ fn drive<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T
                 for band in bands[i..].iter().chain(&bands[..i]) { drain(band); }
             });
         }
+        transfer(c, &mut tiles, false);
         return;
     }
     if let (Some(lower), Some(_)) = (tri,cut) {
@@ -761,13 +793,15 @@ fn serial<T, const MR: usize, const NR: usize, const TRI: bool, const CUT: bool>
                         // (jc+jr+NR-1)*ldc+ic+ir+MR-1 <= ldc*(n-1)+m-1.
                         unsafe { ukr(kc, ap, bp, c[c0..].as_mut_ptr(), ldc, alpha, beta_p) }
                     } else {
+                        // Give the kernel beta*C through its normal fused epilogue.
                         let mut t = [zero; 96];
-                        // SAFETY: AVX2+FMA detected; ap/bp as above; t holds MR rows x NR columns at ldc = MR (MR*NR <= 96).
-                        unsafe { ukr(kc, ap, bp, t.as_mut_ptr(), MR, alpha, zero) }
-                        for (j, i) in (0..nr).flat_map(|j| (0..mr).map(move |i| (j, i))).filter(|&(j,i)| active(i,j)) {
-                            let x = &mut c[c0 + j * ldc + i]; // beta_p == 0.0: C is never read (may be NaN)
-                            *x = if beta_p == zero { t[j * MR + i] } else { t[j * MR + i] + beta_p * *x };
+                        let cells = || (0..nr).flat_map(|j| (0..mr).map(move |i| (j, i))).filter(|&(j,i)| active(i,j));
+                        if beta_p != zero {
+                            for (j, i) in cells() { t[j * MR + i] = c[c0 + j * ldc + i]; }
                         }
+                        // SAFETY: AVX2+FMA detected; ap/bp as above; t holds MR rows x NR columns at ldc = MR (MR*NR <= 96).
+                        unsafe { ukr(kc, ap, bp, t.as_mut_ptr(), MR, alpha, beta_p) }
+                        for (j, i) in cells() { c[c0 + j * ldc + i] = t[j * MR + i]; }
                     }
                 }
             }

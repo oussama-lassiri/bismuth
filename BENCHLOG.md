@@ -2816,7 +2816,39 @@ Each throughput is the median of three runs. All 12 shapes on each mask are incl
 
 The frozen gate and all 81 release tests passed.
 
+## Row 173 (P-G29p) use the fused output calculation on partial matrix tiles
+
+2026-12-12 · P-G29p on 7afd2fc · tested tree `3895d729c8` · load 1.56 · gate PASS 70/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 86.00 / 174.58. Partial GEMM tiles now apply the same fused scaling and accumulation as interior tiles. For a dot product of 1.5, alpha equal to MAX, beta equal to 2 and C equal to −MAX/2, computing alpha times the dot separately overflowed. The fused operation gives MAX/2. With nonunit alpha the final rounding can also change on ordinary inputs.
+
+Serial edges use a local tile. Parallel edges and diagonal crossings use exclusive slots with checked gather and scatter outside the workers. The extra slots are limited to 8 MiB per multiplication. Larger boundaries use the serial path. Zero beta skips the gather.
+
+In each precision on each of one, eight and sixteen CPUs, 1,912 dense calls matched the padded full-tile control across 6,280,328 live values. On each CPU mask 97,904 f32 and 67,184 f64 overflows became finite. Another 53,144 and 36,616 ordinary values respectively changed rounding. A separate check of the internal triangular driver verified 2,235,280 active cells and 2,268,848 masked or padding cells per precision per mask. Public diagonal leaves and single-column updates are tested separately.
+
+This table isolates the correction on G26 before combining it with G28. Entries are median GFLOP/s over three runs of the standard large products. OpenBLAS is from the candidate runs. The geometric mean change was +0.02% across all 14 cases, +0.13% in f64 and −0.09% in f32. Bismuth won 13 cases on the control runs and 11 on the candidate runs. The largest slowdown was 1.0%. The first 24-core f64 run at 2048 fell to 641.32 GFLOP/s. All three samples are included in the median.
+
+| Shape | Type | CPUs | Before | After | OpenBLAS | Change |
+|:--|:--|--:|--:|--:|--:|--:|
+| 512×512×512 | f64 | 1 | 81.23 | 81.35 | 73.79 | +0.1% |
+| 512×512×512 | f32 | 1 | 167.66 | 168.22 | 165.74 | +0.3% |
+| 1024×1024×1024 | f64 | 1 | 85.40 | 85.36 | 75.43 | -0.0% |
+| 1024×1024×1024 | f32 | 1 | 172.14 | 172.15 | 159.00 | +0.0% |
+| 2048×2048×2048 | f64 | 1 | 85.96 | 86.08 | 76.24 | +0.1% |
+| 2048×2048×2048 | f32 | 1 | 174.74 | 174.75 | 166.28 | +0.0% |
+| 1024×1024×1024 | f64 | 24 | 822.04 | 821.03 | 533.50 | -0.1% |
+| 1024×1024×1024 | f32 | 24 | 1665.91 | 1667.73 | 1113.07 | +0.1% |
+| 2048×2048×2048 | f64 | 24 | 844.77 | 845.08 | 571.13 | +0.0% |
+| 2048×2048×2048 | f32 | 24 | 1783.74 | 1786.86 | 1153.29 | +0.2% |
+| 1024×1024×1024 | f64 | 8 | 548.40 | 552.67 | 536.81 | +0.8% |
+| 1024×1024×1024 | f32 | 8 | 1140.76 | 1137.97 | 1145.31 | -0.2% |
+| 2048×2048×2048 | f64 | 8 | 574.25 | 574.20 | 575.02 | -0.0% |
+| 2048×2048×2048 | f32 | 8 | 1186.08 | 1174.00 | 1194.89 | -1.0% |
+
+The frozen gate and all 81 release tests passed.
+
 ## Killed hypotheses
+
+- G29t tried to fix the output scaling of incomplete tiles on top of G27. Against G27, three one-core runs across 32 cases gave −2.28% overall, −2.56% in f64 and −2.00% in f32. It kept the old shared edge access through raw pointers, which failed the source audit. G29p instead moves only the boundary into checked slots and leaves G27 out.
 
 - G21 used the shared workspace at smaller sizes. Initial screening gained 73% across the eight-core cases and 31% across the 24-core cases but lost on small single-precision products. G22 gave groups of columns private storage instead. The repeated 30-case tests gained 210.88% on eight cores and 52.98% on 24. G24 extended the approach to transposed inputs. G25 used the available workers instead of an eight-worker limit. G25T measures the combined design against the same parent on both lists.
 - G23a packed once for two consecutive short reductions per output tile. Across 20 cases the eight-core screen lost 1.97% overall and 6.36% on the eight affected comparisons. On 24 cores it gained 6.49% overall, but Bismuth’s wins against OpenBLAS fell from 13 to 10. The extra traversal was dropped. These single passes were screening only.
