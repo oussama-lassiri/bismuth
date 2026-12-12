@@ -562,8 +562,24 @@ where T: Copy + PartialEq + Add<Output = T> + Sub<Output = T> + Mul<Output = T> 
     if n <= 64 {
         if s.len() < n * n { s.resize(n * n, zero) }
         g(Layout::ColMajor, ta, tb, n, n, k, alpha, a, lda, a, lda, zero, &mut s[..n * n], n);
+        // A nonunit scale can overflow before the final beta*C cancellation.
+        // In that case retry with the ordinary GEMM epilogue on a private copy.
+        // Keep every finite delayed result, including across multiple K panels.
+        let nonfinite = |v: T| v * zero != zero;
+        let retry = beta != zero && alpha != p.4 && alpha != zero-p.4
+            && s[..n*n].iter().any(|&v| nonfinite(v));
+        if retry {
+            if s.len() < 2*n*n { s.resize(2*n*n, zero); }
+            let copy = &mut s[n*n..2*n*n];
+            copy.fill(zero);
+            for j in 0..n { for i in tri(lower,n,j) { copy[j*n+i] = c[j*ldc+i]; } }
+            g(Layout::ColMajor, ta, tb, n, n, k, alpha, a, lda, a, lda, beta, copy, n);
+        }
         for j in 0..n { for i in tri(lower, n, j) {
-            let (t, x) = (s[i + j * n], &mut c[i + j * ldc]); *x = if beta == zero { t } else { t + beta * *x };
+            let (t, x) = (s[i + j * n], &mut c[i + j * ldc]);
+            *x = if beta == zero { t }
+                else if retry && nonfinite(t) && !nonfinite(s[n*n+j*n+i]) { s[n*n+j*n+i] }
+                else { t + beta * *x };
         } }
         return;
     }
@@ -720,4 +736,23 @@ fn incomplete_solve_keeps_one_dot_through_both_edges() {
             }
         }
     })
+}
+
+#[test]
+fn scaled_diagonal_preserves_finite_cancellations() {
+    if !is_x86_feature_detected!("avx2") || !is_x86_feature_detected!("fma") { return; }
+    // A one-column leaf and a two-panel leaf. With the latter, adding C
+    // early saves the first diagonal but overflows the off-diagonal entry.
+    let f = f64::MAX;
+    let mut single = [-f];
+    syrk_f64(Layout::ColMajor,Uplo::Lower,NoTrans,1,3,f,&[1.,0.5,0.5],1,1.,&mut single,1);
+    assert_eq!(single, [f/2.]);
+    let mut a = vec![0.; 2*513];
+    a[..5].copy_from_slice(&[1.,0.75,0.5,0.,0.5]);
+    a[1024..].copy_from_slice(&[0.5,-0.25]);
+    let off = f.mul_add(-0.125, f*0.75) + f*0.3125;
+    assert!(off.is_finite() && f.mul_add(0.75, f*0.3125).is_infinite());
+    let mut c = [-f,f*0.3125,-7.,-7.,0.];
+    syrk_f64(Layout::ColMajor,Uplo::Lower,NoTrans,2,513,f,&a,2,1.,&mut c,3);
+    assert_eq!(c, [f.mul_add(0.25,f/2.),off,-7.,-7.,f.mul_add(0.0625,f*0.5625)]);
 }

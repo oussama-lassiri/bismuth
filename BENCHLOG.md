@@ -2855,7 +2855,18 @@ The new permanent regression covers both precisions, one and 129 rows with one c
 
 The frozen gate and all 82 release tests passed.
 
+## Row 175 (P-SY6r) recover symmetric updates without losing finite neighbors
+
+2026-12-12 · P-SY6r on 9cf8b5c · tested tree `a220e18760` · load 1.94 · gate PASS 37/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.96 / 175.08. Keep the original delayed addition for every finite diagonal-block result in the public symmetric rank-k update. With nonunit alpha and nonzero beta, retry a nonfinite product using the original output during accumulation. Copy back a retry only where the original product was nonfinite and the replacement is finite. Scratch grows by at most 32 KiB for f64 on a retry.
+
+The one- and two-column regressions passed on one, eight and sixteen CPUs. In the 513-term example an early addition repairs the first diagonal while overflowing a neighboring result that the delayed addition gets right. A separate copy that always chose the retry changed the second answer from 1.6853373139334208e308 to infinity. Recovery requires the alternative calculation to be finite. In each precision on each CPU mask a separate public-API check covered 64 calls, 2,235,280 analytical outputs and 2,268,848 protected cells. It included both layouts, triangles and transpose modes, partial final columns and zero-beta poison.
+
+The frozen gate and all 83 release tests passed.
+
 ## Killed hypotheses
+
+- G27 and G27b, two trials of direct short products on incomplete tiles, one core. Each trial used three runs per build across 24 targets and eight controls. G27 gained 28.34% on the targets (+20.31% f64, +36.92% f32). The 128³ f64 control fell by 6.77%, from 68.68 to 64.03 GFLOP/s, with OpenBLAS at 69.58. G27b isolated the helper from the common driver and used the corrected fused output on edges. It gained 27.33% (+18.45% f64, +36.88% f32). The same control fell by 7.25%, from 68.65 to 63.67 GFLOP/s, with OpenBLAS at 69.59. All three G27b samples were below all three paired controls. The 128³ control bypasses the proposed path. The cause of the slowdown is unresolved. Both trials failed the 5% regression limit and stayed out of the library.
 
 - G29t tried to fix the output scaling of incomplete tiles on top of G27. Against G27, three one-core runs across 32 cases gave −2.28% overall, −2.56% in f64 and −2.00% in f32. It kept the old shared edge access through raw pointers, which failed the source audit. G29p instead moves only the boundary into checked slots and leaves G27 out.
 
