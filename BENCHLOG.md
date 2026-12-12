@@ -2352,7 +2352,52 @@ Times are medians of three trials in ms. Error is the largest reported by the ca
 
 The frozen gate and all 80 release tests passed.
 
+## Row 165 (P-Z66) handle short final panels in shared complex LU updates
+
+2026-12-12 · P-Z66 on 0370a65 · tested tree `dec6085b3d` · load 3.84 · gate PASS 97/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.80 / 174.71. Reuse the complex three-product path for rectangular LU updates with a short last panel. Zero-pad only the private inputs. Group K into 64 and the remainder precisely where the original real product did so, then update only live outputs. The full range check still precedes every write. Sol reviewed the edges and their interaction with the short real products.
+
+The measured target is complex LU factorization (ZGETRF). Inversion from an existing factorization (ZGETRI) is a control. The comparison uses the same fixed list of 11 orders on fe89237 with the indicated complex changes. The two patches were measured separately and together. The same range and cancellation probes were repeated in the combined library build.
+
+The full size range had 22 comparisons, with a 1.090× geometric mean speedup over the previous code. Bismuth led OpenBLAS on 2 before and 4 after, with 3 wins in all three trials. The candidate had 50 low-use warnings across 66 measurements.
+
+ZGETRF had 11 comparisons, with a 1.204× geometric mean speedup over the previous code. Bismuth led OpenBLAS on 2 before and 4 after, with 3 wins in all three trials. The candidate had 22 low-use warnings across 33 measurements.
+
+ZGETRI had 11 comparisons, with a 0.986× geometric mean speedup over the previous code. Bismuth led OpenBLAS on 0 before and 0 after, with 0 wins in all three trials. The candidate had 28 low-use warnings across 33 measurements.
+
+Times are medians of three trials in ms. Error is the largest reported by the candidate across those trials. The last column counts warnings on either library in each pair of measurements.
+
+| Operation | Size | Type | OpenBLAS before | Bismuth before | OpenBLAS after | Bismuth after | Before / after Bismuth | Error | Warnings before / after |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|
+| ZGETRF | 320 | c64 | 1.498 | 1.497 | 1.500 | 1.291 | 1.160× | 8.53e-15 | 2 / 0 |
+| ZGETRI | 320 | c64 | 1.400 | 3.175 | 1.410 | 3.261 | 0.974× | 2.18e-15 | 3 / 3 |
+| ZGETRF | 351 | c64 | 1.678 | 2.470 | 1.654 | 2.108 | 1.172× | 1.04e-14 | 3 / 3 |
+| ZGETRI | 351 | c64 | 1.741 | 4.491 | 1.691 | 5.044 | 0.890× | 1.9e-15 | 3 / 3 |
+| ZGETRF | 392 | c64 | 1.944 | 2.081 | 1.936 | 1.660 | 1.254× | 1.07e-14 | 2 / 2 |
+| ZGETRI | 392 | c64 | 2.021 | 4.955 | 2.129 | 4.818 | 1.028× | 8.99e-16 | 3 / 3 |
+| ZGETRF | 447 | c64 | 2.279 | 4.506 | 2.343 | 3.321 | 1.357× | 1.32e-14 | 3 / 3 |
+| ZGETRI | 447 | c64 | 2.837 | 7.439 | 2.298 | 8.227 | 0.904× | 2.38e-15 | 3 / 3 |
+| ZGETRF | 480 | c64 | 2.493 | 2.943 | 2.541 | 2.524 | 1.166× | 1.46e-14 | 3 / 3 |
+| ZGETRI | 480 | c64 | 3.209 | 6.511 | 2.656 | 6.785 | 0.960× | 2.74e-15 | 3 / 3 |
+| ZGETRF | 512 | c64 | 2.991 | 2.807 | 2.823 | 2.769 | 1.014× | 1.65e-14 | 3 / 3 |
+| ZGETRI | 512 | c64 | 3.899 | 4.989 | 3.991 | 4.922 | 1.014× | 2.6e-15 | 3 / 3 |
+| ZGETRF | 600 | c64 | 3.718 | 4.837 | 3.721 | 4.386 | 1.103× | 1.89e-14 | 3 / 2 |
+| ZGETRI | 600 | c64 | 5.713 | 9.090 | 4.738 | 8.738 | 1.040× | 1.52e-15 | 3 / 3 |
+| ZGETRF | 768 | c64 | 5.696 | 7.593 | 5.617 | 5.908 | 1.285× | 2.64e-14 | 2 / 1 |
+| ZGETRI | 768 | c64 | 9.092 | 12.202 | 8.306 | 12.165 | 1.003× | 2.97e-15 | 1 / 2 |
+| ZGETRF | 960 | c64 | 8.515 | 11.303 | 8.435 | 9.478 | 1.193× | 3.11e-14 | 3 / 2 |
+| ZGETRI | 960 | c64 | 14.387 | 18.328 | 16.136 | 18.197 | 1.007× | 1.81e-15 | 0 / 1 |
+| ZGETRF | 1031 | c64 | 9.529 | 17.154 | 9.526 | 11.850 | 1.448× | 3.55e-14 | 3 / 3 |
+| ZGETRI | 1031 | c64 | 17.703 | 27.556 | 18.380 | 26.729 | 1.031× | 2.13e-15 | 3 / 3 |
+| ZGETRF | 1280 | c64 | 15.594 | 21.412 | 15.416 | 18.548 | 1.154× | 4.64e-14 | 0 / 0 |
+| ZGETRI | 1280 | c64 | 30.970 | 33.744 | 30.749 | 33.412 | 1.010× | 3.59e-15 | 0 / 1 |
+
+The frozen gate and all 80 release tests passed.
+
 ## Killed hypotheses
+
+- Z64 tested a one-column complex solve on one core. Screening at 1024, 2048 and 4096 gave +2.70% for factorization and −0.13% for inversion. The 54-line candidate missed the 3% threshold. The later 57-line version with a process-affinity guard was left unmerged and unmeasured.
+- SY5 reduced the strip size of short symmetric updates. Across 16 orders on 24 cores, screening gave +2.81% for Cholesky factorization, −0.50% for inversion and +1.14% overall. The loss at order 240 was about 39%. Retain the original split. These screens are diagnostics and do not enter a published win count.
 
 - G20 discarded the raw-pointer parallel traversal after review of SPEC §6. The first safe variant gained 64% in an eight-core screening run but often left cores idle. The accepted version adapts strip height while keeping the same reduction order.
 - Qslab retained packed A across output column groups. The 276-case parity check passed. Across two three-run windows on eight performance cores, f32 at 1024³ changed from 1132.70 to 1105.75 and 1139.34 to 1104.85 GFLOP/s. At 2048³ the figures were 1172.66 to 1168.73 and 1178.32 to 1180.23. Neither window reached the required 1.5% gain on both sizes. All samples, including slow controls, remain in the logs. The extra workspace was dropped.

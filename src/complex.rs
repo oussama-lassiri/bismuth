@@ -102,85 +102,100 @@ pub(crate) fn update_rows(copy: &mut Vec<[f64;2]>, ta: CTranspose, m: usize, n: 
             ta, CTranspose::NoTrans, m, n, k, neg, a, lda, &[], ld, one, b, ld)
     }
 }
-/// C[k..k+m] -= A C[..k] for 64-aligned LU shapes on several workers. Pass one packs
-/// the three planes of A (8-row panels) and of C[..k] (columns) and reduces separate
-/// peaks. Pass two gives each H x 16 tile all three products and recombines it once.
-/// Reduction boundaries match the real direct path for the original shape (two 64-term
-/// halves only for K = 128 with n <= m). Returns false, C untouched, to decline.
+/// C[k..k+m] -= A C[..k] for LU and Schur shapes on several workers. Requires k in 40..=256,
+/// k%8 == 0, k <= min(m,n) < k+16, min(m,n) >= 48 and max(m,n) <= TILE. Pass one packs the
+/// three planes of A (8-row panels, real zero rows from m up to a multiple of 8) and of
+/// C[..k] (columns, zero columns from n up to a multiple of 16) and reduces separate peaks
+/// over live entries only. Pass two gives each H x 16 tile all three products and
+/// recombines its live entries once. Reduction boundaries match the real path for the
+/// original shape: blocks of 64 and k-64 only where it runs direct with 65 <= k <= 128
+/// (m%8 == 0, n%4 == 0, n <= m), else one block. Returns false, C untouched, to decline.
 #[allow(clippy::too_many_arguments)]
 fn packed3m(m: usize, n: usize, k: usize, a: &[[f64;2]], lda: usize, c: &mut [[f64;2]], ld: usize, bounded: bool) -> bool {
-    if ![64,128,256].contains(&k) || m%64 != 0 || n%64 != 0 || m.min(n) != k || m.max(n) > TILE
+    if !(40..=256).contains(&k) || k%8 != 0 || m.min(n) < 48 || !(k..k+16).contains(&m.min(n)) || m.max(n) > TILE
         || crate::pool::threads() < 2 || !(is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma"))
         || lda < m || ld < k+m
         || (k-1).checked_mul(lda).and_then(|x| x.checked_add(m)).is_none_or(|x| x > a.len())
         || (n-1).checked_mul(ld).and_then(|x| x.checked_add(k+m)).is_none_or(|x| x > c.len()) { return false }
-    let (sa, sb, h) = (m*k, n*k, if m*n < 32768 { 16 } else { 32 });
+    let (m8, n16) = (m.next_multiple_of(8), n.next_multiple_of(16));
+    let (sa, sb, h) = (m8*k, n16*k, if m*n < 32768 { 16 } else { 32 });
     S64.with_borrow_mut(|s| {
         if s.len() < 3*(sa+sb) { s.resize(3*(sa+sb), 0.) }
         let (pa, pb) = s[..3*(sa+sb)].split_at_mut(3*sa);
         // Planes re, im, re+im: A panel P holds (i, l) at 8l+i, B column j holds l at jk+l.
         let mut it: Vec<_> = pa.chunks_mut(sa).chain(pb.chunks_mut(sb)).map(|p| p.chunks_mut(8*k)).collect();
-        let jobs = (0..m/8+n/8).map(move |q| { let o = if q < m/8 { 0 } else { 3 };
+        let jobs = (0..m8/8+n16/8).map(move |q| { let o = if q < m8/8 { 0 } else { 3 };
             std::array::from_fn::<_, 3, _>(|p| it[o+p].next().unwrap()) });
-        let mut peaks = vec![0.; (m+n)/8];
+        let mut peaks = vec![0.; (m8+n16)/8];
         let src = &*c;
         each(true, jobs.zip(peaks.iter_mut()), |q, ([re, im, sum], peak)| {
-            // A supplies eight rows at a time, B supplies eight whole columns.
-            let (x, rows, pitch) = if q < m/8 { (&a[q*8..], 8, lda) }
-                else { (&src[(q-m/8)*8*ld..], k, ld) };
+            // A supplies eight rows (live ones below m) at a time, B eight columns (live below n)
+            // of k rows. Dead B groups form no source offset.
+            let j0 = q.saturating_sub(m8/8)*8;
+            let (x, rows, pitch, live, cols) = if q < m8/8 { (&a[q*8..], 8, lda, (m-q*8).min(8), k) }
+                else { (if j0 < n { &src[j0*ld..] } else { &[] }, k, ld, k, n.saturating_sub(j0).min(8)) };
             // Prechecked LU multipliers have |re| + |im| <= 2e150.
-            let known = bounded && q < m/8;
+            let known = bounded && q < m8/8;
             let mut pk = [0.; 4];
-            for (j, ((re,im),sum)) in re.chunks_mut(rows).zip(im.chunks_mut(rows)).zip(sum.chunks_mut(rows)).enumerate() {
-                let col = &x[j*pitch..][..rows];
-                for (((r,i),s),v) in re.as_chunks_mut::<4>().0.iter_mut().zip(im.as_chunks_mut::<4>().0)
-                    .zip(sum.as_chunks_mut::<4>().0).zip(col.as_chunks::<4>().0) {
-                    for l in 0..4 {
-                        let [vr,vi] = v[l];
-                        (r[l],i[l],s[l]) = (vr,vi,vr+vi);
-                        if known { continue }
-                        let mag = vr.abs()+vi.abs();
-                        // Any nonfinite input must force fallback, even when the other operand is zero.
-                        let mag = if mag <= f64::MAX { mag } else { f64::INFINITY };
-                        if mag > pk[l] { pk[l] = mag }
-                    }
+            let put = |[vr,vi]: [f64;2], pk: &mut f64| {
+                if !known {
+                    let mag = vr.abs()+vi.abs();
+                    // Any nonfinite input must force fallback, even when the other operand is zero.
+                    let mag = if mag <= f64::MAX { mag } else { f64::INFINITY };
+                    if mag > *pk { *pk = mag }
                 }
+                (vr,vi,vr+vi)
+            };
+            for (j, ((re,im),sum)) in re.chunks_mut(rows).zip(im.chunks_mut(rows)).zip(sum.chunks_mut(rows)).enumerate() {
+                let col = if j < cols { &x[j*pitch..][..live] } else { &[] };
+                // Reused scratch: padding is rewritten with real zeros on every call.
+                for p in [&mut *re, &mut *im, &mut *sum] { p[col.len()..].fill(0.) }
+                let (v4, vt) = col.as_chunks::<4>();
+                for (((r,i),s),v) in re.as_chunks_mut::<4>().0.iter_mut().zip(im.as_chunks_mut::<4>().0)
+                    .zip(sum.as_chunks_mut::<4>().0).zip(v4) {
+                    for l in 0..4 { (r[l],i[l],s[l]) = put(v[l], &mut pk[l]) }
+                }
+                for (o, &v) in (4*v4.len()..).zip(vt) { (re[o],im[o],sum[o]) = put(v, &mut pk[0]) }
             }
             *peak = if known { 2e150 } else { pk.into_iter().fold(0., f64::max) };
         });
-        let (aa,bb) = peaks.split_at(m/8);
+        let (aa,bb) = peaks.split_at(m8/8);
         let max = |x: &[f64]| x.iter().copied().fold(0., f64::max);
         // Release the scratch borrow before the ordinary path takes over.
         if !((max(aa)*max(bb))*(k as f64) <= f64::MAX/8.) { return false }
-        // All source rows are staged. Rows k..k+m of every column, 16-column bands.
+        // All source rows are staged. Rows k..k+m of every live column, 16-column bands.
         let mut cols = c.chunks_mut(ld).take(n).map(|x| x[k..k+m].chunks_mut(h));
-        let bands: Vec<_> = (0..n/16).map(|_| Mutex::new((0, std::array::from_fn::<_, 16, _>(|_| cols.next().unwrap())))).collect();
-        let (ticket, pa, pb) = (std::sync::atomic::AtomicUsize::new(0), &*pa, &*pb);
-        let kc = if k == 128 && n <= m { 64 } else { k }; // the original direct path's k chunks
+        let bands: Vec<_> = (0..n16/16).map(|_| Mutex::new((0, std::array::from_fn::<_, 16, _>(|_| cols.next())))).collect();
+        let (ticket, pa, pb, tiles) = (std::sync::atomic::AtomicUsize::new(0), &*pa, &*pb, m.div_ceil(h));
+        // The original real path's k chunks: blis direct splits at 64 for 65..=128 terms.
+        let kc = if (65..=128).contains(&k) && m%8 == 0 && n%4 == 0 && n <= m { 64 } else { k };
         crate::pool::run(crate::pool::threads(), &|| {
             let mut tmp = [0f64; 3*32*16];
             loop {
-                // Each band receives exactly m/h tickets, so every ticket finds a tile.
+                // Each band receives exactly ceil(m/h) tickets, so every ticket finds a tile.
                 let q = ticket.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                if q >= n/16*(m/h) { break }
-                let jb = q % (n/16);
+                if q >= n16/16*tiles { break }
+                let jb = q % (n16/16);
                 let (r, out) = { let mut g = bands[jb].lock().unwrap(); g.0 += h;
-                    (g.0-h, g.1.each_mut().map(|x| x.next().unwrap())) };
+                    (g.0-h, g.1.each_mut().map(|x| x.as_mut().and_then(Iterator::next))) };
                 let tmp = &mut tmp[..3*h*16];
-                for (p, tp) in tmp.chunks_mut(h*16).enumerate() { for i in (0..h).step_by(8) {
+                // Panels stop at m8: the last tile computes only its (padded) live panels.
+                for (p, tp) in tmp.chunks_mut(h*16).enumerate() { for i in (0..h.min(m8-r)).step_by(8) {
                     for (j, w) in [(0, 6), (6, 6), (12, 4)] { for p0 in (0..k).step_by(kc) {
-                        let ap = &pa[p*sa+(r+i)*k+8*p0..][..8*kc];
-                        let bp = &pb[p*sb+(16*jb+j)*k+p0..][..(w-1)*k+kc];
+                        let kk = kc.min(k-p0);
+                        let ap = &pa[p*sa+(r+i)*k+8*p0..][..8*kk];
+                        let bp = &pb[p*sb+(16*jb+j)*k+p0..][..(w-1)*k+kk];
                         let cp = &mut tp[j*h+i..][..(w-1)*h+8];
                         let f = if w == 6 { crate::ukr::bismuth_ukr_f64_8x6_direct as unsafe fn(_, _, _, _, _, _, _, _, _) }
                             else { crate::ukr::bismuth_ukr_f64_8x4_direct::<false> };
                         // SAFETY: AVX2 and FMA detected. The kernel reads ap[8p..8p+8] and
-                        // bp[jj*k+p] for p < kc, jj < w, and writes cp[jj*h..jj*h+8]: all
+                        // bp[jj*k+p] for p < kk, jj < w, and writes cp[jj*h..jj*h+8]: all
                         // inside the checked slices above. cp is private initialized storage.
-                        unsafe { f(kc, ap.as_ptr(), 8, bp.as_ptr(), k, cp.as_mut_ptr(), h, 1., if p0 == 0 { 0. } else { 1. }) }
+                        unsafe { f(kk, ap.as_ptr(), 8, bp.as_ptr(), k, cp.as_mut_ptr(), h, 1., if p0 == 0 { 0. } else { 1. }) }
                     } }
                 } }
-                for (j, col) in out.into_iter().enumerate() { for (l, x) in col.iter_mut().enumerate() {
+                // Only live rows and columns are written; pad columns trail in the last band.
+                for (j, col) in out.into_iter().flatten().enumerate() { for (l, x) in col.iter_mut().enumerate() {
                     let (p1, p2, p3) = (tmp[j*h+l], tmp[16*h+j*h+l], tmp[32*h+j*h+l]);
                     let (re, im) = (p1 - p2, p3 - p1 - p2);
                     *x = [x[0] + (-1. * re - 0. * im), x[1] + (-1. * im + 0. * re)];
@@ -841,7 +856,7 @@ fn narrow_update_and_range() {
 #[test]
 fn shared_complex_update_groups_and_range() {
     if crate::pool::threads()<2 || !(is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")) { return }
-    for (m,n,k) in [(192,64,64),(128,128,128),(192,128,128),(128,192,128),(256,256,256)] {
+    for (m,n,k) in [(192,64,64),(128,128,128),(192,128,128),(128,192,128),(256,256,256),(88,84,80),(83,81,80),(263,257,256)] {
         let (lda,ld) = (m+3,k+m+5);
         let mut a = vec![[0.;2];(k-1)*lda+m];
         let mut c = vec![[0.;2];(n-1)*ld+k+m];
@@ -854,7 +869,7 @@ fn shared_complex_update_groups_and_range() {
         }
         let mut want = c.clone();
         for (j,col) in want.chunks_mut(ld).enumerate() {
-            if k>64 && (k!=128 || n>m) { col[k][0] = -1. }
+            if k>64 && !(k<=128 && m%8==0 && n%4==0 && n<=m) { col[k][0] = -1. }
             for i in 1..m { col[k+i]=[-((i*j+1) as f64),i as f64-j as f64] }
         }
         assert!(packed3m(m,n,k,&a,lda,&mut c,ld,k==128));
