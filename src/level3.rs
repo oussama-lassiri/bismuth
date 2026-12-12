@@ -318,8 +318,9 @@ fn group16<const L: usize>(fwd: bool, unit: bool, c: &[[f32; 16]; 16], b: &mut [
         (false,true) => bismuth_ukr_f32_8x8_sub::<false,true>, (false,false) => bismuth_ukr_f32_8x8_sub::<false,false>,
     };
     let (r1, r2) = if fwd { (0, 8) } else { (8, 0) };
+    // Each complete group overwrites all 16 rows before substitution.
+    let mut v = [[0f32; L]; 16];
     for q in b.chunks_mut(L * ldb).take(o / L) {
-        let mut v = [[0f32; L]; 16]; // v[i][l] = row i of column l
         if L == 8 {
             for r in [0, 8] { transpose8(&q[r..], ldb, &mut v[r..].as_flattened_mut(), L) }
         } else {

@@ -1141,7 +1141,16 @@ ZGETRI c64, 24 (24c) at 1024 / 2048 / 4096 (+1.42%). Median ms before 20.059 / 9
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 86.04 / 174.70. Lower Cholesky, one worker. For a leading half of at most 128 rows, store only the transposed diagonal triangle and update from disjoint columns. Sol passed bounds, reduction and pivot review. Padded minimum storage and pivot failures matched bitwise, 148 cases per precision on one and eight workers. Three interleaved candidate/control runs improved the three POTRF sizes by 1.35% geometrically. The integrated gate confirms a smaller improvement. Treat the 4 microsecond margin at 4096 as a tie in practice. Paired controls P10ctrl-1t,P12ctrl-1t,P12ctrl2-1t against P-P12-1t. Geometric mean throughput change +0.81% across 3 shapes. All measurements retained.
 POTRF f64, 1 (1t) at 1024 / 2048 / 4096 (+0.81%). Median ms before 6.236 / 42.850 / 320.588, after 6.162 / 42.679 / 317.953, OpenBLAS 5.742 / 41.796 / 317.957. Largest reported error 4.89e-16.
 
+## Row 124 (P-T29) reuse the fully initialized sixteen-row substitution buffer
+
+2026-12-12 · P-T29 on 99df625 · tested tree `8f601d4446` · load 5.20 · gate PASS 3/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.60 / 174.78. Every 8- or 4-column group stores each entry before use, including a minimally backed tail. Sol passed. All 96 cases per precision and worker setting (1 or 8) agreed bitwise. The release disassembly moves sixteen zero stores outside the main eight-column loop. The draft gained 3.07% for single-precision TRSM, but this did not reproduce in the integrated build. Kept for removing redundant stores with one extra comment line, no material speedup claimed. Paired controls P-T28-1t,TT28b-1t,TT28c-1t against P-T29-1t,TT29b-1t,TT29c-1t. Geometric mean throughput change +0.03% across 6 shapes. All measurements retained.
+TRSM f64, 1 (1t) at 1024 / 2048 / 4096 (-0.10%). Median ms before 15.658 / 116.013 / 893.842, after 15.638 / 116.641 / 892.964, OpenBLAS 16.256 / 121.777 / 942.273. Largest reported error 1.1e-15.
+TRSM f32, 1 (1t) at 1024 / 2048 / 4096 (+0.17%). Median ms before 7.623 / 56.859 / 425.046, after 7.599 / 56.763 / 424.949, OpenBLAS 7.213 / 53.642 / 409.501. Largest reported error 4.7e-07.
+
 ## Killed hypotheses
+
+- Qruns and Qruns2 grouped two doubles and four or two floats per B column. Both had zero vector spills across 22 kernel variants. Three eight-core suites per candidate gained 0.98% and 0.59% over P-Qstrip, mainly from the already-leading 1024³ f64 case. At 2048³ f32 the medians were 1190.90 and 1186.02 GFLOP/s against OpenBLAS at 1194.66 and 1195.26. The paired layout added 2262 bytes of kernel code, the mixed layout 2759 bytes. Dropped both.
 
 - QBwarm prefetched B toward L2 one reduction ahead during the existing A stream. All 20 symbols passed spill scans in compiler assembly and the final binary. Both precisions agreed exactly in 96 comparisons at one and eight workers. The four 8P medians were 559.73, 1128.92, 467.86 and 1175.19 GFLOP/s, −5.10% geometric mean versus P-Qstrip. Even setting aside the unusually slow 2048 f64 pair, both f32 pairs regressed.
 
