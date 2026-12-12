@@ -118,3 +118,50 @@ fn pivoted_inverse_refinement() {
     a[n*n-1] = 16777217.;
     assert_eq!(bismuth::invert_f64_ir(n, &a).unwrap_err(), n-1);
 }
+
+#[test]
+fn adaptive_solves() {
+    use bismuth::{solve_f64_auto as solve, SolvePath::*};
+    for n in [1, 13, 63, 222, 1024, 1025] {
+        let mut a = vec![0.;n*n];
+        let x: Vec<_> = (0..n).map(|i| ((i*271)%383) as f64/383. - 0.5).collect();
+        let mut b = vec![0.;n];
+        for i in 0..n {
+            let pivot = (17*i+11)%n;
+            let scale = 2f64.powi((i%11) as i32-5);
+            for j in 0..n {
+                let v = scale * if j == pivot { if i%2 == 0 { 1. } else { -1. } }
+                    else { (((i+3)*(j+91))%251) as f64/(251.*n as f64*64.) };
+                a[i+j*n] = v;
+                b[i] += v*x[j];
+            }
+        }
+        let (y, r, path) = solve(n,1,&a,&b).unwrap();
+        assert!(matches!(path, Jacobi{steps:1..=12}) && (0.0..=2e-15).contains(&r), "{n}: {path:?} {r}");
+        assert_eq!(y.len(),n);
+        for i in 0..n {
+            let delta = (0..n).fold(b[i],|s,j| (-a[i+j*n]).mul_add(y[j],s));
+            assert!(delta.abs() <= 2e-14 * 2f64.powi((i%11) as i32-5));
+            assert!((x[i]-y[i]).abs() < 3e-14);
+        }
+    }
+    let (d, t) = (f64::MIN_POSITIVE, f64::from_bits(1));
+    let (x,_,_) = solve(2,1,&[d,d/8.,d/8.,d],&[t,t]).unwrap();
+    for v in x { assert!((v / f64::EPSILON - 8./9.).abs() < 1e-14); }
+    let (x,_,path) = solve(2,1,&[1.,1.,1.,-1.],&[5.,-1.]).unwrap();
+    assert_eq!((x,path),(vec![2.,3.],F32Lu));
+    let b = [1.,1.];
+    for a in [[1.,1.,0.25,-0.25], [1.,0.5,0.5,1.]] { // pivot collision, slow convergence
+        let (x,r,path) = solve(2,1,&a,&b).unwrap();
+        assert_eq!(path,F32Lu);
+        for i in 0..2 { assert!((a[i]*x[0]+a[i+2]*x[1]-1.).abs() < 1e-14); }
+        assert!((0.0..=1e-14).contains(&r));
+    }
+    let a = [1.,1.,1.,1. + 2f64.powi(-30)];
+    assert_eq!(solve(2,1,&a,&b).unwrap().2,F64Lu);
+    assert_eq!(solve(2,1,&[1.;4],&b), Err(1));
+    assert_eq!(solve(1,1,&[f64::NAN],&[0.]), Err(1));
+    assert_eq!(solve(1,1,&[1.],&[f64::INFINITY]), Err(1));
+    assert_eq!(solve(1,2,&[2.],&[1.,2.]).unwrap().0, [0.5,1.]);
+    assert!(solve(0,1,&[],&[]).unwrap().0.is_empty());
+}

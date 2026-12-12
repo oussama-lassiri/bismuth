@@ -878,6 +878,11 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.14 / 172.29. Optional solve_
 
 Geometric mean throughput against verified IR across the 6 dominant cases improved by 345.54%. Including every LU fallback case, the change was +106.40%.
 
+## Row 90 (P-AutoTest) exercise adaptive solves and document the public API
+
+2026-12-12 · P-AutoTest on 2c6eac1 · tested tree `904fd196f8` · load 4.21 · gate PASS 63/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.01 / 171.73. A 12-step mutation probe stopped at n=2 with row norm 1.5, demonstrating the slow-convergence path. Also covers pivot collisions, general LU, tiny scales, singularity, multi-RHS, both precision paths, and packed inputs. All three README examples compiled and ran as standalone Rust with no BLAS or LAPACK in ldd. No timing claim.
+
 ## Killed hypotheses
 
 - Tiny-RHS pre-scaling. A normal pivot near the smallest f64 could hide 12.5% solution error in a rounded zero residual. Scaling both inputs avoided that loss but caused overflow during factorization of a 2^925 Wilkinson block. The correction-only path passes both tests. No timing credit for either rejected attempt.

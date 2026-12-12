@@ -1,13 +1,13 @@
-//! bismuth: pure-Rust dense GEMM.
+//! Dense linear algebra with typed Rust slices and explicit leading dimensions.
 //!
-//! `C <- alpha * op(A) * op(B) + beta * C`, with the CBLAS argument order and
-//! semantics:
-//! - `beta == 0` never reads `C` (NaN in `C` must not propagate);
-//! - `alpha == 0` never reads `A` or `B`;
-//! - slices need only the minimal BLAS length `ld * (major - 1) + minor`.
+//! [`gemm_f64`] and [`gemm_f32`] compute `C ← α op(A) op(B) + β C` in row-
+//! or column-major order. Zero β ignores C on entry. Zero α skips A and B.
+//! The last column (or row) needs only its logical length, without padding.
+//! On x86-64, runtime detection selects AVX2 and FMA when available.
 //!
-//! Phase 0: both entry points dispatch to the scalar [`reference`] code.
-//! The signatures below are locked (see SPEC.md); kernels go behind them.
+//! The real and complex factorization routines use column-major matrices,
+//! zero-based pivots and zero-based failure indices. [`solve_f64_ir`] and
+//! [`invert_f64_ir`] report a measured residual and whether f64 fallback ran.
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
