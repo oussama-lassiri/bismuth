@@ -815,6 +815,13 @@ POTRI f64, 24 (24c) at 1024 / 2048 / 4096 (+21.66%). Median ms before 9.777 / 35
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.01 / 172.33. The new parallel path computes the stored half of WᵀW. It retries the original order near overflow and checks ambiguous cancellations. All three 24-core POTRI rows improve, but OpenBLAS remains faster. Net +114 code lines. Paired controls P-H6r-24c against P-L7s-24c. Geometric mean throughput change +48.07% across 3 shapes. All measurements retained.
 POTRI f64, 24 (24c) at 1024 / 2048 / 4096 (+48.07%). Median ms before 7.225 / 29.639 / 152.077, after 4.479 / 18.635 / 120.188, OpenBLAS 3.610 / 17.751 / 108.136. Largest reported error 1.83e-15.
 
+## Row 84 (P-T17) pack bounded triangular solve panels for wider direct updates
+
+2026-12-12 · P-T17 on 7684200 · tested tree `c9036224df` · load 5.09 · gate PASS 43/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.86 / 171.95. Retains the full or 64-term direct reduction and the packed driver's balanced K grouping. The large-geometry check compared 4,224 cases exactly. Paired controls P-T14-1t against P-T17-1t. Geometric mean throughput change +1.94% across 6 shapes. All measurements retained.
+TRSM f64, 1 (1t) at 1024 / 2048 / 4096 (+0.70%). Median ms before 17.067 / 120.459 / 919.183, after 16.663 / 120.477 / 921.865, OpenBLAS 16.217 / 121.495 / 941.139. Largest reported error 1.1e-15.
+TRSM f32, 1 (1t) at 1024 / 2048 / 4096 (+3.21%). Median ms before 8.279 / 59.705 / 450.725, after 7.955 / 58.278 / 437.158, OpenBLAS 7.210 / 53.520 / 411.917. Largest reported error 4.7e-07.
+
 ## Killed hypotheses
 
 - L7k, L7r. The first cancellation bound rounded to zero on subnormal products. A second bound missed loss of a near-overflow sum of squares. Both failed numerical review. L7s preserves the earlier reduction for large diagonal magnitudes and accounts for absolute underflow.

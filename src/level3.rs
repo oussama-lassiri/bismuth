@@ -177,22 +177,49 @@ where T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output
     rec(g, s, p, sl, o, &a[so + so * lda..], lda, &mut b[off(so)..], ldb);
     let blk = if lower { &a[d1..] } else { &a[d1 * lda..] }; // the only non-zero off-diagonal block
     if let Some((mr, dir, dir6)) = direct.filter(|&(mr, _, _)|
-        left && ta == NoTrans && sl <= 128 && tl % mr == 0 && o % 4 == 0) {
+        left && ta == NoTrans && tl % mr == 0 && o % 4 == 0 &&
+            (sl <= 128 || (d <= 1024 && o > 32 && crate::pool::threads() == 1))) {
         // X and Y share a column stride, but occupy disjoint row ranges.
-        // Match the direct NN driver's 64-term partials on narrow RHS groups.
+        // Match direct NN's narrow reductions, then the packed driver's balanced K panels.
         let ptr = b.as_mut_ptr();
-        let kb = if o <= tl { 64 } else { sl };
+        let limit = if mr == 8 { 384 } else { 512 };
+        let kb = if sl <= 128 && o <= tl { 64 } else { sl.div_ceil(sl.div_ceil(limit)) };
         for pc in (0..sl).step_by(kb) {
             let kc = kb.min(sl - pc);
+            // Pack the smaller, read-only A block just once for all RHS columns.
+            let (ax, pitch, step) = if sl >= 128 && o > 32 {
+                if s.len() < tl*kc + mr { s.resize(tl*kc + mr, zero) }
+                let base = s.as_ptr().align_offset(64);
+                let panel = &mut s[base..][..tl*kc];
+                // Both kernels consume one 64-byte row group per K step.
+                let width = 64 / size_of::<T>();
+                debug_assert_eq!(width, mr);
+                for h in 0..kc {
+                    let col = &blk[(pc+h)*lda..][..tl];
+                    for (dst, src) in panel.chunks_exact_mut(width*kc).zip(col.chunks_exact(width)) {
+                        dst[h*width..][..width].copy_from_slice(src);
+                    }
+                }
+                (panel.as_ptr(), mr, kc)
+            } else { (blk[pc*lda..].as_ptr(), lda, 1) };
             let mut j = 0;
             while j < o {
                 let (w, f) = if o - j >= 10 || o - j == 6 { (6, dir6) } else { (4, dir) };
                 for i in (0..tl).step_by(mr) {
-                    // SAFETY: trsm checked AVX2/FMA, ld and the minimum slice lengths.
-                    // j..j+w lies in 0..o. The X rows so+pc..so+pc+kc are disjoint
-                    // from to+i..to+i+mr in the same column. blk holds tl x sl in A.
-                    unsafe { f(kc, blk.as_ptr().add(i + pc * lda), lda, ptr.add(so + pc + j*ldb), ldb,
-                               ptr.add(to + i + j*ldb), ldb, zero - one, one) }
+                    // SAFETY: trsm checked AVX2/FMA and minimal B storage. The X rows
+                    // so+pc..so+pc+kc and Y rows to+i..to+i+mr are disjoint in each
+                    // column j..j+w. A has a full mr x kc tile at i in either layout.
+                    unsafe {
+                        let y = ptr.add(to + i + j*ldb);
+                        if step != 1 {
+                            use core::arch::x86_64::{_mm_prefetch, _MM_HINT_T0};
+                            for h in 0..w {
+                                _mm_prefetch::<_MM_HINT_T0>(y.add(h*ldb).cast());
+                                _mm_prefetch::<_MM_HINT_T0>(y.add(h*ldb+mr-1).cast());
+                            }
+                        }
+                        f(kc, ax.add(i*step), pitch, ptr.add(so + pc + j*ldb), ldb, y, ldb, zero - one, one)
+                    }
                 }
                 j += w;
             }
