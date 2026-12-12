@@ -334,10 +334,18 @@ fn drive<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T
         }
         return;
     }
+    let work = m.saturating_mul(n).saturating_mul(k);
+    let units = (alpha == one || alpha == T::from(-1)) && (beta == zero || beta == one || beta == T::from(-1));
+    // A short reduction can still produce a large output. Pack these NN
+    // products to reuse B across rows and share tiles between workers.
+    // Keep four-wide tails on their original path unless both scales are exact.
+    let short = !ta && !tb && tri.is_none() && cut.is_none() && k <= 128 &&
+        m % MR == 0 && n % 4 == 0 && m.min(n) >= 128 && work >= 1 << 24 &&
+        (n % NR == 0 || units);
     // Small or skinny-N NN: no packing (packing A costs about as much as using it when n is small).
     // 128 < k <= 1024 only when the call would not take the parallel path (same threshold as `threads` below); the cap
     // bounds the (k/64)-step rounding of 64-wide partials into C to ~31% (f32) / ~6% (f64) of the correctness tolerance.
-    if !ta && !tb && m % MR == 0 && n % 4 == 0
+    if !short && !ta && !tb && m % MR == 0 && n % 4 == 0
         && (k <= 128 || (n <= 32 && k <= 1024 && (m.saturating_mul(n).saturating_mul(k) < 1 << 24 || crate::pool::threads() <= 1))) {
         if lda % (64 / size_of::<T>()) == 0 && m >= 32 * MR && n <= m && (k > 64 || m > 256) && a.as_ptr() as usize % 64 != 0 { // A misaligned, same in every column
             return direct_aligned::<T, MR>(dir, dirp, dir6, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc);
@@ -365,7 +373,8 @@ fn drive<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T
     }
     let ((rsa, csa), (rsb, csb)) = (if ta { (lda, 1) } else { (1, lda) }, if tb { (ldb, 1) } else { (1, ldb) });
     let (kb, mb) = (k.div_ceil(k.div_ceil(KC)), m.div_ceil(m.div_ceil(MC)).next_multiple_of(MR)); // even blocks; mb < MC + MR
-    let work = m.saturating_mul(n).saturating_mul(k);
+    // Match the direct reduction's 64-term partials, including its short tail.
+    let kb = if short && n <= m { kb.min(64) } else { kb };
     let threads = if work >= 1 << 24 { crate::pool::threads() } else { 1 };
     // Keep at least 2^21 terms per participant on moderate dense products.
     // Extra pool workers would contend with simultaneous callers running serially.
@@ -386,7 +395,6 @@ fn drive<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T
     // normal K partition and pack only A. All tiles are full for these dimensions.
     // Four-wide endings fuse beta*C rather than alpha*sum. Use them only
     // when both multiplications are exact, including on later K blocks.
-    let units = (alpha == one || alpha == T::from(-1)) && (beta == zero || beta == one || beta == T::from(-1));
     if guard.is_none() && cut.is_none() && !ta && !tb && m % MR == 0 && (n % NR == 0 || (n % 4 == 0 && units))
         && m <= 2 * MC && k > 128 {
         // The shared panels are busy. Limit fresh per-caller scratch to one A panel.
@@ -825,4 +833,35 @@ fn scalar_guarded_reductions() {
     let x = [1.5*w,4097.*w];
     (REFERENCE.f32)(false,false,1,1,2,1.,&x,1,&x,2,0.,&mut y,1);
     assert_eq!(y[0].to_bits(), 8_392_706);
+}
+
+#[test]
+fn short_wide_products_preserve_direct_arithmetic() {
+    use crate::{gemm_f64, Layout::ColMajor, Transpose::NoTrans};
+    if !(is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")) { return }
+    let h = 0.75 * f64::MAX;
+    for (m,n,k) in [(512,512,96), (512,516,96), (2048,8,777)] {
+        let ld = m + 3;
+        let mut a = vec![0.; (k-1)*ld+m];
+        let b = vec![1.; n*k];
+        let mut c = vec![f64::NAN; (n-1)*ld+m];
+        // At n <= m the old split at 64 avoids h+h. At n > m one
+        // continuous sum keeps the final 1 that a separate -h+1 loses.
+        a[0] = h;
+        a[64*ld] = if n <= m { h } else { -h };
+        a[65*ld] = if n <= m { -h } else { 1. };
+        gemm_f64(ColMajor,NoTrans,NoTrans,m,n,k,1.,&a,ld,&b,k,0.,&mut c,ld);
+        for col in c.chunks(ld) {
+            assert_eq!(col[0], if n <= m { h } else { 1. });
+            assert!(col[1..m].iter().all(|&x| x == 0.));
+            assert!(col[m..].iter().all(|x| x.is_nan()));
+        }
+    }
+    // A four-wide ending fuses beta*C. Pre-scaling C would overflow.
+    let mut a = vec![0.; 512*64];
+    let mut c = vec![0.; 512*512];
+    a[0] = -f64::MAX;
+    c[504*512] = h;
+    gemm_f64(ColMajor,NoTrans,NoTrans,512,512,64,1.,&a,512,&vec![1.; 512*64],64,2.,&mut c,512);
+    assert_eq!(c[504*512], 2f64.mul_add(h, -f64::MAX));
 }

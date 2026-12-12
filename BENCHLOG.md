@@ -2185,6 +2185,43 @@ Runs `P-IR13-24c`, `P-IR13b-24c`, `P-IR13c-24c`. 51/72 CPU warnings. 0/24 final 
 | dense | 4096 | Verified mixed inverse | 454.850 | 983.138 | 558.512 | +76.03% | 4.216e-15 |
 | dense | 4096 | Checked f64 inverse | 454.850 | 409.793 | 494.369 | -17.11% | 6.539e-17 |
 
+## Row 161 (P-G19) share short reductions across large matrix outputs
+
+2026-12-12 · P-G19 on 6fccb9d · tested tree `105ae2aedb` · load 3.03 · gate PASS 45/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.89 / 174.77. For large outputs with a short reduction, distribute packed tiles across the pool. Retain the former 64-term partial sums on tall and square products, and the original full dot for wide products. Four-column endings with nonunit scales keep their original fused writeback. The regression checks both groupings and an overflow boundary at the first four-column ending. The gate passed all 79 release tests. Sol reviewed the code and the independent expectations.
+
+The following exploratory matrix list replaces just the shape arrays in an exported copy of bench_openblas. It includes two unchanged rows below the work threshold. The paired binaries use 8cc2264 and that revision plus the G19 driver change. The intervening IR13 change touches only refinement. Both precisions matched the previous implementation bit for bit in 420 cases per CPU setting, on one and eight CPUs. All ten shapes also passed independent OpenBLAS comparisons and eight simultaneous calls on both settings. The largest error used 0.759% of tolerance. These rows stay separate from the standard suites. OpenBLAS values in the table come from the candidate runs.
+
+On 8 P-cores the geometric mean of candidate speed divided by previous speed was 6.007× across 20 rows. Bismuth led OpenBLAS on 0 rows before and 2 after. Each entry is the median of three reported throughputs. Values are GFLOP/s, with larger numbers better.
+
+| Rows × columns × reduction | f64 before | f64 after | OpenBLAS f64 | f32 before | f32 after | OpenBLAS f32 |
+|:--|--:|--:|--:|--:|--:|--:|
+| 2048×1024×48 | 31.99 | 396.92 | 448.11 | 69.73 | 739.14 | 689.77 |
+| 1792×1280×56 | 37.68 | 453.14 | 510.79 | 96.65 | 845.80 | 810.78 |
+| 1024×768×64 | 36.18 | 442.45 | 462.12 | 101.99 | 785.88 | 819.35 |
+| 1536×1496×72 | 31.65 | 398.30 | 488.82 | 88.32 | 736.14 | 884.51 |
+| 1152×1536×80 | 73.10 | 432.14 | 524.60 | 152.09 | 939.78 | 1030.51 |
+| 512×512×96 | 53.86 | 298.59 | 431.07 | 136.13 | 734.28 | 1064.74 |
+| 640×768×128 | 70.44 | 489.14 | 504.20 | 151.44 | 845.34 | 1004.59 |
+| 1024×132×127 | 51.59 | 278.76 | 331.72 | 144.52 | 637.19 | 856.53 |
+| 528×252×128 | 73.81 | 397.09 | 431.71 | 144.20 | 730.27 | 916.12 |
+| 1360×112×96 | 47.81 | 48.16 | 278.62 | 146.83 | 145.30 | 852.92 |
+
+On 1 core the geometric mean of candidate speed divided by previous speed was 1.303× across 20 rows. Bismuth led OpenBLAS on 0 rows before and 0 after. Single-run diagnostic. Values are GFLOP/s, with larger numbers better.
+
+| Rows × columns × reduction | f64 before | f64 after | OpenBLAS f64 | f32 before | f32 after | OpenBLAS f32 |
+|:--|--:|--:|--:|--:|--:|--:|
+| 2048×1024×48 | 31.04 | 69.45 | 71.19 | 63.70 | 138.11 | 143.37 |
+| 1792×1280×56 | 49.18 | 70.76 | 73.22 | 92.08 | 140.93 | 147.24 |
+| 1024×768×64 | 35.80 | 70.02 | 72.37 | 99.87 | 140.33 | 143.27 |
+| 1536×1496×72 | 39.65 | 66.64 | 72.55 | 83.02 | 134.23 | 146.65 |
+| 1152×1536×80 | 71.36 | 72.14 | 73.52 | 144.13 | 144.27 | 165.89 |
+| 512×512×96 | 51.96 | 66.44 | 72.32 | 127.28 | 140.49 | 152.27 |
+| 640×768×128 | 69.41 | 72.32 | 72.98 | 143.65 | 145.59 | 165.39 |
+| 1024×132×127 | 49.21 | 66.16 | 67.16 | 134.16 | 142.44 | 148.88 |
+| 528×252×128 | 69.71 | 72.20 | 72.84 | 135.84 | 144.40 | 169.80 |
+| 1360×112×96 | 42.68 | 44.58 | 67.98 | 137.61 | 138.13 | 166.90 |
+
 ## Killed hypotheses
 
 - N9a used private stack storage for a contended A panel. It passed the library, direct, and concurrent suites plus 96 exact comparisons. The 24-core screen measured 1.623 ms against 1.615 ms for 16 simultaneous 256³ calls, with OpenBLAS at 1.647 and 1.632 ms under its one-thread-per-caller control. The eight 512³ calls took 3.827 ms against 3.879. The intended gain was absent, so the change was dropped.
