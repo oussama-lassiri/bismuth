@@ -1326,7 +1326,14 @@ Isolated timing protocol, 1 core. Each entry gives milliseconds and Bismuth’s 
 | 4096 | Solve | 645.225 | 604.600, 5.060e-16 | 359.740, 7.513e-16 |
 | 4096 | Inverse from A | 2090.521 | 1842.850, 1.128e-15 | 5114.253, 1.566e-15 |
 
+## Row 133 (P-S4) use a 32 by 3 tile for short additive single-precision products
+
+2026-12-12 · P-S4 on fac41c2 · tested tree `cb0a5db06d` · load 2.04 · gate PASS 42/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.56 / 173.27. Three full runs passed. At 32³ and 64³ f32, P-Repeats gave 154.76 and 147.47 GFLOP/s. The new medians were 161.22 and 154.39 versus 113.00 and 132.37 for OpenBLAS (+4.2% and +4.7% over the previous implementation). The three 64³ samples were 154.39, 154.38 and 154.44. The standalone small-only trial showed lower 32³ medians in both types (68.92 f64, 141.95 f32). In the integrated run 32³ f64 stayed at 78.49 versus 78.47. At 512³ f32 the median was 167.23 versus 164.87. At 2048³ the 1T and 24-core f64 / f32 medians were 85.65 / 174.78 and 849.22 / 1788.98. Two of 26 remained behind, both 8P f32. The 8P f64 2048³ OpenBLAS median dipped to 504.18, so its apparent lead is unreliable. Sol checked the arithmetic, both assembly forms and the bounds. All 21 symbols passed the spill gate. Both 1 and 8 workers matched 176 full-buffer cases including tails.
+
 ## Killed hypotheses
+
+- S3 tried the same 32 by 3 tile for general scalars. LLVM spilled the scaling vector twice, so it did not enter the benchmark. The restricted additive case below uses 12 accumulator vectors with no scaling register.
 
 - Z40. The merged input conversion and range checks passed 1,117 exact cases per worker count, the independent safety review and the 41-line gate. On one core the twelve complex rows changed +0.17% overall. The 24-core pilot was +1.94% across complex factorization and inversion. Three integrated runs raised ZGETRF throughput 1.45% to 11.324 / 52.719 / 304.034 ms but cut ZGETRI 3.19% to 15.683 / 91.929 / 674.848. Its 4096 median had been 590.258. Dropped.
 - Qgrid. Eight 4-by-2 rectangular queues preserved K and ownership. Each precision and worker count matched 96 irregular and 20 targeted cases. Three 8P medians for f64 / f32 were 562.73 / 1146.00 GFLOP/s at 1024, 561.24 / 1170.33 at 2048. The 2048 rates lost 2.3% and 1.3% to P-Qstrip and both trailed OpenBLAS. The 331.90 OpenBLAS outlier at 1024 f32 was retained. Rejected.

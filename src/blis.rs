@@ -114,7 +114,49 @@ fn avx2_f64(ta: bool, tb: bool, m: usize, n: usize, k: usize, alpha: f64, a: &[f
 #[allow(clippy::too_many_arguments)]
 fn avx2_f32(ta: bool, tb: bool, m: usize, n: usize, k: usize, alpha: f32, a: &[f32], lda: usize,
             b: &[f32], ldb: usize, beta: f32, c: &mut [f32], ldc: usize) {
+    if !ta && !tb && (32..=256).contains(&m) && m % 32 == 0 && n >= 12 && n % 4 == 0
+        && (1..=64).contains(&k) && alpha == 1. && beta == 1. {
+        let full = n/6*6 - if n%6 == 2 { 6 } else { 0 };
+        for j in (0..full).step_by(3) { for i in (0..m).step_by(32) {
+            // SAFETY: this backend requires AVX2/FMA, i+32<=m, j+3<=n
+            // and the caller checked all leading dimensions and lengths.
+            unsafe { bismuth_ukr_f32_32x3_update(k,a[i..].as_ptr(),lda,b[j*ldb..].as_ptr(),ldb,
+                                                  c[j*ldc+i..].as_mut_ptr(),ldc) }
+        }}
+        for j in (full..n).step_by(4) { for i in (0..m).step_by(16) {
+            // SAFETY: the four- or eight-column remainder contains full 16 by 4
+            // tiles, with the same validated strides and feature requirements.
+            unsafe { bismuth_ukr_f32_16x4_direct::<false>(k,a[i..].as_ptr(),lda,b[j*ldb..].as_ptr(),ldb,
+                                                           c[j*ldc+i..].as_mut_ptr(),ldc,alpha,beta) }
+        }}
+        return
+    }
     gemm::<f32, 16, 6, 512>(f32::mul_add, bismuth_ukr_f32_16x6, bismuth_ukr_f32_16x4_direct::<false>, bismuth_ukr_f32_16x4_direct::<true>, bismuth_ukr_f32_16x6_direct, &BUF32, &SHB32, None, None, ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
+}
+/// Update a short, unpacked product with four A loads and three B broadcasts.
+/// # Safety
+/// AVX2/FMA and live column-major A (32 by k), B (k by 3) and disjoint
+/// readable and writable C (32 by 3) with the given strides.
+#[inline(never)]
+#[target_feature(enable = "avx2,fma")]
+unsafe fn bismuth_ukr_f32_32x3_update(k: usize, a: *const f32, lda: usize, b: *const f32,
+                                     ldb: usize, c: *mut f32, ldc: usize) {
+    use core::arch::x86_64::*;
+    let mut acc = [[_mm256_setzero_ps(); 3]; 4];
+    // SAFETY: i*8+7 < 32, p < k and j < 3, and C is disjoint from A and B.
+    unsafe {
+        for p in 0..k {
+            let v: [_;3] = core::array::from_fn(|j| _mm256_broadcast_ss(&*b.add(j*ldb+p)));
+            for (i,t) in acc.iter_mut().enumerate() {
+                let x = _mm256_loadu_ps(a.add(p*lda+i*8));
+                for j in 0..3 { t[j] = _mm256_fmadd_ps(x,v[j],t[j]); }
+            }
+        }
+        for j in 0..3 { for i in 0..4 {
+            let out = c.add(j*ldc+i*8);
+            _mm256_storeu_ps(out,_mm256_add_ps(acc[i][j],_mm256_loadu_ps(out)));
+        }}
+    }
 }
 /// Column-major SYRK triangle `C <- alpha*op(A)*op(A)^T + beta*C` (op(A) = A^T when `tr`) on gemm's packed
 /// path, only the `lower` / upper triangle read or written. Sizes validated by the caller. Returns false, touching
