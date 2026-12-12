@@ -1050,7 +1050,37 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 86.04 / 174.91. A consistent RH
 2026-12-12 · P-IRranktest on 449ba73 · tested tree `1012c5c5b3` · load 1.22 · gate PASS 34/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.73 / 174.76. The f32 factorization accepts a rank-deficient two-column tail at n = 2, 64, 129 and 513. Both public solve APIs now require the original f64 zero pivot for a consistent RHS and for a zero vector in every case. A nearby full-rank system with a genuine small pivot still solves on f32 after direct validation. Input checks cover NaN, both infinities and an empty RHS array.
 
+## Row 117 (P-IRshift) certify rank via the symmetric part after cheap LU checks
+
+2026-12-12 · P-IRshift on 4600cfb · tested tree `687d80fa3b` · load 4.59 · gate PASS 109/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 86.17 / 174.96. When the quadratic comparison is inconclusive above 128, try Cholesky on the shifted symmetric part in f32. Its margin must cover a conservative estimate of the factor error. A nonpositive diagonal, inconclusive certificate or failed refinement still routes to f64 LU. This numerical test does not determine exact algebraic rank. It can cost one dense single-precision factor and an additional Cholesky on general matrices, with a second LU if it fails. Independent 129/513 skew, cross-strip symmetric, near-roundoff and consistent singular examples passed on 1, 2 and 8 logical CPUs. Sol's review moved the comparison before the new screen and added tests for rejection and serial execution.
+
+The three general solves on 24 physical cores gained 78.15% geometric throughput over P-IRrank (same production code as P-IRranktest), satisfying the 3% tax. Pure f64 still led the verified variant on all three. Times in ms / independently checked relative residual. † means the pair had low CPU utilization. F means f64 fallback. IRspd1 and IRspd2 are pilots. P-IRshift is the accepted code.
+
+| Run | Solver | 1024 | 2048 | 4096 |
+|:--|:--|--:|--:|--:|
+| P-IRrank-24c | OpenBLAS f64 | 3.549 / 2.0441e-16 † | 17.360 / 2.0535e-16 † | 108.644 / 2.2556e-16 † |
+| P-IRrank-24c | Bismuth f64 | 3.056 / 1.101e-16 † | 14.066 / 9.602e-17 † | 102.087 / 5.345e-17 † |
+| P-IRrank-24c | Verified IR | 5.439 / 1.101e-16 † F | 35.519 / 9.602e-17 † F | 173.667 / 5.345e-17 † F |
+| IRspd1-24c | OpenBLAS f64 | 3.726 / 2.0441e-16 † | 17.234 / 2.0535e-16 † | 111.157 / 2.2556e-16 † |
+| IRspd1-24c | Bismuth f64 | 3.052 / 1.101e-16 † | 14.464 / 9.602e-17 † | 85.880 / 5.345e-17 † |
+| IRspd1-24c | Verified IR | 3.670 / 7.807e-15 † | 18.550 / 1.285e-16 † | 248.381 / 5.345e-17 † F |
+| IRspd2-24c | OpenBLAS f64 | 3.674 / 2.0441e-16 † | 17.162 / 2.0535e-16 † | 114.744 / 2.2556e-16 † |
+| IRspd2-24c | Bismuth f64 | 3.229 / 1.101e-16 † | 14.509 / 9.602e-17 † | 83.991 / 5.345e-17 † |
+| IRspd2-24c | Verified IR | 3.519 / 7.807e-15 | 17.639 / 1.285e-16 † | 85.773 / 1.217e-16 † |
+| IRspd2-1t | OpenBLAS f64 | 11.749 / 1.9360e-16 | 84.387 / 2.0103e-16 | 637.299 / 2.1137e-16 |
+| IRspd2-1t | Bismuth f64 | 11.056 / 9.434e-17 | 80.872 / 9.395e-17 | 605.491 / 5.524e-17 |
+| IRspd2-1t | Verified IR | 11.854 / 1.554e-16 | 77.533 / 8.070e-15 | 558.560 / 1.123e-16 |
+| P-IRshift-24c | OpenBLAS f64 | 3.639 / 2.0441e-16 † | 17.301 / 2.0535e-16 † | 113.632 / 2.2556e-16 † |
+| P-IRshift-24c | Bismuth f64 | 3.140 / 1.101e-16 † | 14.695 / 9.602e-17 † | 85.217 / 5.345e-17 † |
+| P-IRshift-24c | Verified IR | 3.688 / 7.807e-15 † | 18.327 / 1.285e-16 † | 87.797 / 1.217e-16 † |
+
 ## Killed hypotheses
+
+- Reusing the complex rank-one kernel in the right solve (Z27) moved ZGETRI throughput by −0.75% across the three 24-core sizes, with 19.626 / 99.140 / 593.372 ms against 19.365 / 97.776 / 596.157. Dropped.
+- Isolating the worker completion counter on a separate cache line (WS2) appeared to improve a single 15-case comparison by 6.94%. Three interleaved comparisons per version reduced the geometric gain to 0.85%, with POTRF −3.37% and ZGETRI −2.87%. Along with the earlier private counters (WS1r, −2.49%), this ends the completion-counter experiments. The panic recovery fix remains.
+- The first shifted rank estimate (IRspd1) was inconclusive on the 4096 general dense solve, adding a Cholesky factorization to both LU attempts. The revised bound uses eight unit roundoffs per step. The accepted version tries the cheaper comparison first.
+- Fetching every second A cache line explicitly in the paired f32 kernel (Qhalf) had no assembly spills and matched 96 cases per precision on each of one and eight workers. The four P-core medians dropped 0.45% geometrically. Both f32 shapes stayed behind, 1125.53 / 1180.36 versus 1137.42 / 1193.05 GFLOP/s.
 
 - Per-worker completion flags (WS1r) passed 8192 nested launches and 2048 concurrent calls at each participant count but changed 24-core geometric throughput by −2.49% across 15 rows. The 1024 POTRF case ran at 3.242 vs 1.741 ms, while 4096 POTRI shortened from 122.078 to 96.554 ms. Retained the shared completion counter and the independent panic fix.
 - T25 moved the serial column cutoff from 4080 to 4128. The 112 comparisons per type and worker count matched. The target 4096 TRSM times rose from 892.161/425.981 to 894.816/426.347 ms. Across six rows the change was only +0.18%, so no cutoff change.

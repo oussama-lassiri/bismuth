@@ -82,6 +82,62 @@ fn jacobi(n: usize, a: &[f64], b: &[f64]) -> Option<(Vec<f64>, f64, SolvePath)> 
 pub fn solve_f64_ir(n: usize, nrhs: usize, a: &[f64], b: &[f64]) -> Result<(Vec<f64>, f64, bool), usize> {
     solve(n,nrhs,a,b,false)
 }
+
+/// A positive definite symmetric part rules out a null vector even for
+/// nonsymmetric A. Factor H = (A+Aᵀ)/2 − shift I in f32. Require the shift
+/// to cover the estimated rounding error in both formation and Cholesky.
+fn shifted_rank(n: usize, a: &[f64], shift: f64) -> bool {
+    let ld = n.next_multiple_of(16) + 16;
+    let mut l = vec![0f32; ld*n];
+    let jobs = Mutex::new(l.chunks_mut(8*ld).enumerate());
+    let t = if n >= 512 { crate::pool::threads() } else { 1 };
+    crate::pool::run(t, &|| loop {
+        let Some((q, y)) = jobs.lock().unwrap().next() else { break };
+        let j = 8*q;
+        for i in j..n {
+            for (p,&x) in a[i*n+j..][..8.min(i+1-j)].iter().enumerate() {
+                y[p*ld+i] = (0.5 * (x + a[(j+p)*n+i])) as f32;
+            }
+        }
+        for (p, col) in y.chunks_mut(ld).enumerate() {
+            col[j+p] = (a[(j+p)*(n+1)] - shift) as f32;
+        }
+    });
+    if crate::potrf_f32(crate::Uplo::Lower,n,&mut l,ld).is_err() { return false }
+    // Compute the row sums of |L| |L|ᵀ with two passes over each column.
+    let mut sums = vec![vec![0.; n]; t];
+    let jobs = Mutex::new(sums.iter_mut().enumerate());
+    crate::pool::run(t, &|| loop {
+        let Some((i, r)) = jobs.lock().unwrap().next() else { break };
+        for j in (i..n).step_by(t) {
+            let x = &l[j*ld+j..j*ld+n];
+            let mut norm = [0.;8];
+            for v in x.chunks(8) {
+                for (s,&y) in norm.iter_mut().zip(v) { *s += y.abs() as f64 }
+            }
+            let w: f64 = norm.iter().sum();
+            for (s,&y) in r[j..].iter_mut().zip(x) { *s += w * y.abs() as f64 }
+        }
+    });
+    let (main, rest) = sums.split_first_mut().unwrap();
+    for x in rest { for (v,w) in main.iter_mut().zip(x) { *v += *w } }
+    // Each entry sees at most n products, n subtractions or additions, and
+    // a division or two rounded square-root factors. Use 8(n+1) unit roundoffs
+    // to cover formation, split reductions and the rounded norm estimate.
+    let nf = n as f64 + 1.;
+    let floor = nf * nf * f32::MIN_POSITIVE as f64;
+    main.iter().all(|v| 4. * nf * f32::EPSILON as f64 * v + floor < shift)
+}
+
+// Reserve a second factorization for large problems whose cheaper LU
+// comparison could not certify rank. Use a dyadic fraction of the smallest
+// diagonal as a margin between definiteness and f32 rounding noise.
+fn positive_part(n: usize, a: &[f64]) -> bool {
+    if n <= 128 { return false }
+    let d = a.iter().step_by(n+1).copied().fold(f64::INFINITY, f64::min);
+    d > 0. && shifted_rank(n,a,0.3125*d)
+}
+
 /// A tiny residual for a consistent RHS does not establish that A is invertible:
 /// rounding to f32 can introduce a nonzero pivot. Bound the amplification of
 /// factorization errors using comparison solves. Fail closed to f64 LU.
@@ -99,6 +155,8 @@ fn rank_clear(n: usize, lu: &[f32], a: &[f64], na: f64, piv: &[usize]) -> bool {
     // Bound |L^-1| |L| row by propagating both the original and updated sum.
     let mut v = row.clone();
     for (j, col) in lu.chunks_exact(n).enumerate() {
+        // The backward pass can only increase this lower bound on growth.
+        if !(8. * n_eps * v[j] < col[j].abs() as f64) { return false }
         let w = row[j] + v[j];
         for (r, &x) in v[j+1..].iter_mut().zip(&col[j+1..]) { *r += w * x.abs() as f64 }
     }
@@ -144,7 +202,8 @@ fn solve(n: usize, nrhs: usize, a: &[f64], b: &[f64], inverse: bool) -> Result<(
     // correction then applies them by one GEMM. All residuals use the original A.
     let explicit = inverse && n >= 128;
     if down(a, 1.0, &mut a32) && getrf_f32(n, n, &mut a32, n, &mut ipiv).is_ok()
-        && (inverse || rank_clear(n, &a32, a, na, &ipiv) || small_rank(n, a, na, &a32, &ipiv))
+        && (inverse || rank_clear(n, &a32, a, na, &ipiv)
+            || small_rank(n, a, na, &a32, &ipiv) || positive_part(n,a))
         && (!explicit || crate::getri_f32(n, &mut a32, n, &ipiv).is_ok()) {
         let mut solve = |r: &mut [f64], it: usize, norm: f64| {
             if explicit && it == 1 && norm <= 1. / 131072. {
@@ -378,5 +437,53 @@ fn tiny_rhs() {
     for i in 0..5 {
         let v = (0..5).map(|j| x[j]*a[i+5*j]).sum::<f64>();
         assert_eq!(v, if i == 4 { t } else { 0. });
+    }
+}
+
+#[test]
+fn shifted_symmetric_part() {
+    // A positive symmetric part plus dense skew. No row dominates and the
+    // triangular comparison bound is too pessimistic, but H has eigenvalues in [0.75,1.25].
+    for n in [129usize, 513] {
+        let mut a = vec![0.;n*n];
+        for i in 0..n {
+            a[i*(n+1)] = 1.;
+            for j in 0..i {
+                let v = if (i*j + i + 3*j) % 7 < 3 { 0.125 } else { -0.125 };
+                a[i+j*n] = v;
+                a[j+i*n] = -v;
+            }
+        }
+        a[7+8*n] += 0.25;
+        a[8+7*n] += 0.25;
+        assert!(shifted_rank(n,&a,0.3125));
+        crate::pool::run(1, &|| assert!(shifted_rank(n,&a,0.3125)));
+        // A tiny shift leaves a positive factor but cannot cover roundoff.
+        assert!(!shifted_rank(n,&a,f32::EPSILON as f64));
+        let mv = |a: &[f64], x: &[f64]| -> Vec<f64> {
+            (0..n).map(|i| (0..n).map(|j| a[i+j*n] * x[j]).sum()).collect()
+        };
+        let b = mv(&a, &(0..n).map(|i| (i%3) as f64 - 1.).collect::<Vec<_>>());
+        let (x,res,high) = solve_f64_ir(n,1,&a,&b).unwrap();
+        assert!(!high && (0.0..=1e-14).contains(&res));
+        assert!(mv(&a,&x).iter().zip(b).all(|(ax,b)| (ax-b).abs() <= 1e-11));
+
+        // Modify only the cross-strip pair to make H indefinite.
+        a[7+8*n] += 1.;
+        a[8+7*n] += 1.;
+        assert!(!shifted_rank(n,&a,0.3125));
+        a[7+8*n] -= 1.;
+        a[8+7*n] -= 1.;
+        // A consistent RHS conceals a zero f64 pivot in the final block.
+        let k = n-2;
+        for i in 0..k { for j in k..n { a[i+j*n] = 0.; a[j+i*n] = 0.; } }
+        let q = 1. + 2f64.powi(-24);
+        a[k*n+k+1] = 0.75;
+        a[k*n+k+n] = q;
+        a[k*n+k+n+1] = 0.75*q;
+        assert!(!shifted_rank(n,&a,0.2));
+        let mut b = vec![0.;n];
+        b[k] = 1.; b[k+1] = 0.75;
+        assert_eq!(solve_f64_ir(n,1,&a,&b),Err(n-1));
     }
 }
