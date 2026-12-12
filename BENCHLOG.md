@@ -1031,7 +1031,24 @@ ZGETRI c64, 24 (24c) at 1024 / 2048 / 4096 (+1.91%). Median ms before 20.187 / 9
 2026-12-12 · P-WS0r on 04f7463 · tested tree `9bbd3051a6` · load 3.12 · gate PASS 56/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.63 / 174.55. A second worker panic could drop the first payload under a mutex. A panicking destructor could then leave the caller waiting for an unreported completion. Defer disposal until every participant has joined and the busy lock is released. Explicit nested runs now remain serial. The isolated test counts participants before, during and after a simultaneous unwind and skips its parallel checks on one CPU. Verified under 1, 2 and 8 allowed CPUs. Separate 2 and 8 CPU probes each passed 8,192 jobs with nested fanout, 2,048 concurrent calls and both caller and worker unwinds.
 
+## Row 115 (P-IRrank) reject false f32 pivots with consistent right-hand sides
+
+2026-12-12 · P-IRrank on d34f340 · tested tree `3079175cbd` · load 4.94 · gate PASS 51/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 86.04 / 174.91. A consistent RHS can have zero residual even on a singular system. Check for strict row dominance in the original matrix after pivot replay, then bound LU error amplification by triangular comparison solves. Small ambiguous systems may prove invertibility with a checked inverse. Otherwise use f64 pivoting. A zero-column solve now checks for nonfinite input. The first comparison-only guard rejected a well-conditioned 64-row regression. The checked-inverse guard restores its f32 path. Conservative checks can force a second factorization even for a nonsingular general matrix. The following isolated control retains those losses. Low CPU utilization was observed on some rows.
+
+| Cores | Family | n | OpenBLAS f64 | Bismuth f64 LU | Verified IR | Adaptive | Path | Adaptive vs OB |
+|---:|:---|---:|---:|---:|---:|---:|:---|---:|
+| 24 | dominant | 1024 | 3.847 ms, 6.7709e-16 | 5.792 ms, 3.285e-16 | 2.348 ms, 6.867e-16 | 0.641 ms, 9.467e-16 | Jacobi × 9 | 6.00× |
+| 24 | dominant | 2048 | 17.331 ms, 1.0503e-15 | 14.423 ms, 3.882e-16 | 11.990 ms, 6.446e-16 | 2.143 ms, 1.025e-15 | Jacobi × 8 | 8.09× |
+| 24 | dominant | 4096 | 111.560 ms, 1.5256e-15 | 85.542 ms, 4.989e-16 | 60.178 ms, 6.881e-16 | 20.036 ms, 7.079e-16 | Jacobi × 8 | 5.57× |
+| 24 | general | 1024 | 3.549 ms, 2.0441e-16 | 3.056 ms, 1.101e-16 | 5.439 ms, 1.101e-16 | 5.561 ms, 1.101e-16 | F64Lu | 0.64× |
+| 24 | general | 2048 | 17.360 ms, 2.0535e-16 | 14.066 ms, 9.602e-17 | 35.519 ms, 9.602e-17 | 36.116 ms, 9.602e-17 | F64Lu | 0.48× |
+| 24 | general | 4096 | 108.644 ms, 2.2556e-16 | 102.087 ms, 5.345e-17 | 173.667 ms, 5.345e-17 | 177.537 ms, 5.345e-17 | F64Lu | 0.61× |
+
 ## Killed hypotheses
+
+- Per-worker completion flags (WS1r) passed 8192 nested launches and 2048 concurrent calls at each participant count but changed 24-core geometric throughput by −2.49% across 15 rows. The 1024 POTRF case ran at 3.242 vs 1.741 ms, while 4096 POTRI shortened from 122.078 to 96.554 ms. Retained the shared completion counter and the independent panic fix.
+- T25 moved the serial column cutoff from 4080 to 4128. The 112 comparisons per type and worker count matched. The target 4096 TRSM times rose from 892.161/425.981 to 894.816/426.347 ms. Across six rows the change was only +0.18%, so no cutoff change.
 
 - T24 streamed large solved RHS blocks without a copy, keeping A in 512-row panels. All 176 comparisons per worker count matched. The six 1T TRSM rows changed by −0.65%, including −2.28% on f64 (+1.00% f32). Kept the prior large TRSM path.
 - Qsnake revisited the most recent A panel first on alternating 8P column groups. The four medians changed +0.28% vs P-Qstrip but fell behind in three pairs. At 2048³ the measured f64 / f32 rates were 571.25 / 1180.74 vs OpenBLAS 578.41 / 1195.53. Discarded.

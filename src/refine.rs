@@ -77,16 +77,64 @@ fn jacobi(n: usize, a: &[f64], b: &[f64]) -> Option<(Vec<f64>, f64, SolvePath)> 
 /// relative residual `||B - A X||_inf / (||A||_inf ||X||_inf + ||B||_inf)` and whether the f64 fallback was used.
 /// `Err(j)`: `A` is singular in f64 (`U[j][j]` exactly zero, 0-based). `Err(n)`: non-finite input, or no answer
 /// whose residual verifies. Panics when `a` or `b` is shorter than packed, or the sizes overflow `usize`.
+/// A zero-column solve checks finite inputs but performs no factorization.
+/// For a nonempty RHS, an inconclusive f32 rank check triggers f64 LU.
 pub fn solve_f64_ir(n: usize, nrhs: usize, a: &[f64], b: &[f64]) -> Result<(Vec<f64>, f64, bool), usize> {
     solve(n,nrhs,a,b,false)
 }
+/// A tiny residual for a consistent RHS does not establish that A is invertible:
+/// rounding to f32 can introduce a nonzero pivot. Bound the amplification of
+/// factorization errors using comparison solves. Fail closed to f64 LU.
+fn rank_clear(n: usize, lu: &[f32], a: &[f64], na: f64, piv: &[usize]) -> bool {
+    // Strict row dominance after permutation also suffices. Leave margin for the row sums.
+    let mut order: Vec<_> = (0..n).collect();
+    for (j, &i) in piv.iter().enumerate() { order.swap(i,j); }
+    if order.into_iter().enumerate().all(|(j,i)| a[i+j*n].abs() > 0.51 * na) { return true }
+    let n_eps = n as f64 * f32::EPSILON as f64;
+    let mut row = vec![n as f64 * f32::MIN_POSITIVE as f64; n];
+    // U row sums with an absolute allowance for underflow in each column.
+    for (j, col) in lu.chunks_exact(n).enumerate() {
+        for (r, &v) in row.iter_mut().zip(&col[..=j]) { *r += v.abs() as f64 }
+    }
+    // Bound |L^-1| |L| row by propagating both the original and updated sum.
+    let mut v = row.clone();
+    for (j, col) in lu.chunks_exact(n).enumerate() {
+        let w = row[j] + v[j];
+        for (r, &x) in v[j+1..].iter_mut().zip(&col[j+1..]) { *r += w * x.abs() as f64 }
+    }
+    // Bound |U^-1| times that vector. Use a conservative multiple of n eps
+    // for the cast, panel updates, substitutions and division.
+    for (j, col) in lu.chunks_exact(n).enumerate().rev() {
+        let w = v[j] / col[j].abs() as f64;
+        if !(8. * n_eps * w < 1.) { return false }
+        for (r, &x) in v[..j].iter_mut().zip(col) { *r += w * x.abs() as f64 }
+    }
+    true
+}
+
+/// Comparison solves can overestimate growth even when a small matrix
+/// is well conditioned. For those cases verify a right inverse directly.
+/// Cap this extra work at 128 rows, below one MiB of temporary storage.
+fn small_rank(n: usize, a: &[f64], na: f64, lu: &[f32], piv: &[usize]) -> bool {
+    if n > 128 { return false }
+    let mut m = lu.to_vec();
+    if crate::getri_f32(n, &mut m, n, piv).is_err() { return false }
+    let x: Vec<_> = m.into_iter().map(f64::from).collect();
+    let mut r = vec![0.;n*n];
+    for i in 0..n { r[i*(n+1)] = 1.; }
+    gemm_f64(ColMajor,NoTrans,NoTrans,n,n,n,-1.,a,n,&x,n,1.,&mut r,n);
+    ninf(&r,n,n) + 8. * n as f64 * f64::EPSILON * na * ninf(&x,n,n) < 1.
+}
+
 fn solve(n: usize, nrhs: usize, a: &[f64], b: &[f64], inverse: bool) -> Result<(Vec<f64>, f64, bool), usize> {
     let nn = n.checked_mul(n).expect("bismuth::solve_f64_ir: n * n overflows usize");
     let nb = n.checked_mul(nrhs).expect("bismuth::solve_f64_ir: n * nrhs overflows usize");
     assert!(a.len() >= nn, "bismuth::solve_f64_ir: a has {} elements, needs {nn}", a.len());
     assert!(inverse || b.len() >= nb, "bismuth::solve_f64_ir: b has {} elements, needs {nb}", b.len());
     let (a, b) = (&a[..nn], if inverse { &[][..] } else { &b[..nb] });
-    if nb == 0 { return Ok((Vec::new(), 0.0, false)) }
+    if nb == 0 {
+        return if a.iter().all(|v| v.is_finite()) { Ok((Vec::new(), 0.0, false)) } else { Err(n) };
+    }
     let (na, nbn) = (ninf(a, n, n), if inverse { 1. } else { ninf(b, n, nrhs) }); // NaN for a non-finite entry or overflow
     if !na.is_finite() || !nbn.is_finite() { return Err(n) }
     let mut x = vec![0.0; nb];
@@ -96,6 +144,7 @@ fn solve(n: usize, nrhs: usize, a: &[f64], b: &[f64], inverse: bool) -> Result<(
     // correction then applies them by one GEMM. All residuals use the original A.
     let explicit = inverse && n >= 128;
     if down(a, 1.0, &mut a32) && getrf_f32(n, n, &mut a32, n, &mut ipiv).is_ok()
+        && (inverse || rank_clear(n, &a32, a, na, &ipiv) || small_rank(n, a, na, &a32, &ipiv))
         && (!explicit || crate::getri_f32(n, &mut a32, n, &ipiv).is_ok()) {
         let mut solve = |r: &mut [f64], it: usize, norm: f64| {
             if explicit && it == 1 && norm <= 1. / 131072. {
