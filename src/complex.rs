@@ -67,13 +67,14 @@ pub(crate) fn inplace_upper(m: usize, n: usize, c: &mut [[f64;2]], ld: usize) ->
 
 /// In-place complex LU update: subtract op(A) times rows src..src+k from
 /// rows dst..dst+m in each column. The row ranges must be disjoint.
+/// Set bounded only for LU multipliers already proved finite and below 1e150 in magnitude.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn update_rows(copy: &mut Vec<[f64;2]>, ta: CTranspose, m: usize, n: usize, k: usize,
-                          a: &[[f64;2]], lda: usize, src: usize, dst: usize, b: &mut [[f64;2]], ld: usize) {
+                          a: &[[f64;2]], lda: usize, src: usize, dst: usize, b: &mut [[f64;2]], ld: usize, bounded: bool) {
     assert!((src+k <= dst || dst+m <= src) && (src+k).max(dst+m) <= ld);
     let (neg,one) = ([-1.,0.], [1.,0.]);
     if ta == CTranspose::NoTrans && dst == k && src == 0 &&
-        narrow(copy,m,n,k,a,lda,b,ld) { return }
+        narrow(copy,m,n,k,a,lda,b,ld,bounded) { return }
     if m.max(n).max(k) > TILE {
         // Tiled reductions can revisit the source during writeback. Keep the
         // existing compact copy for this path, bounded by the solved panel.
@@ -89,7 +90,7 @@ pub(crate) fn update_rows(copy: &mut Vec<[f64;2]>, ta: CTranspose, m: usize, n: 
 /// the scalar range fallback and the exact operation order of all three sums.
 #[allow(clippy::too_many_arguments)]
 fn narrow(copy: &mut Vec<[f64;2]>, m: usize, n: usize, k: usize, a: &[[f64;2]],
-          lda: usize, c: &mut [[f64;2]], ldc: usize) -> bool {
+          lda: usize, c: &mut [[f64;2]], ldc: usize, bounded: bool) -> bool {
     if m < 64 || m%8 != 0 || !(4..=32).contains(&n) || n%4 != 0 || !(1..=32).contains(&k)
         || !(is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")) { return false }
     let size = 3*k*(n/2);
@@ -102,10 +103,12 @@ fn narrow(copy: &mut Vec<[f64;2]>, m: usize, n: usize, k: usize, a: &[[f64;2]],
             z[t..t+3].copy_from_slice(&[r,i,r+i]);
         }
     }
-    for p in 0..k {
-        let mut safe = true;
-        for &[r,i] in &a[p*lda..][..m] { safe &= r.abs() <= 1e150 && i.abs() <= 1e150; }
-        if !safe { return false }
+    if !bounded {
+        for p in 0..k {
+            let mut safe = true;
+            for &[r,i] in &a[p*lda..][..m] { safe &= r.abs() <= 1e150 && i.abs() <= 1e150; }
+            if !safe { return false }
+        }
     }
     // All k source rows are staged before writing the disjoint m rows.
     let jobs = c[k..].chunks_mut(2*ldc).take(n/2).enumerate().flat_map(|(j, cols)| {
@@ -596,7 +599,7 @@ fn shared_rows_match_disjoint_complex_updates() {
                 let mut expect = x.clone();
                 zgemm(Layout::ColMajor, ta, NoTrans, m,n,k, [-1.,0.], &a,lda,&x[src..],ld,
                       [1.,0.], &mut expect[dst..],ld);
-                update_rows(&mut Vec::new(),ta,m,n,k,&a,lda,src,dst,&mut x,ld);
+                update_rows(&mut Vec::new(),ta,m,n,k,&a,lda,src,dst,&mut x,ld,false);
                 for (u,v) in x.iter().zip(&expect) { assert_eq!(u.map(f64::to_bits),v.map(f64::to_bits)); }
                 for col in x.chunks(ld) { assert!(col[dst..][..m].iter().flatten().all(|v| v.is_finite())); }
             } }
@@ -649,9 +652,9 @@ fn narrow_update_and_range() {
     let mut expected = c.clone();
     zgemm(Layout::ColMajor,CTranspose::NoTrans,CTranspose::NoTrans,m,n,k,
         [-1.,0.],&a,ld,&c,ld,[1.,0.],&mut expected[k..],ld);
-    assert!(narrow(&mut Vec::new(),m,n,k,&a,ld,&mut c,ld));
+    assert!(narrow(&mut Vec::new(),m,n,k,&a,ld,&mut c,ld,false));
     assert_eq!(c,expected);
     *a.last_mut().unwrap() = [f64::MAX,0.];
-    assert!(!narrow(&mut Vec::new(),m,n,k,&a,ld,&mut c,ld));
+    assert!(!narrow(&mut Vec::new(),m,n,k,&a,ld,&mut c,ld,false));
     assert_eq!(c,expected);
 }

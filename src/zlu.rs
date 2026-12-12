@@ -109,7 +109,7 @@ fn trs(scratch: &mut Vec<C>, lower: bool, unit: bool, t: CTranspose, n: usize, n
     let (src, dst, cols, rows) = if fwd { (0, n1, n1, n - n1) } else { (n1, 0, n - n1, n1) };
     trs(scratch, lower, unit, t, cols, nrhs, &a[src * (lda + 1)..], lda, &mut b[src..], ldb);
     let off = if nt { dst + src * lda } else { src + dst * lda };
-    crate::complex::update_rows(scratch, t, rows, nrhs, cols, &a[off..], lda, src, dst, b, ldb);
+    crate::complex::update_rows(scratch, t, rows, nrhs, cols, &a[off..], lda, src, dst, b, ldb, false);
     trs(scratch, lower, unit, t, rows, nrhs, &a[dst * (lda + 1)..], lda, &mut b[dst..], ldb);
 }
 /// Double-complex LU with partial pivoting of the column-major `m x n` matrix `A`: `A = P L U` in place (`L` unit
@@ -119,9 +119,9 @@ fn trs(scratch: &mut Vec<C>, lower: bool, unit: bool, t: CTranspose, n: usize, n
 pub fn zgetrf(m: usize, n: usize, a: &mut [[f64; 2]], lda: usize, ipiv: &mut [usize]) -> Result<(), usize> {
     chk("zgetrf", "a", a.len(), lda, m, n);
     assert!(ipiv.len() >= m.min(n), "bismuth::zgetrf: ipiv has {} elements, needs {}", ipiv.len(), m.min(n));
-    if m == 0 || n == 0 { Ok(()) } else { rec(&mut Vec::new(), m, n, a, lda, &mut ipiv[..m.min(n)]) }
+    if m == 0 || n == 0 { Ok(()) } else { rec(&mut Vec::new(), m, n, a, lda, &mut ipiv[..m.min(n)], &mut true) }
 }
-fn rec(s: &mut Vec<C>, m: usize, n: usize, a: &mut [C], lda: usize, ipiv: &mut [usize]) -> Result<(), usize> {
+fn rec(s: &mut Vec<C>, m: usize, n: usize, a: &mut [C], lda: usize, ipiv: &mut [usize], bounded: &mut bool) -> Result<(), usize> {
     let k = m.min(n);
     if k <= 8 { // unblocked: pivot, swap the panel's rows, scale below the pivot, rank-1 update the panel's rest
         let mut info = Ok(());
@@ -157,9 +157,12 @@ fn rec(s: &mut Vec<C>, m: usize, n: usize, a: &mut [C], lda: usize, ipiv: &mut [
             let panel = &mut a[j * lda..];
             let (col, trailing) = panel.split_at_mut(lda.min(panel.len()));
             let (d, below) = (col[j], &mut col[j + 1..m]);
-            if d == ZERO { info = info.and(Err(j)) }
+            if d == ZERO { *bounded = false; info = info.and(Err(j)) }
             // Pivoting bounds every component by best. With a normal pivot and that
-            // upper bound, every Smith division uses scale 1. Share only r and den.
+            // upper bound, every Smith division uses scale 1. The numerator is at most
+            // best up to rounding, and |den| >= max(|d.re|, |d.im|) >= best/2.
+            // Thus L stays small even after row swaps. Any exception revokes this
+            // bound for the rest of the factorization, so narrow rechecks its inputs.
             else if finite && best <= f64::MAX / 2. && d[0].abs().max(d[1].abs()) >= f64::MIN_POSITIVE {
                 if d[1].abs() <= d[0].abs() {
                     let r = d[1] / d[0];
@@ -170,7 +173,7 @@ fn rec(s: &mut Vec<C>, m: usize, n: usize, a: &mut [C], lda: usize, ipiv: &mut [
                     let den = d[0] * r + d[1];
                     for v in &mut *below { *v = [(v[0] * r + v[1]) / den, (v[1] * r - v[0]) / den] }
                 }
-            } else { for v in &mut *below { *v = div(*v, d) } }
+            } else { *bounded = false; for v in &mut *below { *v = div(*v, d) } }
             for c in trailing.chunks_mut(lda).take(n - 1 - j) {
                 let f = c[j];
                 let out = &mut c[j+1..m];
@@ -187,11 +190,11 @@ fn rec(s: &mut Vec<C>, m: usize, n: usize, a: &mut [C], lda: usize, ipiv: &mut [
     let n1 = (k / 2 / 8 * 8).max(8); // split on min(m, n), so n1 < m and n1 < n
     let n2 = n - n1; // A = [A11 A12; A21 A22] with A11 n1 x n1
     let (l, r) = a.split_at_mut(n1 * lda);
-    let e1 = rec(s, m, n1, l, lda, &mut ipiv[..n1]);
+    let e1 = rec(s, m, n1, l, lda, &mut ipiv[..n1], bounded);
     laswp(r, lda, n2, &ipiv[..n1], 0, false);
     trs(s, true, true, NoTrans, n1, n2, l, lda, r, lda);
-    crate::complex::update_rows(s, NoTrans, m-n1, n2, n1, &l[n1..], lda, 0, n1, r, lda);
-    let e2 = rec(s, m - n1, n2, &mut r[n1..], lda, &mut ipiv[n1..]).map_err(|j| j + n1);
+    crate::complex::update_rows(s, NoTrans, m-n1, n2, n1, &l[n1..], lda, 0, n1, r, lda, *bounded);
+    let e2 = rec(s, m - n1, n2, &mut r[n1..], lda, &mut ipiv[n1..], bounded).map_err(|j| j + n1);
     for p in &mut ipiv[n1..] { *p += n1 }
     laswp(l, lda, n1, &ipiv[n1..], n1, false);
     e1.and(e2)
@@ -496,4 +499,30 @@ fn pivot_ties_and_smith_scales() {
     let mut piv = [0];
     zgetrf(3, 1, &mut a, 3, &mut piv).unwrap();
     assert_eq!(piv, [1]);
+}
+
+#[test]
+fn narrow_multiplier_bound() {
+    // At the first recursive split the trailing update has 72 rows and eight columns.
+    let (m, n, ld) = (80, 16, 83);
+    for (d, expected) in [(2.,true), (0.,false), (f64::from_bits(1),false),
+                          (f64::MAX,false), (f64::INFINITY,false), (f64::NAN,false)] {
+        let mut a = vec![[f64::NAN; 2]; (n-1)*ld+m];
+        for (j, col) in a.chunks_mut(ld).enumerate() {
+            col[..m].fill(ZERO);
+            col[j] = [8.,0.];
+        }
+        a[0] = [d,0.];
+        a[m-1] = [d*0.5,0.];
+        a[8*ld] = [4.,0.];
+        let mut bounded = true;
+        let result = rec(&mut Vec::new(), m, n, &mut a, ld, &mut [0;16], &mut bounded);
+        assert_eq!(bounded, expected);
+        if d == 0. { assert_eq!(result, Err(0)) }
+        if expected {
+            assert_eq!(result, Ok(()));
+            assert_eq!(a[8*ld+m-1], [-0.25,0.]);
+        }
+        for col in a.chunks(ld) { assert!(col[m..].iter().flatten().all(|v| v.is_nan())) }
+    }
 }
