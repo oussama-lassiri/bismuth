@@ -165,3 +165,37 @@ fn adaptive_solves() {
     assert_eq!(solve(1,2,&[2.],&[1.,2.]).unwrap().0, [0.5,1.]);
     assert!(solve(0,1,&[],&[]).unwrap().0.is_empty());
 }
+
+#[test]
+fn rank_and_empty_rhs() {
+    // The true columns are dependent. Two independently rounded lower
+    // entries leave a false second pivot despite an exact zero residual.
+    use bismuth::{solve_f64_auto, solve_f64_ir};
+    let q = 1. + 2f64.powi(-24);
+    for n in [2, 64, 129, 513] {
+        let mut a = eye(n);
+        let k = n-2;
+        a[k*n+k+1] = 0.75;
+        a[k*n+k+n] = q;
+        a[k*n+k+n+1] = 0.75*q;
+        let mut f: Vec<_> = a.iter().map(|&x| x as f32).collect();
+        bismuth::getrf_f32(n,n,&mut f,n,&mut vec![0;n]).unwrap();
+        for scale in [0.,1.] {
+            let mut b = vec![0.;n];
+            b[k..].copy_from_slice(&[scale,0.75*scale]);
+            assert_eq!(solve_f64_ir(n,1,&a,&b), Err(k+1));
+            assert_eq!(solve_f64_auto(n,1,&a,&b), Err(k+1));
+        }
+    }
+    // A small but genuine pivot. The conservative comparison solve
+    // fails here, but a checked right inverse permits f32 refinement.
+    let t = 2f64.powi(-20);
+    let (x,res,high) = solve_f64_ir(2,1,&[1.,1.,1.,1.+t],&[1.,1.]).unwrap();
+    assert_eq!(x,[1.,0.]);
+    assert!(!high && res == 0.);
+    for z in [f64::NAN,f64::INFINITY,f64::NEG_INFINITY] {
+        assert_eq!(solve_f64_ir(1,0,&[z],&[]), Err(1));
+        assert_eq!(solve_f64_auto(1,0,&[z],&[]), Err(1));
+    }
+    assert!(solve_f64_ir(1,0,&[1.],&[]).unwrap().0.is_empty());
+}

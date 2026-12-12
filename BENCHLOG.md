@@ -1045,6 +1045,11 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 86.04 / 174.91. A consistent RH
 | 24 | general | 2048 | 17.360 ms, 2.0535e-16 | 14.066 ms, 9.602e-17 | 35.519 ms, 9.602e-17 | 36.116 ms, 9.602e-17 | F64Lu | 0.48× |
 | 24 | general | 4096 | 108.644 ms, 2.2556e-16 | 102.087 ms, 5.345e-17 | 173.667 ms, 5.345e-17 | 177.537 ms, 5.345e-17 | F64Lu | 0.61× |
 
+## Row 116 (P-IRranktest) exercise singular and legitimate tiny pivots across the rank cutoff
+
+2026-12-12 · P-IRranktest on 449ba73 · tested tree `1012c5c5b3` · load 1.22 · gate PASS 34/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.73 / 174.76. The f32 factorization accepts a rank-deficient two-column tail at n = 2, 64, 129 and 513. Both public solve APIs now require the original f64 zero pivot for a consistent RHS and for a zero vector in every case. A nearby full-rank system with a genuine small pivot still solves on f32 after direct validation. Input checks cover NaN, both infinities and an empty RHS array.
+
 ## Killed hypotheses
 
 - Per-worker completion flags (WS1r) passed 8192 nested launches and 2048 concurrent calls at each participant count but changed 24-core geometric throughput by −2.49% across 15 rows. The 1024 POTRF case ran at 3.242 vs 1.741 ms, while 4096 POTRI shortened from 122.078 to 96.554 ms. Retained the shared completion counter and the independent panic fix.
