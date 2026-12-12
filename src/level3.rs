@@ -16,6 +16,8 @@ pub enum Uplo { Upper, Lower }
 pub enum Diag { NonUnit, Unit }
 
 type Gemm<T> = fn(Layout, Transpose, Transpose, usize, usize, usize, T, &[T], usize, &[T], usize, T, &mut [T], usize);
+type Tile<T> = unsafe fn(usize, *const T, usize, *const T, usize, *mut T, usize, T, T);
+type Direct<T> = (usize, Tile<T>, Tile<T>);
 /// A type's direct d = 16 left leaf: (forward, unit, staged op(A) as in `rec`, B, ldb, o) -> columns solved (0 = none).
 type Leaf<T> = fn(bool, bool, &[[T; 16]; 16], &mut [T], usize, usize) -> usize;
 thread_local! {
@@ -35,20 +37,22 @@ thread_local! {
 /// Splitting right-hand sides across threads can change GEMM summation order and last-bit rounding.
 pub fn trsm_f64(layout: Layout, side: Side, uplo: Uplo, transa: Transpose, diag: Diag, m: usize, n: usize,
                 alpha: f64, a: &[f64], lda: usize, b: &mut [f64], ldb: usize) {
-    S64.with(|s| trsm(crate::gemm_f64, &mut s.borrow_mut(), (layout, side, uplo, transa, diag), m, n, alpha, 1.0, None, a, lda, b, ldb))
+    let direct: Direct<f64> = (8, crate::ukr::bismuth_ukr_f64_8x4_direct::<false>, crate::ukr::bismuth_ukr_f64_8x6_direct);
+    S64.with(|s| trsm(crate::gemm_f64, &mut s.borrow_mut(), (layout, side, uplo, transa, diag), m, n, alpha, 1.0, None, direct, a, lda, b, ldb))
 }
 
 /// Single-precision TRSM. Same contract as [`trsm_f64`].
 #[allow(clippy::too_many_arguments)]
 pub fn trsm_f32(layout: Layout, side: Side, uplo: Uplo, transa: Transpose, diag: Diag, m: usize, n: usize,
                 alpha: f32, a: &[f32], lda: usize, b: &mut [f32], ldb: usize) {
-    S32.with(|s| trsm(crate::gemm_f32, &mut s.borrow_mut(), (layout, side, uplo, transa, diag), m, n, alpha, 1.0, Some(leaf16_f32), a, lda, b, ldb))
+    let direct: Direct<f32> = (16, crate::ukr::bismuth_ukr_f32_16x4_direct::<false>, crate::ukr::bismuth_ukr_f32_16x6_direct);
+    S32.with(|s| trsm(crate::gemm_f32, &mut s.borrow_mut(), (layout, side, uplo, transa, diag), m, n, alpha, 1.0, Some(leaf16_f32), direct, a, lda, b, ldb))
 }
 
 /// Checks, maps row-major to column-major (flip side and uplo, swap m and n), scales by alpha, solves.
 #[allow(clippy::too_many_arguments)]
 fn trsm<T>(g: Gemm<T>, s: &mut Vec<T>, (layout, side, uplo, transa, diag): (Layout, Side, Uplo, Transpose, Diag),
-           m: usize, n: usize, alpha: T, one: T, leaf: Option<Leaf<T>>, a: &[T], lda: usize, b: &mut [T], ldb: usize)
+           m: usize, n: usize, alpha: T, one: T, leaf: Option<Leaf<T>>, direct: Direct<T>, a: &[T], lda: usize, b: &mut [T], ldb: usize)
 where T: Copy + PartialEq + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output = T> + Send + Sync {
     let row = layout == Layout::RowMajor;
     let (m, n, left) = if row { (n, m, side == Side::Right) } else { (m, n, side == Side::Left) };
@@ -67,15 +71,16 @@ where T: Copy + PartialEq + Add<Output = T> + Sub<Output = T> + Mul<Output = T> 
         for j in 0..n { for x in &mut b[j * ldb..][..m] { *x = if alpha == zero { zero } else { alpha * *x }; } }
         if alpha == zero { return; }
     }
-    rec(g, s, (left, lower != tr, lower, transa, diag == Diag::Unit, one, leaf), d, o, a, lda, b, ldb);
+    let direct = (is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")).then_some(direct);
+    rec(g, s, (left, lower != tr, lower, transa, diag == Diag::Unit, one, leaf, &direct), d, o, a, lda, b, ldb);
 }
 
-/// Column-major solve on dimension `d` (`o`: B's other one); `p` = (left, op(A) lower, stored lower, transa, unit, one, leaf).
+/// Column-major solve on dimension `d` (`o`: B's other one); `p` = (left, op(A) lower, stored lower, transa, unit, one, leaf, direct).
 #[allow(clippy::too_many_arguments)]
-fn rec<T>(g: Gemm<T>, s: &mut Vec<T>, p: (bool, bool, bool, Transpose, bool, T, Option<Leaf<T>>), d: usize, o: usize,
+fn rec<T>(g: Gemm<T>, s: &mut Vec<T>, p: (bool, bool, bool, Transpose, bool, T, Option<Leaf<T>>, &Option<Direct<T>>), d: usize, o: usize,
           a: &[T], lda: usize, b: &mut [T], ldb: usize)
 where T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output = T> + Send + Sync {
-    let ((left, lo, lower, ta, unit, one, leaf), zero) = (p, p.5 - p.5);
+    let ((left, lo, lower, ta, unit, one, leaf, direct), zero) = (p, p.5 - p.5);
     let t = if !left && (64..=1024).contains(&d) && o >= 128 { crate::pool::threads() } else { 1 }; // 1 inside a job
     if t > 1 { // rows of B are independent: each participant solves h-row strips on private contiguous scratch
         let h = (o / (3 * t)).clamp(16, 64) / 16 * 16; // one iterator per column over its disjoint h-row chunks
@@ -86,7 +91,7 @@ where T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output
             w.clear();
             if ta == Trans { // X A^T = B  <=>  A X^T = B^T: solve the transposed strip (d x r, ld d) from the left
                 w.extend((0..r).flat_map(|i| x.iter().map(move |c| c[i])));
-                rec(g, &mut s, (true, !lo, lower, NoTrans, unit, one, leaf), d, r, a, lda, &mut w, d);
+                rec(g, &mut s, (true, !lo, lower, NoTrans, unit, one, leaf, direct), d, r, a, lda, &mut w, d);
                 for (k, c) in x.into_iter().enumerate() { for (i, v) in c.iter_mut().enumerate() { *v = w[k + i * d] } }
             } else { // r x d strip copied column by column (ld r), solved natively on the right
                 for c in &x { w.extend_from_slice(c) }
@@ -110,6 +115,17 @@ where T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output
     }
     // Keep repeated small solves on a group of RHS columns resident while the direct updates reuse the same A.
     if left && (64..=128).contains(&d) && d % 8 == 0 && o > 96 {
+        // Reuse a compact triangle across RHS strips. Read just the stored
+        // coefficients, leaving a unit diagonal and the other half untouched.
+        let mut block = Vec::new();
+        let (a, lda) = if lda >= 4*d {
+            block.resize(d*d, zero);
+            for j in 0..d {
+                let r = if lower { j + usize::from(unit)..d } else { 0..j + usize::from(!unit) };
+                block[j*d..][r.clone()].copy_from_slice(&a[j*lda..][r]);
+            }
+            (&block[..], d)
+        } else { (a, lda) };
         for (i, x) in b.chunks_mut(96 * ldb).take(o.div_ceil(96)).enumerate() {
             rec(g, s, p, d, 96.min(o - i * 96), a, lda, x, ldb);
         }
@@ -160,7 +176,28 @@ where T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output
     let off = |i: usize| if left { i } else { i * ldb };
     rec(g, s, p, sl, o, &a[so + so * lda..], lda, &mut b[off(so)..], ldb);
     let blk = if lower { &a[d1..] } else { &a[d1 * lda..] }; // the only non-zero off-diagonal block
-    if left {
+    if let Some((mr, dir, dir6)) = direct.filter(|&(mr, _, _)|
+        left && ta == NoTrans && sl <= 128 && tl % mr == 0 && o % 4 == 0) {
+        // X and Y share a column stride, but occupy disjoint row ranges.
+        // Match the direct NN driver's 64-term partials on narrow RHS groups.
+        let ptr = b.as_mut_ptr();
+        let kb = if o <= tl { 64 } else { sl };
+        for pc in (0..sl).step_by(kb) {
+            let kc = kb.min(sl - pc);
+            let mut j = 0;
+            while j < o {
+                let (w, f) = if o - j >= 10 || o - j == 6 { (6, dir6) } else { (4, dir) };
+                for i in (0..tl).step_by(mr) {
+                    // SAFETY: trsm checked AVX2/FMA, ld and the minimum slice lengths.
+                    // j..j+w lies in 0..o. The X rows so+pc..so+pc+kc are disjoint
+                    // from to+i..to+i+mr in the same column. blk holds tl x sl in A.
+                    unsafe { f(kc, blk.as_ptr().add(i + pc * lda), lda, ptr.add(so + pc + j*ldb), ldb,
+                               ptr.add(to + i + j*ldb), ldb, zero - one, one) }
+                }
+                j += w;
+            }
+        }
+    } else if left {
         if s.len() < sl * o { s.resize(sl * o, zero) }
         for j in 0..o { s[j * sl..][..sl].copy_from_slice(&b[so + j * ldb..][..sl]) } // X copied out: shares columns with C
         g(Layout::ColMajor, ta, NoTrans, tl, o, sl, zero - one, blk, lda, &s[..sl * o], sl, one, &mut b[to..], ldb);

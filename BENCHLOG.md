@@ -755,7 +755,17 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.79 / 172.34. On eight perfor
 2026-12-12 · P-N2 on 62d3520 · tested tree `763b35e7ce` · load 2.62 · gate PASS 15/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.98 / 172.08. Moderate products cap participants and callers that find the shared buffer busy can use one private A micro-panel. The larger queued calls retain the existing scheduling. In three comparisons on 24 CPUs, 16 simultaneous 256³ solves of the matrix product took 2.703 → 2.558 ms (+5.67% throughput). The larger 8×512³ control moved from 3.793 to 3.828 ms. The nested1 comparator deliberately gives OpenBLAS one thread per caller, while Bismuth can use its 24-CPU pool. OpenBLAS took 1.642 and 10.101 ms respectively, with zero observed output difference. Low CPU utilization was flagged on the shorter workload.
 
+## Row 76 (P-T11) update disjoint triangular solve blocks directly
+
+2026-12-12 · P-T11 on 9888841 · tested tree `52c57fb69a` · load 2.51 · gate PASS 55/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.93 / 172.14. For left-side untransposed blocks up to 128 terms, the solved rows and destination share a backing slice and have disjoint row ranges. Direct kernels preserve the existing 64-term partials where used and skip scratch copies. Tightly store long-stride diagonal blocks. Bitwise probes across both precisions, layouts, sides, transposes, unit and nonunit diagonals, minimal and padded slices passed on one and eight workers. Relative to the pre-streaming control this gained 3.8%, with a smaller gain after the GEMM changes. Paired controls P-QPt-1t against P-T11-1t. Geometric mean throughput change +1.92% across 6 shapes. All measurements retained.
+TRSM f64, 1 (1t) at 1024 / 2048 / 4096 (+1.45%). Median ms before 17.719 / 122.829 / 926.634, after 17.606 / 119.521 / 917.923, OpenBLAS 16.247 / 121.453 / 941.373. Largest reported error 1.1e-15.
+TRSM f32, 1 (1t) at 1024 / 2048 / 4096 (+2.39%). Median ms before 9.061 / 62.408 / 454.069, after 8.809 / 60.850 / 446.259, OpenBLAS 7.203 / 54.096 / 410.562. Largest reported error 4.7e-07.
+
 ## Killed hypotheses
+
+- Expanding the single-precision 16-row substitution leaf to f64 (T6) added 0.40% across its measured series, below the 4% goal. Trying independent subtract chains (T69) lost 1.14% and left scalar stack traffic in the f64 reduction. Keep f32 specialization alone.
+- Padding the entire right-hand-side workspace (T12) gave −0.13% versus T11 across six single-core solves. Blocking four rows of the right-side leaf (T8r) gained 0.58% on three single-core GETRI rows after L56, below the 5% goal. Timings at 1024 / 2048 / 4096 moved from 23.782 / 171.083 / 1310.649 to 24.107 / 170.091 / 1278.076 ms. The leaf kept the current accumulator in registers but reread solved columns from a stack tile. Omit both.
 
 - Raising the row tile height from 48 to 64 (Q64) lost 4.74% on 8P across three repeated suites. 1024³ f64 / f32 and 2048³ f64 / f32 medians fell from 565.59 / 1143.22 / 577.65 / 1168.78 to 557.19 / 1137.24 / 556.23 / 1019.86 GFLOP/s. Keep the smaller tiles.
 - A per-job participation limit alone (N1F) changed nested1 8×512³ / 16×256³ from 4.052 / 2.940 to 6.014 / 2.216 ms. After allowing a single private micro-panel on contention, increasing private storage eightfold (N3) changed 3.828 / 2.558 to 3.897 / 2.482 ms across three repetitions. The extra footprint bought 0.62% across both rows.
