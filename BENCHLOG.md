@@ -1026,6 +1026,11 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.99 / 174.99. Each AVX2 pair 
 ZGETRF c64, 24 (24c) at 1024 / 2048 / 4096 (+4.16%). Median ms before 13.857 / 58.646 / 326.855, after 12.928 / 56.797 / 320.092, OpenBLAS 10.726 / 48.698 / 346.488. Largest reported error 1.54e-13.
 ZGETRI c64, 24 (24c) at 1024 / 2048 / 4096 (+1.91%). Median ms before 20.187 / 98.522 / 600.756, after 19.365 / 97.776 / 596.157, OpenBLAS 17.584 / 109.226 / 864.554. Largest reported error 7.25e-15.
 
+## Row 114 (P-WS0r) join all workers before disposing of panic payloads
+
+2026-12-12 · P-WS0r on 04f7463 · tested tree `9bbd3051a6` · load 3.12 · gate PASS 56/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.63 / 174.55. A second worker panic could drop the first payload under a mutex. A panicking destructor could then leave the caller waiting for an unreported completion. Defer disposal until every participant has joined and the busy lock is released. Explicit nested runs now remain serial. The isolated test counts participants before, during and after a simultaneous unwind and skips its parallel checks on one CPU. Verified under 1, 2 and 8 allowed CPUs. Separate 2 and 8 CPU probes each passed 8,192 jobs with nested fanout, 2,048 concurrent calls and both caller and worker unwinds.
+
 ## Killed hypotheses
 
 - T24 streamed large solved RHS blocks without a copy, keeping A in 512-row panels. All 176 comparisons per worker count matched. The six 1T TRSM rows changed by −0.65%, including −2.28% on f64 (+1.00% f32). Kept the prior large TRSM path.

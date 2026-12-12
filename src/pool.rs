@@ -13,13 +13,13 @@ struct Pool {
     done: AtomicUsize, // workers that finished the current job
     sleepers: AtomicUsize, // workers parked (or about to park) on `cv`
     busy: Mutex<()>, park: Mutex<()>, cv: Condvar,
-    panic: Mutex<Option<Box<dyn Any + Send>>>,
+    panics: Mutex<Vec<Box<dyn Any + Send>>>,
 }
 // SAFETY: `job` is written only by the `busy` holder before its SeqCst epoch bump and read only by workers after an
 // Acquire load of that epoch, never while a reader of the previous job is still running; all else is sync types.
 unsafe impl Sync for Pool {}
 static POOL: Pool = Pool { epoch: AtomicU64::new(0), job: UnsafeCell::new(None), done: AtomicUsize::new(0),
-    sleepers: AtomicUsize::new(0), busy: Mutex::new(()), park: Mutex::new(()), cv: Condvar::new(), panic: Mutex::new(None) };
+    sleepers: AtomicUsize::new(0), busy: Mutex::new(()), park: Mutex::new(()), cv: Condvar::new(), panics: Mutex::new(Vec::new()) };
 static WORKERS: OnceLock<usize> = OnceLock::new();
 const SPIN: Duration = Duration::from_micros(100);
 thread_local!(static IN_JOB: Cell<bool> = const { Cell::new(false) }); // true while this thread runs a job closure
@@ -45,7 +45,9 @@ fn worker(i: usize) {
                 // `job` unchanged) until `done` counts this worker, which happens only after its last use of `f`.
                 let f = unsafe { &*(*POOL.job.get()).unwrap() };
                 let _j = InJob::enter(); // until this job's bookkeeping ends
-                if let Err(p) = catch_unwind(AssertUnwindSafe(f)) { *POOL.panic.lock().unwrap() = Some(p); }
+                // Never drop a panic payload before signaling completion. Its
+                // destructor may itself panic, stranding the waiting caller.
+                if let Err(p) = catch_unwind(AssertUnwindSafe(f)) { POOL.panics.lock().unwrap().push(p); }
                 POOL.done.fetch_add(1, Release);
             }
             last = Instant::now();
@@ -62,7 +64,8 @@ fn worker(i: usize) {
 /// Runs `f` once on each of `threads` participants (the caller is one of them) and returns when all have
 /// returned. `f` pulls its work from shared atomics, so correctness never depends on how many participants run.
 pub(crate) fn run(threads: usize, f: &(dyn Fn() + Sync)) {
-    let spawn = || (0..cpus() - 1).take_while(|&i| std::thread::Builder::new().spawn(move || worker(i)).is_ok()).count();
+    if IN_JOB.get() { return f() }
+    let spawn = || (0..(cpus()-1).min(65534)).take_while(|&i| std::thread::Builder::new().spawn(move || worker(i)).is_ok()).count();
     let p = if threads > 1 { threads.min(*WORKERS.get_or_init(spawn) + 1) } else { 1 };
     let busy = if p > 1 { POOL.busy.try_lock().ok() } else { None };
     let Some(busy) = busy else { let _j = InJob::enter(); return f() }; // one participant, or another caller owns the pool
@@ -78,8 +81,45 @@ pub(crate) fn run(threads: usize, f: &(dyn Fn() + Sync)) {
     while POOL.done.load(Acquire) < p - 1 {
         if spins < 1 << 14 { spins += 1; std::hint::spin_loop() } else { std::thread::yield_now() }
     }
-    let theirs = POOL.panic.lock().unwrap().take();
-    drop(busy); // release before re-panicking so the pool is never poisoned
-    if let Err(p) = mine { resume_unwind(p) }
-    if let Some(p) = theirs { resume_unwind(p) }
+    let mut errors = std::mem::take(&mut *POOL.panics.lock().unwrap());
+    drop(busy);
+    if let Some(first) = mine.err().or_else(|| (!errors.is_empty()).then(|| errors.swap_remove(0))) {
+        // Every worker has joined. Dispose of secondary payloads outside the
+        // locks and suppress a second unwind from a pathological destructor.
+        for other in errors {
+            if let Err(nested) = catch_unwind(AssertUnwindSafe(|| drop(other))) { std::mem::forget(nested) }
+        }
+        resume_unwind(first)
+    }
+}
+
+#[test]
+fn nested_and_panicking_jobs() {
+    // The global pool can be busy in another test. Isolate the failure
+    // case so that the parallel branch cannot silently run on one caller.
+    if std::env::var_os("BISMUTH_POOL_TEST_CHILD").is_none() {
+        let run = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("nested_and_panicking_jobs").env("BISMUTH_POOL_TEST_CHILD", "1").output().unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stdout));
+        return;
+    }
+    let calls = AtomicUsize::new(0);
+    run(1, &|| run(4, &|| { calls.fetch_add(1, Relaxed); }));
+    assert_eq!(calls.load(Relaxed), 1);
+    calls.store(0, Relaxed);
+    run(4, &|| { calls.fetch_add(1, Relaxed); });
+    let count = calls.swap(0, Relaxed);
+    if count == 1 { return } // Single allowed CPU or no spawned workers.
+    struct Bomb;
+    impl Drop for Bomb { fn drop(&mut self) { panic!("secondary payload") } }
+    let me = std::thread::current().id();
+    let failure = catch_unwind(|| run(4, &|| {
+        calls.fetch_add(1, Relaxed);
+        if std::thread::current().id() == me { panic!("primary") }
+        std::panic::panic_any(Bomb);
+    })).unwrap_err();
+    assert_eq!(failure.downcast_ref::<&str>(), Some(&"primary"));
+    assert_eq!(calls.swap(0, Relaxed), count);
+    run(4, &|| { calls.fetch_add(1, Relaxed); });
+    assert_eq!(calls.load(Relaxed), count);
 }
