@@ -243,6 +243,22 @@ fn main() {
     }
 
     check_host();
+    // Untimed parent check. Reach both directions of the triangular kernel so the
+    // disassembly gate covers substitution as well as GEMM. Timed runs are children.
+    for uplo in [bismuth::Uplo::Upper, bismuth::Uplo::Lower] {
+        for diag in [bismuth::Diag::NonUnit, bismuth::Diag::Unit] {
+            let d = if diag == bismuth::Diag::Unit { 1. } else { 2. };
+            let mut a = [0.; 64];
+            for j in 0..8 { a[j*9] = if d == 1. { f64::NAN } else { d } }
+            let (i, j) = if uplo == bismuth::Uplo::Lower { (7,0) } else { (0,7) };
+            a[i+j*8] = 3.;
+            let mut b = [d; 32];
+            for col in b.chunks_mut(8) { col[i] += 3.; }
+            bismuth::trsm_f64(Layout::ColMajor, bismuth::Side::Left, uplo, Transpose::NoTrans,
+                diag, 8, 4, 1., black_box(&a), 8, &mut b, 8);
+            assert_eq!(b, [1.; 32]);
+        }
+    }
     println!("# bismuth bench_openblas");
     println!("openblas_get_corename()     = {}", ob::corename());
     println!("openblas_get_config()       = {}", ob::config());

@@ -822,6 +822,13 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.86 / 171.95. Retains the ful
 TRSM f64, 1 (1t) at 1024 / 2048 / 4096 (+0.70%). Median ms before 17.067 / 120.459 / 919.183, after 16.663 / 120.477 / 921.865, OpenBLAS 16.217 / 121.495 / 941.139. Largest reported error 1.1e-15.
 TRSM f32, 1 (1t) at 1024 / 2048 / 4096 (+3.21%). Median ms before 8.279 / 59.705 / 450.725, after 7.955 / 58.278 / 437.158, OpenBLAS 7.210 / 53.520 / 411.917. Largest reported error 4.7e-07.
 
+## Row 85 (P-Tprobe) exercise four f64 triangular solves before timing children launch
+
+2026-12-12 · P-Tprobe on d4247fd · tested tree `8c24b2b6aa` · load 2.93 · gate PASS 16/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.83 / 172.25. Coordinator coverage for the spill gate in the unfrozen benchmark parent. It checks both orientations, exact solutions, nonunit diagonal and a poisoned implicit unit diagonal. The timed suites run in fresh children, with identical operations, timing, input and thread budgets. No speed claim. Paired controls P-T17-1t against P-Tprobe-1t. Geometric mean throughput change -0.15% across 6 shapes. All measurements retained.
+TRSM f64, 1 (1t) at 1024 / 2048 / 4096 (+0.41%). Median ms before 16.663 / 120.477 / 921.865, after 16.633 / 120.319 / 913.392, OpenBLAS 16.252 / 121.636 / 944.511. Largest reported error 1.1e-15.
+TRSM f32, 1 (1t) at 1024 / 2048 / 4096 (-0.70%). Median ms before 7.955 / 58.278 / 437.158, after 8.044 / 59.033 / 435.927, OpenBLAS 7.203 / 54.230 / 412.622. Largest reported error 4.7e-07.
+
 ## Killed hypotheses
 
 - L7k, L7r. The first cancellation bound rounded to zero on subnormal products. A second bound missed loss of a near-overflow sum of squares. Both failed numerical review. L7s preserves the earlier reduction for large diagonal magnitudes and accounts for absolute underflow.
