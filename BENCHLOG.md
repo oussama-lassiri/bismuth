@@ -2222,6 +2222,50 @@ On 1 core the geometric mean of candidate speed divided by previous speed was 1.
 | 528×252×128 | 69.71 | 72.20 | 72.84 | 135.84 | 144.40 | 169.80 |
 | 1360×112×96 | 42.68 | 44.58 | 67.98 | 137.61 | 138.13 | 166.90 |
 
+## Row 162 (P-T54) solve moderate triangular systems in independent column groups
+
+2026-12-12 · P-T54 on fe89237 · tested tree `a967eb5996` · load 2.46 · gate PASS 33/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.94 / 174.71. For a left triangular system of order 257–512 with 128–768 right-hand sides, each worker finishes a group of columns through both recursive halves. The parent width still sets the reduction boundaries. The new cancellation regression covers both triangles at widths 132 and 133. It separates a full dot giving −1 from an erroneous split giving zero. All 80 release tests passed. A separate comparison on one and eight workers reproduced all 960 full-buffer results, including the padding. Independent source review passed for the implementation and regression.
+
+Both timing builds use 6fccb9d with only a size-list change to bench_dominance and the solve change in the candidate. They predate G19, which is present in the gated build. OpenBLAS and Bismuth had the same 24-core budget. The exploratory size sweep includes controls outside the change and keeps every warning and loss. The harness deliberately omits this category on eight P-cores, so that configuration supplied no timings.
+
+The full size range had 28 comparisons, with a 1.920× geometric mean speedup over the previous code. Bismuth led OpenBLAS on 8 before and 23 after, with 21 wins in all three trials. The candidate had 16 low-use warnings across 84 measurements.
+
+The changed range had 16 comparisons, with a 2.529× geometric mean speedup over the previous code. Bismuth led OpenBLAS on 3 before and 14 after, with 13 wins in all three trials. The candidate had 4 low-use warnings across 48 measurements.
+
+Times are medians of three trials in ms. Error is the largest reported by the candidate across those trials. The last column counts warnings on either library in each pair of measurements.
+
+| Operation | Size | Type | OpenBLAS before | Bismuth before | OpenBLAS after | Bismuth after | Before / after Bismuth | Error | Warnings before / after |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|
+| TRSM | 256x256 | f64 | 0.103 | 0.072 | 0.101 | 0.072 | 1.000× | 4.3e-16 | 0 / 0 |
+| TRSM | 256x256 | f32 | 0.054 | 0.043 | 0.055 | 0.042 | 1.024× | 1.1e-07 | 0 / 0 |
+| TRSM | 272x272 | f64 | 0.107 | 0.262 | 0.098 | 0.071 | 3.690× | 4.2e-16 | 3 / 0 |
+| TRSM | 272x272 | f32 | 0.057 | 0.173 | 0.058 | 0.063 | 2.746× | 1.7e-07 | 0 / 0 |
+| TRSM | 320x320 | f64 | 0.163 | 0.322 | 0.150 | 0.097 | 3.320× | 4.2e-16 | 3 / 0 |
+| TRSM | 320x320 | f32 | 0.076 | 0.182 | 0.075 | 0.069 | 2.638× | 2.3e-07 | 3 / 0 |
+| TRSM | 351x351 | f64 | 0.187 | 0.526 | 0.189 | 0.153 | 3.438× | 6.4e-16 | 3 / 0 |
+| TRSM | 351x351 | f32 | 0.101 | 0.329 | 0.104 | 0.103 | 3.194× | 2.3e-07 | 3 / 0 |
+| TRSM | 365x365 | f64 | 0.202 | 0.588 | 0.224 | 0.167 | 3.521× | 6.3e-16 | 3 / 0 |
+| TRSM | 365x365 | f32 | 0.108 | 0.355 | 0.109 | 0.136 | 2.610× | 2.2e-07 | 3 / 1 |
+| TRSM | 392x392 | f64 | 0.243 | 0.575 | 0.243 | 0.139 | 4.137× | 4.3e-16 | 3 / 0 |
+| TRSM | 392x392 | f32 | 0.117 | 0.342 | 0.119 | 0.113 | 3.027× | 2.3e-07 | 3 / 0 |
+| TRSM | 447x447 | f64 | 0.358 | 0.569 | 0.321 | 0.253 | 2.249× | 4.3e-16 | 3 / 0 |
+| TRSM | 447x447 | f32 | 0.181 | 0.359 | 0.181 | 0.151 | 2.377× | 3.4e-07 | 3 / 0 |
+| TRSM | 480x480 | f64 | 0.366 | 0.358 | 0.421 | 0.216 | 1.657× | 4.3e-16 | 0 / 0 |
+| TRSM | 480x480 | f32 | 0.183 | 0.236 | 0.181 | 0.134 | 1.761× | 2.3e-07 | 0 / 0 |
+| TRSM | 512x512 | f64 | 0.520 | 0.444 | 0.528 | 0.355 | 1.251× | 4.3e-16 | 0 / 3 |
+| TRSM | 512x512 | f32 | 0.285 | 0.229 | 0.234 | 0.179 | 1.279× | 2.3e-07 | 0 / 0 |
+| TRSM | 528x528 | f64 | 0.490 | 0.983 | 0.495 | 0.441 | 2.229× | 6.4e-16 | 3 / 0 |
+| TRSM | 528x528 | f32 | 0.242 | 0.592 | 0.244 | 0.309 | 1.916× | 2.3e-07 | 3 / 0 |
+| TRSM | 640x640 | f64 | 0.840 | 1.561 | 0.902 | 0.682 | 2.289× | 6.4e-16 | 3 / 1 |
+| TRSM | 640x640 | f32 | 0.425 | 0.865 | 0.511 | 0.504 | 1.716× | 2.3e-07 | 3 / 0 |
+| TRSM | 768x768 | f64 | 1.359 | 1.267 | 1.546 | 0.975 | 1.299× | 6.4e-16 | 1 / 2 |
+| TRSM | 768x768 | f32 | 0.603 | 0.731 | 0.744 | 0.546 | 1.339× | 2.3e-07 | 0 / 0 |
+| TRSM | 960x960 | f64 | 2.226 | 1.894 | 2.472 | 1.895 | 0.999× | 6.5e-16 | 3 / 3 |
+| TRSM | 960x960 | f32 | 1.091 | 1.069 | 1.098 | 1.043 | 1.025× | 2.3e-07 | 0 / 0 |
+| TRSM | 1031x1031 | f64 | 2.881 | 2.907 | 2.891 | 2.951 | 0.985× | 4.3e-16 | 3 / 3 |
+| TRSM | 1031x1031 | f32 | 1.469 | 1.560 | 1.460 | 1.544 | 1.010× | 3.5e-07 | 3 / 3 |
+
 ## Killed hypotheses
 
 - N9a used private stack storage for a contended A panel. It passed the library, direct, and concurrent suites plus 96 exact comparisons. The 24-core screen measured 1.623 ms against 1.615 ms for 16 simultaneous 256³ calls, with OpenBLAS at 1.647 and 1.632 ms under its one-thread-per-caller control. The eight 512³ calls took 3.827 ms against 3.879. The intended gain was absent, so the change was dropped.

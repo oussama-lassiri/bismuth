@@ -141,9 +141,12 @@ where T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output
             }
         } });
     }
-    let t = if left && d <= 256 && o >= 2 * 64 { crate::pool::threads() } else { 1 }; // 1 inside a pool job
+    // For moderate left solves let workers finish each RHS strip through both
+    // recursive children. The parent width still governs the K partition.
+    let by_rhs = d <= 256 || (d <= 512 && o <= 768);
+    let t = if left && by_rhs && o >= 2 * 64 { crate::pool::threads() } else { 1 }; // 1 inside a pool job
     if t > 1 { // columns of B are independent: solve column chunks in parallel, each participant with its own scratch
-        let cw = left_width(d, o, t);
+        let cw = if d > 256 { o.div_ceil(2*t).next_multiple_of(12) } else { left_width(d, o, t) };
         let pieces = std::sync::Mutex::new(b.chunks_mut(cw * ldb).take(o.div_ceil(cw)).enumerate());
         return crate::pool::run(t, &|| { let mut s = Vec::new(); loop {
             let Some((i, x)) = ({ let x = pieces.lock().unwrap().next(); x }) else { break }; // lock released before solving
@@ -597,6 +600,32 @@ fn right_solve_preserves_unsplit_rhs_reductions() {
             let expected = match j { 0|64|65 => 1., 128 if single => -h, _ => 0. };
             assert!(col[..m].iter().all(|&v| v == expected), "{tr:?} column {j}");
             assert!(col[m..].iter().all(|v| v.is_nan()));
+        }
+    }
+}
+
+#[test]
+fn left_solve_keeps_long_dots_in_short_rhs_strips() {
+    // At 144 terms the full update keeps one dot. Restarting at 64 or 128
+    // would lose the final unit in a strip of at most 32 RHS columns.
+    let (d, ld) = (288, 293);
+    for up in [Uplo::Lower, Uplo::Upper] {
+        let (src, dst) = if up == Uplo::Lower { (0, 144) } else { (144, 0) };
+        let mut a = vec![0.; (d-1)*ld+d];
+        for i in 0..d { a[i*(ld+1)] = f64::NAN }
+        let h = 2f64.powi(55);
+        for (i, v) in [(0,h), (128,-h), (129,1.)] { a[(src+i)*ld+dst] = v; }
+        for n in [132,133] {
+            let mut b = vec![f64::NAN; (n-1)*ld+d];
+            for x in b.chunks_mut(ld) {
+                x[..d].fill(0.);
+                for i in [0,128,129] { x[src+i] = 1.; }
+            }
+            trsm_f64(Layout::ColMajor, Side::Left, up, NoTrans, Diag::Unit, d, n, 1., &a, ld, &mut b, ld);
+            for x in b.chunks(ld) {
+                assert_eq!(x[dst], -1.);
+                assert!(x[d..].iter().all(|v| v.is_nan()));
+            }
         }
     }
 }
