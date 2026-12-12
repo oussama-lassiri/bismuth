@@ -621,3 +621,40 @@ fn tiny_gram_diagonal_keeps_lauum_grouping() {
         }
     });
 }
+
+#[test]
+fn single_worker_cholesky_preserves_panel_cancellation() {
+    if !is_x86_feature_detected!("avx2") || !is_x86_feature_detected!("fma") { return }
+    crate::pool::run(1, &|| {
+        // A cut before the second term loses the unit value in the second partial.
+        // Exercise both the diagonal and rectangular updates in minimally backed storage.
+        for (j, cut) in [(384,192), (576,288), (576,384)] {
+            let (n, ld, h) = (j+384, j+387, 2f64.powi(55));
+            for row in [j+1, j+193] {
+                let mut a = vec![f64::NAN; (n-1)*ld+n];
+                for q in 0..n {
+                    a[q*ld+q] = 1.;
+                    a[q*ld+q+1..q*ld+n].fill(0.);
+                }
+                a[j*ld+j] = 4.;
+                a[row*ld+row] = 4.*h*h;
+                for (p, v) in [(cut-1,h),(cut,-h),(cut+1,1.)] {
+                    a[p*ld+j] = 1.;
+                    a[p*ld+row] = v;
+                }
+                let mut fallback = a.clone();
+                potrf_f64(Uplo::Lower,n,&mut a,ld).unwrap();
+                assert_eq!(a[j*ld+row], if cut == 288 { 0. } else { -1. });
+                HIST.with(|s| {
+                    let held = s.borrow_mut();
+                    assert_eq!(held.1,(n,a.as_ptr() as usize,ld,n-192));
+                    potrf_f64(Uplo::Lower,n,&mut fallback,ld).unwrap();
+                });
+                assert!(a.iter().zip(&fallback).all(|(x,y)| x.to_bits() == y.to_bits()));
+                for (q,col) in a.chunks(ld).enumerate() {
+                    assert!(col[..q].iter().chain(&col[n..]).all(|x| x.is_nan()));
+                }
+            }
+        }
+    });
+}

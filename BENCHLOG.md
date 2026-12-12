@@ -1490,6 +1490,11 @@ POTRI f64, 1 (1t) at 1024 / 2048 / 4096 (+0.36%). Median ms before 12.543 / 88.7
 
 Separate first-call diagnostic, three fresh processes per build and size. Median Bismuth time including allocation was 7.177 → 7.104 ms at 1024 and 44.162 → 45.566 ms at 2048. The latter is a 1.404 ms first-use cost. The matched OpenBLAS first-call medians were 6.617 → 7.815 and 43.159 → 43.257 ms. Those measurements precede warmup in diagnostic copies and are excluded from the scored medians.
 
+## Row 145 (P-PH2test) preserve diagonal and rectangular Cholesky cancellation
+
+2026-12-12 · P-PH2test on 04722e8 · tested tree `3193ad9c71` · load 1.38 · gate PASS 37/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.98 / 174.72. The 384 and 576 term probes cover diagonal and rectangular updates under one-worker execution. They verify the 288-term balanced split, minimum-length storage, NaN-poisoned inactive entries and bit-identical fallback with an occupied TLS slot. The deliberately incorrect 192-term cut returned 0 instead of −1. Sol approved the cases. The benchmark executable is byte-identical to P-PHist2.
+
 ## Killed hypotheses
 
 - PHist1 appended one eight-row group at a time. The 1T pilot took 5.890 / 42.646 / 312.906 ms on lower f64 Cholesky at 1024 / 2048 / 4096 versus 6.140 / 42.792 / 312.464 ms. The two targeted sizes gained only 2.3% together. The successful successor limits output pages during append and prefetches A and C.
