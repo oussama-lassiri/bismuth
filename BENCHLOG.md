@@ -1476,7 +1476,24 @@ Runs `P-IR10s-24c,IR10svTrial2-24c,IR10svTrial3-24c`
 
 This raises solve throughput 13.85% across the two targets against interleaved controls and 10.36% against the previous recorded mixed-solve series, clearing the 3% threshold on both sizes separately. The inverse code does not enter this path. Its mixed timing varied by −2.34% across the same runs, with 2048 remaining well behind OpenBLAS. The measurements include all CPU-utilization warnings.
 
+## Row 144 (P-PHist2) reuse packed Cholesky panels on one worker
+
+2026-12-12 · P-PHist2 on a6347f7 · tested tree `097dbb4836` · load 1.64 · gate PASS 117/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 86.09 / 174.88. On one worker, lower f64 panels can reuse one copy of each previously solved entry in a triangular buffer. Its 18 MiB payload cap is a fixed half-cache estimate on this host. It adds at most 56 bytes of alignment slack. The thread retains this allocation. If the buffer is busy, unavailable or cannot grow, the previous blocked algorithm still runs. Other triangle, precision and worker settings keep their current paths.
+
+The kernel uses 12 fused operations per reduction step and no vector spills in compiler or linked assembly. The additional 384-row parent check runs outside the benchmark children. All timed code uses the existing inputs, affinity and timing protocol. A separate 85-case test compared complete buffers against the prior algorithm, including signed zeros, balanced-panel cancellation, short storage, simultaneous callers and partial outputs on failed pivots. Another 148 factors per precision matched bit for bit. Sol approved the dispatch, bounds, fallback and assembly.
+
+Three interleaved pairs against P-IR10s, with separate time medians for the two libraries. On the eligible 1024 and 2048 rows throughput increased 5.42% and 4.35%. Against the preceding P-P13c record at 6.177 / 43.164 ms, the gains are 5.27% and 4.84%. The 4096 factorization and all standalone inversions are unchanged controls.
+
+POTRF f64, 1 (1t) at 1024 / 2048 / 4096 (+3.04%). Median ms before 6.186 / 42.962 / 307.732, after 5.868 / 41.172 / 309.394, OpenBLAS 5.721 / 41.838 / 317.254. Largest reported error 4.89e-16.
+POTRI f64, 1 (1t) at 1024 / 2048 / 4096 (+0.36%). Median ms before 12.543 / 88.763 / 621.454, after 12.627 / 87.434 / 619.896, OpenBLAS 13.548 / 90.068 / 664.891. Largest reported error 1.72e-15.
+
+Separate first-call diagnostic, three fresh processes per build and size. Median Bismuth time including allocation was 7.177 → 7.104 ms at 1024 and 44.162 → 45.566 ms at 2048. The latter is a 1.404 ms first-use cost. The matched OpenBLAS first-call medians were 6.617 → 7.815 and 43.159 → 43.257 ms. Those measurements precede warmup in diagnostic copies and are excluded from the scored medians.
+
 ## Killed hypotheses
+
+- PHist1 appended one eight-row group at a time. The 1T pilot took 5.890 / 42.646 / 312.906 ms on lower f64 Cholesky at 1024 / 2048 / 4096 versus 6.140 / 42.792 / 312.464 ms. The two targeted sizes gained only 2.3% together. The successful successor limits output pages during append and prefetches A and C.
+- T50 and T51. Keeping the evolving right-hand sides transposed throughout the f32 solve passed 128 bitwise comparisons per worker setting for both variants. The first 1T times at 1024 / 2048 / 4096 were 7.364 / 54.879 / 417.519 ms versus 7.621 / 55.917 / 427.611 for P-T48, a 2.60% throughput gain. Limiting diagonal updates to 128-column groups reached 7.730 / 55.427 / 419.681 ms (+0.44%). Both missed the 3% threshold and retained up to 65 MiB per calling thread. Discarded both.
 
 - IR10. The first large-matrix preordering path accelerated solves but missed on inversion. The unchanged pure f64 solve also slowed down in the same sessions. Retain every sample and restrict the next candidate to solving linear systems. Even when the measured inverse changes, both methods still verify against the original matrix.
 

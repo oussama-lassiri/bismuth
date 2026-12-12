@@ -243,6 +243,17 @@ fn main() {
     }
 
     check_host();
+    // Untimed parent check. The second diagonal panel depends on the first.
+    // Keep the single-worker Cholesky kernel reachable in this executable.
+    {
+        let n = std::hint::black_box(384usize);
+        let mut a = vec![0.; n*n];
+        for i in 0..n { a[i*(n+1)] = 1.; }
+        a[n-1] = 0.5;
+        a[n*n-1] = 1.25;
+        bismuth::potrf_f64(bismuth::Uplo::Lower,n,&mut a,n).unwrap();
+        assert_eq!((a[n-1],a[n*n-1]), (0.5,1.));
+    }
     // Check an interleaved LU panel with one scalar tail before spawning the timed children.
     let mut z = [[0.25,-0.25]; 68];
     z[0] = [1.,0.];

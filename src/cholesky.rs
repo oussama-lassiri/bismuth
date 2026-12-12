@@ -18,7 +18,111 @@ const F64: Ops<f64> = (crate::trsm_f64, crate::syrk_f64, crate::gemm_f64, f64::s
 const F32: Ops<f32> = (crate::trsm_f32, crate::syrk_f32, crate::gemm_f32, f32::sqrt, 1.0, crate::blis::syrk_f32, crate::blis::cross_f32, crate::blis::gram_f32);
 
 /// Factors the `n x n` `A` in place; on `Err` the factorization stopped at that column.
-pub fn potrf_f64(uplo: Uplo, n: usize, a: &mut [f64], lda: usize) -> Result<(), usize> { potrf(&F64, uplo, n, a, lda) }
+pub fn potrf_f64(uplo: Uplo, n: usize, a: &mut [f64], lda: usize) -> Result<(), usize> {
+    check("A", a.len(), lda, n, n); // before any arithmetic on n: n*n <= a.len() from here on
+    // One worker, Lower, n % 8 == 0 and 4n^2 bytes <= half the 36 MiB LLC (4096 keeps the old path).
+    let hist = uplo == Uplo::Lower && (384..=2172).contains(&n) && n % 8 == 0 && 4 * n * n <= 18 << 20
+        && crate::pool::threads() == 1 && is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")
+        && HIST.try_with(|s| s.try_borrow_mut().is_ok_and(|mut s| {
+            let (need, len) = (n * n / 2 + 7, s.0.len()); // n^2/2 slab doubles + up to 7 for 64-byte alignment
+            if len < need && s.0.try_reserve_exact(need - len).is_err() { return false }
+            s.0.resize(need.max(len), 0.); // grow-only
+            s.1 = (n, a.as_ptr() as usize, lda, 0); // rebuilt every call: no column is appended yet
+            true
+        })).unwrap_or(false);
+    potrf(if hist { &HIST_OPS } else { &F64 }, uplo, n, a, lda)
+}
+thread_local!(static HIST: std::cell::RefCell<(Vec<f64>, (usize, usize, usize, usize))> = const { std::cell::RefCell::new((Vec::new(), (0, 0, 0, 0))) });
+// F64 with the panel products (slots 2 and 5) read from one packed copy of the solved prefix. One-worker
+// diagonal children (< 384) never use those slots; any other call falls through to F64 unchanged.
+const HIST_OPS: Ops<f64> = (F64.0, F64.1, hist_gemm, F64.3, F64.4, hist_syrk, F64.6, F64.7);
+/// History H (64-byte aligned): L(r + t, p) at H[r^2/2 + 8p + t], r % 8 == 0, t < 8, p < r. Record: (root n, root
+/// address, lda, columns appended). Runs `f` on (H, record) only if `ok` holds; a miss falls back for good.
+fn with_hist(ok: impl FnOnce(&(usize, usize, usize, usize)) -> bool, f: impl FnOnce(&mut [f64], &mut (usize, usize, usize, usize))) -> bool {
+    HIST.try_with(|s| s.try_borrow_mut().is_ok_and(|mut s| {
+        let (off, (v, r)) = (s.0.as_ptr().align_offset(64), &mut *s);
+        let h = v.get_mut(off..).and_then(|h| h.get_mut(..r.0 * r.0 / 2));
+        let Some(h) = h.filter(|_| r.0 != 0 && ok(r)) else { r.0 = 0; return false };
+        f(h, r);
+        true
+    })).unwrap_or(false)
+}
+#[allow(clippy::too_many_arguments)]
+fn hist_syrk(lower: bool, tr: bool, d: usize, j: usize, alpha: f64, a: &[f64], lda: usize, beta: f64, c: &mut [f64], ldc: usize) -> bool {
+    with_hist(|&(n, root, ld, done)| lower && !tr && alpha == -1. && beta == 1. && a.as_ptr() as usize == root + 8 * j
+        && lda == ld && ldc == d && j % 8 == 0 && d % 8 == 0 && j + d <= n && done <= j, |h, r| {
+        // Append rows j..n of columns done..j (all earlier columns of these rows are already in H).
+        for first in (j..r.0).step_by(64) { // keep at most eight output pages active at this p
+            let last = (first+64).min(r.0);
+            for p in r.3..j { for i in (first..last).step_by(8) {
+                h[i * i / 2 + 8 * p..][..8].copy_from_slice(&a[i - j + p * lda..][..8]);
+            }}
+        }
+        r.3 = j;
+        hist_product(h, j, (j, j + d), (j, j + d), c, ldc);
+    }) || F64.5(lower, tr, d, j, alpha, a, lda, beta, c, ldc)
+}
+#[allow(clippy::too_many_arguments)]
+fn hist_gemm(l: crate::Layout, ta: Transpose, tb: Transpose, m: usize, d: usize, j: usize, alpha: f64, a: &[f64], lda: usize, b: &[f64], ldb: usize, beta: f64, c: &mut [f64], ldc: usize) {
+    if !with_hist(|&(n, root, ld, done)| l == ColMajor && ta == NoTrans && tb == Trans && alpha == -1. && beta == 1.
+        && b.as_ptr() as usize == root + 8 * j && a.as_ptr() as usize == root + 8 * (j + d) && lda == ld && ldb == ld
+        && ldc == ld && done == j && d % 8 == 0 && j + d + m == n, |h, r| hist_product(h, j, (j + d, r.0), (j, j + d), c, ldc)) {
+        F64.2(l, ta, tb, m, d, j, alpha, a, lda, b, ldb, beta, c, ldc)
+    }
+}
+/// C(i - r.0, q - s.0) -= L(i, 0..k) . L(q, 0..k) for i in r, q in s, i >= q, per balanced K block, as blis `serial`.
+fn hist_product(h: &[f64], k: usize, r: (usize, usize), s: (usize, usize), c: &mut [f64], ldc: usize) {
+    let kb = k.div_ceil(k.div_ceil(384));
+    for pc in (0..k).step_by(kb) {
+        let kc = kb.min(k - pc);
+        for ic in (r.0..r.1).step_by(288) { for jr in (s.0..s.1).step_by(6) {
+            let nr = 6.min(s.1 - jr); // even: s.1 - s.0 is a multiple of 8
+            // Pair q, q+1 (q even) shares one slab. An absent pair reads pair jr; its lanes are discarded.
+            let b = core::array::from_fn(|t| { let q = if jr + 2 * t < s.1 { jr + 2 * t } else { jr };
+                h[(q & !7) * (q & !7) / 2 + q % 8 + 8 * pc..][..8 * kc - 6].as_ptr() });
+            for ir in (ic..r.1.min(ic + 288)).step_by(8).filter(|&ir| ir + 7 >= jr) {
+                let (a, o) = (h[ir * ir / 2 + 8 * pc..][..8 * kc].as_ptr(), ir - r.0 + (jr - s.0) * ldc);
+                if nr == 6 && ir >= jr + 5 {
+                    // SAFETY: AVX2+FMA (dispatch); a has 8kc doubles and each b 8(kc-1)+2 (checked slices),
+                    // C(o + q*ldc .. +8) for q < 6 lies in the checked slice; H and C are disjoint.
+                    unsafe { bismuth_ukr_f64_8x6_history(kc, a, b, c[o..o + 5 * ldc + 8].as_mut_ptr(), ldc) }
+                } else { // crossing or short tile: -1 * dot (from -0.0), then add C on active lanes
+                    let mut t = [-0.0; 48];
+                    // SAFETY: as above, with t holding 8 rows x 6 columns at ldc 8.
+                    unsafe { bismuth_ukr_f64_8x6_history(kc, a, b, t.as_mut_ptr(), 8) }
+                    for (q, i) in (0..nr).flat_map(|q| (0..8).map(move |i| (q, i))).filter(|&(q, i)| ir + i >= jr + q) {
+                        c[o + q * ldc + i] = t[q * 8 + i] + c[o + q * ldc + i];
+                    }
+                }
+            }
+        }}
+    }
+}
+/// C[0..8, 0..6] = fma(-1, A B, C), A (i, p) at a[8p + i], B (p, 2h + e) at b[h][8p + e], sums from +0 in increasing p.
+/// # Safety
+/// AVX2+FMA; k >= 1; a readable for 8k doubles, each b[h] for 8(k-1)+2; c + j*ldc .. +8 read/writable for j < 6.
+#[inline(never)]
+#[target_feature(enable = "avx2,fma")]
+unsafe fn bismuth_ukr_f64_8x6_history(k: usize, a: *const f64, b: [*const f64; 3], c: *mut f64, ldc: usize) {
+    use core::arch::x86_64::*;
+    let mut acc = [[_mm256_setzero_pd(); 2]; 6];
+    // SAFETY: each C endpoint is live. A lookahead below only forms a wrapping hint.
+    unsafe { for j in 0..6 { for i in [0,7] { _mm_prefetch::<_MM_HINT_T0>(c.add(j*ldc+i).cast()); } } }
+    for p in 0..k {
+        // SAFETY: p < k keeps a[8p..8p+8] and b[h][8p..8p+2] inside the contract.
+        unsafe {
+            _mm_prefetch::<_MM_HINT_T0>(a.wrapping_add(8*p+64).cast());
+            let (a0, a1) = (_mm256_loadu_pd(a.add(8 * p)), _mm256_loadu_pd(a.add(8 * p + 4)));
+            for (j, col) in acc.iter_mut().enumerate() {
+                let bj = _mm256_broadcast_sd(&*b[j / 2].add(8 * p + j % 2));
+                col[0] = _mm256_fmadd_pd(a0, bj, col[0]);
+                col[1] = _mm256_fmadd_pd(a1, bj, col[1]);
+            }
+        }
+    }
+    // SAFETY: c + (j/2)*ldc + 4(j%2) .. +4 lies in the caller's tile.
+    for j in 0..12 { unsafe { let cj = c.add(j / 2 * ldc + 4 * (j % 2)); _mm256_storeu_pd(cj, _mm256_fmadd_pd(_mm256_set1_pd(-1.), acc[j / 2][j % 2], _mm256_loadu_pd(cj))) } }
+}
 /// Single-precision [`potrf_f64`].
 pub fn potrf_f32(uplo: Uplo, n: usize, a: &mut [f32], lda: usize) -> Result<(), usize> { potrf(&F32, uplo, n, a, lda) }
 /// Solves `A X = B` in place (`B` is `n x nrhs`) with the factor from [`potrf_f64`].
