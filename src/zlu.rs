@@ -277,6 +277,31 @@ pub fn zgetri(n: usize, a: &mut [[f64; 2]], lda: usize, ipiv: &[usize]) -> Resul
 /// Solves `X T = B` in place, `X`/`B` `m x n` in `x`, `T` the unit lower `n x n` triangle of `t` (strict part read).
 /// Recursion: solve the right half, subtract `X2 T21` from the left half by [`zgemm`], solve the left half.
 fn trsm_rlu(m: usize, n: usize, x: &mut [C], ldx: usize, t: &[C], ldt: usize) {
+    // Solve an entire subtree per strip. Bound the full active inputs before
+    // splitting so every update retains the 3M choice. Each of the 63 stages
+    // grows a component by less than 2^9 (at most 32 products with |t| <= 2
+    // per component). Thus every intermediate stays well below the range limit.
+    if n == 64 && (512..=2048).contains(&m) && m % 64 == 0 && crate::pool::threads() > 1
+        && is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")
+        && (0..n-1).all(|j| t[j*ldt..][j+1..n].iter().flatten().all(|v| v.abs() <= 2.))
+        && x.chunks(ldx).take(n).all(|c| c[..m].iter().flatten().all(|v| v.abs() <= 1e75)) {
+        let mut cols = x.chunks_mut(ldx);
+        let chunks = std::array::from_fn::<_,64,_>(|_| cols.next().unwrap()[..m].chunks_mut(64));
+        let jobs = std::sync::Mutex::new(chunks);
+        return crate::pool::run((m/64).min(crate::pool::threads()), &|| {
+            let mut strip = vec![ZERO; 64*64];
+            loop {
+                let rows = {
+                    let mut lock = jobs.lock().unwrap();
+                    if lock[0].len() == 0 { break }
+                    lock.each_mut().map(|col| col.next().unwrap())
+                };
+                for (col, row) in strip.chunks_mut(64).zip(&rows) { col.copy_from_slice(row) }
+                trsm_rlu(64, 64, &mut strip, 64, t, ldt);
+                for (row, col) in rows.into_iter().zip(strip.chunks(64)) { row.copy_from_slice(col) }
+            }
+        });
+    }
     if n == 8 && m >= 512 && crate::pool::threads() > 1 {
         // Columns are sequential in a right solve, but each row is independent.
         // Hand out whole groups of eight short column slices, preserving the
@@ -337,6 +362,27 @@ fn ztrtri(s: &mut Vec<C>, n: usize, a: &mut [C], lda: usize) {
     }
     trs(s, false, false, NoTrans, n1, n2, l, lda, r, lda);
     ztrtri(s, n1, l, lda);
+}
+
+#[test]
+fn right_solve_preserves_global_range_and_minimum_pitch() {
+    let (m, ld, dt) = (512, 515, 69);
+    let mut t = vec![[f64::NAN;2]; 63*dt+64];
+    for j in 0..64 { t[j*dt..][j+1..64].fill(ZERO) }
+    t[32] = ONE;
+    for huge in [false,true] {
+        let mut x = vec![[-0.;2]; 63*ld+m];
+        for i in 0..m { x[i+32*ld] = [1.+i as f64,1e-20]; x[i+3*ld] = [0.25,i as f64] }
+        if huge { x[m-1+32*ld] = [f64::MAX/4.,0.] }
+        let mut reference = x.clone();
+        let (l,r) = reference.split_at_mut(32*ld);
+        trsm_rlu(m,32,r,ld,&t[32*(dt+1)..],dt);
+        zgemm(ColMajor,NoTrans,NoTrans,m,32,32,NEG,r,ld,&t[32..],dt,ONE,l,ld);
+        trsm_rlu(m,32,l,ld,&t,dt);
+        trsm_rlu(m,64,&mut x,ld,&t,dt);
+        for (u,v) in x.iter().zip(reference) { assert_eq!(u.map(f64::to_bits),v.map(f64::to_bits)) }
+        if huge { assert_eq!(x[0][1], -1e-20) }
+    }
 }
 
 #[test]

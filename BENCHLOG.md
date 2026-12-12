@@ -1155,7 +1155,38 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.79 / 174.92. The coordinator
 TRSM f64, 1 (1t) at 1024 / 2048 / 4096 (+0.41%). Median ms before 15.638 / 116.641 / 892.964, after 15.586 / 115.425 / 894.347, OpenBLAS 16.232 / 121.588 / 940.567. Largest reported error 1.1e-15.
 TRSM f32, 1 (1t) at 1024 / 2048 / 4096 (+0.98%). Median ms before 7.599 / 56.763 / 424.949, after 7.541 / 55.423 / 425.933, OpenBLAS 7.216 / 53.703 / 411.502. Largest reported error 4.7e-07.
 
+## Row 126 (P-Z32t) solve complete 64-column complex inverse blocks per row strip
+
+2026-12-12 · P-Z32t on 8d6bfab · tested tree `333edc28ac` · load 4.75 · gate PASS 46/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.72 / 174.85. Workers gather up to 64 KiB each. A full-input range check keeps exceptional matrices on the original path. Removing the guard in scratch makes the regression fail on the lost imaginary component −1e−20. The pilot matched 1,021 reference outputs with both one and eight workers. The review found no change to K order. Paired controls P-Z29t-24c,P-Z29t2-24c,P-Z29t3-24c against P-Z32t-24c,P-Z32t2-24c,P-Z32t3-24c. Geometric mean throughput change +3.17% across 6 shapes. All measurements retained.
+ZGETRF c64, 24 (24c) at 1024 / 2048 / 4096 (-0.02%). Median ms before 11.492 / 54.130 / 306.245, after 11.626 / 53.281 / 307.716, OpenBLAS 9.765 / 48.080 / 344.910. Largest reported error 1.54e-13.
+ZGETRI c64, 24 (24c) at 1024 / 2048 / 4096 (+6.46%). Median ms before 19.150 / 99.612 / 597.417, after 17.326 / 92.750 / 587.671, OpenBLAS 17.059 / 107.655 / 793.739. Largest reported error 7.25e-15.
+
 ## Killed hypotheses
+
+- IR7 fused the first inverse correction with resetting the identity. The three-run median at 2048 improved by 0.6%, but 4096 took 8.0% longer. The two-size geometric mean throughput change was −3.47%. Rejected despite 98 exact cases with one and eight workers. Alternating controls and candidates are included below.
+
+  Control before fusion
+
+Median of 3 runs on 24 (24c), with maximum independently checked Bismuth residuals.
+
+| n | Operation | OpenBLAS f64 ms | Bismuth pure f64 ms, residual | Bismuth verified IR ms, residual |
+|---:|:---|---:|---:|---:|
+| 2048 | Solve | 17.456 | 14.563, 3.88e-16 | 11.678, 6.45e-16 |
+| 2048 | Inverse from A | 69.304 | 39.682, 8.72e-16 | 99.777, 1.49e-15 |
+| 4096 | Solve | 113.511 | 84.938, 4.99e-16 | 61.216, 6.88e-16 |
+| 4096 | Inverse from A | 466.751 | 240.432, 1.20e-15 | 567.090, 1.80e-15 |
+
+  IR7 candidate
+
+Median of 3 runs on 24 (24c), with maximum independently checked Bismuth residuals.
+
+| n | Operation | OpenBLAS f64 ms | Bismuth pure f64 ms, residual | Bismuth verified IR ms, residual |
+|---:|:---|---:|---:|---:|
+| 2048 | Solve | 17.300 | 14.786, 3.88e-16 | 12.160, 6.45e-16 |
+| 2048 | Inverse from A | 69.583 | 38.692, 8.72e-16 | 99.186, 1.49e-15 |
+| 4096 | Solve | 113.148 | 86.220, 4.99e-16 | 60.969, 6.88e-16 |
+| 4096 | Inverse from A | 544.963 | 244.518, 1.20e-15 | 612.280, 1.80e-15 |
 
 - T31 tried transposing 96 RHS columns once for 64- and 128-row f32 solves. The variable pitch produced register references through rbp that failed the mandatory spill pattern. The fixed-pitch T31b variants passed both assembly scans for all 24 symbols and 184 exact cases per precision on one and eight workers. They raised 1T f32 TRSM throughput only 0.93% at 7.707 / 55.095 / 423.346 ms versus 7.623 / 57.043 / 425.046. Rejected under the 3% tax on 59 net lines.
 - Z30 distributed three real GEMMs over column strips on 24 workers when the normal GEMM scheduler limits work to 8–15 threads. Three runs improved complex inversion by 2.10% but slowed complex LU 1.04%, with both 1024 medians worse. The six-row aggregate changed by just +0.52%. Kept the previous threshold.
