@@ -842,7 +842,23 @@ TRSM f32, 1 (1t) at 1024 / 2048 / 4096 (+0.26%). Median ms before 8.044 / 59.033
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.05 / 172.37. Each cut stays within its original balanced K panel. The scale fallback is unchanged. The 104-case comparison found no bit changes. The 4096³ inversion paired milliseconds were 655.975 vs 673.276, 657.474 vs 671.147, 657.573 vs 664.379. Paired controls P-L7s-1t against P-H9-1t,P-H9b-1t,P-H9c-1t. Geometric mean throughput change +10.94% across 3 shapes. All measurements retained.
 POTRI f64, 1 (1t) at 1024 / 2048 / 4096 (+10.94%). Median ms before 16.544 / 108.841 / 707.613, after 14.798 / 95.926 / 657.474, OpenBLAS 13.163 / 90.163 / 671.147. Largest reported error 1.28e-15.
 
+## Row 88 (P-Scale1) verify subnormal residuals without scaling LU factors
+
+2026-12-12 · P-Scale1 on 3b08425 · tested tree `47fb02dfe9` · load 4.95 · gate PASS 73/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.08 / 172.16. When the denominator is tiny, evaluate a scaled residual using the original matrix and undo the power of two on each correction. Solved the min-subnormal two-row probe to 1e-14 in scaled coordinates and recovered the exact five-row Wilkinson answer. The IR benchmark factors the existing median-of-three timing code into a helper for reuse.
+
+Isolated timing protocol, 24 cores. Each entry gives milliseconds and Bismuth’s independent normalized residual.
+
+| n | Operation | OpenBLAS f64 ms | Bismuth pure f64 ms, residual | Bismuth verified IR ms, residual |
+|---:|:---|---:|---:|---:|
+| 2048 | Solve | 17.120 | 16.165, 3.882e-16 | 12.406, 6.446e-16 |
+| 2048 | Inverse from A | 69.680 | 40.026, 8.717e-16 | 102.372, 1.491e-15 |
+| 4096 | Solve | 114.555 | 100.815, 4.989e-16 | 64.482, 6.881e-16 |
+| 4096 | Inverse from A | 469.960 | 249.584, 1.197e-15 | 584.333, 1.803e-15 |
+
 ## Killed hypotheses
+
+- Tiny-RHS pre-scaling. A normal pivot near the smallest f64 could hide 12.5% solution error in a rounded zero residual. Scaling both inputs avoided that loss but caused overflow during factorization of a 2^925 Wilkinson block. The correction-only path passes both tests. No timing credit for either rejected attempt.
 
 - T15, inlined f64 substitution. The four specializations did 104 vector stack accesses and escaped the named spill scan. Rejected. The one-tile variant has zero vector stack accesses. Its first standalone pilot against T14 gained 2.95% across three single-core sizes. The final candidate on the current T17 driver is separately measured below.
 - H8 dry run. Shortening a dense fallback panel could repartition a K=98,816 dot. H8s fixed the guard and was bit-identical in 104 comparisons. Its 15.750 / 101.430 / 682.428 ms at 1024 / 2048 / 4096 remained slower than cutting only zero work inside the original microtiles.

@@ -56,19 +56,7 @@ pub(super) fn solves(th: &str, n: usize) {
     for inverse in [false,true] {
         let solve = || if inverse { bismuth::invert_f64_ir(n,&a) }
             else { bismuth::solve_f64_ir(n,1,&a,&system[n*n..]) }.unwrap();
-        wait_idle();
-        drop(solve()); // warmup
-        let sample = || {
-            let (c,t) = (cpu_secs(),Instant::now());
-            let result = black_box(solve());
-            let elapsed = t.elapsed().as_secs_f64();
-            ((elapsed,(cpu_secs()-c)/elapsed),result)
-        };
-        let mut times = [sample().0,sample().0,(0.,0.)];
-        let (last,(out,internal,fallback)) = sample();
-        times[2] = last;
-        times.sort_by(|x,y| x.0.total_cmp(&y.0));
-        let stats = times[1];
+        let (stats,(out,internal,fallback)) = measure(solve);
         let (label,baseline,oe,be) = if inverse { ("inverse_ir",full,ze,inv_err(&out)) }
             else { ("solve_ir",ot,xe,solve_err(&out)) };
         println!("{label} {n}: internal {internal:e}, fallback {fallback}");
@@ -76,4 +64,20 @@ pub(super) fn solves(th: &str, n: usize) {
         assert!(be < tol/10., "independent IR residual {be}");
         report(label,n,"f64",th,baseline,stats,[oe,be],tol);
     }
+}
+
+fn measure<T>(solve: impl Fn() -> T) -> (Stats, T) {
+    wait_idle();
+    drop(solve()); // warmup
+    let sample = || {
+        let (c,t) = (cpu_secs(),Instant::now());
+        let result = black_box(solve());
+        let elapsed = t.elapsed().as_secs_f64();
+        ((elapsed,(cpu_secs()-c)/elapsed),result)
+    };
+    let mut times = [sample().0,sample().0,(0.,0.)];
+    let (last,result) = sample();
+    times[2] = last;
+    times.sort_by(|x,y| x.0.total_cmp(&y.0));
+    (times[1],result)
 }

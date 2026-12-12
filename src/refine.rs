@@ -144,9 +144,21 @@ fn refine(n: usize, nrhs: usize, a: &[f64], b: &[f64], na: f64, nb: f64, x: &mut
             for i in 0..n { r[i*(n+1)] = 1.; }
         } else { r.copy_from_slice(b); }
         if it > 0 { gemm_f64(ColMajor, NoTrans, NoTrans, n, nrhs, n, -1.0, a, n, x, n, 1.0, &mut r, n); } // x is exactly zero before the first solve.
-        let (num, nx) = if it == 0 { (nb, 0.) } else { (ninf(&r, n, nrhs), ninf(x, n, nrhs)) };
+        let (mut num, nx) = if it == 0 { (nb, 0.) } else { (ninf(&r, n, nrhs), ninf(x, n, nrhs)) };
         if !num.is_finite() || !nx.is_finite() { break }
-        let den = na * nx + nb;
+        let mut den = na * nx + nb;
+        // A subnormal residual can vanish before convergence. Evaluate sB − A(sX)
+        // and undo s on the correction. Never amplify A or change the LU factors.
+        let tiny = it > 0 && !inverse && den > 0. && den < n as f64 * f64::MIN_POSITIVE;
+        let s = 2f64.powi(96); // even min_subnormal * s exceeds n * MIN_POSITIVE
+        if tiny {
+            let sx: Vec<_> = x.iter().map(|v| s*v).collect();
+            for (v,b) in r.iter_mut().zip(b) { *v = s*b; }
+            gemm_f64(ColMajor, NoTrans, NoTrans, n, nrhs, n, -1., a, n, &sx, n, 1., &mut r, n);
+            num = ninf(&r, n, nrhs);
+            den = na * (s * nx) + s * nb;
+            if !num.is_finite() || !den.is_finite() { break }
+        }
         let res = if num == 0. { 0. } else if den.is_finite() { num / den } else {
             let m = na.max(nb);
             (num/m) / ((na/m)*nx + nb/m)
@@ -158,6 +170,7 @@ fn refine(n: usize, nrhs: usize, a: &[f64], b: &[f64], na: f64, nb: f64, x: &mut
         }
         if res <= TARGET || it == CORRECTIONS + 1 || res > 0.5 * prev || !solve(&mut r, it, num) { break }
         prev = res;
+        if tiny { r.iter_mut().for_each(|v| *v /= s); }
         if !inverse {
             x.iter_mut().zip(&r).for_each(|(x, d)| *x += d);
         } else if it == 0 { std::mem::swap(x, &mut r); } else {
@@ -173,6 +186,9 @@ fn refine(n: usize, nrhs: usize, a: &[f64], b: &[f64], na: f64, nb: f64, x: &mut
 }
 /// Infinity norm (max row sum of |m|) of the packed column-major `rows x cols` matrix; NaN if any entry is not finite.
 fn ninf(m: &[f64], rows: usize, cols: usize) -> f64 {
+    if cols == 1 {
+        return m[..rows].iter().fold(0., |mx, x| if !x.is_finite() { f64::NAN } else if x.abs() > mx { x.abs() } else { mx })
+    }
     let mut s = vec![0.0f64; rows];
     // Each strip sums its own set of rows in the original column order.
     let sum = |i: usize, part: &mut [f64]| for c in m.chunks_exact(rows).take(cols) {
@@ -223,4 +239,27 @@ fn pivoted_correction() {
     assert_eq!(m, orig);
     let z = |k,j| if k == j { 2.*h*(1.+2.*h) } else { h*(1.+4.*h) };
     for j in 0..3 { for i in 0..3 { assert_eq!(r[i+3*j], (0..3).map(|k| orig[i+3*k] as f64 * z(k,j)).sum::<f64>()); } }
+}
+
+#[test]
+fn tiny_rhs() {
+    let (d, t) = (f64::MIN_POSITIVE, f64::from_bits(1));
+    let (x,r,_) = solve_f64_ir(2,1,&[d,d/8.,d/8.,d],&[t,t]).unwrap();
+    assert!((0.0..=1e-14).contains(&r));
+    for v in x { assert!((v / f64::EPSILON - 8./9.).abs() < 1e-14); }
+    // A scaled Wilkinson block grows by eight during LU. The last column
+    // agrees with column 3 up to the final, subnormal pivot.
+    let mut a = [0.;25];
+    let h = 2f64.powi(925);
+    for j in 0..5 { for i in 0..4 {
+        a[i+5*j] = if j >= 3 || i == j { h } else if i > j { -h } else { 0. };
+    }}
+    a[24] = t;
+    let (x,r,_) = solve_f64_ir(5,1,&a,&[0.,0.,0.,0.,t]).unwrap();
+    assert_eq!(x,[0.,0.,0.,-1.,1.]);
+    assert_eq!(r,0.);
+    for i in 0..5 {
+        let v = (0..5).map(|j| x[j]*a[i+5*j]).sum::<f64>();
+        assert_eq!(v, if i == 4 { t } else { 0. });
+    }
 }
