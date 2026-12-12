@@ -769,6 +769,11 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.01 / 172.19. Simultaneous sw
 GETRF f64, 24 (24c) at 1024 / 2048 / 4096 (+6.25%). Median ms before 3.568 / 16.417 / 90.833, after 3.348 / 15.135 / 87.548, OpenBLAS 3.860 / 16.637 / 100.663. Largest reported error 4.76e-16. Separate single-core screen, Paired controls L4base-1t against L56-1t. Geometric mean throughput change +4.10% across 3 shapes. All measurements retained.
 GETRF f64, 1 (1t) at 1024 / 2048 / 4096 (+4.10%). Median ms before 12.877 / 89.284 / 634.092, after 12.545 / 83.852 / 614.323, OpenBLAS 11.787 / 84.265 / 637.356. Largest reported error 7.82e-16. The standalone inverse on the same screen took 23.782 / 171.083 / 1310.649 ms vs 25.827 / 186.230 / 1463.065 ms OpenBLAS, with maximum relative residual 1.20e-15.
 
+## Row 78 (P-G18) scan B once when a full A panel fits in half of L2
+
+2026-12-12 · P-G18 on 8819df6 · tested tree `c312623b98` · load 3.58 · gate PASS 4/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.05 / 172.26. The serial direct-B driver now packs a single A panel when its payload fits in 1 MiB. This may grow the retained thread-local buffer, bounded by that cap plus alignment. Three complete gate suites, medians in GFLOP/s for f64 / f32. 512³ went from 80.68 / 163.10 (P-QP) to 81.57 / 167.37 vs 73.74 / 165.03 OpenBLAS. At 2048³, 1T reached 85.01 / 172.26 vs 76.28 / 167.78. On 24 cores, 846.50 / 1785.42 vs 564.85 / 1137.06. The 8P 1024³ and 2048³ pairs measured 553.76 / 1139.07 and 571.30 / 1178.63 vs 538.44 / 1144.26 and 574.54 / 1195.43. 23 of 26 wins. No sweep tag.
+
 ## Killed hypotheses
 
 - Expanding the single-precision 16-row substitution leaf to f64 (T6) added 0.40% across its measured series, below the 4% goal. Trying independent subtract chains (T69) lost 1.14% and left scalar stack traffic in the f64 reduction. Keep f32 specialization alone.

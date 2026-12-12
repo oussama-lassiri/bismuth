@@ -257,7 +257,9 @@ fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T,
     if guard.is_none() && !ta && !tb && m % MR == 0 && (n % NR == 0 || (n % 4 == 0 && units))
         && m <= 2 * MC && k > 128 {
         // The shared panels are busy. Limit fresh per-caller scratch to one A panel.
-        let mb = if threads > 1 { MR } else { mb };
+        // Keep at most half the P-core L2 occupied by A. If the panel fits,
+        // stream through source B and output C just once for this K block.
+        let mb = if threads > 1 { MR } else if m * kb * size_of::<T>() <= 1 << 20 { m } else { mb };
         return buf.with_borrow_mut(|(pa, _)| {
             for pc in (0..k).step_by(kb) {
                 let (kc, bt) = (kb.min(k - pc), if pc == 0 { beta } else { one });
