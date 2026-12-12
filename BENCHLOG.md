@@ -1007,7 +1007,17 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 84.82 / 172.42. Two 769-row cas
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.23 / 172.20. Compare exact magnitudes after widening, retaining the original factor order including ties and unordered comparisons. Both multiplies stay in the input precision. The first screen gained 1.94%, then the order-preserving version gained 2.32%. The LU and Cholesky comparison covered 462 cases per precision on one and eight workers with no bitwise mismatches for finite results. Paired controls P-H15s-1t against P-H16b-1t. Geometric mean throughput change +2.35% across 3 shapes. All measurements retained.
 POTRI f64, 1 (1t) at 1024 / 2048 / 4096 (+2.35%). Median ms before 13.882 / 91.165 / 637.278, after 13.079 / 90.684 / 634.251, OpenBLAS 13.124 / 89.868 / 669.677. Largest reported error 1.72e-15.
 
+## Row 111 (P-Sreuse) reuse full-width panel packing in serial GEMM and Cholesky
+
+2026-12-12 · P-Sreuse on 972aba4 · tested tree `654aba7970` · load 1.62 · gate PASS 15/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 86.11 / 174.96. Reuses the safe group packer on both operands with a padded last group and no new buffer. 96 padded comparison cases were bitwise exact at each of one and eight workers. The preliminary 1T Cholesky gain was 3.64%. Large 1T GEMM 512 / 1024 / 2048 GFLOP/s were 81.46 / 85.61 / 86.11 for f64 and 167.61 / 172.25 / 174.96 for f32. The 1T TRSM control changed by -0.38% overall, with a slower f32 2048 case. Paired controls P-H16b-1t against P-Sreuse-1t. Geometric mean throughput change +4.09% across 6 shapes. All measurements retained.
+POTRF f64, 1 (1t) at 1024 / 2048 / 4096 (+5.72%). Median ms before 6.661 / 44.966 / 326.012, after 6.231 / 42.930 / 308.937, OpenBLAS 5.721 / 42.027 / 317.323. Largest reported error 4.89e-16.
+POTRI f64, 1 (1t) at 1024 / 2048 / 4096 (+2.48%). Median ms before 13.079 / 90.684 / 634.251, after 12.653 / 88.613 / 623.416, OpenBLAS 13.512 / 90.139 / 666.566. Largest reported error 1.72e-15.
+
 ## Killed hypotheses
+
+- Z25x/y, cache-local 3M planes for narrow complex LU updates. Supporting short row groups restored 84/196/420 eligible calls at 1024/2048/4096, with exact factors and pivots. 24c ZGETRF started at 14.061/59.846 ms for 1024/2048. Z25x gave 13.540/56.443/314.012 ms (+4.93% on the smaller two, +4.95% overall), Z25y gave 14.565/57.872/318.355 ms (+1.12% overall). Both missed 5%. Discarded both variants and their additional scratch requirements.
+- Tnorm, detecting exact ones along stored nonunit diagonals, lost 0.38% over six 1T TRSM rows despite all-ones benchmark diagonals. Discarded. Nonunit continues to divide by each stored pivot.
 
 - Removing the intermediate TRSM snapshot in favor of packing directly from the solved rows passed 112 exact comparisons per worker count, but Tshared lost 0.94% across 1T f32 and f64. The f32 times of 7.934 / 57.990 / 428.815 ms at 1024 / 2048 / 4096 included a slower 2048 case. No extra packed-driver branch retained.
 - Qfull skipped per-tile edge checks on complete parallel jobs. Four eight-core medians changed −2.79% versus P-Qstrip. The 2048 f32 paired rates both dipped to 1,032.16 and 1,035.38 GFLOP/s. The additional dense loop was dropped.

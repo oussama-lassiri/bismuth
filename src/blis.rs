@@ -22,11 +22,16 @@ fn run(threads: usize, f: impl Fn() + Sync) {
     crate::pool::run(threads, &f);
 }
 /// [`pack_into`] a grow-only Vec; returns off: the rows.div_ceil(w) panels start at dst[off], 64-byte aligned.
-fn pack<T: Copy + From<i8>>(dst: &mut Vec<T>, src: &[T], rows: usize, kc: usize, rs: usize, cs: usize, w: usize) -> usize {
-    let len = rows.div_ceil(w) * w * kc; // grow-only: dst.len() >= whole panels for this block
+fn pack<T: Copy + From<i8>, const W: usize>(dst: &mut Vec<T>, src: &[T], rows: usize, kc: usize, rs: usize, cs: usize) -> usize {
+    let len = rows.div_ceil(W) * W * kc; // grow-only: dst.len() >= whole panels for this block
     if dst.len() < len + 64 / size_of::<T>() { dst.resize(len + 64 / size_of::<T>(), T::from(0)); }
     let off = dst.as_ptr().align_offset(64); // off < 64 / size_of::<T>()
-    pack_into(&mut dst[off..off + len], src, rows, kc, rs, cs, w);
+    // Use the same groups of eight packed panels as a worker. A partial
+    // last group still pads only the lanes beyond the live row count.
+    for (q, piece) in dst[off..off + len].chunks_mut(8 * W * kc).enumerate() {
+        let r = q * 8 * W;
+        stream_pack::<T, W>(piece, &src[r*rs..], rows-r, kc, rs, cs);
+    }
     off
 }
 /// Packs x(r, p) = src[r*rs + p*cs] (r < rows, p < kc) into the whole w-lane panels of dst, (r, p) at
@@ -495,11 +500,11 @@ fn serial<T, const MR: usize, const NR: usize, const TRI: bool, const CUT: bool>
         let nc = NC.min(n - jc);
         for pc in (0..k).step_by(kb) {
             let (kc, beta_p) = (kb.min(k - pc), if pc == 0 { beta } else { one });
-            let ob = pack(pb, &b[pc * rsb + jc * csb..], nc, kc, csb, rsb, NR);
+            let ob = pack::<T, NR>(pb, &b[pc * rsb + jc * csb..], nc, kc, csb, rsb);
             for ic in (0..m).step_by(mb) {
                 let mc = mb.min(m - ic);
                 if TRI && (if lower { ic + mc <= jc } else { ic >= jc + nc }) { continue; }
-                let oa = pack(pa, &a[ic * rsa + pc * csa..], mc, kc, rsa, csa, MR); // no resize until next pack: oa/ob valid
+                let oa = pack::<T, MR>(pa, &a[ic * rsa + pc * csa..], mc, kc, rsa, csa); // no resize until next pack: oa/ob valid
                 for (jr, ir) in (0..nc).step_by(NR).flat_map(|jr| (0..mc).step_by(MR).map(move |ir| (jr, ir))) {
                     let (mr, nr, c0) = (MR.min(mc - ir), NR.min(nc - jr), (jc + jr) * ldc + ic + ir);
                     // Panel ir/MR of A starts at ir*kc, panel jr/NR of B at jr*kc; the slices check MR*kc / NR*kc values.
