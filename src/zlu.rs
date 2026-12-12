@@ -108,10 +108,8 @@ fn trs(scratch: &mut Vec<C>, lower: bool, unit: bool, t: CTranspose, n: usize, n
     let n1 = n / 2; // solve block `src` (size `cols`), subtract its product from block `dst` (size `rows`), solve `dst`
     let (src, dst, cols, rows) = if fwd { (0, n1, n1, n - n1) } else { (n1, 0, n - n1, n1) };
     trs(scratch, lower, unit, t, cols, nrhs, &a[src * (lda + 1)..], lda, &mut b[src..], ldb);
-    scratch.clear(); scratch.reserve(cols * nrhs); // X_src copied out: shares columns with B_dst
-    for c in 0..nrhs { scratch.extend_from_slice(&b[c * ldb + src..][..cols]) }
-    let off = if nt { dst + src * lda } else { src + dst * lda }; // stored block holding op(T)[dst, src]
-    zgemm(ColMajor, t, NoTrans, rows, nrhs, cols, NEG, &a[off..], lda, scratch, cols, ONE, &mut b[dst..], ldb);
+    let off = if nt { dst + src * lda } else { src + dst * lda };
+    crate::complex::update_rows(scratch, t, rows, nrhs, cols, &a[off..], lda, src, dst, b, ldb);
     trs(scratch, lower, unit, t, rows, nrhs, &a[dst * (lda + 1)..], lda, &mut b[dst..], ldb);
 }
 /// Double-complex LU with partial pivoting of the column-major `m x n` matrix `A`: `A = P L U` in place (`L` unit
@@ -171,9 +169,7 @@ fn rec(s: &mut Vec<C>, m: usize, n: usize, a: &mut [C], lda: usize, ipiv: &mut [
     let e1 = rec(s, m, n1, l, lda, &mut ipiv[..n1]);
     laswp(r, lda, n2, &ipiv[..n1], 0, false);
     trs(s, true, true, NoTrans, n1, n2, l, lda, r, lda);
-    s.clear(); s.reserve(n1 * n2);
-    for j in 0..n2 { s.extend_from_slice(&r[j * lda..][..n1]) } // A12 copied out: shares columns with A22
-    zgemm(ColMajor, NoTrans, NoTrans, m - n1, n2, n1, NEG, &l[n1..], lda, s, n1, ONE, &mut r[n1..], lda);
+    crate::complex::update_rows(s, NoTrans, m-n1, n2, n1, &l[n1..], lda, 0, n1, r, lda);
     let e2 = rec(s, m - n1, n2, &mut r[n1..], lda, &mut ipiv[n1..]).map_err(|j| j + n1);
     for p in &mut ipiv[n1..] { *p += n1 }
     laswp(l, lda, n1, &ipiv[n1..], n1, false);

@@ -30,13 +30,13 @@ type Real<T> = fn(Layout, Transpose, Transpose, usize, usize, usize, T, &[T], us
 #[allow(clippy::too_many_arguments)]
 pub fn zgemm(layout: Layout, transa: CTranspose, transb: CTranspose, m: usize, n: usize, k: usize, alpha: [f64; 2],
              a: &[[f64; 2]], lda: usize, b: &[[f64; 2]], ldb: usize, beta: [f64; 2], c: &mut [[f64; 2]], ldc: usize) {
-    gemm3m(crate::gemm_f64, &S64, [f64::MAX / 8.0, k as f64], 0, layout, transa, transb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
+    gemm3m(crate::gemm_f64, &S64, [f64::MAX / 8.0, k as f64], 0, None, layout, transa, transb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
 }
 /// Single-complex GEMM, drop-in for `cblas_cgemm`. Same contract as [`zgemm`].
 #[allow(clippy::too_many_arguments)]
 pub fn cgemm(layout: Layout, transa: CTranspose, transb: CTranspose, m: usize, n: usize, k: usize, alpha: [f32; 2],
              a: &[[f32; 2]], lda: usize, b: &[[f32; 2]], ldb: usize, beta: [f32; 2], c: &mut [[f32; 2]], ldc: usize) {
-    gemm3m(crate::gemm_f32, &S32, [f32::MAX / 8.0, k as f32], 0, layout, transa, transb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
+    gemm3m(crate::gemm_f32, &S32, [f32::MAX / 8.0, k as f32], 0, None, layout, transa, transb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
 }
 /// ztrtri's C = -A B, A and B tight, B explicitly zero below its n x n upper triangle.
 /// Never omit a multiplication by zero for nonfinite A. The normal full range
@@ -45,8 +45,28 @@ pub(crate) fn neg_upper(m: usize, n: usize, a: &[[f64; 2]], b: &[[f64; 2]], c: &
     let width = if n > 384 && n <= 2048 && crate::pool::threads() == 1 && a[..m * n].iter().fold(true, |ok, v| ok & v[0].is_finite() & v[1].is_finite()) {
         n.div_ceil(n.div_ceil(384)) // balanced reduction depth of blis::avx2_f64
     } else { 0 };
-    gemm3m(crate::gemm_f64, &S64, [f64::MAX / 8.0, n as f64], width, Layout::ColMajor,
+    gemm3m(crate::gemm_f64, &S64, [f64::MAX / 8.0, n as f64], width, None, Layout::ColMajor,
         CTranspose::NoTrans, CTranspose::NoTrans, m, n, n, [-1., 0.], a, m, b, n, [0.; 2], c, ldc)
+}
+const TILE: usize = 2048;
+
+/// In-place complex LU update: subtract op(A) times rows src..src+k from
+/// rows dst..dst+m in each column. The row ranges must be disjoint.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn update_rows(copy: &mut Vec<[f64;2]>, ta: CTranspose, m: usize, n: usize, k: usize,
+                          a: &[[f64;2]], lda: usize, src: usize, dst: usize, b: &mut [[f64;2]], ld: usize) {
+    assert!((src+k <= dst || dst+m <= src) && (src+k).max(dst+m) <= ld);
+    let (neg,one) = ([-1.,0.], [1.,0.]);
+    if m.max(n).max(k) > TILE {
+        // Tiled reductions can revisit the source during writeback. Keep the
+        // existing compact copy for this path, bounded by the solved panel.
+        copy.clear(); copy.reserve(k*n);
+        for col in b.chunks(ld).take(n) { copy.extend_from_slice(&col[src..src+k]) }
+        zgemm(Layout::ColMajor, ta, CTranspose::NoTrans, m, n, k, neg, a, lda, copy, k, one, &mut b[dst..], ld);
+    } else {
+        gemm3m(crate::gemm_f64, &S64, [f64::MAX / 8.0, k as f64], 0, Some((src,dst)), Layout::ColMajor,
+            ta, CTranspose::NoTrans, m, n, k, neg, a, lda, &[], ld, one, b, ld)
+    }
 }
 /// Runs `f(index, piece)` for every piece: serially, or when `big` on the pool, the disjoint `&mut` pieces handed out by a Mutex.
 fn each<P: Send>(big: bool, pieces: impl Iterator<Item = P> + Send, f: impl Fn(usize, P) + Sync) {
@@ -96,12 +116,13 @@ fn split<T>(big: bool, cw: usize, x: &[[T; 2]], ld: usize, rows: usize, cols: us
 }
 /// The 3M core for T = f64 / f32 over the real GEMM `real` (crate::gemm_f64 / gemm_f32); `[lim, kf]` = [MAX / 8, k] in T.
 #[allow(clippy::too_many_arguments)]
-fn gemm3m<T>(real: Real<T>, scratch: &'static std::thread::LocalKey<RefCell<Vec<T>>>, [lim, kf]: [T; 2], upper_width: usize, layout: Layout,
+fn gemm3m<T>(real: Real<T>, scratch: &'static std::thread::LocalKey<RefCell<Vec<T>>>, [lim, kf]: [T; 2], upper_width: usize, shared: Option<(usize, usize)>, layout: Layout,
              transa: CTranspose, transb: CTranspose, m: usize, n: usize, k: usize, alpha: [T; 2], a: &[[T; 2]], lda: usize,
              b: &[[T; 2]], ldb: usize, beta: [T; 2], c: &mut [[T; 2]], ldc: usize)
     where T: Copy + PartialOrd + From<i8> + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Neg<Output = T> + Send + Sync {
     let rt = |t: CTranspose| if t == CTranspose::NoTrans { Transpose::NoTrans } else { Transpose::Trans };
-    crate::check(layout, rt(transa), rt(transb), m, n, k, a.len(), lda, b.len(), ldb, c.len(), ldc);
+    let (blen, out) = shared.map_or((b.len(), 0), |(src,dst)| (c.len()-src, dst));
+    crate::check(layout, rt(transa), rt(transb), m, n, k, a.len(), lda, blen, ldb, c.len()-out, ldc);
     // Row-major C = op(A) op(B) is column-major C^T = op(B)^T op(A)^T; each operand keeps its own flag (ConjTrans too).
     let (ta, tb, m, n, a, lda, b, ldb) = match layout {
         Layout::ColMajor => (transa, transb, m, n, a, lda, b, ldb),
@@ -121,15 +142,14 @@ fn gemm3m<T>(real: Real<T>, scratch: &'static std::thread::LocalKey<RefCell<Vec<
         let cj = |t, v: [T; 2]| if t == CTranspose::ConjTrans { [v[0], -v[1]] } else { v };
         for j in 0..n { for i in 0..m {
             let mut s = [zero; 2];
-            for l in 0..k { let (x, y) = (cj(ta, a[at(i,l)]), cj(tb, b[bt(l,j)]));
+            for l in 0..k { let (x, y) = (cj(ta, a[at(i,l)]), cj(tb, match shared { Some((src,_)) => dst[src+bt(l,j)], None => b[bt(l,j)] }));
                 s = [s[0] + (x[0] * y[0] - x[1] * y[1]), s[1] + (x[0] * y[1] + x[1] * y[0])]; }
-            let x = &mut dst[i + j * ldc];
+            let x = &mut dst[out + i + j * ldc];
             *x = ax(prior(x), s[0], s[1]);
         } }
     };
     // Bound the three planes per matrix. For long reductions accumulate an unscaled output tile
     // before applying alpha and beta once. Full k keeps the range test conservative in each block.
-    const TILE: usize = 2048;
     // A tall rectangle can fit all three original plane budgets. Join its row tiles
     // only when the real backend retains its reduction order: full micro-panels in
     // both precisions, no wide tail, and no long-k skinny dispatch across a work cutoff.
@@ -153,7 +173,7 @@ fn gemm3m<T>(real: Real<T>, scratch: &'static std::thread::LocalKey<RefCell<Vec<
         let mut tmp = if k > TILE { vec![[zero; 2]; m.min(TILE) * n.min(TILE)] } else { Vec::new() };
         for jc in (0..n).step_by(TILE) { for ic in (0..m).step_by(TILE) {
             let (mb, nb, dst) = (TILE.min(m - ic), TILE.min(n - jc), &mut c[ic + jc * ldc..]);
-            let block = |pc: usize, al, be, x: &mut [[T; 2]], ld| gemm3m(real, scratch, [lim, kf], 0, Layout::ColMajor,
+            let block = |pc: usize, al, be, x: &mut [[T; 2]], ld| gemm3m(real, scratch, [lim, kf], 0, None, Layout::ColMajor,
                 ta, tb, mb, nb, TILE.min(k - pc), al, &a[at(ic, pc)..], lda, &b[bt(pc, jc)..], ldb, be, x, ld);
             if k <= TILE { block(0, alpha, beta, dst, ldc); continue }
             for pc in (0..k).step_by(TILE) {
@@ -188,8 +208,10 @@ fn gemm3m<T>(real: Real<T>, scratch: &'static std::thread::LocalKey<RefCell<Vec<
         let (pa, rest) = s[..len].split_at_mut(3 * sa.min(len));
         let (pb, pc) = rest.split_at_mut(3 * sb.min(len));
         let slow = prod && !(split(big && sa >= 16384, cw(ac, sa), a, lda, ar, ac, ta == CTranspose::ConjTrans, pa)
-            * split(big && sb >= 16384, cw(bc, sb), b, ldb, br, bc, tb == CTranspose::ConjTrans, pb) * kf <= lim);
+            * split(big && sb >= 16384, cw(bc, sb), shared.map_or(b, |(src,_)| &c[src..]), ldb, br, bc, tb == CTranspose::ConjTrans, pb) * kf <= lim);
         if slow { return scalar(c) }
+        // Every RHS read is complete before we take the writable row slice.
+        let c = &mut c[out..];
         if spread && (by_rows || by_cols) {
             // Own all three products of one output rectangle and combine immediately.
             // A 64-row rectangle always stays at least as tall as n. Column pieces
@@ -407,4 +429,33 @@ fn short_wide_update_with_a_final_partial_job() {
     };
     let result = eval();
     crate::pool::run(1, &|| assert!(eval() == result));
+}
+
+#[test]
+fn shared_rows_match_disjoint_complex_updates() {
+    use CTranspose::{NoTrans, Trans, ConjTrans};
+    for (m,n,k) in [(19,7,17), (8,2048,13), (8,2049,13)] {
+        let ld = m+k+3;
+        for ta in [NoTrans,Trans,ConjTrans] {
+            let lda = if ta == NoTrans { m } else { k };
+            let a: Vec<_> = (0..m*k).map(|p| {
+                let (i,q) = (p%lda,p/lda);
+                [((i+3*q)%13) as f64/16.-0.25, ((3*i+q)%11) as f64/16.-0.5]
+            }).collect();
+            for (src,dst) in [(0,k),(m,0)] { for scale in [1., 1e307] {
+                let mut x = vec![[f64::NAN;2]; (n-1)*ld + m+k];
+                for j in 0..n {
+                    x[j*ld+dst..][..m].fill([3., 2.]);
+                    x[j*ld+src..][..k].fill([0.25, -0.5]);
+                    x[j*ld+src+j%k] = [scale,-scale];
+                }
+                let mut expect = x.clone();
+                zgemm(Layout::ColMajor, ta, NoTrans, m,n,k, [-1.,0.], &a,lda,&x[src..],ld,
+                      [1.,0.], &mut expect[dst..],ld);
+                update_rows(&mut Vec::new(),ta,m,n,k,&a,lda,src,dst,&mut x,ld);
+                for (u,v) in x.iter().zip(&expect) { assert_eq!(u.map(f64::to_bits),v.map(f64::to_bits)); }
+                for col in x.chunks(ld) { assert!(col[dst..][..m].iter().flatten().all(|v| v.is_finite())); }
+            } }
+        }
+    }
 }

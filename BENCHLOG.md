@@ -906,7 +906,16 @@ ZGETRI c64, 1 (1t) at 1024 / 2048 / 4096 (+5.20%). Median ms before 93.659 / 617
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.11 / 171.94. For moderate parallel products the caller packs the first panel locally. Subsequent scheduling checks a per-precision workspace conflict counter. Counters do not guard data or change the arithmetic. Includes regression tests with a held workspace and eight callers using minimal buffers. In the 16-caller 256³ case the preceding scheduling policy needed 2.454 ms and this build needed 1.634 ms, close to the 1.641 ms OpenBLAS control. Low utilization is marked in the raw rows, which include thread creation. Both use the same 24 CPU mask. OpenBLAS uses one thread per caller, Bismuth can share its existing pool. Paired controls P-H10N4bFa-24c against P-N4b-24c. Geometric mean throughput change +22.86% across 2 shapes. All measurements retained.
 NESTED1 f64, 24 CPUs, OB 1 per caller, BI pool 24 at 8 x 512^3 / 16 x 256^3 (+22.86%). Median ms before 3.899 / 2.454, after 3.879 / 1.634, OpenBLAS 10.502 / 1.641. Largest reported error 0.
 
+## Row 95 (P-Z17) split complex updates directly from disjoint rows
+
+2026-12-12 · P-Z17 on 18f7c10 · tested tree `b916ee008b` · load 6.73 · gate PASS 81/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.16 / 172.07. The three real planes stage the source before writes. The scalar path reads only disjoint rows, and tiled updates retain compact copying. Tests check all transposes, minimal padded buffers and forced overflow-range fallback at and beyond the tiling boundary. The 4096 ZGETRF row was noisy and its median regressed. The three Bismuth times were 414.264, 410.010 and 333.536 ms. The two slower samples had a low CPU utilization flag. Paired controls P-preZ17-24c,P-preZ17b-24c,P-preZ17c-24c against P-Z17-24c,P-Z17b-24c,P-Z17c-24c. Geometric mean throughput change +2.38% across 6 shapes. All measurements retained.
+ZGETRF c64, 24 (24c) at 1024 / 2048 / 4096 (+2.89%). Median ms before 15.293 / 66.140 / 374.314, after 14.061 / 60.290 / 410.010, OpenBLAS 9.764 / 49.124 / 367.989. Largest reported error 1.54e-13.
+ZGETRI c64, 24 (24c) at 1024 / 2048 / 4096 (+1.88%). Median ms before 24.745 / 125.834 / 728.820, after 24.392 / 124.007 / 709.557, OpenBLAS 17.491 / 109.762 / 804.407. Largest reported error 7.25e-15.
+
 ## Killed hypotheses
+
+- Qridge tried 128×18 compute tiles instead of 48×48 to improve B reuse. The geometric mean of the four 8P rows fell 1.24% over three runs. At 2048³ the f64 and f32 medians were 559.72 and 1,162.93 GFLOP/s against 571.53 and 1,192.97 for OpenBLAS.
 
 - On eight performance cores, shrinking A packing jobs from eight to four (Qap) moved the four-row geometric mean by +0.98%, but the 2048³ f32 reference fell to 1042.54 GFLOP/s. Combined with delayed C prefetch, the change was +0.68% vs +1.06% for prefetch alone. Kept the original packing jobs.
 - Qskew added a line of separation between even-depth A panels. Geometric 8P throughput fell 3.81%, with unstable runs, including 499.45 GFLOP/s in 2048³ f64. Qthin's single-MR task shape lost 7.73%.
