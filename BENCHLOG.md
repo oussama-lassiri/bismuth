@@ -2147,7 +2147,49 @@ SHA-256 of each run log follows in measurement order.
 
 </details>
 
+## Row 160 (P-IR13) compensate a wider range of verified mixed inverse corrections
+
+2026-12-12 · P-IR13 on 8cc2264 · tested tree `d2f21d7b91` · load 2.48 · gate PASS 23/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.74 / 174.36. The larger first-correction radius applies only to explicit f32 inverse seeds. If R is the measured defect, H its diagonal and T = R − H, the ideal defect becomes T² + R(HR + TH). At ‖R‖∞ ≤ 2⁻¹⁶ the cubic term is at most 2⁻⁴⁷. The quadratic term and rounding still require a fresh f64 check on all entries. No extra storage or changes to the fallback, the five-correction limit or acceptance thresholds.
+
+The target was the extra correction in the optional general dense 4096 inverse on 24 cores. The three-run median fell 43.2%, from 983.138 to 558.512 ms. The full OpenBLAS f64 call still led at 454.850 ms. The independent f64 residual was at most 4.216e−15. The benchmark keeps its default 110 cases and measurement method. The paired table includes all four matrix and size combinations, including regressions. Checked f64 at 4096 varied from 401 to 513 ms across the two builds. Its two new medians were slower, although the checked inverse, norm and refinement routines have identical disassembly after normalizing addresses. Do not attribute an improvement to that path.
+
+The Sol audit passed. Both one and eight workers passed 160 independently checked inverses and ten rejection cases apiece. The old code misses the new disjoint-entry fixture by two ulps. The revised path returns its exact inverse. The three targeted release suites passed 53 tests.
+
+Times below are medians, in milliseconds, with maximum independently measured candidate residuals. The OpenBLAS column is the reference measured in the same sessions as the candidate. “perm” denotes a permuted dominant matrix and “dense” the general dense family.
+
+Runs `R2ckBase1-24c`, `R2ckBase2-24c`, `R2ckBase3-24c`. 55/72 CPU warnings. 0/24 final IR outputs used fallback. Maximum internal relative residual 9.144e-15.
+
+Runs `P-IR13-24c`, `P-IR13b-24c`, `P-IR13c-24c`. 51/72 CPU warnings. 0/24 final IR outputs used fallback. Maximum internal relative residual 9.144e-15.
+
+| Input | Size | Method | OpenBLAS f64 ms | Previous ms | Candidate ms | Change in throughput | Maximum relative residual |
+|:---|---:|:---|---:|---:|---:|---:|---:|
+| perm | 2048 | Pure f64 solve | 17.302 | 13.141 | 13.036 | +0.81% | 3.881e-16 |
+| perm | 2048 | Verified mixed solve | 17.302 | 10.875 | 10.974 | -0.90% | 6.534e-16 |
+| perm | 2048 | Pure f64 inverse | 80.870 | 32.627 | 32.885 | -0.78% | 8.718e-16 |
+| perm | 2048 | Verified mixed inverse | 80.870 | 96.247 | 94.856 | +1.47% | 1.413e-15 |
+| perm | 2048 | Checked f64 inverse | 80.870 | 62.106 | 62.171 | -0.10% | 8.718e-16 |
+| perm | 4096 | Pure f64 solve | 105.953 | 80.815 | 79.072 | +2.20% | 4.989e-16 |
+| perm | 4096 | Verified mixed solve | 105.953 | 57.401 | 66.778 | -14.04% | 7.081e-16 |
+| perm | 4096 | Pure f64 inverse | 468.188 | 225.372 | 222.338 | +1.36% | 1.197e-15 |
+| perm | 4096 | Verified mixed inverse | 468.188 | 560.571 | 557.892 | +0.48% | 1.630e-15 |
+| perm | 4096 | Checked f64 inverse | 468.188 | 419.082 | 490.121 | -14.49% | 1.197e-15 |
+| dense | 2048 | Pure f64 solve | 19.329 | 16.006 | 16.204 | -1.22% | 9.568e-17 |
+| dense | 2048 | Verified mixed solve | 19.329 | 19.020 | 19.320 | -1.55% | 9.154e-15 |
+| dense | 2048 | Pure f64 inverse | 64.837 | 34.835 | 34.691 | +0.42% | 7.815e-17 |
+| dense | 2048 | Verified mixed inverse | 64.837 | 96.178 | 92.788 | +3.65% | 4.549e-15 |
+| dense | 2048 | Checked f64 inverse | 64.837 | 62.332 | 61.909 | +0.68% | 7.815e-17 |
+| dense | 4096 | Pure f64 solve | 104.280 | 90.934 | 89.438 | +1.67% | 6.189e-17 |
+| dense | 4096 | Verified mixed solve | 104.280 | 97.126 | 95.994 | +1.18% | 1.042e-16 |
+| dense | 4096 | Pure f64 inverse | 454.850 | 228.095 | 229.110 | -0.44% | 6.539e-17 |
+| dense | 4096 | Verified mixed inverse | 454.850 | 983.138 | 558.512 | +76.03% | 4.216e-15 |
+| dense | 4096 | Checked f64 inverse | 454.850 | 409.793 | 494.369 | -17.11% | 6.539e-17 |
+
 ## Killed hypotheses
+
+- N9a used private stack storage for a contended A panel. It passed the library, direct, and concurrent suites plus 96 exact comparisons. The 24-core screen measured 1.623 ms against 1.615 ms for 16 simultaneous 256³ calls, with OpenBLAS at 1.647 and 1.632 ms under its one-thread-per-caller control. The eight 512³ calls took 3.827 ms against 3.879. The intended gain was absent, so the change was dropped.
+- T53 interleaved one solved six-column panel at a time for the existing packed f32 kernel. On one core the triangular solves at 1024 / 2048 / 4096 took 7.626 / 56.490 / 429.150 ms against 7.228 / 57.391 / 426.322. Throughput fell 1.47% across the three sizes. The patch stayed out.
+- IR12 accelerated maximum and finite-value checks on the ordinary correction path. The exploratory dense inverse at 4096 still required two corrections. IR13 removed that extra step with a smaller production change. No extra scans or scheduling were kept from IR12.
 
 - Z62 converted only the shared-row update that writes beneath a solved panel. Its first single-core ZGETRF run at 1024 took 42.951 ms versus the earlier 41.021 ms. The same candidate reduced the measured time to recombine three planes in an instrumented build, so three alternating pairs were run without instrumentation. ZGETRF throughput improved 3.26% over 1024 / 2048 / 4096, with the 1024 median moving from 40.902 to 39.021 ms. ZGETRI changed −0.15% across these sizes. This prototype duplicated the three-product driver and covered a smaller set of calls than Z63.
 - Qcomp assigned next-panel packing to shorter row bands on up to eight workers. The schedule passed 106,848 arithmetic cases and both precisions matched every finite bitwise comparison. Six interleaved diagnostic runs on eight P-cores gave f32 changes of −1.45% and −1.15% at 1024³ and 2048³. The corresponding f64 changes were +0.05% and +0.60%. The 899.54 GFLOP/s f32 sample is included. Retained equal packing quotas.

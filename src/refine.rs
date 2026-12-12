@@ -221,7 +221,10 @@ fn solve(n: usize, nrhs: usize, a: &[f64], b: &[f64], inverse: bool) -> Result<(
             || small_rank(n, a, na, &a32, &ipiv) || positive_part(n,a))
         && (!explicit || crate::getri_f32(n, &mut a32, n, &ipiv).is_ok()) {
         let mut solve = |r: &mut [f64], it: usize, norm: f64| {
-            if explicit && it == 1 && norm <= 1. / 131072. {
+            // With T = R - diag(R), the exact residual after compensation is
+            // T² + R(HR + TH), H = diag(R). At 2^-16 the cubic term is bounded
+            // by 2*norm³ < TARGET. T² and rounding still need full verification.
+            if explicit && it == 1 && norm <= 1. / 65536. {
                 return correct(n, r, norm, &mut a32, &ipiv);
             }
             if explicit && it == 0 {
@@ -739,4 +742,22 @@ fn ordered_seed_across_tile_boundaries() {
     for j in 0..n { a[row(256)+n*j]=a[row(0)+n*j] }
     let (na,c)=pick(&a,n);
     assert!(!ordered(n,&a,na,&c,&mut lu,&mut p));
+}
+
+#[test]
+fn compensate_disjoint_upper_entries() {
+    // The f32 cast drops both perturbations. A plain f32 correction would
+    // round their ratio 1/3 and leave the smaller inverse entry two ulps off.
+    let n = 128;
+    let mut a = vec![0.; n*n];
+    for i in 0..n { a[i*(n+1)] = 1.; }
+    let h = 2f64.powi(-18);
+    a[n] = 256. + 3.*h;
+    a[2+3*n] = 256. + h;
+    let (x, err, fallback) = invert_f64_ir(n, &a).unwrap();
+    assert!(!fallback);
+    a[n] = -a[n];
+    a[2+3*n] = -a[2+3*n];
+    assert_eq!(x, a);
+    assert_eq!(err, 0.);
 }
