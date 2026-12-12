@@ -2753,6 +2753,15 @@ Times are medians of three trials in ms. Error is the largest reported by the ca
 
 The frozen gate and all 81 release tests passed.
 
+## Row 171 (P-RectReg3) cover uneven parallel products with concurrent callers
+
+2026-12-12 · P-RectReg3 on 0f32522 · tested tree `26be7d6259` · load 2.73 · gate PASS 12/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.84 / 174.91. Test-only change. Eight concurrent callers now cover a short reduction, a narrow product with a partial row strip, and an uneven final group of columns on a medium product. The exact integer oracle stays within f32 precision. The checks include noncontiguous storage, both precisions, transpose combinations and untouched padding. Sol verified the maximum magnitude bound of 4,797,205. This ticket makes no performance claim.
+
+The 147 × 173 × 153 case has a partial fourth row band for both precisions. It passed on 16 CPUs. Skipping writeback of a short final band in a scratch build made the test fail.
+
+The frozen gate and all 81 release tests passed.
+
 ## Killed hypotheses
 
 - G21 used the shared workspace at smaller sizes. Initial screening gained 73% across the eight-core cases and 31% across the 24-core cases but lost on small single-precision products. G22 gave groups of columns private storage instead. The repeated 30-case tests gained 210.88% on eight cores and 52.98% on 24. G24 extended the approach to transposed inputs. G25 used the available workers instead of an eight-worker limit. G25T measures the combined design against the same parent on both lists.

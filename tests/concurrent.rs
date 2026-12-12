@@ -5,7 +5,9 @@ type Gemm<T> = fn(bismuth::Layout,Transpose,Transpose,usize,usize,usize,T,&[T],u
 fn check<T>(rank: usize, gate: &Barrier, dims: (usize,usize,usize), nan: T, f: Gemm<T>)
 where T: Copy + From<i8> + std::fmt::Debug + PartialEq + Add<Output=T> + Mul<Output=T> {
     let (m,n,k) = dims;
-    let v = |i: usize| T::from((i%7) as i8-3);
+    // Avoid a short repeating pattern that can hide an indexing error.
+    // Even 999 products of 7^4 and the final factor of two are exact in f32.
+    let v = |i: usize| T::from(2*((i as u32).wrapping_mul(0x9e37_79b9)>>29) as i8-7);
     let (ta,tb) = (rank%2==0,rank%4<2);
     let (lda,ldb,ldc) = (if ta { k } else { m }+3, if tb { n } else { k }+5, m+7);
     let mut a = vec![nan; if ta { (m-1)*lda+k } else { (k-1)*lda+m }];
@@ -29,7 +31,13 @@ where T: Copy + From<i8> + std::fmt::Debug + PartialEq + Add<Output=T> + Mul<Out
 }
 #[test]
 fn independent_callers() {
-    for dims in [(256,256,256),(199,177,519),(289,277,319),(259,269,999)] {
+    for dims in [
+        (256,256,256),(199,177,519),(289,277,319),(259,269,999),
+        // Two callers use NN (beta zero and minus one) alongside every other
+        // transpose. Cover a short split dot, uneven narrow strips and a
+        // medium product with short final row and column tiles.
+        (544,504,97),(1040,20,785),(147,173,153),
+    ] {
         for double in [false,true] {
             let gate = &Barrier::new(8);
             std::thread::scope(|s| {
