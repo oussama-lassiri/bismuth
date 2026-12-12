@@ -3320,6 +3320,60 @@ Standalone BV1p reached **3.374× (10/12 faster)**, against the 1.20× target. F
 | 1333×72×977 TN | f64 | 3.59813 | 0.41245 | 52.12 | 454.70 | 8.724× | 3/3 |
 | 1333×72×977 TN | f32 | 2.03381 | 0.24202 | 92.21 | 774.87 | 8.403× | 3/3 |
 
+## Row 180 (P-GM1) use existing worker tiles for more rectangles
+
+2026-12-12 · P-GM1 on 957009a · tested tree `324c2b678c` · load 2.85 · gate PASS 84/120 vs main · 85 tests · 17 kernels with zero spills. The gate measured 86.12 and 175.01 GFLOP/s at 2048³ on one core for f64 and f32. Ticket +7/−3 in `src/blis.rs`.
+
+These ordinary products call multiplication directly, so the preceding batch change is outside their call path. This compares the combined source with b82c99a on the same host, using row 179's measurement rules. All 40 output digests match for every repeat and build on the same core count. The 1-core route skips the additional worker paths. Evidence is under `persistent/round4` and `persistent/results/R4{Base,Final}all{1,2,3}-{1t,24t}-g.*`.
+
+### Rectangles with a short side of 40–79
+
+The 24-core result was **2.115× (16/16 faster)** against the 1.10× target. One core gave 0.998× (3/16 faster).
+
+| m × n × k | Type | Before ms | After ms | Before GFLOP/s | After GFLOP/s | Speed ratio | Faster runs |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 47×251×181 TN | f64 | 0.06392 | 0.02410 | 66.81 | 177.20 | 2.652× | 3/3 |
+| 47×251×181 TN | f32 | 0.03699 | 0.01664 | 115.46 | 256.61 | 2.223× | 3/3 |
+| 61×323×193 NN | f64 | 0.11105 | 0.03938 | 68.48 | 193.14 | 2.820× | 3/3 |
+| 61×323×193 NN | f32 | 0.06194 | 0.03054 | 122.79 | 249.00 | 2.028× | 3/3 |
+| 71×445×256 NT | f64 | 0.21796 | 0.06254 | 74.22 | 258.64 | 3.485× | 3/3 |
+| 71×445×256 NT | f32 | 0.11891 | 0.04054 | 136.04 | 399.06 | 2.933× | 3/3 |
+| 76×138×313 TT | f64 | 0.09113 | 0.03998 | 72.05 | 164.24 | 2.280× | 3/3 |
+| 76×138×313 TT | f32 | 0.04881 | 0.02880 | 134.52 | 227.98 | 1.695× | 3/3 |
+| 228×51×195 NT | f64 | 0.06608 | 0.04156 | 68.62 | 109.13 | 1.590× | 3/3 |
+| 228×51×195 NT | f32 | 0.03821 | 0.02683 | 118.70 | 169.01 | 1.424× | 3/3 |
+| 287×69×219 TN | f64 | 0.12257 | 0.04976 | 70.76 | 174.32 | 2.463× | 3/3 |
+| 287×69×219 TN | f32 | 0.06630 | 0.02997 | 130.83 | 289.44 | 2.212× | 3/3 |
+| 350×75×305 TT | f64 | 0.20350 | 0.08835 | 78.68 | 181.24 | 2.303× | 3/3 |
+| 350×75×305 TT | f32 | 0.10931 | 0.05026 | 146.49 | 318.62 | 2.175× | 3/3 |
+| 308×47×359 NN | f64 | 0.13603 | 0.09466 | 76.41 | 109.80 | 1.437× | 3/3 |
+| 308×47×359 NN | f32 | 0.07205 | 0.05300 | 144.27 | 196.11 | 1.359× | 3/3 |
+
+### Four row bands with 2²⁴ to less than 2²⁵ terms
+
+The 24-core result was **1.218× (12/12 faster)** against the 1.05× target. One core gave 0.996× (6/12 faster).
+
+| m × n × k | Type | Before ms | After ms | Before GFLOP/s | After GFLOP/s | Speed ratio | Faster runs |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 255×279×256 NN | f64 | 0.14332 | 0.10580 | 254.15 | 344.30 | 1.355× | 3/3 |
+| 255×279×256 NN | f32 | 0.06968 | 0.06164 | 522.76 | 590.91 | 1.130× | 3/3 |
+| 268×270×251 TN | f64 | 0.12164 | 0.10562 | 298.62 | 343.93 | 1.152× | 3/3 |
+| 268×270×251 TN | f32 | 0.07017 | 0.06428 | 517.67 | 565.07 | 1.092× | 3/3 |
+| 304×233×269 NT | f64 | 0.13273 | 0.10908 | 287.11 | 349.34 | 1.217× | 3/3 |
+| 304×233×269 NT | f32 | 0.07139 | 0.05983 | 533.76 | 636.94 | 1.193× | 3/3 |
+| 204×350×317 TT | f64 | 0.18841 | 0.12761 | 240.26 | 354.74 | 1.476× | 3/3 |
+| 204×350×317 TT | f32 | 0.09011 | 0.07702 | 502.37 | 587.71 | 1.170× | 3/3 |
+| 277×305×287 NN | f64 | 0.15059 | 0.13003 | 322.03 | 372.95 | 1.158× | 3/3 |
+| 277×305×287 NN | f32 | 0.09067 | 0.07590 | 534.87 | 638.90 | 1.195× | 3/3 |
+| 386×203×273 TT | f64 | 0.17267 | 0.12342 | 247.77 | 346.64 | 1.399× | 3/3 |
+| 386×203×273 TT | f32 | 0.08265 | 0.07236 | 517.64 | 591.25 | 1.142× | 3/3 |
+
+### Combined check
+
+With both changes the shared-matrix cases reached 3.497× (12/12 faster) on 24 cores and 6.684× (12/12 faster) on one core. The 256×256×256 merged vector product can use the new grid. The 52 downstream comparisons and all slower cases are retained in the round 4 evidence. These development cases leave the historical OpenBLAS score unchanged.
+
+The separate operation checks covered 26 cases at each core count. Their geometric mean elapsed time increased about 0.5% on both. The 24-core real solve at 335 and the one-core complex LU at 640 took 45.7% and 10.2% longer respectively. In three fresh pairs with alternating launch order their elapsed-time changes were +25.3% and -9.6%. A separate trace found neither calculation used the new branches. The archive retains all repeats and both comparisons.
+
 ## Killed hypotheses
 
 - G27 and G27b, two trials of direct short products on incomplete tiles, one core. Each trial used three runs per build across 24 targets and eight controls. G27 gained 28.34% on the targets (+20.31% f64, +36.92% f32). The 128³ f64 control fell by 6.77%, from 68.68 to 64.03 GFLOP/s, with OpenBLAS at 69.58. G27b isolated the helper from the common driver and used the corrected fused output on edges. It gained 27.33% (+18.45% f64, +36.88% f32). The same control fell by 7.25%, from 68.65 to 63.67 GFLOP/s, with OpenBLAS at 69.59. All three G27b samples were below all three paired controls. The 128³ control bypasses the proposed path. The cause of the slowdown is unresolved. Both trials failed the 5% regression limit and stayed out of the library.

@@ -430,8 +430,12 @@ fn drive<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T
     let kb = if short && n <= m { kb.min(64) } else { kb };
     // If A fits a private cache, let each worker pack its own copy and
     // finish a whole group of output columns without another pool barrier.
-    if tri.is_none() && cut.is_none() && m.min(n) >= 80 &&
-        k <= KC && (1<<19..1<<24).contains(&work) && m*k <= (1<<20)/size_of::<T>() {
+    // GM1 (A): thin/rectangular medium shapes (min side 40..79) gain from these
+    // private-A paths too. GM1 (B): 2^24..2^25 may use only the 4-band grid
+    // below (no column-strip fallback); else it continues to the shared path.
+    let mid = (1<<24..1<<25).contains(&work) && m.min(n) >= 80;
+    if tri.is_none() && cut.is_none() && m.min(n) >= 40 &&
+        k <= KC && ((1<<19..1<<24).contains(&work) || mid) && m*k <= (1<<20)/size_of::<T>() {
         let t = crate::pool::threads().min(n.div_ceil(NR)).min(work >> 17);
         // A whole copy of A per worker costs more than the output on narrow
         // strips. Split both axes on micro-tile boundaries, keeping the local
@@ -464,7 +468,7 @@ fn drive<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T
                 });
             }
         }
-        if t > 1 {
+        if t > 1 && !mid {
             // Advance B by its effective column stride, including for Trans.
             // Align boundaries to the original packed columns. Only the last
             // strip can contain an incomplete six-column tile.

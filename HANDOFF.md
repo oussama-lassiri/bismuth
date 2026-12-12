@@ -5,6 +5,16 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-12 · Shared vectors, rectangles and remaining gaps
+
+On `astra-interim`, [BENCHLOG rows 179–180](BENCHLOG.md#row-179-p-bv1p-reuse-a-matrix-across-a-strided-batch-of-vectors) cover BV1p (`957009a`, `src/batch.rs`) and GM1 (tested tree `324c2b678c`, `src/blis.rs`). Both passed the frozen gate with 85 release tests and zero spills in 17 kernels. The final change count is 84/120 against `main`. Public signatures, dependencies, frozen files, low-level arithmetic and the shipped benchmark remain unchanged.
+
+Compared with `b82c99a`, all 40 targeted multiplication cases took less time on 24 physical cores. The geometric mean speed ratios were 3.50× for 12 batches of vectors sharing one matrix, 2.12× for 16 narrow rectangles and 1.22× for 12 medium rectangles. On one core the vector batches improved 6.68×, and both rectangle groups changed by less than 1%. The vector optimization limits the sum of output length and batch count to 8192 to keep the two shared panel sets around 48 MiB or less, apart from padding. Independent checks covered both layouts, partial storage, cancellation and both sides of that limit.
+
+The other 26 calculations per core count took about 0.5% longer as a group on both one and 24 cores. Bismuth beat the matching OpenBLAS times in 15/26 on each. Only Cholesky factorization at 335 and 640 and real inversion at 335 entered new worker paths on 24 cores. The largest elapsed-time increases were +45.7% in the 335 real solve on 24 cores and +10.2% in the 640 complex LU on one core. Three additional pairs in alternating order gave +25.3% and -9.6% respectively. Neither calculation used the changed paths in the trace. Keep both sets of results. Historical scores concern the versions tested there.
+
+Verified local evidence is under `persistent/round4` in the sibling `bismuth-coordinator` directory. Extract `bismuth-round4.zip`, run `sha256sum --quiet -c SHA256SUMS`, then `python3 -B score.py`, `python3 -B routes.py` and `python3 -B findings.py`. The archive contains raw data, reference checks, times including slower cases, gate logs, patches and reproduction scripts. The next performance question is small complex inversion. At 335 on 24 cores it took 4.070 ms against 1.540 ms for OpenBLAS. Check the cost of copying short blocks and waiting for worker threads. No main-branch change or deployment.
+
 ## 2026-12-12 · Large batches and tall dense products
 
 On `astra-interim`, [BENCHLOG rows 177–178](BENCHLOG.md#row-177-p-bxl1b-use-all-available-workers-for-a-few-large-products) record the two local changes after `600f683`. Ticket BXL1b is `8e729b8`. GXL1 is identified by its tested tree `2bfcb06901`. The earlier published comparisons and the scores in DOMINANCE.md and BREADTH.md refer to the revisions shown there. No frozen file, public interface, dependency, kernel or shipped benchmark changed.
