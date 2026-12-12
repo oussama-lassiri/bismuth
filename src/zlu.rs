@@ -277,12 +277,12 @@ pub fn zgetri(n: usize, a: &mut [[f64; 2]], lda: usize, ipiv: &[usize]) -> Resul
     }
     Ok(())
 }
-// x contains D live columns, each with a whole number of h-row strips.
+// x contains D live columns of m rows; the last h-row strip may be short.
 fn row_solve<const D: usize>(m: usize, h: usize, x: &mut [C], ldx: usize, t: &[C], ldt: usize) {
     let mut cols = x.chunks_mut(ldx);
     let chunks = std::array::from_fn::<_,D,_>(|_| cols.next().unwrap()[..m].chunks_mut(h));
     let jobs = std::sync::Mutex::new(chunks);
-    crate::pool::run((m/h).min(crate::pool::threads()), &|| {
+    crate::pool::run(m.div_ceil(h).min(crate::pool::threads()), &|| {
         let mut strip = vec![ZERO; D*h];
         loop {
             let rows = {
@@ -290,9 +290,10 @@ fn row_solve<const D: usize>(m: usize, h: usize, x: &mut [C], ldx: usize, t: &[C
                 if lock[0].len() == 0 { break }
                 lock.each_mut().map(|col| col.next().unwrap())
             };
-            for (col, row) in strip.chunks_mut(h).zip(&rows) { col.copy_from_slice(row) }
-            trsm_rlu(h, D, &mut strip, h, t, ldt);
-            for (row, col) in rows.into_iter().zip(strip.chunks(h)) { row.copy_from_slice(col) }
+            let live = rows[0].len();
+            for (col, row) in strip.chunks_mut(h).zip(&rows) { col[..live].copy_from_slice(row) }
+            trsm_rlu(live, D, &mut strip, h, t, ldt);
+            for (row, col) in rows.into_iter().zip(strip.chunks(h)) { row.copy_from_slice(&col[..live]) }
         }
     });
 }
@@ -302,12 +303,12 @@ fn trsm_rlu(m: usize, n: usize, x: &mut [C], ldx: usize, t: &[C], ldt: usize) {
     // Keep an entire subtree on the worker. At most 112 scalar stages (growth
     // < 8 each) and 15 three-product updates (growth < 1024 each) preserve
     // the full-width 3M choice. Every real dot has at most 64 terms.
-    if matches!(n,64|128) && (512..=2048).contains(&m) && m % 64 == 0 && crate::pool::threads() > 1
+    if matches!(n,64|80|96|128) && (256..=2048).contains(&m) && crate::pool::threads() > 1
         && is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")
         && (0..n-1).all(|j| t[j*ldt..][j+1..n].iter().flatten().all(|v| v.abs() <= 2.))
         && x.chunks(ldx).take(n).all(|c| c[..m].iter().flatten().all(|v| v.abs() <= 1e75)) {
         let h = if m / 64 < crate::pool::threads() { 32 } else { 64 };
-        let solve = if n == 128 { row_solve::<128> } else { row_solve::<64> };
+        let solve = match n { 128 => row_solve::<128>, 96 => row_solve::<96>, 80 => row_solve::<80>, _ => row_solve::<64> };
         return solve(m, h, x, ldx, t, ldt);
     }
     if n == 8 && m >= 512 && crate::pool::threads() > 1 {
@@ -374,7 +375,7 @@ fn ztrtri(s: &mut Vec<C>, n: usize, a: &mut [C], lda: usize) {
 
 #[test]
 fn right_solve_preserves_global_range_and_minimum_pitch() {
-    for (m,n,huge) in [(512,64,false),(512,64,true),(1024,128,false),(2048,128,true),(2112,128,false)] {
+    for (m,n,huge) in [(512,64,false),(512,64,true),(1024,128,false),(2048,128,true),(2112,128,false),(301,64,false),(321,80,false),(417,96,false),(479,128,true)] {
         let (ld, dt, h) = (m+3, n+5, n/2);
         let mut t = vec![[f64::NAN;2]; (n-1)*dt+n];
         for j in 0..n { t[j*dt..][j+1..n].fill(ZERO) }

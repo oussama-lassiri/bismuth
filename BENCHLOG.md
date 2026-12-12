@@ -3399,6 +3399,26 @@ All rows compare Bismuth against 068fe9c. The exported `bench_openblas` reuses t
 | GESV | 421 | 0.903 | 0.852 | 1.060× | 3/3 | 3.02e-16 |
 | GESV | 479 | 1.219 | 1.051 | 1.160× | 3/3 | 2.6e-16 |
 
+## Row 182 (P-Z68b) finish complex right solves on partial row strips
+
+2026-12-13 · P-Z68b on 0d27731 · tested tree `6be83178ec` · load 4.97 · gate PASS 107/120 vs main · 85 tests · 17 kernels with zero spills. The gate measured 86.06 and 174.61 GFLOP/s at 2048³ on one core for f64 and f32. Ticket +9/−8 in `src/zlu.rs`.
+
+A worker copies only the remaining rows of the last strip. Its local stride stays fixed. The previous magnitude and instruction-set checks remain in force. Every update uses at most 64 terms. The 64/128-column pilot reached 1.147× (5/5 cases faster) but skipped the full 96-column solves at 421 and 479. With 80 and 96 columns also enabled, those two cases reached 1.316× (2/2 cases faster) against the pilot, beyond the additional 1.05× requirement. The size-640 check improved 1.255×. The complete change passed 400 direct strip comparisons including cancellation and extreme values, and 30 complete inversions, bit for bit on one, eight and 24 cores.
+
+The five ZGETRI targets reached **1.256× (5/5 cases faster)** against 068fe9c with a faster 335 case. The exported `bench_openblas` reuses the repository LAPACK data, OpenBLAS control, validation and 24 physical cores. Inputs reset outside the timer. Each time is the median of three process medians, with 11 calls after a warmup. Faster runs pair matching repetitions. All results, including low-utilization warnings, are retained. The first two inverse screens used L13. The table uses the exact selected production source. The real LU change is outside the complex inverse call path. The table includes two additional sizes below the five targets. Evidence is under `persistent/round5` and `persistent/results/R5{Baseall,Bothall,Extall,Finalall}{1,2,3}-24c.*`.
+
+| Operation | Size | Prior ms | New ms | Prior/new | Faster runs | Max residual |
+|---|---:|---:|---:|---:|---:|---:|
+| ZGETRI | 301 | 3.004 | 2.402 | 1.251× | 3/3 | 6.36e-16 |
+| ZGETRI | 335 | 3.791 | 3.009 | 1.260× | 3/3 | 6.08e-16 |
+| ZGETRI | 367 | 4.531 | 3.979 | 1.139× | 3/3 | 9.2e-16 |
+| ZGETRI | 421 | 5.878 | 4.220 | 1.393× | 2/3 | 1.22e-15 |
+| ZGETRI | 479 | 7.196 | 5.764 | 1.248× | 3/3 | 1.46e-15 |
+| ZGETRI | 640 | 9.513 | 7.555 | 1.259× | 3/3 | 3.44e-15 |
+| ZGETRI | 769 | 14.983 | 10.586 | 1.415× | 3/3 | 3.24e-15 |
+
+The combined build measured 1.033× over the ten real factorization and solve targets (7/10 faster), below the 1.074× measured for L13b alone. The complex change does not run in either real operation. At 301 the real solve took 6.4% longer, and at 335 the factorization took 6.0% longer. The 335 solve changed from 0.603 to 0.604 ms. Keep these cases open. The 24-core measurements include utilization warnings.
+
 ## Killed hypotheses
 
 - G27 and G27b, two trials of direct short products on incomplete tiles, one core. Each trial used three runs per build across 24 targets and eight controls. G27 gained 28.34% on the targets (+20.31% f64, +36.92% f32). The 128³ f64 control fell by 6.77%, from 68.68 to 64.03 GFLOP/s, with OpenBLAS at 69.58. G27b isolated the helper from the common driver and used the corrected fused output on edges. It gained 27.33% (+18.45% f64, +36.88% f32). The same control fell by 7.25%, from 68.65 to 63.67 GFLOP/s, with OpenBLAS at 69.59. All three G27b samples were below all three paired controls. The 128³ control bypasses the proposed path. The cause of the slowdown is unresolved. Both trials failed the 5% regression limit and stayed out of the library.

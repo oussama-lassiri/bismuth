@@ -5,6 +5,14 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-13 · Irregular solves and complex inverses
+
+On `astra-interim`, BENCHLOG rows 181–182 cover P-L13b (`0d27731`, `src/lu.rs`) and P-Z68b (tested tree `6be83178ec`, `src/zlu.rs`). Both passed the frozen gate, each with 85 release tests and all 17 kernels free of vector spills. Total changes against `main` use 107/120 lines. Public signatures, dependencies, frozen files and the shipped benchmark are unchanged. No deployment or merge to `main`.
+
+Against `068fe9c` on 24 physical cores, the combined build cut time for complex inversion from existing factors by 20.4% across the five targets (301, 335, 367, 421, 479). All five and the two additional sizes (640, 769) improved. OpenBLAS still leads in all seven cases. Real factorization and solve together saved 3.2% (7/10 faster). The 301 solve and 335 factorization regressed by about 6% and the 335 solve was essentially flat. The one-core screen ran once per build. Both changes require multiple workers. Retain the low-utilization warnings and use the fresh controls for these comparisons.
+
+Evidence is in `persistent/round5/bismuth-round5.zip`. After extraction, run `sha256sum --quiet -c SHA256SUMS`, `python3 -B report.py` and `python3 -B graph.py Final`. The archive contains the per-build receipts, supplemental harness, probe logs and release checks. The results supplement the older comparisons. The next priority is to isolate the short real preparation cost at 301 and 335 with repeated paired controls before changing scheduling again. Use shared scratch build directories and retain the result receipts.
+
 ## 2026-12-12 · Shared vectors, rectangles and remaining gaps
 
 On `astra-interim`, [BENCHLOG rows 179–180](BENCHLOG.md#row-179-p-bv1p-reuse-a-matrix-across-a-strided-batch-of-vectors) cover BV1p (`957009a`, `src/batch.rs`) and GM1 (tested tree `324c2b678c`, `src/blis.rs`). Both passed the frozen gate with 85 release tests and zero spills in 17 kernels. The final change count is 84/120 against `main`. Public signatures, dependencies, frozen files, low-level arithmetic and the shipped benchmark remain unchanged.
