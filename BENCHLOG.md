@@ -1500,7 +1500,50 @@ Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.98 / 174.72. The 384 and 576
 2026-12-12 · P-Score on ba88069 · tested tree `3ef7bf850c` · load 0.64 · gate PASS 49/120.
 Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 86.01 / 174.80. The Python 3 script scores three complete standard runs. It checks case keys, time finiteness, independent residuals, IR validation, fallback labels and worker identities. It records the input SHA-256 values, compares ratios of separate time medians, keeps maximum residuals and flags a row when any repeat was flagged. A separate cross-check matched all 110 rows in normal and reversed order, matched a planted 24-worker fallback and rejected 19 malformed inputs. Sol requested the case-set, residual and provenance checks, all now included. The benchmark executable is byte-identical to P-PH2test.
 
+## Row 147 (P-CK2) verify a double-precision LU inverse with a fresh residual
+
+2026-12-12 · P-CK2 on 6cec0dd · tested tree `1e5c2d18d3` · load 8.30 · gate PASS 47/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 86.04 / 174.75. The new opt-in `invert_f64_checked` computes a double-precision LU inverse from A and verifies a fresh f64 I−AX. The same refinement loop requires a finite raw norm below one and relative residual at most 1e-13 √n. It may rebuild the LU when a correction is needed. A finite input can still be rejected if the factorization overflows. The original mixed APIs are unchanged. The interleaved CK1 and IR11 pilot tables are under Killed hypotheses, including pure and mixed reference rows. CK2 adds an explicit finite-factor check before inversion. No performance claim from the frozen GEMM gate.
+
+The growth stress test found 1,010 initial residuals above 1e-14 corrected to target, 66 improved and verified at the acceptance tolerance, three retained initial answers and 79 failed verifications. At n=12, lower coefficients −0.99 and a last column of ones, the relative residual improved from 2.382e-14 to 4.853e-17. Sol reviewed the method and the test strategy. The optional checked benchmark will measure this implementation separately.
+
+The raw residual guard also rejected 533 finite 2×2 candidates with finite LU and inverse entries whose scaled residuals alone would have passed.
+
 ## Killed hypotheses
+
+- IR11, experimental mixed factor correction. One sweep repaired the f32 LU of PA with original f64 panels before f64 GETRI, followed by the same full f64 residual and fallback. This differs from the requested f32 first inverse, so it was evaluated only in scratch. The 2049 full-cutoff probe took the repair path with 1,664 swaps crossing blocks and independent residual 2.393e-15. Rejection, local pivots, 1e-6 perturbation, and singular and nonfinite cases passed. Three interleaved 24-core runs gained 28.03% across the two inverse rows versus the ordinary IR control but missed OpenBLAS on both median times. The measured false fallback flag means no f64 fallback, and alone cannot distinguish repair from a retry through ordinary f32 inversion. The simpler optional checked f64 route was faster on both sizes. All values below include low-utilization runs and occasional clock drops. The OpenBLAS inverse timing starts from A and excludes residual checking.
+
+**Interleaved pilot with the optional checked f64 method**
+
+24 (24c), 3 runs. Times are medians, residuals are maxima over the checked outputs. No checked output reported fallback. † marks low utilization in at least one run.
+
+| n | Operation | Precision | OpenBLAS f64 ms | Bismuth ms | Speedup | Maximum relative residual |
+|---:|:---|:---|---:|---:|---:|---:|
+| 2048 | Solve | Pure f64 † | 17.224 | 14.405 | 1.196× | 3.882e-16 |
+| 2048 | Solve | Verified IR † | 17.224 | 10.705 | 1.609× | 6.438e-16 |
+| 2048 | Inverse from A | Pure f64 † | 68.931 | 34.370 | 2.006× | 8.715e-16 |
+| 2048 | Inverse from A | Verified IR † | 68.931 | 99.590 | 0.692× | 1.422e-15 |
+| 2048 | Inverse from A | Checked f64 † | 68.931 | 62.852 | 1.097× | 8.715e-16 |
+| 4096 | Solve | Pure f64 † | 108.093 | 84.490 | 1.279× | 4.989e-16 |
+| 4096 | Solve | Verified IR † | 108.093 | 56.411 | 1.916× | 7.309e-16 |
+| 4096 | Inverse from A | Pure f64 † | 465.083 | 251.751 | 1.847× | 1.197e-15 |
+| 4096 | Inverse from A | Verified IR | 465.083 | 648.222 | 0.717× | 1.873e-15 |
+| 4096 | Inverse from A | Checked f64 † | 465.083 | 406.250 | 1.145× | 1.197e-15 |
+
+**Separate experimental factor repair binary**
+
+24 (24c), 3 runs. Times are medians, residuals are maxima over the checked outputs. No checked output reported fallback. † marks low utilization in at least one run.
+
+| n | Operation | Precision | OpenBLAS f64 ms | Bismuth ms | Speedup | Maximum relative residual |
+|---:|:---|:---|---:|---:|---:|---:|
+| 2048 | Solve | Pure f64 † | 17.394 | 14.519 | 1.198× | 3.882e-16 |
+| 2048 | Solve | Verified IR † | 17.394 | 10.861 | 1.602× | 6.438e-16 |
+| 2048 | Inverse from A | Pure f64 † | 69.919 | 34.105 | 2.050× | 8.715e-16 |
+| 2048 | Inverse from A | Experimental f32 factor repair † | 69.919 | 80.856 | 0.865× | 9.273e-16 |
+| 4096 | Solve | Pure f64 † | 106.542 | 84.593 | 1.259× | 4.989e-16 |
+| 4096 | Solve | Verified IR † | 106.542 | 55.681 | 1.913× | 7.309e-16 |
+| 4096 | Inverse from A | Pure f64 † | 466.694 | 226.862 | 2.057× | 1.197e-15 |
+| 4096 | Inverse from A | Experimental f32 factor repair | 466.694 | 487.064 | 0.958× | 1.129e-15 |
 
 - N7 and N8, sharing idle workers across simultaneous medium GEMMs. All 4,000 stress products matched in the initial comparison. About 98% of dispatches still ran solo in the eight-CPU diagnostic. With 16 simultaneous 256³ calls, median elapsed time rose from 1.634 to 1.686 ms, then from 1.637 to 1.686 ms when callers completed the first half locally. The OpenBLAS controls were 1.658 and 1.654 ms. At 8 simultaneous 512³ calls times changed from 3.860 to 3.892 ms and 3.835 to 3.824 ms against 9.929 and 10.201 ms. These are three interleaved pairs each with 24 CPUs available, one OpenBLAS worker per caller, one shared Bismuth pool. Both missed the 3% threshold. Dropped both, including the added private traversal and prefetch.
 - Z53a and Z53b, aligning complex planes on one worker. Three paired sweeps of Z53a gained 3.04% in ZGETRF but cost 0.41% in ZGETRI. At 1024, inverse time increased from 85.411 to 88.041 ms against OpenBLAS 86.483 ms. Restricting alignment to shared lower NoTrans updates matched 1,021 checks per worker setting. That gained 0.92% across ZGETRF and 0.22% across ZGETRI. The 1024 factor still took 40.339 ms against OpenBLAS 39.399 ms. Largest reported error 1.52e-13 in the restricted test. Dropped both.

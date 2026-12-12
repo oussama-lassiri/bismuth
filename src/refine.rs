@@ -318,6 +318,51 @@ pub fn invert_f64_ir(n: usize, a: &[f64]) -> Result<(Vec<f64>, f64, bool), usize
     // The identity is generated directly in residual storage.
     solve(n, n, a, &[], true)
 }
+/// Invert a packed column-major n × n matrix in f64 and check the full residual.
+/// Returns (X, ||I−AX||∞ / (||A||∞ ||X||∞ + 1)). As in [`invert_f64_ir`],
+/// the computed unscaled norm must be below one and the relative error at most
+/// 1e-13 √n. Targets 1e-14, allowing up to five f64 corrections if necessary.
+/// Err(j) identifies a zero LU pivot. Err(n) means verification failed.
+/// Finite input can still fail if factorization or inversion overflows.
+/// Panics if n² overflows or the input is too short.
+pub fn invert_f64_checked(n: usize, a: &[f64]) -> Result<(Vec<f64>, f64), usize> {
+    let nn = n.checked_mul(n).expect("bismuth::invert_f64_checked: size overflow");
+    let a = &a[..nn];
+    if n == 0 { return Ok((Vec::new(), 0.)) }
+    let na = ninf(a,n,n);
+    if !na.is_finite() { return Err(n) }
+    let (mut x, mut piv, mut fail) = (vec![0.; nn], vec![0; n], n);
+    let mut lu = Vec::new();
+    let mut solve = |r: &mut [f64], it: usize, _: f64| {
+        if it == 0 {
+            strips(r, |i, p| { p.copy_from_slice(&a[i..i+p.len()]); true });
+            if let Err(k) = getrf_f64(n,n,r,n,&mut piv) { fail = k; return false }
+            if !strips(r, |_, p| p.iter().all(|v| v.is_finite())) { return false }
+            if let Err(k) = crate::getri_f64(n,r,n,&piv) { fail = k; return false }
+        } else {
+            // GETRI overwrote the factors. Rebuild them only for a correction.
+            if lu.is_empty() {
+                lu.extend_from_slice(a);
+                if let Err(k) = getrf_f64(n,n,&mut lu,n,&mut piv) { fail = k; return false }
+            }
+            getrs_f64(NoTrans,n,n,&lu,n,&piv,r,n);
+        }
+        strips(r, |_, p| p.iter().all(|v| v.is_finite()))
+    };
+    let res = refine(n,n,a,&[],na,1.,&mut x,true,&mut solve).ok_or(fail)?;
+    Ok((x,res))
+}
+#[test]
+fn keep_verified_inverse_on_worse_correction() {
+    let (mut x, mut steps) = (vec![0.], 0);
+    let first = 1. + 256. * f64::EPSILON;
+    let err = refine(1,1,&[1.],&[],1.,1.,&mut x,true,&mut |r,it,_| {
+        steps += 1;
+        r[0] = if it == 0 { first } else { -r[0] };
+        true
+    });
+    assert_eq!((steps, x[0], err), (2, first, Some((first - 1.) / (first + 1.))));
+}
 /// Transform independent strips, retaining finite checks on every element.
 fn strips(x: &mut [f64], f: impl Fn(usize, &mut [f64]) -> bool + Sync) -> bool {
     if x.len() < 1<<18 || crate::pool::threads() == 1 { return f(0,x); }
