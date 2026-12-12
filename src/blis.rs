@@ -44,12 +44,6 @@ fn pack_into<T: Copy + From<i8>>(dst: &mut [T], src: &[T], rows: usize, kc: usiz
         for q in 0..full { dst[q * w * kc + w * p..q * w * kc + w * p + w].copy_from_slice(&col[q * w..q * w + w]); }
     }
     for (q, panel) in dst.chunks_exact_mut(w * kc).enumerate().skip(full) {
-        if q * w + w <= rows && cs == 1 { // full panel, k contiguous: walk each lane's run of kc values
-            for l in 0..w {
-                for (p, &v) in src[(q * w + l) * rs..(q * w + l) * rs + kc].iter().enumerate() { panel[w * p + l] = v; }
-            }
-            continue;
-        }
         for p in 0..kc {
             for (l, x) in panel[w * p..w * p + w].iter_mut().enumerate() {
                 *x = if q * w + l < rows { src[(q * w + l) * rs + p * cs] } else { T::from(0) };
@@ -259,18 +253,24 @@ pub(crate) fn pack_columns<T: Copy, const W: usize>(dst: &mut [T], src: &[T], kc
     }
 }
 
-/// Full parallel jobs. Copy whole A cache lines and stream packed B in output order.
-/// Keep the general packer for incomplete jobs, padding, and other source layouts.
+/// Pack full panels in groups. When K is contiguous in the source,
+/// interleave the lanes in destination order, including in a short last
+/// group. The final partial panel still needs padding.
 fn stream_pack<T: Copy + From<i8>, const W: usize>(dst: &mut [T], src: &[T], rows: usize, kc: usize, rs: usize, cs: usize) {
     let count = dst.len() / kc;
     if count <= rows && rs == 1 {
         pack_columns::<T, W>(dst, src, kc, cs);
-    } else if count <= rows && cs == 1 && W == 6 {
-        for (q, panel) in dst.chunks_exact_mut(W * kc).enumerate() {
+    } else if cs == 1 {
+        let full = count.min(rows) / W * W;
+        let (body, tail) = dst.split_at_mut(full * kc);
+        for (q, panel) in body.chunks_exact_mut(W * kc).enumerate() {
             let lanes: [&[T]; W] = core::array::from_fn(|l| &src[(q * W + l) * rs..][..kc]);
             for (p, row) in panel.as_chunks_mut::<W>().0.iter_mut().enumerate() {
                 *row = core::array::from_fn(|l| lanes[l][p]);
             }
+        }
+        if !tail.is_empty() {
+            pack_into(tail, &src[full * rs..], rows - full, kc, rs, cs, W);
         }
     } else {
         pack_into(dst, src, rows, kc, rs, cs, W);

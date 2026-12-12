@@ -2762,6 +2762,60 @@ The 147 × 173 × 153 case has a partial fourth row band for both precisions. It
 
 The frozen gate and all 81 release tests passed.
 
+## Row 172 (P-G28) interleave full transposed panels before padding the tail
+
+2026-12-12 · P-G28 on bc8e69b · tested tree `f59ca681fb` · load 2.35 · gate PASS 20/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 86.04 / 174.85. Copy full transposed A panels in groups, reading each contiguous input stream in order. The existing tail code still pads the final panel. The same safe packer serves both precisions. No allocation, kernel or reduction changed.
+
+The paired comparison used the G26 library as its control. A separate export ran 5,184 bitwise comparisons with padding and simultaneous calls on one, eight and sixteen CPUs. All 864 independent OpenBLAS checks passed. The worst error reached 1.22% of the limit.
+
+The table reports GFLOP/s before and after the change. T means transposed and N means unchanged, with the first letter describing A. The target includes TN and TT. NT is a control. The first two lines below give geometric mean changes from the previous Bismuth version.
+
+A transposed (48) +22.83% B only (24) -0.13%
+1t (24) +2.41% · 8p (24) +11.17% · 24t (24) +32.35% · f64 (36) +10.27% · f32 (36) +19.19%
+Each throughput is the median of three runs. All 12 shapes on each mask are included, with the original operation order, strides and precision. The last two columns report OpenBLAS on the candidate runs.
+
+| Cores | Shape | Inputs | f64 before | f64 after | f32 before | f32 after | OpenBLAS f64 | OpenBLAS f32 |
+|:--|:--|:--|--:|--:|--:|--:|--:|--:|
+| 1t | 93×101×64 | TN | 59.52 | 60.98 | 97.98 | 106.65 | 63.06 | 116.85 |
+| 1t | 168×107×63 | NT | 66.16 | 66.14 | 116.71 | 117.86 | 66.28 | 133.98 |
+| 1t | 257×191×257 | TT | 78.27 | 78.73 | 126.52 | 132.18 | 68.19 | 134.86 |
+| 1t | 148×214×99 | TN | 66.91 | 68.13 | 115.56 | 123.07 | 69.02 | 152.69 |
+| 1t | 103×121×220 | NT | 64.11 | 64.10 | 109.12 | 110.39 | 66.23 | 142.17 |
+| 1t | 192×177×261 | TT | 69.48 | 70.27 | 148.05 | 155.09 | 71.33 | 137.15 |
+| 1t | 224×112×208 | TN | 67.94 | 69.63 | 124.25 | 134.88 | 69.84 | 154.27 |
+| 1t | 160×333×231 | NT | 71.39 | 71.24 | 159.57 | 159.26 | 71.80 | 166.97 |
+| 1t | 207×162×352 | TT | 79.04 | 79.95 | 149.31 | 157.13 | 67.80 | 149.69 |
+| 1t | 176×592×92 | TN | 71.96 | 72.37 | 138.76 | 141.93 | 73.64 | 167.67 |
+| 1t | 544×128×171 | NT | 70.78 | 70.61 | 140.47 | 140.43 | 72.49 | 146.57 |
+| 1t | 326×191×197 | TT | 70.69 | 71.62 | 129.41 | 136.01 | 69.11 | 133.91 |
+| 8p | 93×101×64 | TN | 151.45 | 161.78 | 209.93 | 255.39 | 112.42 | 195.92 |
+| 8p | 168×107×63 | NT | 251.07 | 251.17 | 357.91 | 354.56 | 159.75 | 323.79 |
+| 8p | 257×191×257 | TT | 388.30 | 416.95 | 593.06 | 716.65 | 359.11 | 750.59 |
+| 8p | 148×214×99 | TN | 325.34 | 365.01 | 476.56 | 604.06 | 292.85 | 566.60 |
+| 8p | 103×121×220 | NT | 319.32 | 323.29 | 433.86 | 449.42 | 245.92 | 436.24 |
+| 8p | 192×177×261 | TT | 373.91 | 405.69 | 606.37 | 755.71 | 346.09 | 748.47 |
+| 8p | 224×112×208 | TN | 291.88 | 328.05 | 398.42 | 581.46 | 296.78 | 669.02 |
+| 8p | 160×333×231 | NT | 493.93 | 495.65 | 905.59 | 909.34 | 368.24 | 819.06 |
+| 8p | 207×162×352 | TT | 352.45 | 383.17 | 558.11 | 669.50 | 342.91 | 741.59 |
+| 8p | 176×592×92 | TN | 468.61 | 486.58 | 796.96 | 899.11 | 427.36 | 867.46 |
+| 8p | 544×128×171 | NT | 354.02 | 402.92 | 788.76 | 775.14 | 451.88 | 829.06 |
+| 8p | 326×191×197 | TT | 398.40 | 429.62 | 589.16 | 729.50 | 374.14 | 841.22 |
+| 24t | 93×101×64 | TN | 67.25 | 72.20 | 106.72 | 121.76 | 108.26 | 195.90 |
+| 24t | 168×107×63 | NT | 113.86 | 102.04 | 164.00 | 180.21 | 156.51 | 317.02 |
+| 24t | 257×191×257 | TT | 163.59 | 278.73 | 214.40 | 461.54 | 330.97 | 380.68 |
+| 24t | 148×214×99 | TN | 167.15 | 186.64 | 234.66 | 256.89 | 218.68 | 327.95 |
+| 24t | 103×121×220 | NT | 162.77 | 156.84 | 250.33 | 242.07 | 129.24 | 290.92 |
+| 24t | 192×177×261 | TT | 167.40 | 287.48 | 232.69 | 437.55 | 264.88 | 499.38 |
+| 24t | 224×112×208 | TN | 113.95 | 175.29 | 166.84 | 339.95 | 227.29 | 347.48 |
+| 24t | 160×333×231 | NT | 306.34 | 309.15 | 508.30 | 512.44 | 350.46 | 543.80 |
+| 24t | 207×162×352 | TT | 153.97 | 287.97 | 184.86 | 458.48 | 292.93 | 316.24 |
+| 24t | 176×592×92 | TN | 281.62 | 313.23 | 433.67 | 458.53 | 370.26 | 586.53 |
+| 24t | 544×128×171 | NT | 247.84 | 210.56 | 437.25 | 450.01 | 261.15 | 648.28 |
+| 24t | 326×191×197 | TT | 176.85 | 291.39 | 233.73 | 477.81 | 302.31 | 407.14 |
+
+The frozen gate and all 81 release tests passed.
+
 ## Killed hypotheses
 
 - G21 used the shared workspace at smaller sizes. Initial screening gained 73% across the eight-core cases and 31% across the 24-core cases but lost on small single-precision products. G22 gave groups of columns private storage instead. The repeated 30-case tests gained 210.88% on eight cores and 52.98% on 24. G24 extended the approach to transposed inputs. G25 used the available workers instead of an eight-worker limit. G25T measures the combined design against the same parent on both lists.
