@@ -17,8 +17,8 @@ pub enum Diag { NonUnit, Unit }
 
 type Gemm<T> = fn(Layout, Transpose, Transpose, usize, usize, usize, T, &[T], usize, &[T], usize, T, &mut [T], usize);
 type Tile<T> = unsafe fn(usize, *const T, usize, *const T, usize, *mut T, usize, T, T);
-type Direct<T> = (usize, Tile<T>, Tile<T>);
-/// A type's direct d = MR left leaf (8 f64, 16 f32): (forward, unit, staged op(A) as in `rec`, B, ldb, o) -> columns solved (0 = none).
+type Direct<T> = (usize, Tile<T>, Tile<T>, Leaf<T>);
+/// Direct left solve at d = 8 or d = MR: (forward, unit, staged op(A) as in `rec`, B, ldb, o) -> columns solved (0 = none).
 type Leaf<T> = fn(bool, bool, &[[T; 16]; 16], &mut [T], usize, usize) -> usize;
 thread_local! {
     static S64: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) };
@@ -43,7 +43,7 @@ pub fn trsm_f64(layout: Layout, side: Side, uplo: Uplo, transa: Transpose, diag:
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn trsm_width_f64(layout: Layout, side: Side, uplo: Uplo, transa: Transpose, diag: Diag, m: usize, n: usize,
                 alpha: f64, a: &[f64], lda: usize, b: &mut [f64], ldb: usize, width: Option<usize>) {
-    let direct: Direct<f64> = (8, crate::ukr::bismuth_ukr_f64_8x4_direct::<false>, crate::ukr::bismuth_ukr_f64_8x6_direct);
+    let direct: Direct<f64> = (8, crate::ukr::bismuth_ukr_f64_8x4_direct::<false>, crate::ukr::bismuth_ukr_f64_8x6_direct, leaf8_f64);
     S64.with(|s| trsm(crate::gemm_f64, &mut s.borrow_mut(), (layout, side, uplo, transa, diag), m, n, alpha, 1.0, Some(leaf8_f64), direct, a, lda, b, ldb, width))
 }
 
@@ -57,7 +57,7 @@ pub fn trsm_f32(layout: Layout, side: Side, uplo: Uplo, transa: Transpose, diag:
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn trsm_width_f32(layout: Layout, side: Side, uplo: Uplo, transa: Transpose, diag: Diag, m: usize, n: usize,
                 alpha: f32, a: &[f32], lda: usize, b: &mut [f32], ldb: usize, width: Option<usize>) {
-    let direct: Direct<f32> = (16, crate::ukr::bismuth_ukr_f32_16x4_direct::<false>, crate::ukr::bismuth_ukr_f32_16x6_direct);
+    let direct: Direct<f32> = (16, crate::ukr::bismuth_ukr_f32_16x4_direct::<false>, crate::ukr::bismuth_ukr_f32_16x6_direct, leaf8_f32);
     S32.with(|s| trsm(crate::gemm_f32, &mut s.borrow_mut(), (layout, side, uplo, transa, diag), m, n, alpha, 1.0, Some(leaf16_f32), direct, a, lda, b, ldb, width))
 }
 
@@ -121,7 +121,7 @@ where T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output
     if t > 1 { // rows of B are independent: each participant solves h-row strips on private contiguous scratch
         // An incomplete row tile uses packed GEMM. Keep its strips shorter than
         // the smallest target (56) whose direct update could split a long dot.
-        let cap = if ta == NoTrans && direct.is_some_and(|(mr, _, _)| o % mr != 0) { 48 } else { 64 };
+        let cap = if ta == NoTrans && direct.is_some_and(|(mr, ..)| o % mr != 0) { 48 } else { 64 };
         let h = (o / (3 * t)).clamp(16, cap) / 16 * 16;
         let cols = std::sync::Mutex::new(b.chunks_mut(ldb).take(d).map(|c| c[..o].chunks_mut(h)).collect::<Vec<_>>());
         return crate::pool::run(t, &|| { let (mut s, mut w) = (Vec::new(), Vec::new()); loop {
@@ -172,7 +172,12 @@ where T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output
         return;
     }
     let (fwd, at) = (left == lo, |i: usize, k: usize| if ta == Trans { a[k + i * lda] } else { a[i + k * lda] });
-    if let (true, true, true, Some(f)) = (left, direct.map(|x| x.0) == Some(d), o >= 4, leaf) { // stage op(A) once, all d rows
+    let tile = match direct {
+        Some((mr, ..)) if *mr == d => leaf,
+        Some((_, _, _, f)) if d == 8 && o >= 8 => Some(*f),
+        _ => None,
+    };
+    if let (true, true, Some(f)) = (left, o >= 4, tile) { // stage op(A) once, all d rows
         let mut c = [[zero; 16]; 16];
         for k in 0..d { for t in if fwd { k + 1..d } else { 0..k } { c[k][t] = at(t, k) } if !unit { c[k][k] = at(k, k) } }
         let done = f(fwd, unit, &c, b, ldb, o); // a multiple of 4; the rest (or all, if 0) takes the halving path
@@ -216,7 +221,7 @@ where T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output
     let off = |i: usize| if left { i } else { i * ldb };
     solve_strip(g, s, p, sl, o, &a[so + so * lda..], lda, &mut b[off(so)..], ldb, width);
     let blk = if lower { &a[d1..] } else { &a[d1 * lda..] }; // the only non-zero off-diagonal block
-    if let Some((mr, dir, dir6)) = direct.filter(|&(mr, _, _)|
+    if let Some((mr, dir, dir6, _)) = direct.filter(|&(mr, ..)|
         left && ta == NoTrans && ((tl % mr == 0 && o % 4 == 0 &&
             (sl <= 128 || (d <= 1024 && width > 32 && crate::pool::threads() == 1))) ||
             (sl <= 128 && tl >= mr && o >= 12 && crate::pool::threads() == 1))) {
@@ -298,7 +303,7 @@ where T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output
         // MR tiles are at least as tall as the output is wide. A shorter strip
         // (including the last partial tile) must retain that same partition.
         if o != width && ta == NoTrans && (65..=128).contains(&sl) && tl <= width && tl % 4 == 0
-            && direct.is_some_and(|(mr, _, _)| width % mr == 0) {
+            && direct.is_some_and(|(mr, ..)| width % mr == 0) {
             g(Layout::ColMajor, NoTrans, ta, o, tl, 64, zero - one, x, ldb, blk, lda, one, y, ldb);
             g(Layout::ColMajor, NoTrans, ta, o, tl, sl - 64, zero - one, &x[64*ldb..], ldb, &blk[64..], lda, one, y, ldb);
         } else {
@@ -376,14 +381,35 @@ unsafe fn bismuth_ukr_f32_8x8_sub<const FWD: bool, const UNIT: bool>(c: &[[f32;1
     for j in 0..8 { unsafe { _mm256_storeu_ps(rhs[j*8..].as_mut_ptr(), v[j]) } }
 }
 
+fn sub8(fwd: bool, unit: bool) -> unsafe fn(&[[f32; 16]; 16], usize, &mut [f32]) {
+    match (fwd, unit) {
+        (true,true) => bismuth_ukr_f32_8x8_sub::<true,true>, (true,false) => bismuth_ukr_f32_8x8_sub::<true,false>,
+        (false,true) => bismuth_ukr_f32_8x8_sub::<false,true>, (false,false) => bismuth_ukr_f32_8x8_sub::<false,false>,
+    }
+}
+
+/// Uneven recursion can reach eight rows without going through a 16-row leaf.
+fn leaf8_f32(fwd: bool, unit: bool, c: &[[f32; 16]; 16], b: &mut [f32], ldb: usize, o: usize) -> usize {
+    if !(is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")) { return 0 }
+    let sub = sub8(fwd, unit);
+    let mut tile = [0f32; 64];
+    for q in b.chunks_mut(8 * ldb).take(o / 8) {
+        // SAFETY: AVX2/FMA checked above. Eight live columns span eight rows
+        // each. The private tile holds all 64 entries and starts at row zero.
+        unsafe {
+            bismuth_ukr_f32_8x8_transpose(q, ldb, &mut tile, 8);
+            sub(c, 0, &mut tile);
+            bismuth_ukr_f32_8x8_transpose(&tile, 8, q, ldb);
+        }
+    }
+    o / 8 * 8
+}
+
 /// Solves the first `o / L * L` columns L at a time: eight pivot rows exactly as the d == 8 leaf, the other eight minus
 /// the 8-term dot of the GEMM kernel (fused per term from zero, sources ascending, then subtracted), then those eight.
 #[target_feature(enable = "avx2,fma")]
 fn group16<const L: usize>(fwd: bool, unit: bool, c: &[[f32; 16]; 16], b: &mut [f32], ldb: usize, o: usize) {
-    let sub = match (fwd, unit) {
-        (true,true) => bismuth_ukr_f32_8x8_sub::<true,true>, (true,false) => bismuth_ukr_f32_8x8_sub::<true,false>,
-        (false,true) => bismuth_ukr_f32_8x8_sub::<false,true>, (false,false) => bismuth_ukr_f32_8x8_sub::<false,false>,
-    };
+    let sub = sub8(fwd, unit);
     let (r1, r2) = if fwd { (0, 8) } else { (8, 0) };
     // Each complete group overwrites all 16 rows before substitution.
     let mut v = [[0f32; L]; 16];

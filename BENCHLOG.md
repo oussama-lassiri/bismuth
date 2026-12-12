@@ -2664,6 +2664,95 @@ On 24 physical cores the geometric mean speedup over the previous version was 1.
 
 The frozen gate and all 81 release tests passed.
 
+## Row 170 (P-T57) reuse the eight-row solve on irregular single-precision systems
+
+2026-12-12 · P-T57 on 8ecc405 · tested tree `dd1cb848b8` · load 5.09 · gate PASS 50/120.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — 85.87 / 174.68. Use the existing f32 transpose and substitution kernels when an uneven recursion reaches eight rows. Another slot in the private direct-kernel tuple selects that operation. Groups of eight columns use the AVX2/FMA implementation. Smaller tails retain their scalar order. No new kernel, heap allocation or public interface.
+
+Sol reviewed the checked spans, pivot order, scalar remainder and dispatch. All 11,904 bitwise comparisons passed at one and eight workers. The speed target was +5% geometric throughput over all 24 uneven single-core f32 solves compared with T56. The 24 f64 cases remain in the table as controls.
+
+#### Uneven systems on one core
+
+The full size range had 48 comparisons, with a 1.027× geometric mean speedup over the previous code. Bismuth led OpenBLAS on 24 before and 24 after, with 24 wins in all three trials. The candidate had 0 low-use warnings across 144 measurements.
+
+f32 had 24 comparisons, with a 1.055× geometric mean speedup over the previous code. Bismuth led OpenBLAS on 0 before and 0 after, with 0 wins in all three trials. The candidate had 0 low-use warnings across 72 measurements.
+
+f64 had 24 comparisons, with a 0.999× geometric mean speedup over the previous code. Bismuth led OpenBLAS on 24 before and 24 after, with 24 wins in all three trials. The candidate had 0 low-use warnings across 72 measurements.
+
+Times are medians of three trials in ms. Error is the largest reported by the candidate across those trials. The last column counts warnings on either library in each pair of measurements.
+
+| Operation | Size | Type | OpenBLAS before | Bismuth before | OpenBLAS after | Bismuth after | Before / after Bismuth | Error | Warnings before / after |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|
+| TRSM | 93x93 | f64 | 0.023 | 0.021 | 0.023 | 0.021 | 1.000× | 4.2e-16 | 0 / 0 |
+| TRSM | 93x93 | f32 | 0.010 | 0.019 | 0.010 | 0.017 | 1.118× | 1.1e-07 | 0 / 0 |
+| TRSM | 97x97 | f64 | 0.025 | 0.023 | 0.026 | 0.023 | 1.000× | 4.2e-16 | 0 / 0 |
+| TRSM | 97x97 | f32 | 0.010 | 0.020 | 0.010 | 0.017 | 1.176× | 1.7e-07 | 0 / 0 |
+| TRSM | 103x103 | f64 | 0.032 | 0.025 | 0.032 | 0.025 | 1.000× | 4.1e-16 | 0 / 0 |
+| TRSM | 103x103 | f32 | 0.014 | 0.024 | 0.014 | 0.021 | 1.143× | 1.7e-07 | 0 / 0 |
+| TRSM | 114x114 | f64 | 0.036 | 0.033 | 0.039 | 0.033 | 1.000× | 4.2e-16 | 0 / 0 |
+| TRSM | 114x114 | f32 | 0.016 | 0.026 | 0.016 | 0.024 | 1.083× | 2.2e-07 | 0 / 0 |
+| TRSM | 125x125 | f64 | 0.050 | 0.041 | 0.050 | 0.042 | 0.976× | 4.2e-16 | 0 / 0 |
+| TRSM | 125x125 | f32 | 0.021 | 0.031 | 0.021 | 0.030 | 1.033× | 2.2e-07 | 0 / 0 |
+| TRSM | 133x133 | f64 | 0.058 | 0.049 | 0.058 | 0.049 | 1.000× | 4.2e-16 | 0 / 0 |
+| TRSM | 133x133 | f32 | 0.024 | 0.036 | 0.024 | 0.035 | 1.029× | 2.2e-07 | 0 / 0 |
+| TRSM | 143x143 | f64 | 0.073 | 0.055 | 0.073 | 0.055 | 1.000× | 4.1e-16 | 0 / 0 |
+| TRSM | 143x143 | f32 | 0.032 | 0.042 | 0.032 | 0.040 | 1.050× | 1.7e-07 | 0 / 0 |
+| TRSM | 161x161 | f64 | 0.094 | 0.080 | 0.096 | 0.079 | 1.013× | 4.2e-16 | 0 / 0 |
+| TRSM | 161x161 | f32 | 0.039 | 0.058 | 0.039 | 0.054 | 1.074× | 2.2e-07 | 0 / 0 |
+| TRSM | 191x191 | f64 | 0.157 | 0.118 | 0.157 | 0.119 | 0.992× | 4.2e-16 | 0 / 0 |
+| TRSM | 191x191 | f32 | 0.068 | 0.091 | 0.069 | 0.082 | 1.110× | 1.7e-07 | 0 / 0 |
+| TRSM | 205x205 | f64 | 0.185 | 0.154 | 0.185 | 0.153 | 1.007× | 4.2e-16 | 0 / 0 |
+| TRSM | 205x205 | f32 | 0.076 | 0.106 | 0.076 | 0.097 | 1.093× | 2.3e-07 | 0 / 0 |
+| TRSM | 223x223 | f64 | 0.218 | 0.182 | 0.228 | 0.183 | 0.995× | 4.2e-16 | 0 / 0 |
+| TRSM | 223x223 | f32 | 0.101 | 0.127 | 0.102 | 0.119 | 1.067× | 2.3e-07 | 0 / 0 |
+| TRSM | 251x251 | f64 | 0.290 | 0.260 | 0.299 | 0.260 | 1.000× | 6.3e-16 | 0 / 0 |
+| TRSM | 251x251 | f32 | 0.138 | 0.161 | 0.138 | 0.158 | 1.019× | 2.3e-07 | 0 / 0 |
+| TRSM | 257x257 | f64 | 0.314 | 0.285 | 0.339 | 0.286 | 0.997× | 4.2e-16 | 0 / 0 |
+| TRSM | 257x257 | f32 | 0.139 | 0.168 | 0.139 | 0.167 | 1.006× | 2.3e-07 | 0 / 0 |
+| TRSM | 289x289 | f64 | 0.480 | 0.416 | 0.480 | 0.417 | 0.998× | 4.2e-16 | 0 / 0 |
+| TRSM | 289x289 | f32 | 0.190 | 0.256 | 0.192 | 0.249 | 1.028× | 2.3e-07 | 0 / 0 |
+| TRSM | 317x317 | f64 | 0.621 | 0.528 | 0.618 | 0.527 | 1.002× | 6.3e-16 | 0 / 0 |
+| TRSM | 317x317 | f32 | 0.255 | 0.331 | 0.255 | 0.317 | 1.044× | 2.3e-07 | 0 / 0 |
+| TRSM | 367x367 | f64 | 0.924 | 0.790 | 0.924 | 0.799 | 0.989× | 4.2e-16 | 0 / 0 |
+| TRSM | 367x367 | f32 | 0.402 | 0.490 | 0.401 | 0.461 | 1.063× | 2.3e-07 | 0 / 0 |
+| TRSM | 399x399 | f64 | 1.161 | 0.997 | 1.160 | 0.995 | 1.002× | 4.3e-16 | 0 / 0 |
+| TRSM | 399x399 | f32 | 0.504 | 0.601 | 0.504 | 0.564 | 1.066× | 2.3e-07 | 0 / 0 |
+| TRSM | 447x447 | f64 | 1.583 | 1.374 | 1.583 | 1.371 | 1.002× | 4.3e-16 | 0 / 0 |
+| TRSM | 447x447 | f32 | 0.698 | 0.801 | 0.697 | 0.774 | 1.035× | 3.4e-07 | 0 / 0 |
+| TRSM | 511x511 | f64 | 2.325 | 2.118 | 2.327 | 2.116 | 1.001× | 8.6e-16 | 0 / 0 |
+| TRSM | 511x511 | f32 | 1.023 | 1.126 | 1.023 | 1.122 | 1.004× | 3.4e-07 | 0 / 0 |
+| TRSM | 601x601 | f64 | 3.555 | 3.351 | 3.548 | 3.355 | 0.999× | 4.3e-16 | 0 / 0 |
+| TRSM | 601x601 | f32 | 1.561 | 1.930 | 1.562 | 1.855 | 1.040× | 2.3e-07 | 0 / 0 |
+| TRSM | 767x767 | f64 | 7.094 | 6.419 | 7.089 | 6.417 | 1.000× | 4.3e-16 | 0 / 0 |
+| TRSM | 767x767 | f32 | 3.251 | 3.684 | 3.246 | 3.583 | 1.028× | 2.3e-07 | 0 / 0 |
+| TRSM | 991x991 | f64 | 14.661 | 14.008 | 14.692 | 13.776 | 1.017× | 6.5e-16 | 0 / 0 |
+| TRSM | 991x991 | f32 | 6.820 | 7.018 | 6.788 | 7.012 | 1.001× | 2.3e-07 | 0 / 0 |
+| TRSM | 1023x1023 | f64 | 16.245 | 15.617 | 16.239 | 15.561 | 1.004× | 6.4e-16 | 0 / 0 |
+| TRSM | 1023x1023 | f32 | 7.434 | 8.041 | 7.431 | 7.922 | 1.015× | 3.5e-07 | 0 / 0 |
+| TRSM | 1031x1031 | f64 | 16.398 | 15.015 | 16.425 | 15.074 | 0.996× | 4.3e-16 | 0 / 0 |
+| TRSM | 1031x1031 | f32 | 7.654 | 8.173 | 7.659 | 8.104 | 1.009× | 3.5e-07 | 0 / 0 |
+
+#### Standard sizes on one core
+
+The full size range had 6 comparisons, with a 1.003× geometric mean speedup over the previous code. Bismuth led OpenBLAS on 3 before and 3 after, with 3 wins in all three trials. The candidate had 0 low-use warnings across 18 measurements.
+
+f32 had 3 comparisons, with a 1.003× geometric mean speedup over the previous code. Bismuth led OpenBLAS on 0 before and 0 after, with 0 wins in all three trials. The candidate had 0 low-use warnings across 9 measurements.
+
+f64 had 3 comparisons, with a 1.002× geometric mean speedup over the previous code. Bismuth led OpenBLAS on 3 before and 3 after, with 3 wins in all three trials. The candidate had 0 low-use warnings across 9 measurements.
+
+Times are medians of three trials in ms. Error is the largest reported by the candidate across those trials. The last column counts warnings on either library in each pair of measurements.
+
+| Operation | Size | Type | OpenBLAS before | Bismuth before | OpenBLAS after | Bismuth after | Before / after Bismuth | Error | Warnings before / after |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|
+| TRSM | 1024x1024 | f64 | 16.238 | 15.605 | 16.243 | 15.624 | 0.999× | 4.3e-16 | 0 / 0 |
+| TRSM | 1024x1024 | f32 | 7.205 | 7.536 | 7.213 | 7.616 | 0.989× | 2.3e-07 | 0 / 0 |
+| TRSM | 2048x2048 | f64 | 121.391 | 115.990 | 121.227 | 115.155 | 1.007× | 8.7e-16 | 0 / 0 |
+| TRSM | 2048x2048 | f32 | 53.700 | 56.158 | 53.551 | 55.143 | 1.018× | 4.7e-07 | 0 / 0 |
+| TRSM | 4096x4096 | f64 | 936.347 | 889.762 | 936.106 | 888.762 | 1.001× | 1.1e-15 | 0 / 0 |
+| TRSM | 4096x4096 | f32 | 411.829 | 426.014 | 412.853 | 425.615 | 1.001× | 4.7e-07 | 0 / 0 |
+
+The frozen gate and all 81 release tests passed.
+
 ## Killed hypotheses
 
 - G21 used the shared workspace at smaller sizes. Initial screening gained 73% across the eight-core cases and 31% across the 24-core cases but lost on small single-precision products. G22 gave groups of columns private storage instead. The repeated 30-case tests gained 210.88% on eight cores and 52.98% on 24. G24 extended the approach to transposed inputs. G25 used the available workers instead of an eight-worker limit. G25T measures the combined design against the same parent on both lists.
