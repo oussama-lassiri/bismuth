@@ -1,6 +1,8 @@
 //! 4D Wilson-Clover Dirac operator, gauge fields, and multi-RHS solvers.
 //! Conventions match openQCD 2.4.3 (chiral gamma basis, anti-periodic time BC).
 
+pub mod gauge;
+
 pub type C64 = [f64; 2];
 pub type Su3 = [[C64; 3]; 3];
 
