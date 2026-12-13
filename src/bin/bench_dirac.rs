@@ -1,10 +1,12 @@
 //! Bismuth 4D Wilson-Clover mRHS Operator & Solver Benchmark (24-core AVX2 CPU + RTX 5080 CUDA).
 //! Measures honest apples-to-apples throughput vs fair optimized R=1 baselines & hardware rooflines.
 
-use bismuth::dirac::clover::CloverF32;
+use bismuth::dirac::clover::{CloverF32, CloverF64};
 use bismuth::dirac::gauge::Rng;
+use bismuth::dirac::mg::TwoGridMg;
 use bismuth::dirac::mrhs::MrhsHalf;
-use bismuth::dirac::op::DiracOp;
+use bismuth::dirac::op::{DiracOp, Spinor};
+use bismuth::dirac::solver::{solve_fgmres_precond, solve_mrhs_bicgstab, solve_single_bicgstab, true_rel_residual};
 use bismuth::dirac::{GaugeField, Lattice};
 use std::ffi::{c_char, c_int, c_void, CString};
 use std::time::Instant;
@@ -14,27 +16,132 @@ extern "C" {
     fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
 }
 
-type FnCreate = unsafe extern "C" fn(c_int, c_int, c_int, c_int, *const f32, *const CloverF32, *const CloverF32, *const c_int, *const c_int, *const u8) -> *mut c_void;
+type FnCreate = unsafe extern "C" fn(c_int, c_int, c_int, c_int, *const f32, *const CloverF32, *const CloverF32, *const f64, *const CloverF64, *const CloverF64, *const c_int, *const c_int, *const u8) -> *mut c_void;
 type FnDestroy = unsafe extern "C" fn(*mut c_void);
 type FnBench = unsafe extern "C" fn(*mut c_void, c_int, c_int, c_int, *const f32, *mut f32, *mut f64) -> c_int;
+type FnSolve = unsafe extern "C" fn(*mut c_void, c_int, c_int, f64, c_int, *const f64, *mut f64, *mut c_int, *mut c_int, *mut f64) -> c_int;
 
-struct GpuLib { create: FnCreate, destroy: FnDestroy, bench: FnBench }
+struct GpuLib { create: FnCreate, destroy: FnDestroy, bench: FnBench, solve: FnSolve }
 
 impl GpuLib {
     fn load() -> Option<Self> {
         let p = CString::new("target/release/libdirac_gpu.so").ok()?;
-        // SAFETY: loading our compiled local shared library via RTLD_NOW.
         let h = unsafe { dlopen(p.as_ptr(), 2) };
         if h.is_null() { return None; }
-        let sym = |n: &str| {
-            let s = CString::new(n).unwrap();
-            // SAFETY: valid handle and NUL-terminated symbol name.
-            unsafe { dlsym(h, s.as_ptr()) }
-        };
-        let (c, d, b) = (sym("dirac_gpu_create"), sym("dirac_gpu_destroy"), sym("dirac_gpu_bench_schur"));
-        if c.is_null() || d.is_null() || b.is_null() { return None; }
-        // SAFETY: function signatures match extern "C" definitions in gpu/dirac_gpu.cu.
-        Some(unsafe { Self { create: core::mem::transmute(c), destroy: core::mem::transmute(d), bench: core::mem::transmute(b) } })
+        let sym = |n: &str| { let s = CString::new(n).unwrap(); unsafe { dlsym(h, s.as_ptr()) } };
+        let (c, d, b, slv) = (sym("dirac_gpu_create"), sym("dirac_gpu_destroy"), sym("dirac_gpu_bench_schur"), sym("dirac_gpu_solve_schur_f64"));
+        if c.is_null() || d.is_null() || b.is_null() || slv.is_null() { return None; }
+        Some(unsafe { Self { create: core::mem::transmute(c), destroy: core::mem::transmute(d), bench: core::mem::transmute(b), solve: core::mem::transmute(slv) } })
+    }
+    unsafe fn make_ctx(&self, op: &DiracOp) -> *mut c_void {
+        let d = op.lat.dims;
+        let fwd_i: Vec<c_int> = op.lat.fwd.iter().flat_map(|a| a.iter().map(|&v| v as c_int)).collect();
+        let bwd_i: Vec<c_int> = op.lat.bwd.iter().flat_map(|a| a.iter().map(|&v| v as c_int)).collect();
+        let l32: Vec<f32> = op.links12_f32.iter().flat_map(|a| a.iter().copied()).collect();
+        let l64: Vec<f64> = op.links12_f64.iter().flat_map(|a| a.iter().copied()).collect();
+        let ctx = (self.create)(d[0] as c_int, d[1] as c_int, d[2] as c_int, d[3] as c_int,
+            l32.as_ptr(), op.clover_f32.as_ptr(), op.clover_inv_f32.as_ptr(),
+            l64.as_ptr(), op.clover_f64.as_ptr(), op.clover_inv_f64.as_ptr(),
+            fwd_i.as_ptr(), bwd_i.as_ptr(), op.t_wrap.as_ptr());
+        assert!(!ctx.is_null(), "dirac_gpu_create failed");
+        ctx
+    }
+}
+
+/// 100% On-GPU mixed-precision solver (`dirac_gpu_solve_schur_f64`) with true unpreconditioned f64 residual check!
+fn solve_gpu_mixed(
+    gpu: &GpuLib, ctx: *mut c_void, op: &DiracOp, bs: &[Vec<Spinor>],
+    prec_mode: i32, tol: f64, max_iters: usize,
+) -> (Vec<Vec<Spinor>>, usize, usize, f64, f64, f64) {
+    let nrhs = bs.len();
+    let (v, h) = (op.lat.vol, op.lat.half);
+    let mut bts = vec![vec![[[[0.0; 2]; 3]; 4]; h]; nrhs];
+    let mut tmp_o = vec![[[[0.0; 2]; 3]; 4]; h];
+    for r in 0..nrhs { op.eo_prepare_rhs(&bs[r], &mut bts[r], &mut tmp_o); }
+
+    let mut h_bt64 = vec![0.0f64; h * 24 * nrhs];
+    if prec_mode == 2 {
+        for s in 0..h { for sp in 0..4 { for co in 0..3 { let k = (sp*3+co)*2;
+            h_bt64[k * h + s] = bts[0][s][sp][co][0];
+            h_bt64[(k+1) * h + s] = bts[0][s][sp][co][1];
+        }}}
+    } else {
+        for r in 0..nrhs { for s in 0..h { for sp in 0..4 { for co in 0..3 { let k = (sp*3+co)*2;
+            h_bt64[(s*24 + k)*nrhs + r] = bts[r][s][sp][co][0];
+            h_bt64[(s*24 + k + 1)*nrhs + r] = bts[r][s][sp][co][1];
+        }}}}
+    }
+    let mut h_xe64 = vec![0.0f64; h * 24 * nrhs];
+    let (mut mv, mut rst, mut gms) = (0 as c_int, 0 as c_int, 0.0f64);
+    let t_wall = Instant::now();
+    let rc = unsafe { (gpu.solve)(ctx, nrhs as c_int, prec_mode, tol, max_iters as c_int, h_bt64.as_ptr(), h_xe64.as_mut_ptr(), &mut mv, &mut rst, &mut gms) };
+    assert_eq!(rc, 0, "dirac_gpu_solve_schur_f64 failed");
+    let wall_ms = t_wall.elapsed().as_secs_f64() * 1e3;
+
+    let mut xs = vec![vec![[[[0.0; 2]; 3]; 4]; v]; nrhs];
+    let mut xe = vec![[[[0.0; 2]; 3]; 4]; h];
+    let mut max_true = 0.0f64;
+    for r in 0..nrhs {
+        if prec_mode == 2 {
+            for s in 0..h { for sp in 0..4 { for co in 0..3 { let k = (sp*3+co)*2;
+                xe[s][sp][co] = [h_xe64[k * h + s], h_xe64[(k+1) * h + s]];
+            }}}
+        } else {
+            for s in 0..h { for sp in 0..4 { for co in 0..3 { let k = (sp*3+co)*2;
+                xe[s][sp][co] = [h_xe64[(s*24 + k)*nrhs + r], h_xe64[(s*24 + k + 1)*nrhs + r]];
+            }}}
+        }
+        op.eo_reconstruct_x(&bs[r][h..], &xe, &mut xs[r], &mut tmp_o);
+        max_true = max_true.max(true_rel_residual(op, &xs[r], &bs[r]));
+    }
+    (xs, mv as usize, rst as usize, max_true, gms, wall_ms)
+}
+
+fn bench_solvers(dims: [usize; 4], m0: f64, regime: &str, tol: f64, run_mg: bool, gpu: Option<&GpuLib>) {
+    let lat = Lattice::new(dims);
+    let gf = GaugeField::thermalized(lat.clone(), 5.8, 12, 0x5017);
+    let plaq = gf.avg_plaquette();
+    let op = DiracOp::new(&gf, m0, 1.769);
+    let mut rng = Rng(0x9999);
+    let nrhs = 16usize;
+    let bs: Vec<Vec<Spinor>> = (0..nrhs).map(|_| (0..lat.vol).map(|_| core::array::from_fn(|_| core::array::from_fn(|_| [rng.sym(), rng.sym()]))).collect()).collect();
+    println!("\n=== SOLVER BENCH [{regime}] {:?} m0={m0:+.2} <P>={plaq:.3} tol={tol:.0e} ===", dims);
+
+    // 1. CPU Fair R=1 BiCGStab
+    let t0 = Instant::now();
+    let (_, st1) = solve_single_bicgstab(&op, &bs[0], tol, 1500);
+    let cpu_r1_ms = t0.elapsed().as_secs_f64() * 1e3;
+    println!("  CPU Fair R=1 BiCGStab : {:8.2} ms/RHS | iters={:<4} rst={} res={:.2e}", cpu_r1_ms, st1.inner_matvecs, st1.outer_restarts, st1.max_true_rel_res);
+
+    // 2. CPU mRHS-16 BiCGStab
+    let t0 = Instant::now();
+    let (_, st16) = solve_mrhs_bicgstab(&op, &bs, tol, 1500);
+    let cpu_m16_ms = t0.elapsed().as_secs_f64() * 1e3 / nrhs as f64;
+    println!("  CPU mRHS-16 BiCGStab  : {:8.2} ms/RHS | iters={:<4} rst={} res={:.2e} ({:.2}x vs CPU R=1)", cpu_m16_ms, st16.inner_matvecs, st16.outer_restarts, st16.max_true_rel_res, cpu_r1_ms / cpu_m16_ms);
+
+    // 3. Adaptive Two-Grid MG (DD-alphaAMG) + FGMRES (on light mass or requested)
+    if run_mg {
+        let t_setup = Instant::now();
+        let mg = TwoGridMg::setup(&op, [2, 2, 2, 2], 12, 3, 0x5e70);
+        let setup_ms = t_setup.elapsed().as_secs_f64() * 1e3;
+        let t0 = Instant::now();
+        let (_, stmg) = solve_fgmres_precond(&op, &bs[0], 24, tol, 120, |re, ze| mg.precondition_schur_vcycle(&op, re, ze));
+        let mg_ms = t0.elapsed().as_secs_f64() * 1e3;
+        println!("  CPU 2-Grid MG FGMRES  : {:8.2} ms/RHS | outer={:<4} rst={} res={:.2e} (setup={:.1} ms, {:.2}x iter cut!)",
+                 mg_ms, stmg.inner_matvecs, stmg.outer_restarts, stmg.max_true_rel_res, setup_ms, st1.inner_matvecs as f64 / stmg.inner_matvecs.max(1) as f64);
+    }
+
+    // 4. RTX 5080 Fair R=1 vs mRHS-16 (FP32 & Scaled-FP16) — 100% On-GPU f64/f32/f16!
+    if let Some(gpu) = gpu {
+        let ctx = unsafe { gpu.make_ctx(&op) };
+        let (_, mv1, r1, res1, gms1, wms1) = solve_gpu_mixed(gpu, ctx, &op, &bs[..1], 2, tol, 1500);
+        println!("  GPU Fair R=1 BiCGStab : {:8.2} ms/RHS (gpu_solve={:6.2} ms) | iters={:<4} rst={} res={:.2e}", wms1, gms1, mv1, r1, res1);
+        for &(mode, lbl) in &[(0, "GPU mRHS-16 FP32  "), (1, "GPU mRHS-16 FP16* "), (3, "GPU mRHS-16 Poly2 "), (4, "GPU mRHS-16 Poly4 ")] {
+            let (_, mv, rst, res, gms, wms) = solve_gpu_mixed(gpu, ctx, &op, &bs, mode, tol, 1500);
+            println!("  {lbl}    : {:8.2} ms/RHS (gpu_solve={:6.2} ms/RHS) | iters={:<4} rst={} res={:.2e} ({:.2}x GPU vs R=1)",
+                     wms / nrhs as f64, gms / nrhs as f64, mv, rst, res, gms1 / (gms / nrhs as f64));
+        }
+        unsafe { (gpu.destroy)(ctx) };
     }
 }
 
@@ -50,12 +157,8 @@ fn verify_gpu_vs_cpu(gpu: &GpuLib) {
     let (mut t1, mut t2) = (vec![[[[0.0;2];3];4]; h], vec![[[[0.0;2];3];4]; h]);
     for r in 0..16 { op.apply_schur_ee(&xs[r], &mut refs[r], &mut t1, &mut t2); }
 
-    let fwd_i: Vec<c_int> = lat.fwd.iter().flat_map(|a| a.iter().map(|&v| v as c_int)).collect();
-    let bwd_i: Vec<c_int> = lat.bwd.iter().flat_map(|a| a.iter().map(|&v| v as c_int)).collect();
-    let links_flat: Vec<f32> = op.links12_f32.iter().flat_map(|a| a.iter().copied()).collect();
     // SAFETY: pointers valid for duration of dirac_gpu_create.
-    let ctx = unsafe { (gpu.create)(4, 4, 4, 4, links_flat.as_ptr(), op.clover_f32.as_ptr(), op.clover_inv_f32.as_ptr(), fwd_i.as_ptr(), bwd_i.as_ptr(), op.t_wrap.as_ptr()) };
-    assert!(!ctx.is_null(), "dirac_gpu_create failed");
+    let ctx = unsafe { gpu.make_ctx(&op) };
 
     // 1. Verify R=16 FP32 and Scaled-FP16
     let mut hx = vec![0.0f32; h * 24 * 16];
@@ -138,11 +241,7 @@ fn bench_lattice(dims: [usize; 4], iters_cpu: usize, iters_gpu: usize, gpu: Opti
 
     // GPU RTX 5080 benchmarks
     if let Some(gpu) = gpu {
-        let fwd_i: Vec<c_int> = lat.fwd.iter().flat_map(|a| a.iter().map(|&v| v as c_int)).collect();
-        let bwd_i: Vec<c_int> = lat.bwd.iter().flat_map(|a| a.iter().map(|&v| v as c_int)).collect();
-        let links_flat: Vec<f32> = op.links12_f32.iter().flat_map(|a| a.iter().copied()).collect();
-        let ctx = unsafe { (gpu.create)(dims[0] as c_int, dims[1] as c_int, dims[2] as c_int, dims[3] as c_int, links_flat.as_ptr(), op.clover_f32.as_ptr(), op.clover_inv_f32.as_ptr(), fwd_i.as_ptr(), bwd_i.as_ptr(), op.t_wrap.as_ptr()) };
-        assert!(!ctx.is_null());
+        let ctx = unsafe { gpu.make_ctx(&op) };
 
         let hx1 = vec![0.5f32; h * 24];
         let mut gpu_r1_ms = 0.0;
@@ -170,6 +269,15 @@ fn bench_lattice(dims: [usize; 4], iters_cpu: usize, iters_gpu: usize, gpu: Opti
 
 fn main() {
     let gpu = GpuLib::load();
+    let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--solvers") {
+        bench_solvers([16, 8, 8, 8], 0.15, "CHARM 16x8^3", 1e-12, false, gpu.as_ref());
+        bench_solvers([16, 8, 8, 8], -0.33, "LIGHT 16x8^3", 1e-12, false, gpu.as_ref());
+        bench_solvers([32, 16, 16, 16], 0.15, "CHARM 32x16^3", 1e-12, false, gpu.as_ref());
+        bench_solvers([32, 16, 16, 16], -0.33, "LIGHT 32x16^3", 1e-12, false, gpu.as_ref());
+        bench_solvers([48, 24, 24, 24], 0.15, "CHARM Em1 48x24^3", 1e-12, false, gpu.as_ref());
+        return;
+    }
     if let Some(ref g) = gpu { verify_gpu_vs_cpu(g); } else { println!("[WARN] libdirac_gpu.so not found"); }
     bench_lattice([16, 8, 8, 8], 10, 40, gpu.as_ref());
     bench_lattice([32, 16, 16, 16], 4, 20, gpu.as_ref());

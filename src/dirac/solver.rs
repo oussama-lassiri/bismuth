@@ -6,6 +6,14 @@
 use super::mrhs::MrhsHalf;
 use super::op::{DiracOp, Spinor};
 use super::{cadd, cconj, cmul, csub, C64};
+use crate::pool;
+use core::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
+
+#[derive(Clone, Copy)] struct SyncPtr<T>(*mut T);
+impl<T> SyncPtr<T> { #[inline(always)] fn ptr(self) -> *mut T { self.0 } }
+unsafe impl<T> Send for SyncPtr<T> {}
+unsafe impl<T> Sync for SyncPtr<T> {}
 
 #[derive(Clone, Debug)]
 pub struct SolveStats {
@@ -143,40 +151,78 @@ pub fn solve_single_bicgstab(op: &DiracOp, b: &[Spinor], tol: f64, max_iters: us
 }
 
 fn dot_mrhs(a: &[MrhsHalf<f32, 8>], b: &[MrhsHalf<f32, 8>], r_cnt: usize) -> Vec<C64> {
-    let mut out = vec![[0.0f64; 2]; r_cnt];
-    for (ti, (ta, tb)) in a.iter().zip(b).enumerate() {
-        let base_r = ti * 8;
-        let lim = (r_cnt - base_r).min(8);
-        for s in 0..ta.half {
-            let off = s * 192;
-            for kc in 0..12 {
-                let re_o = off + kc * 16;
-                let im_o = re_o + 8;
-                for l in 0..lim {
-                    let (ar, ai, br, bi) = (ta.data[re_o+l] as f64, ta.data[im_o+l] as f64, tb.data[re_o+l] as f64, tb.data[im_o+l] as f64);
-                    out[base_r + l][0] += ar*br + ai*bi;
-                    out[base_r + l][1] += ar*bi - ai*br;
+    let h = a[0].half;
+    let nthr = if h >= 256 { pool::threads() } else { 1 };
+    let next = AtomicUsize::new(0);
+    let acc = Mutex::new(vec![[0.0f64; 2]; r_cnt]);
+    let chunk = 256usize;
+    pool::run(nthr, &|| {
+        let mut loc = vec![[0.0f64; 2]; r_cnt];
+        loop {
+            let s0 = next.fetch_add(chunk, Ordering::Relaxed);
+            if s0 >= h { break; }
+            let s1 = (s0 + chunk).min(h);
+            for (ti, (ta, tb)) in a.iter().zip(b).enumerate() {
+                let br = ti * 8; let lim = (r_cnt - br).min(8);
+                for s in s0..s1 {
+                    let off = s * 192;
+                    for kc in 0..12 {
+                        let (ro, io) = (off + kc * 16, off + kc * 16 + 8);
+                        for l in 0..lim {
+                            let (ar, ai, brv, biv) = (ta.data[ro+l] as f64, ta.data[io+l] as f64, tb.data[ro+l] as f64, tb.data[io+l] as f64);
+                            loc[br + l][0] += ar*brv + ai*biv;
+                            loc[br + l][1] += ar*biv - ai*brv;
+                        }
+                    }
                 }
             }
         }
-    }
-    out
+        let mut g = acc.lock().unwrap();
+        for r in 0..r_cnt { g[r][0] += loc[r][0]; g[r][1] += loc[r][1]; }
+    });
+    acc.into_inner().unwrap()
 }
 
 fn norm2_mrhs(a: &[MrhsHalf<f32, 8>], r_cnt: usize) -> Vec<f64> {
-    let mut out = vec![0.0f64; r_cnt];
-    for (ti, ta) in a.iter().enumerate() {
-        let base_r = ti * 8;
-        let lim = (r_cnt - base_r).min(8);
-        for s in 0..ta.half {
-            let off = s * 192;
-            for k in 0..24 {
-                let o = off + k * 8;
-                for l in 0..lim { let v = ta.data[o + l] as f64; out[base_r + l] += v * v; }
+    let h = a[0].half;
+    let nthr = if h >= 256 { pool::threads() } else { 1 };
+    let next = AtomicUsize::new(0);
+    let acc = Mutex::new(vec![0.0f64; r_cnt]);
+    let chunk = 256usize;
+    pool::run(nthr, &|| {
+        let mut loc = vec![0.0f64; r_cnt];
+        loop {
+            let s0 = next.fetch_add(chunk, Ordering::Relaxed);
+            if s0 >= h { break; }
+            let s1 = (s0 + chunk).min(h);
+            for (ti, ta) in a.iter().enumerate() {
+                let br = ti * 8; let lim = (r_cnt - br).min(8);
+                for s in s0..s1 {
+                    let off = s * 192;
+                    for k in 0..24 {
+                        let o = off + k * 8;
+                        for l in 0..lim { let v = ta.data[o + l] as f64; loc[br + l] += v * v; }
+                    }
+                }
             }
         }
-    }
-    out
+        let mut g = acc.lock().unwrap();
+        for r in 0..r_cnt { g[r] += loc[r]; }
+    });
+    acc.into_inner().unwrap()
+}
+
+fn par_mrhs_sites<F: Fn(usize, usize) + Sync>(h: usize, f: F) {
+    let nthr = if h >= 256 { pool::threads() } else { 1 };
+    let next = AtomicUsize::new(0);
+    let chunk = 256usize;
+    pool::run(nthr, &|| {
+        loop {
+            let s0 = next.fetch_add(chunk, Ordering::Relaxed);
+            if s0 >= h { break; }
+            f(s0, (s0 + chunk).min(h));
+        }
+    });
 }
 
 /// Multi-RHS even-odd mixed-precision BiCGStab on 24 cores (`R` RHS packed in `W=8` AVX2 tiles).
@@ -188,7 +234,7 @@ pub fn solve_mrhs_bicgstab(op: &DiracOp, bs: &[Vec<Spinor>], tol: f64, max_iters
     let mut xs = vec![vec![[[[0.0; 2]; 3]; 4]; v]; nrhs];
     let mut xes = vec![vec![[[[0.0; 2]; 3]; 4]; h]; nrhs];
     let mut bts = vec![vec![[[[0.0; 2]; 3]; 4]; h]; nrhs];
-    let (mut tmp_o, mut tmp_o2) = (vec![[[[0.0;2];3];4]; h], vec![[[[0.0;2];3];4]; h]);
+    let mut tmp_o = vec![[[[0.0;2];3];4]; h];
     let mut bns = vec![0.0; nrhs];
     for r in 0..nrhs {
         op.eo_prepare_rhs(&bs[r], &mut bts[r], &mut tmp_o);
@@ -197,6 +243,7 @@ pub fn solve_mrhs_bicgstab(op: &DiracOp, bs: &[Vec<Spinor>], tol: f64, max_iters
 
     let mk = || -> Vec<MrhsHalf<f32, 8>> { (0..nb).map(|_| MrhsHalf::<f32, 8>::zeros(h)).collect() };
     let (mut r_v, mut r0_v, mut p_v, mut vv_v, mut s_v, mut t_v, mut dx_v, mut to_v) = (mk(), mk(), mk(), mk(), mk(), mk(), mk(), mk());
+    let (mut x64, mut y64, mut o64) = (MrhsHalf::<f64, 4>::zeros(h), MrhsHalf::<f64, 4>::zeros(h), MrhsHalf::<f64, 4>::zeros(h));
     let mut re64 = vec![vec![[[[0.0;2];3];4]; h]; nrhs];
     let (mut matvecs, mut restarts) = (0usize, 0usize);
     let mut active = vec![true; nrhs];
@@ -205,9 +252,18 @@ pub fn solve_mrhs_bicgstab(op: &DiracOp, bs: &[Vec<Spinor>], tol: f64, max_iters
         restarts += 1;
         let mut scales = vec![1.0; nrhs];
         let mut max_rel = 0.0f64;
+        // 24-core AVX2 f64 W=4 outer Schur residual!
+        for b0 in (0..nrhs).step_by(4) {
+            let lim = (nrhs - b0).min(4);
+            if (0..lim).all(|k| !active[b0 + k]) { continue; }
+            let xrefs: Vec<&[Spinor]> = (0..lim).map(|k| xes[b0 + k].as_slice()).collect();
+            x64.pack_from(&xrefs);
+            op.apply_schur_f64_w4(&x64, &mut y64, &mut o64);
+            let mut rmut: Vec<&mut [Spinor]> = re64[b0..b0 + lim].iter_mut().map(|v| v.as_mut_slice()).collect();
+            y64.unpack_to(&mut rmut);
+        }
         for r in 0..nrhs {
             if !active[r] { continue; }
-            op.apply_schur_ee(&xes[r], &mut re64[r], &mut tmp_o, &mut tmp_o2);
             let mut rn2 = 0.0;
             for i in 0..h { for sp in 0..4 { for co in 0..3 {
                 let d = csub(bts[r][i][sp][co], re64[r][i][sp][co]);
@@ -257,24 +313,33 @@ pub fn solve_mrhs_bicgstab(op: &DiracOp, bs: &[Vec<Spinor>], tol: f64, max_iters
                 beta[r] = cmul(cdiv(rho_new[r], rho[r]), cdiv(alpha[r], omega[r]));
             }
             if inner_act.iter().all(|&a| !a) { break; }
-            for ti in 0..nb {
-                let br = ti * 8; let lim = (nrhs - br).min(8);
-                for s in 0..h {
-                    let off = s * 192;
-                    for kc in 0..12 {
-                        let (ro, io) = (off + kc*16, off + kc*16 + 8);
-                        for l in 0..lim {
-                            let r = br + l;
-                            if !inner_act[r] { p_v[ti].data[ro+l] = 0.0; p_v[ti].data[io+l] = 0.0; continue; }
-                            let (om, bt_) = (omega[r], beta[r]);
-                            let pr = p_v[ti].data[ro+l] as f64 - (om[0]*vv_v[ti].data[ro+l] as f64 - om[1]*vv_v[ti].data[io+l] as f64);
-                            let pi = p_v[ti].data[io+l] as f64 - (om[0]*vv_v[ti].data[io+l] as f64 + om[1]*vv_v[ti].data[ro+l] as f64);
-                            p_v[ti].data[ro+l] = (r_v[ti].data[ro+l] as f64 + bt_[0]*pr - bt_[1]*pi) as f32;
-                            p_v[ti].data[io+l] = (r_v[ti].data[io+l] as f64 + bt_[0]*pi + bt_[1]*pr) as f32;
+            let p_ptrs: Vec<SyncPtr<f32>> = p_v.iter_mut().map(|v| SyncPtr(v.data.as_mut_ptr())).collect();
+            let r_ptrs: Vec<SyncPtr<f32>> = r_v.iter().map(|v| SyncPtr(v.data.as_ptr() as *mut f32)).collect();
+            let v_ptrs: Vec<SyncPtr<f32>> = vv_v.iter().map(|v| SyncPtr(v.data.as_ptr() as *mut f32)).collect();
+            par_mrhs_sites(h, |s0, s1| {
+                for ti in 0..nb {
+                    let br = ti * 8; let lim = (nrhs - br).min(8);
+                    let (pp, rp, vp) = (p_ptrs[ti].ptr(), r_ptrs[ti].ptr(), v_ptrs[ti].ptr());
+                    for s in s0..s1 {
+                        let off = s * 192;
+                        for kc in 0..12 {
+                            let (ro, io) = (off + kc*16, off + kc*16 + 8);
+                            for l in 0..lim {
+                                let r = br + l;
+                                // SAFETY: disjoint [s0, s1) site slices across threads.
+                                unsafe {
+                                    if !inner_act[r] { *pp.add(ro+l) = 0.0; *pp.add(io+l) = 0.0; continue; }
+                                    let (om, bt_) = (omega[r], beta[r]);
+                                    let pr = *pp.add(ro+l) as f64 - (om[0]*(*vp.add(ro+l) as f64) - om[1]*(*vp.add(io+l) as f64));
+                                    let pi = *pp.add(io+l) as f64 - (om[0]*(*vp.add(io+l) as f64) + om[1]*(*vp.add(ro+l) as f64));
+                                    *pp.add(ro+l) = (*rp.add(ro+l) as f64 + bt_[0]*pr - bt_[1]*pi) as f32;
+                                    *pp.add(io+l) = (*rp.add(io+l) as f64 + bt_[0]*pi + bt_[1]*pr) as f32;
+                                }
+                            }
                         }
                     }
                 }
-            }
+            });
             op.apply_schur_batch_f32(&p_v, &mut vv_v, &mut to_v);
             matvecs += 1;
             let r0v = dot_mrhs(&r0_v, &vv_v, nrhs);
@@ -283,38 +348,55 @@ pub fn solve_mrhs_bicgstab(op: &DiracOp, bs: &[Vec<Spinor>], tol: f64, max_iters
                 if r0v[r][0].hypot(r0v[r][1]) < 1e-30 { inner_act[r] = false; alpha[r] = [0.0, 0.0]; continue; }
                 alpha[r] = cdiv(rho_new[r], r0v[r]);
             }
-            for ti in 0..nb {
-                let br = ti * 8; let lim = (nrhs - br).min(8);
-                for s in 0..h {
-                    let off = s * 192;
-                    for kc in 0..12 {
-                        let (ro, io) = (off + kc*16, off + kc*16 + 8);
-                        for l in 0..lim {
-                            let r = br + l; let al = alpha[r];
-                            s_v[ti].data[ro+l] = (r_v[ti].data[ro+l] as f64 - (al[0]*vv_v[ti].data[ro+l] as f64 - al[1]*vv_v[ti].data[io+l] as f64)) as f32;
-                            s_v[ti].data[io+l] = (r_v[ti].data[io+l] as f64 - (al[0]*vv_v[ti].data[io+l] as f64 + al[1]*vv_v[ti].data[ro+l] as f64)) as f32;
+            let s_ptrs: Vec<SyncPtr<f32>> = s_v.iter_mut().map(|v| SyncPtr(v.data.as_mut_ptr())).collect();
+            let r_ptrs: Vec<SyncPtr<f32>> = r_v.iter().map(|v| SyncPtr(v.data.as_ptr() as *mut f32)).collect();
+            let v_ptrs: Vec<SyncPtr<f32>> = vv_v.iter().map(|v| SyncPtr(v.data.as_ptr() as *mut f32)).collect();
+            par_mrhs_sites(h, |s0, s1| {
+                for ti in 0..nb {
+                    let br = ti * 8; let lim = (nrhs - br).min(8);
+                    let (sp_, rp, vp) = (s_ptrs[ti].ptr(), r_ptrs[ti].ptr(), v_ptrs[ti].ptr());
+                    for s in s0..s1 {
+                        let off = s * 192;
+                        for kc in 0..12 {
+                            let (ro, io) = (off + kc*16, off + kc*16 + 8);
+                            for l in 0..lim {
+                                let r = br + l; let al = alpha[r];
+                                // SAFETY: disjoint [s0, s1) site slices.
+                                unsafe {
+                                    *sp_.add(ro+l) = (*rp.add(ro+l) as f64 - (al[0]*(*vp.add(ro+l) as f64) - al[1]*(*vp.add(io+l) as f64))) as f32;
+                                    *sp_.add(io+l) = (*rp.add(io+l) as f64 - (al[0]*(*vp.add(io+l) as f64) + al[1]*(*vp.add(ro+l) as f64))) as f32;
+                                }
+                            }
                         }
                     }
                 }
-            }
+            });
             let sn = norm2_mrhs(&s_v, nrhs);
             let mut need_t = false;
             for r in 0..nrhs {
                 if inner_act[r] && sn[r].sqrt() > inner_target { need_t = true; }
             }
             if !need_t {
-                for ti in 0..nb {
-                    let br = ti * 8; let lim = (nrhs - br).min(8);
-                    for s in 0..h { let off = s * 192; for kc in 0..12 {
-                        let (ro, io) = (off + kc*16, off + kc*16 + 8);
-                        for l in 0..lim {
-                            let r = br + l; if !inner_act[r] { continue; }
-                            let al = alpha[r];
-                            dx_v[ti].data[ro+l] = (dx_v[ti].data[ro+l] as f64 + al[0]*p_v[ti].data[ro+l] as f64 - al[1]*p_v[ti].data[io+l] as f64) as f32;
-                            dx_v[ti].data[io+l] = (dx_v[ti].data[io+l] as f64 + al[0]*p_v[ti].data[io+l] as f64 + al[1]*p_v[ti].data[ro+l] as f64) as f32;
-                        }
-                    }}
-                }
+                let dx_ptrs: Vec<SyncPtr<f32>> = dx_v.iter_mut().map(|v| SyncPtr(v.data.as_mut_ptr())).collect();
+                let p_ptrs: Vec<SyncPtr<f32>> = p_v.iter().map(|v| SyncPtr(v.data.as_ptr() as *mut f32)).collect();
+                par_mrhs_sites(h, |s0, s1| {
+                    for ti in 0..nb {
+                        let br = ti * 8; let lim = (nrhs - br).min(8);
+                        let (dxp, pp) = (dx_ptrs[ti].ptr(), p_ptrs[ti].ptr());
+                        for s in s0..s1 { let off = s * 192; for kc in 0..12 {
+                            let (ro, io) = (off + kc*16, off + kc*16 + 8);
+                            for l in 0..lim {
+                                let r = br + l; if !inner_act[r] { continue; }
+                                let al = alpha[r];
+                                // SAFETY: disjoint [s0, s1) site slices.
+                                unsafe {
+                                    *dxp.add(ro+l) = (*dxp.add(ro+l) as f64 + al[0]*(*pp.add(ro+l) as f64) - al[1]*(*pp.add(io+l) as f64)) as f32;
+                                    *dxp.add(io+l) = (*dxp.add(io+l) as f64 + al[0]*(*pp.add(io+l) as f64) + al[1]*(*pp.add(ro+l) as f64)) as f32;
+                                }
+                            }
+                        }}
+                    }
+                });
                 break;
             }
             op.apply_schur_batch_f32(&s_v, &mut t_v, &mut to_v);
@@ -326,20 +408,32 @@ pub fn solve_mrhs_bicgstab(op: &DiracOp, bs: &[Vec<Spinor>], tol: f64, max_iters
                 if sn[r].sqrt() <= inner_target || tt[r] < 1e-30 { omega[r] = [0.0, 0.0]; }
                 else { omega[r] = [ts[r][0] / tt[r], ts[r][1] / tt[r]]; }
             }
-            for ti in 0..nb {
-                let br = ti * 8; let lim = (nrhs - br).min(8);
-                for s in 0..h { let off = s * 192; for kc in 0..12 {
-                    let (ro, io) = (off + kc*16, off + kc*16 + 8);
-                    for l in 0..lim {
-                        let r = br + l; if !inner_act[r] { continue; }
-                        let (al, om) = (alpha[r], omega[r]);
-                        dx_v[ti].data[ro+l] = (dx_v[ti].data[ro+l] as f64 + al[0]*p_v[ti].data[ro+l] as f64 - al[1]*p_v[ti].data[io+l] as f64 + om[0]*s_v[ti].data[ro+l] as f64 - om[1]*s_v[ti].data[io+l] as f64) as f32;
-                        dx_v[ti].data[io+l] = (dx_v[ti].data[io+l] as f64 + al[0]*p_v[ti].data[io+l] as f64 + al[1]*p_v[ti].data[ro+l] as f64 + om[0]*s_v[ti].data[io+l] as f64 + om[1]*s_v[ti].data[ro+l] as f64) as f32;
-                        r_v[ti].data[ro+l] = (s_v[ti].data[ro+l] as f64 - (om[0]*t_v[ti].data[ro+l] as f64 - om[1]*t_v[ti].data[io+l] as f64)) as f32;
-                        r_v[ti].data[io+l] = (s_v[ti].data[io+l] as f64 - (om[0]*t_v[ti].data[io+l] as f64 + om[1]*t_v[ti].data[ro+l] as f64)) as f32;
-                    }
-                }}
-            }
+            let dx_ptrs: Vec<SyncPtr<f32>> = dx_v.iter_mut().map(|v| SyncPtr(v.data.as_mut_ptr())).collect();
+            let r_ptrs: Vec<SyncPtr<f32>> = r_v.iter_mut().map(|v| SyncPtr(v.data.as_mut_ptr())).collect();
+            let p_ptrs: Vec<SyncPtr<f32>> = p_v.iter().map(|v| SyncPtr(v.data.as_ptr() as *mut f32)).collect();
+            let s_ptrs: Vec<SyncPtr<f32>> = s_v.iter().map(|v| SyncPtr(v.data.as_ptr() as *mut f32)).collect();
+            let t_ptrs: Vec<SyncPtr<f32>> = t_v.iter().map(|v| SyncPtr(v.data.as_ptr() as *mut f32)).collect();
+            par_mrhs_sites(h, |s0, s1| {
+                for ti in 0..nb {
+                    let br = ti * 8; let lim = (nrhs - br).min(8);
+                    let (dxp, rp, pp, sp_, tp) = (dx_ptrs[ti].ptr(), r_ptrs[ti].ptr(), p_ptrs[ti].ptr(), s_ptrs[ti].ptr(), t_ptrs[ti].ptr());
+                    for s in s0..s1 { let off = s * 192; for kc in 0..12 {
+                        let (ro, io) = (off + kc*16, off + kc*16 + 8);
+                        for l in 0..lim {
+                            let r = br + l; if !inner_act[r] { continue; }
+                            let (al, om) = (alpha[r], omega[r]);
+                            // SAFETY: disjoint [s0, s1) site slices.
+                            unsafe {
+                                let (pr, pi, sr, si, tr, ti_) = (*pp.add(ro+l) as f64, *pp.add(io+l) as f64, *sp_.add(ro+l) as f64, *sp_.add(io+l) as f64, *tp.add(ro+l) as f64, *tp.add(io+l) as f64);
+                                *dxp.add(ro+l) = (*dxp.add(ro+l) as f64 + al[0]*pr - al[1]*pi + om[0]*sr - om[1]*si) as f32;
+                                *dxp.add(io+l) = (*dxp.add(io+l) as f64 + al[0]*pi + al[1]*pr + om[0]*si + om[1]*sr) as f32;
+                                *rp.add(ro+l) = (sr - (om[0]*tr - om[1]*ti_)) as f32;
+                                *rp.add(io+l) = (si - (om[0]*ti_ + om[1]*tr)) as f32;
+                            }
+                        }
+                    }}
+                }
+            });
             let rn = norm2_mrhs(&r_v, nrhs);
             for r in 0..nrhs {
                 if !inner_act[r] { continue; }
