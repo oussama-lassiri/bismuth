@@ -3587,6 +3587,14 @@ In a separate experiment the host used a three-product spin identity. With the c
 
 For these 800-dimensional inputs, all 2,646 complex values were checked against independent dense references. The public 8⁴ sample and simplified input preparation support a comparison of the connected contraction only. No production calculation or team implementation was timed. The three-run general gate on this tree led in 24/26 throughput rows. At 1,024 and 2,048 on eight performance cores, f32 reached 99.7% and 99.4% of OpenBLAS. The original host logs, including variation and thermal readings, are in `persistent/stream` under `finish`, `independent`, `sixfinish`, `regular-final`, `fusion`, `logs` and `receipt`.
 
+## Row 194 (MC9) finish projection tiles on the worker
+
+2026-12-13 on `e3694af`, tested tree `4ac2cad251`, initial load 1.51. One file, `src/complex.rs`, +58/−57. Frozen gate and `scripts/gate_mt.sh 664` passed (550 cumulative lines, 89 tests, 17 spill-free kernel checks). One-core 2048³ measured 85.60 and 174.97 GFLOP/s for f64 and f32. The three-run medians were 86.00 and 174.96. The 115 changed lines fit the per-ticket limit.
+
+The row 193 connected table (n=800, 21×21, 24 physical CPU cores) took 64.111, 62.859 and 63.331 ms after warmup. The median of 63.331 ms gives 941.12 useful GFLOP/s and 11.34% more tables/s than row 193. Against the interleaved baseline at 69.796 ms that is +10.21%. First-call medians were 119.337 ms before and 82.785 ms after. Median peak process memory fell from 445.1 to 392.4 MiB. Both used 274.5 MiB of caller workspace.
+
+Each worker now completes both balanced reductions into a private tile before writing its results. This removes the shared partial-product array. The three tables matched the previous implementation byte for byte. Additional checks at 1, 8 and 16 CPUs exercised partial panels, cancellation and fallback. See `persistent/flow/local24`, `qa/Local.boundary*` and `receipt/P-Local.*`. Two preliminary runs were interrupted by edits to the scratch launch scripts. The timing campaign above used the final scripts and fresh output paths.
+
 ## Killed hypotheses
 
 - Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.

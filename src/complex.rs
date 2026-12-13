@@ -655,20 +655,20 @@ pub enum MesonOp<'a> {
 }
 const CHUNK: usize = 4096; // trace-index elements per final-stage product
 const NC: usize = 204; const GP: usize = 2; const NB: usize = 16; // JC slab columns (multiple of 6), 8-row panels per IC job, operators per batch
-/// Fast stage 1 (private), BLIS order per batch of at most NB `Paired`/`Cross` operators: JC slabs of NC columns, the real driver's
-/// balanced K groups (at most 384) as PC, shared 3M B planes of both banks packed once per (JC, PC), then IC jobs per (operator, 16
-/// rows of H) pack A once and run JR/IR over both row blocks. Partial planes persist across PC in scratch (beta 0, then 1); in the
-/// last PC the same IC job combines its tiles and stores them into its own disjoint slices of the operator's `dst` (`U = op F` for
-/// sinks, `W = (op R)^T` for sources), so no separate scatter pass runs over cold memory: bit for bit what two serial
-/// [`zgemm`] calls give. Returns false, `ops` unspecified, if any entry read is NaN or above 1e100 (the caller reruns MC1).
-/// Batches never mix sides (sinks, then sources, original order kept), so each packs only its own bank into two sets of `bp`; `sc` is
-/// sized once for the larger batch and reused. With dense operators on one side only it returns false (general path). Caller:
-/// AVX2/FMA, h in 256..=512, h % 8 == 0, so every size here is small. The shared `bp` and `sc` are freed on return. Each
-/// job uses at most 144 KiB of A planes. The shared thread-local S64 buffer can retain more.
+/// Fast stage 1 (private), BLIS order per batch of at most NB `Paired`/`Cross` operators: JC slabs of NC columns, one PC block of the
+/// whole depth h, shared 3M B planes of both banks packed once per JC slab, then IC jobs per (operator, 16 rows of H) pack A once at
+/// depth h and run JR/IR over both row blocks. Each output tile runs the real driver's balanced K groups (at most 384, beta 0, then 1)
+/// in ascending k into a small job-local tile array and the same job combines it at once, storing into its own disjoint slices of the
+/// operator's `dst` (`U = op F` for sinks, `W = (op R)^T` for sources), so no large partial-product scratch exists and no separate
+/// scatter pass runs over cold memory: bit for bit what two serial [`zgemm`] calls give. Returns false, `ops` unspecified, if any
+/// entry read is NaN or above 1e100 (the caller reruns MC1; only uncommitted workspace is touched early, `dst` is rewritten there).
+/// Batches never mix sides (sinks, then sources, original order kept), so each packs only its own bank into two sets of `bp`. With
+/// dense operators on one side only it returns false (general path). Caller: AVX2/FMA, h in 256..=512, h % 8 == 0, so every size here
+/// is small. The shared `bp` (at most about 5.1 MB, excluding views) is freed on return. Each job uses at most 192 KiB of A planes and
+/// a 2.3 KB tile array. The shared thread-local S64 buffer can retain more.
 fn meson_fast(h: usize, n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forward: &[[f64; 2]], reverse: &[[f64; 2]],
               ops: &mut [[f64; 2]]) -> bool {
     use {std::sync::atomic::{AtomicBool, Ordering::Relaxed}, MesonOp::{Cross, Paired}};
-    const CH: usize = 2 * (NC / 6) * GP * 144; // scratch per IC job: block, panel jp, A panel, plane, 8 x 6 tile
     let (s, kg, ng, bad) = (sink.len(), h.div_ceil(h.div_ceil(384)), (h / 8).div_ceil(GP), AtomicBool::new(false));
     let (mut meta, mut dsts) = (vec![], vec![]);
     for (q, d) in ops.chunks_mut(n * n).enumerate() { // sinks first, then sources
@@ -677,11 +677,10 @@ fn meson_fast(h: usize, n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], 
     }
     let split = meta.partition_point(|m| m.0); // sinks first: batches never mix sides, so each packs one bank
     if split == 0 || split == meta.len() { return false } // one side only: the general path checks both propagators
-    let Some(mut sc) = split.min(NB).max((meta.len() - split).min(NB)).checked_mul(ng * CH).map(|len| vec![0.; len]) else { return false };
-    let mut bp = vec![0.; 2 * (NC / 6) * 18 * kg]; // set half of the batch's side, panel jp, plane, (l, jj) at 6l + jj
+    let mut bp = vec![0.; 2 * (NC / 6) * 18 * h]; // set half of the batch's side, panel jp, plane, (l, jj) at 6l + jj
     let (dl, dr) = dsts.split_at_mut(split);
     for (meta, dsts) in meta[..split].chunks(NB).zip(dl.chunks_mut(NB)).chain(meta[split..].chunks(NB).zip(dr.chunks_mut(NB))) {
-        let (bank, sc) = (if meta[0].0 { forward } else { reverse }, &mut sc[..meta.len() * ng * CH]); // PC = 0 tiles start at beta 0
+        let bank = if meta[0].0 { forward } else { reverse };
         for j0 in (0..n).step_by(NC) {
             let (w, spn) = (NC.min(n - j0), NC.min(n - j0).div_ceil(6));
             // Per IC job, its exclusive part of this slab of dst: sink [2 * column + block] = its rows, source [8 * rows * block + row] = the slab columns.
@@ -692,54 +691,54 @@ fn meson_fast(h: usize, n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], 
                     for (g, band) in blk.chunks_mut(8 * GP).enumerate() { views[o * ng + g].push(band) }
                 } } } else { for (i, col) in d.chunks_mut(n).enumerate() { views[o * ng + i % h / (8 * GP)].push(&mut col[j0..][..w]) } }
             }
-            for k0 in (0..h).step_by(kg) {
-                let kk = kg.min(h - k0);
-                if bad.load(Relaxed) { return false } // a miss: stop early
-                each(true, bp[..2 * spn * 18 * kk].chunks_mut(18 * kk), |q, pan| { // pack B for this slab and group
-                    let (m, r0, jp) = (bank, q / spn * h + k0, q % spn);
-                    for jj in 0..6 { for l in 0..kk { // missing columns of the last panel are zero
-                        let [re, im] = if j0 + 6 * jp + jj < n { m[r0 + l + n * (j0 + 6 * jp + jj)] } else { [0.; 2] };
-                        if !(re.abs() <= 1e100 && im.abs() <= 1e100) { bad.store(true, Relaxed) }
-                        (pan[6 * l + jj], pan[6 * kk + 6 * l + jj], pan[12 * kk + 6 * l + jj]) = (re, im, re + im);
-                    } }
-                });
-                let bp = &bp[..2 * spn * 18 * kk];
-                each(true, sc.chunks_mut(CH).zip(views.iter_mut()), |q, (t, vw)| { // IC job: operator q / ng, rows g * 16.. of H
-                    let ((sunk, cross, hm), g, rows) = (meta[q / ng], q % ng, GP.min(h / 8 - q % ng * GP));
-                    S64.with(|cell| {
-                        let (mut ap, mut ok) = (cell.borrow_mut(), true); // A planes: panel x, plane p, (l, i) at (x * 3 + p) * 8kk + 8l + i
-                        if ap.len() < 24 * GP * kg { ap.resize(24 * GP * kg, 0.) }
-                        for x in 0..rows { for l in 0..kk { for (i, &[re, im]) in hm[(k0 + l) * h + (g * GP + x) * 8..][..8].iter().enumerate() {
-                            ok &= re.abs() <= 1e100 && im.abs() <= 1e100;
-                            let o = x * 24 * kk + 8 * l + i;
-                            (ap[o], ap[o + 8 * kk], ap[o + 16 * kk]) = (re, im, re + im);
-                        } } }
-                        bad.fetch_or(!ok, Relaxed);
-                        for blk in 0..2 { // Cross swaps the two row blocks and negates the second one
-                            let (src, a) = if cross { (1 - blk, if blk == 0 { 1. } else { -1. }) } else { (blk, 1.) };
-                            let b = &bp[src * spn * 18 * kk..];
-                            for p in 0..3 { for jp in 0..spn { for x in 0..rows {
-                                let tile = &mut t[(((blk * spn + jp) * GP + x) * 3 + p) * 48..][..48];
-                                let (pa, pb) = (&ap[(x * 3 + p) * 8 * kk..][..8 * kk], &b[(jp * 3 + p) * 6 * kk..][..6 * kk]);
-                                // SAFETY: AVX2/FMA detected by the caller. pa holds 8kk and pb 6kk doubles (checked slices), tile is
-                                // an exclusive 8x6 block with ldc 8. k0 > 0 accumulates onto the earlier groups; beta 0 never reads it.
-                                unsafe { crate::ukr::bismuth_ukr_f64_8x6(kk, pa.as_ptr(), pb.as_ptr(), tile.as_mut_ptr(), 8, 1., (k0 > 0) as u8 as f64) }
+            each(true, bp[..2 * spn * 18 * h].chunks_mut(18 * h), |q, pan| { // pack B for this slab at full depth
+                let (m, r0, jp) = (bank, q / spn * h, q % spn);
+                for jj in 0..6 { for l in 0..h { // missing columns of the last panel are zero
+                    let [re, im] = if j0 + 6 * jp + jj < n { m[r0 + l + n * (j0 + 6 * jp + jj)] } else { [0.; 2] };
+                    if !(re.abs() <= 1e100 && im.abs() <= 1e100) { bad.store(true, Relaxed) }
+                    (pan[6 * l + jj], pan[6 * h + 6 * l + jj], pan[12 * h + 6 * l + jj]) = (re, im, re + im);
+                } }
+            });
+            if bad.load(Relaxed) { return false } // a miss: stop before any dst store
+            let bp = &bp[..2 * spn * 18 * h];
+            each(true, views.iter_mut(), |q, vw| { // IC job: operator q / ng, rows g * 16.. of H
+                let ((sunk, cross, hm), g, rows) = (meta[q / ng], q % ng, GP.min(h / 8 - q % ng * GP));
+                S64.with(|cell| {
+                    let (mut ap, mut ok) = (cell.borrow_mut(), true); // A planes: panel x, plane p, (l, i) at (x * 3 + p) * 8h + 8l + i
+                    if ap.len() < 24 * GP * h { ap.resize(24 * GP * h, 0.) }
+                    for x in 0..rows { for l in 0..h { for (i, &[re, im]) in hm[l * h + (g * GP + x) * 8..][..8].iter().enumerate() {
+                        ok &= re.abs() <= 1e100 && im.abs() <= 1e100;
+                        let o = x * 24 * h + 8 * l + i;
+                        (ap[o], ap[o + 8 * h], ap[o + 16 * h]) = (re, im, re + im);
+                    } } }
+                    bad.fetch_or(!ok, Relaxed);
+                    if !ok { return } // nothing of this job is stored
+                    let mut tile = [0.; GP * 144]; // panel jp: x, plane p, 8 x 6 tile at (x * 3 + p) * 48; every tile is written (beta 0) before it is read
+                    for blk in 0..2 { // Cross swaps the two row blocks and negates the second one
+                        let (src, a) = if cross { (1 - blk, if blk == 0 { 1. } else { -1. }) } else { (blk, 1.) };
+                        let b = &bp[src * spn * 18 * h..];
+                        for jp in 0..spn {
+                            for p in 0..3 { for x in 0..rows { for k0 in (0..h).step_by(kg) {
+                                let kk = kg.min(h - k0);
+                                let (pa, pb) = (&ap[(x * 3 + p) * 8 * h + 8 * k0..][..8 * kk], &b[(jp * 3 + p) * 6 * h + 6 * k0..][..6 * kk]);
+                                let t = &mut tile[(x * 3 + p) * 48..][..48];
+                                // SAFETY: AVX2/FMA detected by the caller. pa holds 8kk and pb 6kk doubles (checked slices), t is an
+                                // exclusive 8x6 block with ldc 8. k0 > 0 accumulates onto the first group; beta 0 never reads it.
+                                unsafe { crate::ukr::bismuth_ukr_f64_8x6(kk, pa.as_ptr(), pb.as_ptr(), t.as_mut_ptr(), 8, 1., (k0 > 0) as u8 as f64) }
                             } } }
-                            if k0 + kk != h { continue }
-                            for (c, v) in t[blk * spn * GP * 144..][..spn * GP * 144].chunks_exact(144).enumerate().filter(|(c, _)| c % GP < rows) {
-                                let z = |e: usize| { // last group: planes (p1, p2, p3) -> (re, im), stored straight to dst
+                            let cw = 6.min(w - 6 * jp); // the last panel of a slab can hold fewer than 6 real columns
+                            for (x, v) in tile.chunks_exact(144).enumerate().take(rows) {
+                                let z = |e: usize| { // planes (p1, p2, p3) -> (re, im), stored straight to dst
                                     let (re, im) = (v[e] - v[48 + e], v[96 + e] - v[e] - v[48 + e]);
                                     [0. + (a * re - 0. * im), 0. + (a * im + 0. * re)]
                                 };
-                                let (jp, x) = (c / GP, c % GP);
-                                let cw = 6.min(w - 6 * jp); // the last panel of a slab can hold fewer than 6 real columns
                                 if sunk { for jj in 0..cw { for (i, d) in vw[(6 * jp + jj) * 2 + blk][8 * x..][..8].iter_mut().enumerate() { *d = z(8 * jj + i) } } }
                                 else { for i in 0..8 { for (jj, d) in vw[(blk * rows + x) * 8 + i][6 * jp..][..cw].iter_mut().enumerate() { *d = z(8 * jj + i) } } }
                             }
                         }
-                    });
+                    }
                 });
-            }
+            });
         }
     }
     !bad.into_inner()
@@ -839,10 +838,12 @@ fn trace_with(s: usize, t: usize, len: usize, u: &[[f64; 2]], w: &[[f64; 2]], ld
 /// `work` is caller-owned scratch, grown only (never shrunk) to at most `(sink.len() + source.len()) * n^2 + ceil(n^2 / 4096) *
 /// sink.len() * source.len()` elements (16 bytes each); when the fast path below generates `ds` leading sink and `dt` leading
 /// source `Diagonal` operators during the trace instead of storing them, `ds + dt` fewer blocks of `n^2` can suffice. Its contents
-/// on entry and return are unspecified. If either bank
-/// is empty the arguments are still validated, then nothing is written. With 16+ threads, `n` in 512..=1024 divisible by 16 and at least
-/// eight operators per bank, it also allocates shared packed planes and slab scratch, up to about 65 MB at n = 800 with NB = 16 (bp and sc, excluding worker scratch), freed on return.
-/// A job uses up to 144 KiB for packed operator planes. Worker scratch can retain more capacity.
+/// on entry and return are unspecified. Empty banks still require valid inputs and leave the output untouched.
+///
+/// The packed path requires AVX2/FMA, `n` in 512..=1024 divisible by 16 and at least eight operators per bank.
+/// It can run with 16+ threads. Shared packed panels
+/// use at most 5.1 MB excluding output views. Each worker uses up to 192 KiB of packed operator planes and
+/// a 2.25 KiB tile buffer. Reusable worker scratch can retain more capacity.
 ///
 /// # Panics
 /// If `n` is zero or odd, `forward` or `reverse` is not exactly `n * n` long, a `Diagonal` is not `n` long, a `Paired` or
