@@ -49,3 +49,11 @@ Every self-chosen optimization, pivot, or architectural change is pre-registered
 - Scope & Risk: `src/complex.rs` only, <= 90 changed LOC; preserves bitwise `meson_fast` and `meson_trace` unit tests.
 - Kill criterion: Any gate/correctness failure, N=1300 peak RSS > 1,450 MiB, or < 25% speedup over MKL at N=800/1000/1300/1600 forces immediate revert.
 - Outcome: KEPT (75 changed LOC, +13 net; N=600 28.0ms [-41% MKL], N=800 60.1ms [-37.5% MKL], N=1000 116.7ms [-35.0% MKL], N=1300 244.8ms [-28.1% MKL, 1003 MiB vs MKL 1497 MiB, -1.60 GiB vs old Bismuth], N=1600 444.8ms [-29.8% MKL, 1493 vs 2117 MiB], N=2048 972.7ms [-24.0% MKL, 2416 vs 3421 MiB])
+
+### D07: Structural 4M Cancellation Guard, Neumaier Fold & General Kulisch Recovery (`src/complex.rs`)
+- Trigger: `restore_cancelled_imag` (MC11) only repairs `Diagonal x Diagonal` entries whose imaginary part hit exact `0.0`; non-diagonal `Paired`/`Cross`, unitary/basis-rotated, and `10^12`-scale cancelling operators can still silently lose imaginary/real terms under 3M or trace cancellation.
+- Choice: (1) In `meson_fast` Stage 1, detect component imbalance (`> 1e8` ratio) or tile 3M loss (`|im| < 1e-8*(|p1|+|p2|)`) and recompute affected `8x6` tiles in exact 4M directly from already-packed `ap`/`bp` planes; add 4M Stage 1 fallback on general path when inputs are imbalanced. (2) Upgrade `fold` to Kahan-Neumaier summation. (3) Track overflow-free `(l1, max)` bounds per operator during Stage 2 (`trace_with` zero extra DRAM pass) and invoke exact Kulisch `inverse_dot` on ANY operator pair (`Diagonal`, `Paired`, `Cross`) whose `Re` or `Im` cancels below `1e-8 * bound`. Rejected switching Stage 1 unconditionally to 4M (-25% compute throughput on normal inputs).
+- Roofline math: Zero extra DRAM reads and < 0.5% overhead on normal well-conditioned inputs (keeps full 3M speed ~245ms at N=1300), while structurally eliminating silent imaginary/real loss across all operator types and scales.
+- Scope & Risk: `src/complex.rs` (<= 115 changed LOC), followed by adversarial `tests/cancellation_torture.rs`.
+- Kill criterion: Any gate/test failure, > 2% slowdown at N=800/1300, or any silent cancellation failure in `tests/cancellation_torture.rs` forces immediate revert.
+- Outcome: PENDING

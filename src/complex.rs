@@ -655,6 +655,56 @@ pub enum MesonOp<'a> {
 }
 const CHUNK: usize = 4096; // trace-index elements per final-stage product
 const KS: usize = 1152; const GP: usize = 2; const NB: usize = 16; // max K slab (3*384), 8-row panels per IC job, operators per batch
+#[inline(always)] fn fmax(a: f64, b: f64) -> f64 { if a > b { a } else { b } }
+#[inline(always)] fn imbal_slice(xs: &[[f64; 2]]) -> bool {
+    let (mr, mi) = xs.iter().fold((0f64, 0f64), |(r, i), &[a, b]| (fmax(r, a.abs()), fmax(i, b.abs())));
+    mr > 0. && mi > 0. && (mr > 1e6 * mi || mi > 1e6 * mr)
+}
+#[cold]
+#[allow(clippy::too_many_arguments)]
+fn meson_fast_4m_job(ap: &[f64], bp: &[f64], spn: usize, ks: usize, kg: usize, rows: usize, m_g: usize, w: usize,
+                     sunk: bool, cross: bool, ks0: usize, vw: &mut [&mut [[f64; 2]]]) {
+    let mut tile = [0.; GP * 96];
+    for blk in 0..2 {
+        let (src, a) = if cross { (1 - blk, if blk == 0 { 1. } else { -1. }) } else { (blk, 1.) };
+        let b = &bp[src * spn * 18 * ks..];
+        for jp in 0..spn {
+            for x in 0..rows {
+                for (slot, pa_p, pb_p, al, first0) in [(0, 0, 0, 1., true), (0, 1, 1, -1., false), (48, 0, 1, 1., true), (48, 1, 0, 1., false)] {
+                    for k0 in (0..ks).step_by(kg) {
+                        let kk = kg.min(ks - k0);
+                        let (pa, pb) = (&ap[(x * 3 + pa_p) * 8 * ks + 8 * k0..][..8 * kk], &b[(jp * 3 + pb_p) * 6 * ks + 6 * k0..][..6 * kk]);
+                        // SAFETY: AVX2/FMA detected; pa has 8kk, pb 6kk doubles; tile[x*96+slot..][..48] is an exclusive 8x6 tile.
+                        unsafe { crate::ukr::bismuth_ukr_f64_8x6(kk, pa.as_ptr(), pb.as_ptr(), tile[x * 96 + slot..].as_mut_ptr(), 8, al, (!(first0 && k0 == 0)) as u8 as f64) }
+                    }
+                }
+            }
+            let cw = 6.min(w - 6 * jp);
+            for (x, v) in tile.chunks_exact(96).enumerate().take(rows) {
+                let mr = 8.min(m_g - 8 * x);
+                let put = |d: &mut [f64; 2], e: usize| { let val = [a * v[e], a * v[48 + e]]; if ks0 == 0 { *d = val } else { d[0] += val[0]; d[1] += val[1] } };
+                if sunk { for jj in 0..cw { for (i, d) in vw[(6 * jp + jj) * 2 + blk][8 * x..][..mr].iter_mut().enumerate() { put(d, 8 * jj + i) } } }
+                else { for i in 0..mr { for (jj, d) in vw[blk * m_g + 8 * x + i][6 * jp..][..cw].iter_mut().enumerate() { put(d, 8 * jj + i) } } }
+            }
+        }
+    }
+}
+#[allow(clippy::too_many_arguments)]
+fn zgemm4m(ta: bool, tb: bool, m: usize, n: usize, k: usize, alpha: f64, a: &[[f64; 2]], lda: usize, b: &[[f64; 2]], ldb: usize, c: &mut [[f64; 2]], ldc: usize) {
+    let split = |x: &[[f64; 2]], ld: usize, rows: usize, cols: usize| {
+        let (mut r, mut i) = (Vec::with_capacity(rows * cols), Vec::with_capacity(rows * cols));
+        for col in x.chunks(ld).take(cols) { for &[re, im] in &col[..rows] { r.push(re); i.push(im) } }
+        (r, i)
+    };
+    let ((ar, ai), (br, bi)) = (split(a, lda, if ta { k } else { m }, if ta { m } else { k }), split(b, ldb, if tb { n } else { k }, if tb { k } else { n }));
+    let (ta_r, tb_r, la, lb) = (if ta { Transpose::Trans } else { Transpose::NoTrans }, if tb { Transpose::Trans } else { Transpose::NoTrans }, if ta { k } else { m }, if tb { n } else { k });
+    let (mut cr, mut ci) = (vec![0.; m * n], vec![0.; m * n]);
+    crate::gemm_f64(Layout::ColMajor, ta_r, tb_r, m, n, k, alpha, &ar, la, &br, lb, 0., &mut cr, m);
+    crate::gemm_f64(Layout::ColMajor, ta_r, tb_r, m, n, k, -alpha, &ai, la, &bi, lb, 1., &mut cr, m);
+    crate::gemm_f64(Layout::ColMajor, ta_r, tb_r, m, n, k, alpha, &ar, la, &bi, lb, 0., &mut ci, m);
+    crate::gemm_f64(Layout::ColMajor, ta_r, tb_r, m, n, k, alpha, &ai, la, &br, lb, 1., &mut ci, m);
+    for j in 0..n { for i in 0..m { c[j * ldc + i] = [cr[j * m + i], ci[j * m + i]] } }
+}
 /// Fast stage 1 (private), BLIS order per batch of at most NB `Paired`/`Cross` operators: JC slabs of NC columns, one PC block of the
 /// whole depth h, shared 3M B planes of both banks packed once per JC slab, then IC jobs per (operator, 16 rows of H) pack A once at
 /// depth h and run JR/IR over both row blocks. Each output tile runs the real driver's balanced K groups (at most 384, beta 0, then 1)
@@ -694,16 +744,23 @@ fn meson_fast(h: usize, n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], 
                     for (g, band) in blk.chunks_mut(8 * GP).enumerate() { views[o * ng + g].push(band) }
                 } } } else { for (i, col) in d.chunks_mut(n).enumerate() { views[o * ng + i % h / (8 * GP)].push(&mut col[j0..][..w]) } }
             }
-            each(true, bp[..2 * spn * 18 * ks].chunks_mut(18 * ks), |q, pan| { // pack B for this slab
+            let mut bmax = vec![(0f64, 0f64); 2 * spn];
+            each(true, bp[..2 * spn * 18 * ks].chunks_mut(18 * ks).zip(&mut bmax), |q, (pan, bm)| { // pack B for this slab
                 let (m, r0, jp) = (bank, q / spn * h + ks0, q % spn);
                 for jj in 0..6 { for l in 0..ks { // missing columns of the last panel are zero
                     let [re, im] = if j0 + 6 * jp + jj < n { m[r0 + l + n * (j0 + 6 * jp + jj)] } else { [0.; 2] };
                     if !(re.abs() <= 1e100 && im.abs() <= 1e100) { bad.store(true, Relaxed) }
                     (pan[6 * l + jj], pan[6 * ks + 6 * l + jj], pan[12 * ks + 6 * l + jj]) = (re, im, re + im);
                 } }
+                let (mut mr, mut mi) = (0f64, 0f64);
+                for &v in &pan[..6 * ks] { mr = fmax(mr, v.abs()) }
+                for &v in &pan[6 * ks..12 * ks] { mi = fmax(mi, v.abs()) }
+                *bm = (mr, mi);
             });
             if bad.load(Relaxed) { return false } // a miss: stop before any dst store
             let bp = &bp[..2 * spn * 18 * ks];
+            let (bmr, bmi) = bmax.iter().fold((0f64, 0f64), |(r, i), &(a, b)| (fmax(r, a), fmax(i, b)));
+            let use4m_b = bmr > 0. && bmi > 0. && (bmr > 1e6 * bmi || bmi > 1e6 * bmr);
             each(true, views.iter_mut(), |q, vw| { // IC job: operator q / ng, rows g * 16.. of H
                 let ((sunk, cross, hm), g) = (meta[q / ng], q % ng);
                 let (rows, m_g) = (GP.min(np - g * GP), (8 * GP).min(h - g * 8 * GP));
@@ -723,6 +780,15 @@ fn meson_fast(h: usize, n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], 
                     }
                     bad.fetch_or(!ok, Relaxed);
                     if !ok { return } // nothing of this job is stored
+                    let use4m = use4m_b || {
+                        let (mut mr, mut mi) = (0f64, 0f64);
+                        for x in 0..rows {
+                            for &v in &ap[x * 24 * ks..][..8 * ks] { mr = fmax(mr, v.abs()) }
+                            for &v in &ap[x * 24 * ks + 8 * ks..][..8 * ks] { mi = fmax(mi, v.abs()) }
+                        }
+                        mr > 0. && mi > 0. && (mr > 1e6 * mi || mi > 1e6 * mr)
+                    };
+                    if use4m { meson_fast_4m_job(&ap, bp, spn, ks, kg, rows, m_g, w, sunk, cross, ks0, vw); return }
                     let mut tile = [0.; GP * 144]; // panel jp: x, plane p, 8 x 6 tile at (x * 3 + p) * 48; every tile is written (beta 0) before it is read
                     for blk in 0..2 { // Cross swaps the two row blocks and negates the second one
                         let (src, a) = if cross { (1 - blk, if blk == 0 { 1. } else { -1. }) } else { (blk, 1.) };
@@ -891,6 +957,8 @@ pub fn meson_correlators(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>],
     let big = s.saturating_add(t).saturating_mul(nn) >= 1 << 14; // below this the pool costs more than it saves
     // MC2b: 16+ threads, both banks >= 8 operators, h in 256..=512 divisible by 8: one packed schedule, any range miss reruns MC1.
     let fast = wide && s >= 8 && t >= 8 && meson_fast(h, n, sink, source, forward, reverse, ops);
+    let use4m_gen = !fast && (imbal_slice(forward) || imbal_slice(reverse)
+        || sink.iter().chain(source).any(|op| match *op { Paired(m) | Cross(m) => imbal_slice(m), Diagonal(_) => false }));
     each(big, ops.chunks_mut(nn), |q, dst| { // sink blocks U_i = A F, then source blocks W_j = (B R)^T, in place
         let (op, sunk) = if q < s { (sink[q], true) } else { (source[q - s], false) };
         match op {
@@ -901,7 +969,10 @@ pub fn meson_correlators(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>],
             Paired(_) | Cross(_) if fast => {} // written by meson_fast
             Paired(m) | Cross(m) => for blk in 0..2 { // Cross swaps the two row blocks and negates the second one
                 let (src, alpha) = if matches!(op, Cross(_)) { (1 - blk, if blk == 0 { 1. } else { -1. }) } else { (blk, 1.) };
-                if sunk { zgemm(Layout::ColMajor, CTranspose::NoTrans, CTranspose::NoTrans, h, n, h, [alpha, 0.], m, h,
+                if use4m_gen {
+                    if sunk { zgemm4m(false, false, h, n, h, alpha, m, h, &forward[src * h..], n, &mut dst[blk * h..], n) }
+                    else { zgemm4m(true, true, n, h, h, alpha, &reverse[src * h..], n, m, h, &mut dst[blk * n * h..], n) }
+                } else if sunk { zgemm(Layout::ColMajor, CTranspose::NoTrans, CTranspose::NoTrans, h, n, h, [alpha, 0.], m, h,
                                 &forward[src * h..], n, [0.; 2], &mut dst[blk * h..], n) }
                 else { zgemm(Layout::ColMajor, CTranspose::Trans, CTranspose::Trans, n, h, h, [alpha, 0.], &reverse[src * h..], n,
                              m, h, [0.; 2], &mut dst[blk * n * h..], n) }
