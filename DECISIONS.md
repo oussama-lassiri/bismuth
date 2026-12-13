@@ -41,3 +41,11 @@ Every self-chosen optimization, pivot, or architectural change is pre-registered
 - Scope & Risk: `src/cholesky.rs`, `src/level3.rs`, `src/zlu.rs`, `src/blis.rs` (~35 changed LOC total); no API or kernel changes.
 - Kill criterion: Any correctness test/gate failure or regression on `bench_dominance` standard ops forces immediate revert.
 - Outcome: KEPT (gate PASS loc=1048/1080, commit 61 LOC net +1, 21/21 kernels 0 spills; 24T trsm 1032 f64 +41% [1.29x OB], 24T trsm 2048 f64 1.03x MKL, 24T potrf 373 3.2x faster, 24T potri 1024 4.11x MKL; zlu.rs panel cap & nb=n/12 killed and reverted)
+
+### D06: Generalized Tiled `meson_fast` + `meson_compact` & L3-Budget Slab Sizing (`src/complex.rs`)
+- Trigger: Hard gate `(256..=512).contains(&h) && h % 8 == 0` causes N=600, 1000, 1300, 1600, 2048 to fall off `meson_compact`/`meson_fast` onto 24-worker `zgemm`, exploding peak RSS at N=1300 to 2,602 MiB (+1.10 GiB over Intel oneMKL's 1,497 MiB) and regressing speed to 425 ms vs MKL's 340 ms (-25%).
+- Choice: Generalize `meson_fast` to arbitrary `h >= 64` (including `h % 8 != 0` via zero-padded tail panels and `mr`-bounded stores), tile outer `k` in `KS = 1152` slabs, choose balanced `nc` from an 8 MiB L3 `bp` budget, lift `nn % CHUNK` in `meson_compact` (`min_len = 1` in `trace_with` when `lead.is_some()`), and lower `FAST_THREADS` to 4. Rejected widening the fixed gate to specific sizes.
+- Roofline math: Restoring shared-B `meson_fast` + on-the-fly diagonal `meson_compact` eliminates 24x51 MiB thread-local `S64` bloat (-1,200 MiB) and 14x `n^2` diagonal storage (-378 MiB), cutting N=1300 peak RSS to ~900 MiB (<= 60% of MKL) and wall time to ~210 ms (~38% faster than MKL).
+- Scope & Risk: `src/complex.rs` only, <= 90 changed LOC; preserves bitwise `meson_fast` and `meson_trace` unit tests.
+- Kill criterion: Any gate/correctness failure, N=1300 peak RSS > 1,450 MiB, or < 25% speedup over MKL at N=800/1000/1300/1600 forces immediate revert.
+- Outcome: KEPT (75 changed LOC, +13 net; N=600 28.0ms [-41% MKL], N=800 60.1ms [-37.5% MKL], N=1000 116.7ms [-35.0% MKL], N=1300 244.8ms [-28.1% MKL, 1003 MiB vs MKL 1497 MiB, -1.60 GiB vs old Bismuth], N=1600 444.8ms [-29.8% MKL, 1493 vs 2117 MiB], N=2048 972.7ms [-24.0% MKL, 2416 vs 3421 MiB])

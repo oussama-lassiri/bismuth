@@ -654,7 +654,7 @@ pub enum MesonOp<'a> {
     Cross(&'a [[f64; 2]]),
 }
 const CHUNK: usize = 4096; // trace-index elements per final-stage product
-const NC: usize = 204; const GP: usize = 2; const NB: usize = 16; // JC slab columns (multiple of 6), 8-row panels per IC job, operators per batch
+const KS: usize = 1152; const GP: usize = 2; const NB: usize = 16; // max K slab (3*384), 8-row panels per IC job, operators per batch
 /// Fast stage 1 (private), BLIS order per batch of at most NB `Paired`/`Cross` operators: JC slabs of NC columns, one PC block of the
 /// whole depth h, shared 3M B planes of both banks packed once per JC slab, then IC jobs per (operator, 16 rows of H) pack A once at
 /// depth h and run JR/IR over both row blocks. Each output tile runs the real driver's balanced K groups (at most 384, beta 0, then 1)
@@ -669,7 +669,9 @@ const NC: usize = 204; const GP: usize = 2; const NB: usize = 16; // JC slab col
 fn meson_fast(h: usize, n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forward: &[[f64; 2]], reverse: &[[f64; 2]],
               ops: &mut [[f64; 2]]) -> bool {
     use {std::sync::atomic::{AtomicBool, Ordering::Relaxed}, MesonOp::{Cross, Paired}};
-    let (s, kg, ng, bad) = (sink.len(), h.div_ceil(h.div_ceil(384)), (h / 8).div_ceil(GP), AtomicBool::new(false));
+    let (s, np, bad) = (sink.len(), h.div_ceil(8), AtomicBool::new(false));
+    let (ng, ks_max) = (np.div_ceil(GP), h.min(KS));
+    let nc = n.div_ceil(n.div_ceil(((11 << 20) / (48 * ks_max)).clamp(120, 408) / 6 * 6)).div_ceil(6) * 6;
     let (mut meta, mut dsts) = (vec![], vec![]);
     for (q, d) in ops.chunks_mut(n * n).enumerate() { // sinks first, then sources
         let op = if q < s { sink[q] } else { source[q - s] };
@@ -677,50 +679,58 @@ fn meson_fast(h: usize, n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], 
     }
     let split = meta.partition_point(|m| m.0); // sinks first: batches never mix sides, so each packs one bank
     if split == 0 || split == meta.len() { return false } // one side only: the general path checks both propagators
-    let mut bp = vec![0.; 2 * (NC / 6) * 18 * h]; // set half of the batch's side, panel jp, plane, (l, jj) at 6l + jj
+    let mut bp = vec![0.; 2 * (nc / 6) * 18 * ks_max]; // set half of the batch's side, panel jp, plane, (l, jj) at 6l + jj
     let (dl, dr) = dsts.split_at_mut(split);
     for (meta, dsts) in meta[..split].chunks(NB).zip(dl.chunks_mut(NB)).chain(meta[split..].chunks(NB).zip(dr.chunks_mut(NB))) {
         let bank = if meta[0].0 { forward } else { reverse };
-        for j0 in (0..n).step_by(NC) {
-            let (w, spn) = (NC.min(n - j0), NC.min(n - j0).div_ceil(6));
-            // Per IC job, its exclusive part of this slab of dst: sink [2 * column + block] = its rows, source [8 * rows * block + row] = the slab columns.
+        for (ks0, j0) in (0..h).step_by(KS).flat_map(|ks0| (0..n).step_by(nc).map(move |j0| (ks0, j0))) {
+            let (ks, w, spn) = (KS.min(h - ks0), nc.min(n - j0), nc.min(n - j0).div_ceil(6));
+            let kg = ks.div_ceil(ks.div_ceil(384));
+            // Per IC job, its exclusive part of this slab of dst: sink [2 * column + block] = its rows, source [m_g * block + row] = the slab columns.
             let mut views: Vec<Vec<&mut [[f64; 2]]>> = (0..meta.len() * ng)
-                .map(|q| Vec::with_capacity(if meta[q / ng].0 { 2 * w } else { 16 * GP.min(h / 8 - q % ng * GP) })).collect();
+                .map(|q| Vec::with_capacity(if meta[q / ng].0 { 2 * w } else { 2 * (8 * GP).min(h - q % ng * 8 * GP) })).collect();
             for (o, d) in dsts.iter_mut().enumerate() {
                 if meta[o].0 { for col in d[j0 * n..][..w * n].chunks_mut(n) { for blk in col.chunks_mut(h) {
                     for (g, band) in blk.chunks_mut(8 * GP).enumerate() { views[o * ng + g].push(band) }
                 } } } else { for (i, col) in d.chunks_mut(n).enumerate() { views[o * ng + i % h / (8 * GP)].push(&mut col[j0..][..w]) } }
             }
-            each(true, bp[..2 * spn * 18 * h].chunks_mut(18 * h), |q, pan| { // pack B for this slab at full depth
-                let (m, r0, jp) = (bank, q / spn * h, q % spn);
-                for jj in 0..6 { for l in 0..h { // missing columns of the last panel are zero
+            each(true, bp[..2 * spn * 18 * ks].chunks_mut(18 * ks), |q, pan| { // pack B for this slab
+                let (m, r0, jp) = (bank, q / spn * h + ks0, q % spn);
+                for jj in 0..6 { for l in 0..ks { // missing columns of the last panel are zero
                     let [re, im] = if j0 + 6 * jp + jj < n { m[r0 + l + n * (j0 + 6 * jp + jj)] } else { [0.; 2] };
                     if !(re.abs() <= 1e100 && im.abs() <= 1e100) { bad.store(true, Relaxed) }
-                    (pan[6 * l + jj], pan[6 * h + 6 * l + jj], pan[12 * h + 6 * l + jj]) = (re, im, re + im);
+                    (pan[6 * l + jj], pan[6 * ks + 6 * l + jj], pan[12 * ks + 6 * l + jj]) = (re, im, re + im);
                 } }
             });
             if bad.load(Relaxed) { return false } // a miss: stop before any dst store
-            let bp = &bp[..2 * spn * 18 * h];
+            let bp = &bp[..2 * spn * 18 * ks];
             each(true, views.iter_mut(), |q, vw| { // IC job: operator q / ng, rows g * 16.. of H
-                let ((sunk, cross, hm), g, rows) = (meta[q / ng], q % ng, GP.min(h / 8 - q % ng * GP));
+                let ((sunk, cross, hm), g) = (meta[q / ng], q % ng);
+                let (rows, m_g) = (GP.min(np - g * GP), (8 * GP).min(h - g * 8 * GP));
                 S64.with(|cell| {
-                    let (mut ap, mut ok) = (cell.borrow_mut(), true); // A planes: panel x, plane p, (l, i) at (x * 3 + p) * 8h + 8l + i
-                    if ap.len() < 24 * GP * h { ap.resize(24 * GP * h, 0.) }
-                    for x in 0..rows { for l in 0..h { for (i, &[re, im]) in hm[l * h + (g * GP + x) * 8..][..8].iter().enumerate() {
-                        ok &= re.abs() <= 1e100 && im.abs() <= 1e100;
-                        let o = x * 24 * h + 8 * l + i;
-                        (ap[o], ap[o + 8 * h], ap[o + 16 * h]) = (re, im, re + im);
-                    } } }
+                    let (mut ap, mut ok) = (cell.borrow_mut(), true); // A planes: panel x, plane p, (l, i) at (x * 3 + p) * 8ks + 8l + i
+                    if ap.len() < 24 * GP * ks { ap.resize(24 * GP * ks, 0.) }
+                    for x in 0..rows {
+                        let mr = 8.min(m_g - 8 * x);
+                        for l in 0..ks {
+                            let o = x * 24 * ks + 8 * l;
+                            for (i, &[re, im]) in hm[(ks0 + l) * h + g * 8 * GP + 8 * x..][..mr].iter().enumerate() {
+                                ok &= re.abs() <= 1e100 && im.abs() <= 1e100;
+                                (ap[o + i], ap[o + 8 * ks + i], ap[o + 16 * ks + i]) = (re, im, re + im);
+                            }
+                            for i in mr..8 { (ap[o + i], ap[o + 8 * ks + i], ap[o + 16 * ks + i]) = (0., 0., 0.) }
+                        }
+                    }
                     bad.fetch_or(!ok, Relaxed);
                     if !ok { return } // nothing of this job is stored
                     let mut tile = [0.; GP * 144]; // panel jp: x, plane p, 8 x 6 tile at (x * 3 + p) * 48; every tile is written (beta 0) before it is read
                     for blk in 0..2 { // Cross swaps the two row blocks and negates the second one
                         let (src, a) = if cross { (1 - blk, if blk == 0 { 1. } else { -1. }) } else { (blk, 1.) };
-                        let b = &bp[src * spn * 18 * h..];
+                        let b = &bp[src * spn * 18 * ks..];
                         for jp in 0..spn {
-                            for p in 0..3 { for x in 0..rows { for k0 in (0..h).step_by(kg) {
-                                let kk = kg.min(h - k0);
-                                let (pa, pb) = (&ap[(x * 3 + p) * 8 * h + 8 * k0..][..8 * kk], &b[(jp * 3 + p) * 6 * h + 6 * k0..][..6 * kk]);
+                            for p in 0..3 { for x in 0..rows { for k0 in (0..ks).step_by(kg) {
+                                let kk = kg.min(ks - k0);
+                                let (pa, pb) = (&ap[(x * 3 + p) * 8 * ks + 8 * k0..][..8 * kk], &b[(jp * 3 + p) * 6 * ks + 6 * k0..][..6 * kk]);
                                 let t = &mut tile[(x * 3 + p) * 48..][..48];
                                 // SAFETY: AVX2/FMA detected by the caller. pa holds 8kk and pb 6kk doubles (checked slices), t is an
                                 // exclusive 8x6 block with ldc 8. k0 > 0 accumulates onto the first group; beta 0 never reads it.
@@ -728,12 +738,14 @@ fn meson_fast(h: usize, n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], 
                             } } }
                             let cw = 6.min(w - 6 * jp); // the last panel of a slab can hold fewer than 6 real columns
                             for (x, v) in tile.chunks_exact(144).enumerate().take(rows) {
+                                let mr = 8.min(m_g - 8 * x);
                                 let z = |e: usize| { // planes (p1, p2, p3) -> (re, im), stored straight to dst
                                     let (re, im) = (v[e] - v[48 + e], v[96 + e] - v[e] - v[48 + e]);
                                     [0. + (a * re - 0. * im), 0. + (a * im + 0. * re)]
                                 };
-                                if sunk { for jj in 0..cw { for (i, d) in vw[(6 * jp + jj) * 2 + blk][8 * x..][..8].iter_mut().enumerate() { *d = z(8 * jj + i) } } }
-                                else { for i in 0..8 { for (jj, d) in vw[(blk * rows + x) * 8 + i][6 * jp..][..cw].iter_mut().enumerate() { *d = z(8 * jj + i) } } }
+                                let put = |d: &mut [f64; 2], e: usize| { let val = z(e); if ks0 == 0 { *d = val } else { d[0] += val[0]; d[1] += val[1] } };
+                                if sunk { for jj in 0..cw { for (i, d) in vw[(6 * jp + jj) * 2 + blk][8 * x..][..mr].iter_mut().enumerate() { put(d, 8 * jj + i) } } }
+                                else { for i in 0..mr { for (jj, d) in vw[blk * m_g + 8 * x + i][6 * jp..][..cw].iter_mut().enumerate() { put(d, 8 * jj + i) } } }
                             }
                         }
                     }
@@ -772,7 +784,8 @@ fn diag_lanes(sunk: bool, ops: &[MesonOp<'_>], m: &[[f64; 2]], n: usize, xs: usi
 #[allow(clippy::too_many_arguments)]
 fn trace_with(s: usize, t: usize, len: usize, u: &[[f64; 2]], w: &[[f64; 2]], ld: usize, p: &mut [[f64; 2]], lead: Option<&Lead>) -> bool {
     static Z: [[f64; 2]; 384] = [[0.; 2]; 384]; // what the lanes past the last operator read
-    if !((8..=32).contains(&s) && (8..=32).contains(&t) && (256..=CHUNK).contains(&len)
+    let min_len = if lead.is_some() { 1 } else { 256 };
+    if !((8..=32).contains(&s) && (8..=32).contains(&t) && (min_len..=CHUNK).contains(&len)
         && is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")) { return false }
     let (sp, tp, (ds, dt)) = (s.div_ceil(8), t.div_ceil(6), lead.map_or((0, 0), |e| (e.sink.len(), e.source.len())));
     S64.with_borrow_mut(|sc| {
@@ -866,11 +879,11 @@ pub fn meson_correlators(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>],
     let ops = (s + t).checked_mul(nn).expect("operator scratch size overflows");
     let need = nn.div_ceil(CHUNK).checked_mul(pairs).and_then(|p| p.checked_add(ops)).expect("scratch size overflows");
     if pairs == 0 { return; }
-    // MC10 thresholds: compact diagonal handling at >= COMPACT_THREADS, ordinary packed meson_fast only at >= FAST_THREADS.
+    // Packed tiled meson path: >= 4 threads, any h >= 64 (arbitrary even/odd block size), AVX2/FMA.
     const COMPACT_THREADS: usize = 4;
-    const FAST_THREADS: usize = 16;
+    const FAST_THREADS: usize = 4;
     let (threads, avx) = (crate::pool::threads(), is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma"));
-    let guard = (256..=512).contains(&h) && h % 8 == 0 && avx; // shared by both thresholds
+    let guard = h >= 64 && avx; // shared by both thresholds
     let wide = threads >= FAST_THREADS && guard;
     if threads >= COMPACT_THREADS && guard && meson_compact(n, sink, source, forward, reverse, work, out) { return } // MC6; on a decline nothing was written to out
     grow_meson(work, need);
@@ -948,7 +961,7 @@ fn meson_compact(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forward
     let lead = |b: &[MesonOp<'_>]| b.iter().position(|op| !matches!(op, Diagonal(_))).unwrap_or(b.len());
     let (nn, s, t, ds, dt) = (n * n, sink.len(), source.len(), lead(sink), lead(source));
     if !((8..=32).contains(&s) && (8..=32).contains(&t) && (1..=8).contains(&ds) && (1..=8).contains(&dt) && ds < s && dt < t
-        && !(1..256).contains(&(nn % CHUNK)) && !sink[ds..].iter().chain(&source[dt..]).any(|op| matches!(op, Diagonal(_)))) { return false }
+        && !sink[ds..].iter().chain(&source[dt..]).any(|op| matches!(op, Diagonal(_)))) { return false }
     let (ops, pairs, declined) = ((s - ds + t - dt) * nn, s * t, AtomicBool::new(false));
     let need = ops + nn.div_ceil(CHUNK) * pairs; // below the checked dense size
     grow_meson(work, need);
