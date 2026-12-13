@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
+#include <mutex>
 #include <cuda_runtime.h>
 #include <cuda_fp16.h>
 
@@ -24,6 +25,11 @@ struct DiracGpuCtx {
     int *d_fwd, *d_bwd;
     uint8_t *d_twrap;
     cudaStream_t stream;
+    std::mutex mtx; // serialises every user of `stream` and of the ws_* workspace below
+    int ws_R; bool ws_fp16; // persistent solver workspace, sized for ws_R RHS (fp16 buffers iff ws_fp16)
+    double *ws_bt64, *ws_xe64, *ws_r64; float *ws_pool; __half *ws_hx, *ws_ht; float *ws_sx, *ws_st;
+    double *ws_red, *ws_n2, *ws_al, *ws_om, *ws_bt, *ws_sc, *ws_invsc; uint8_t *ws_act;
+    cudaEvent_t ws_ev0, ws_ev1; double *ws_h_pin; // pinned host staging, ws_R * half_vol * 24 doubles
 };
 
 #define CK_FAIL(x) do { cudaError_t e = (x); if (e != cudaSuccess) { \
@@ -605,15 +611,53 @@ __global__ void bicg_xr_norm_rho_k(
     }
 }
 
+static void free_ws_locked(DiracGpuCtx *ctx) {
+    if (ctx->stream) cudaStreamSynchronize(ctx->stream);
+    if (ctx->ws_ev0) cudaEventDestroy(ctx->ws_ev0);
+    if (ctx->ws_ev1) cudaEventDestroy(ctx->ws_ev1);
+    if (ctx->ws_h_pin) cudaFreeHost(ctx->ws_h_pin);
+    cudaFree(ctx->ws_bt64); cudaFree(ctx->ws_xe64); cudaFree(ctx->ws_r64); cudaFree(ctx->ws_pool); cudaFree(ctx->ws_hx); cudaFree(ctx->ws_ht);
+    cudaFree(ctx->ws_sx); cudaFree(ctx->ws_st); cudaFree(ctx->ws_red); cudaFree(ctx->ws_n2); cudaFree(ctx->ws_al); cudaFree(ctx->ws_om);
+    cudaFree(ctx->ws_bt); cudaFree(ctx->ws_sc); cudaFree(ctx->ws_invsc); cudaFree(ctx->ws_act);
+    ctx->ws_bt64 = ctx->ws_xe64 = ctx->ws_r64 = ctx->ws_red = ctx->ws_n2 = ctx->ws_al = ctx->ws_om = ctx->ws_bt = ctx->ws_sc = nullptr;
+    ctx->ws_invsc = ctx->ws_h_pin = nullptr; ctx->ws_pool = ctx->ws_sx = ctx->ws_st = nullptr; ctx->ws_hx = ctx->ws_ht = nullptr;
+    ctx->ws_act = nullptr; ctx->ws_ev0 = ctx->ws_ev1 = nullptr; ctx->ws_R = 0; ctx->ws_fp16 = false;
+}
+
+static cudaError_t ensure_ws_locked(DiracGpuCtx *ctx, int R, bool need_fp16) {
+    if (ctx->ws_R >= R && (!need_fp16 || ctx->ws_fp16)) return cudaSuccess;
+    free_ws_locked(ctx);
+    size_t nf = (size_t)ctx->half_vol * 24 * R, nsc = (size_t)ctx->half_vol * R;
+    cudaError_t e = cudaSuccess;
+    if ((e = cudaMalloc(&ctx->ws_bt64, nf*8)) || (e = cudaMalloc(&ctx->ws_xe64, nf*8)) || (e = cudaMalloc(&ctx->ws_r64, nf*8))
+        || (e = cudaMalloc(&ctx->ws_pool, nf * 8 * sizeof(float))) || (need_fp16 && ((e = cudaMalloc(&ctx->ws_hx, nf*2))
+        || (e = cudaMalloc(&ctx->ws_ht, nf*2)) || (e = cudaMalloc(&ctx->ws_sx, nsc*4)) || (e = cudaMalloc(&ctx->ws_st, nsc*4))))
+        || (e = cudaMalloc(&ctx->ws_red, 64*8)) || (e = cudaMalloc(&ctx->ws_n2, 32*8)) || (e = cudaMalloc(&ctx->ws_al, 64*8))
+        || (e = cudaMalloc(&ctx->ws_om, 64*8)) || (e = cudaMalloc(&ctx->ws_bt, 64*8)) || (e = cudaMalloc(&ctx->ws_sc, 32*8))
+        || (e = cudaMalloc(&ctx->ws_invsc, 32*8)) || (e = cudaMalloc(&ctx->ws_act, 32)) || (e = cudaEventCreate(&ctx->ws_ev0))
+        || (e = cudaEventCreate(&ctx->ws_ev1)) || (e = cudaHostAlloc((void**)&ctx->ws_h_pin, nf*8, cudaHostAllocDefault))) {
+        free_ws_locked(ctx); return e;
+    }
+    ctx->ws_R = R; ctx->ws_fp16 = need_fp16;
+    return cudaSuccess;
+}
+
 extern "C" {
 
 void dirac_gpu_destroy(DiracGpuCtx *ctx) {
     if (!ctx) return;
+    free_ws_locked(ctx); // unlocked by design: the caller owns ctx exclusively at destroy
     cudaFree(ctx->d_links12); cudaFree(ctx->d_links12_64); cudaFree(ctx->d_links12_h);
     cudaFree(ctx->d_cl); cudaFree(ctx->d_cl_inv); cudaFree(ctx->d_cl64); cudaFree(ctx->d_cl64_inv);
     cudaFree(ctx->d_fwd); cudaFree(ctx->d_bwd); cudaFree(ctx->d_twrap);
     if (ctx->stream) cudaStreamDestroy(ctx->stream);
     delete ctx;
+}
+
+void dirac_gpu_release_workspace(DiracGpuCtx *ctx) {
+    if (!ctx) return;
+    std::lock_guard<std::mutex> lk(ctx->mtx);
+    free_ws_locked(ctx);
 }
 
 DiracGpuCtx* dirac_gpu_create(
@@ -665,6 +709,7 @@ int dirac_gpu_bench_schur(
     const float *h_x, float *h_y, double *out_ms_per_op
 ) {
     if (!ctx || !h_x || R < 1 || R > 32 || iters <= 0 || prec_mode < 0 || prec_mode > 2 || (prec_mode == 2 && R != 1)) return -1;
+    std::lock_guard<std::mutex> lk(ctx->mtx);
     int rc = 0;
     size_t n_f = (size_t)ctx->half_vol * 24 * R;
     float *d_x = nullptr, *d_y = nullptr, *d_t = nullptr;
@@ -756,6 +801,8 @@ cleanup:
     return rc;
 }
 
+static int solve_schur_dev_locked(DiracGpuCtx *ctx, int R, int prec_mode, double tol, int max_iters, int *out_matvecs, int *out_restarts, double *out_gpu_ms);
+
 // 100% ON-GPU Mixed-Precision Even-Odd Solver (outer f64 defect correction + inner f32 / scaled-f16 BiCGStab).
 // Zero PCIe transfers between restarts! Automatically falls back from scaled-FP16 -> FP32 on stagnation.
 // Returns: 0 = all RHS converged to <= tol; 1 = did not converge within budget; -1 = invalid args; -2 = CUDA error; -3 = NaN/Inf.
@@ -767,6 +814,25 @@ int dirac_gpu_solve_schur_f64(
         || (prec_mode == 2 && R != 1) || !std::isfinite(tol) || tol < 0.0 || max_iters < 0) {
         return -1;
     }
+    int rc = 0;
+    size_t nf = (size_t)ctx->half_vol * 24 * R;
+    std::lock_guard<std::mutex> lk(ctx->mtx);
+    CK_CLEAN(ensure_ws_locked(ctx, R, prec_mode == 1 || prec_mode == 3 || prec_mode == 4));
+    CK_CLEAN(cudaStreamSynchronize(ctx->stream)); // pinned staging may still feed an aborted earlier call
+    memcpy(ctx->ws_h_pin, h_bt64, nf*8);
+    CK_CLEAN(cudaMemcpyAsync(ctx->ws_bt64, ctx->ws_h_pin, nf*8, cudaMemcpyHostToDevice, ctx->stream));
+    rc = solve_schur_dev_locked(ctx, R, prec_mode, tol, max_iters, out_matvecs, out_restarts, out_gpu_ms);
+    if (rc == 0 || rc == 1 || rc == -3) {
+        CK_CLEAN(cudaMemcpyAsync(ctx->ws_h_pin, ctx->ws_xe64, nf*8, cudaMemcpyDeviceToHost, ctx->stream)); CK_CLEAN(cudaStreamSynchronize(ctx->stream));
+        memcpy(h_xe64, ctx->ws_h_pin, nf*8);
+    }
+cleanup:
+    return rc;
+}
+
+// Device core ws_bt64 -> ws_xe64. Caller holds ctx->mtx, ran ensure_ws_locked, queued ws_bt64; ws stays allocated.
+static int solve_schur_dev_locked(DiracGpuCtx *ctx, int R, int prec_mode, double tol, int max_iters, int *out_matvecs, int *out_restarts, double *out_gpu_ms) {
+    if (!ctx->ws_bt64 || ctx->ws_R < R || ((prec_mode == 1 || prec_mode == 3 || prec_mode == 4) && !ctx->ws_fp16)) return -1;
     int rc = 0;
     int is_soa1 = (prec_mode == 2) ? 1 : 0;
     int rtile = is_soa1 ? 1 : ((R <= 8) ? 8 : (R <= 16 ? 16 : 32));
@@ -795,24 +861,14 @@ int dirac_gpu_solve_schur_f64(
     bool has_nan = false, converged = false, updated = false;
     float ms = 0.0f;
 
-    CK_CLEAN(cudaMalloc(&d_bt64, nf*8));
-    CK_CLEAN(cudaMalloc(&d_xe64, nf*8));
-    CK_CLEAN(cudaMalloc(&d_r64, nf*8));
-    CK_CLEAN(cudaMalloc(&d_pool, nf * 8 * sizeof(float)));
+    d_bt64 = ctx->ws_bt64; d_xe64 = ctx->ws_xe64; d_r64 = ctx->ws_r64; d_pool = ctx->ws_pool; ev0 = ctx->ws_ev0; ev1 = ctx->ws_ev1;
     d_p = d_pool; d_v = d_pool + nf; d_r = d_pool + 2*nf; d_r0 = d_pool + 3*nf;
     d_s = d_pool + 4*nf; d_t = d_pool + 5*nf; d_dx = d_pool + 6*nf; d_to = d_pool + 7*nf;
     d_to64 = (double*)d_pool; // Aliases d_p + d_v (never live during outer f64 check!)
 
-    if (prec_mode == 1 || prec_mode == 3 || prec_mode == 4) {
-        size_t nsc = (size_t)ctx->half_vol * R;
-        CK_CLEAN(cudaMalloc(&d_hx, nf*2)); CK_CLEAN(cudaMalloc(&d_ht, nf*2));
-        CK_CLEAN(cudaMalloc(&d_sx, nsc*4)); CK_CLEAN(cudaMalloc(&d_st, nsc*4));
-    }
-    CK_CLEAN(cudaMalloc(&d_red, 64*8)); CK_CLEAN(cudaMalloc(&d_n2, 32*8));
-    CK_CLEAN(cudaMalloc(&d_al, 64*8)); CK_CLEAN(cudaMalloc(&d_om, 64*8)); CK_CLEAN(cudaMalloc(&d_bt, 64*8));
-    CK_CLEAN(cudaMalloc(&d_sc, 32*8)); CK_CLEAN(cudaMalloc(&d_invsc, 32*8)); CK_CLEAN(cudaMalloc(&d_act, 32));
+    d_hx = ctx->ws_hx; d_ht = ctx->ws_ht; d_sx = ctx->ws_sx; d_st = ctx->ws_st; d_act = ctx->ws_act; d_red = ctx->ws_red;
+    d_n2 = ctx->ws_n2; d_al = ctx->ws_al; d_om = ctx->ws_om; d_bt = ctx->ws_bt; d_sc = ctx->ws_sc; d_invsc = ctx->ws_invsc;
 
-    CK_CLEAN(cudaMemcpyAsync(d_bt64, h_bt64, nf*8, cudaMemcpyHostToDevice, ctx->stream));
     CK_CLEAN(cudaMemsetAsync(d_xe64, 0, nf*8, ctx->stream));
     CK_CLEAN(cudaMemsetAsync(d_r64, 0, nf*8, ctx->stream));
 
@@ -914,7 +970,6 @@ int dirac_gpu_solve_schur_f64(
         or_ = ar*br - ai*bi; oi = ar*bi + ai*br;
     };
 
-    CK_CLEAN(cudaEventCreate(&ev0)); CK_CLEAN(cudaEventCreate(&ev1));
     CK_CLEAN(cudaEventRecord(ev0, ctx->stream));
 
     CK_CLEAN(launch_sub_n2(rn2)); // d_r64 == 0 -> computes norm2(bt64) and r64 = bt64!
@@ -1059,17 +1114,10 @@ int dirac_gpu_solve_schur_f64(
     if (out_matvecs) *out_matvecs = matvecs;
     if (out_restarts) *out_restarts = restarts;
     if (out_gpu_ms) *out_gpu_ms = (double)ms;
-    CK_CLEAN(cudaMemcpyAsync(h_xe64, d_xe64, nf*8, cudaMemcpyDeviceToHost, ctx->stream));
-    CK_CLEAN(cudaStreamSynchronize(ctx->stream));
     rc = has_nan ? -3 : (converged ? 0 : 1);
     }
 
 cleanup:
-    if (ev0) cudaEventDestroy(ev0);
-    if (ev1) cudaEventDestroy(ev1);
-    cudaFree(d_bt64); cudaFree(d_xe64); cudaFree(d_r64); cudaFree(d_pool);
-    cudaFree(d_hx); cudaFree(d_ht); cudaFree(d_sx); cudaFree(d_st);
-    cudaFree(d_red); cudaFree(d_n2); cudaFree(d_al); cudaFree(d_om); cudaFree(d_bt); cudaFree(d_sc); cudaFree(d_invsc); cudaFree(d_act);
     return rc;
 }
 
