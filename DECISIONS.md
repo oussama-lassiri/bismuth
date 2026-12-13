@@ -57,3 +57,11 @@ Every self-chosen optimization, pivot, or architectural change is pre-registered
 - Scope & Risk: `src/complex.rs` (<= 115 changed LOC), followed by adversarial `tests/cancellation_torture.rs`.
 - Kill criterion: Any gate/test failure, > 2% slowdown at N=800/1300, or any silent cancellation failure in `tests/cancellation_torture.rs` forces immediate revert.
 - Outcome: KEPT (D07a 75 LOC + D07b 105 LOC + tests/cancellation_torture.rs 112 LOC; N=800 61.2ms [-36.3% MKL], N=1300 248.6ms [-27.0% MKL, 1003 vs 1497 MiB]; all 3 adversarial torture tests pass across 2^60, 10^12 orthogonal & complex unitary rotations, Diagonal/Paired/Cross, and cross-chunk cancellation)
+
+### D08: Feature-Gated Zero-Dependency CBLAS/LAPACK Shared Library (`libbismuth.so`) & `include/bismuth.h`
+- Trigger: C, C++, Fortran, MPI, and Python/NumPy/SciPy users cannot link or `LD_PRELOAD` `bismuth` without rewriting in Rust.
+- Choice: Add `crate-type = ["rlib", "cdylib"]` and opt-in `capi` feature in `Cargo.toml`, exporting CBLAS (`cblas_{d,s,z,c}gemm`, `cblas_{d,s}trsm`, `cblas_{d,s}syrk`) and Fortran BLAS/LAPACK (`{d,s,z,c}gemm_`, `dgetrf_`, `dgetrs_`, `dgetri_`, `dgesv_`, `dpotrf_`, `dpotrs_`, `dpotri_`, `zgetrf_`, `zgetrs_`, `zgetri_`) in `src/capi.rs` + `include/bismuth.h`, with overlap-copy aliasing safety, zero-dim quick returns, 1-based `ipiv`/`info`, `lwork == -1` query, and `catch_unwind` FFI barrier. Feature-gating keeps default `bench_openblas`/`correctness` binaries 100% free of `cblas_*` definitions (gate step 5).
+- Roofline math: Zero-overhead thin pointer-to-slice FFI wrapper (copy only on illegal output aliasing) delivers full Bismuth AVX2+24-core throughput to unmodified C and NumPy/SciPy programs.
+- Scope & Risk: `Cargo.toml`, `src/lib.rs`, `src/capi.rs`, `include/bismuth.h` (split into two <= 120 LOC commits); zero changes to Rust kernels or frozen files.
+- Kill criterion: Any `gate.sh` failure (especially step 5 symbol provenance), C ABI conformance failure, or NumPy/SciPy crash/residual > 1e-11 forces immediate fix/revert.
+- Outcome: PENDING
