@@ -3631,6 +3631,37 @@ With six independent jobs, GPU alone, one or two Bismuth CPU jobs and the remain
 
 The largest absolute difference across reported physical test sets was 4e-15 and the largest per-entry relative difference was 3.2e-13. The tolerance is `1e-14 + 1e-12 × abs(reference)` per complex entry. Two preflight issues were corrected before measurements. An early GPU launcher found conflicting cuBLAS versions, and a dependency check initially required a library omitted by the independent executable. The retained GPU runs check the loaded libraries. A three-product spin shortcut lost to the regular projection in one exploratory run (75.506 vs 60.782 ms) and changes rounding. It was excluded. Receipts, raw logs, reproducible examples and reference checks are packaged in `persistent/flow/bismuth-flow.zip`.
 
+## Two sizes for one connected table
+
+On 13 December 2026 we tested `e9cf828` on a Core i9-14900KF with 24 physical CPU cores. This supplemental experiment changes no library code. It asks whether the lead in the [reconstructed example](#connected-meson-replay-after-row-196) persists on the same kind of generated inputs at two sizes.
+
+[The 2026 paper](https://arxiv.org/html/2603.20178v1#S2) uses 200 spatial modes. The [earlier project report](https://www.gauss-centre.eu/results/elementaryparticlephysics/matter-anti-matter-annihilation-in-charmonium) also describes a 325-mode setup. With four spin components the matrix sides are 800 and 1,300. We kept seven real diagonal, seven Cross and seven Paired operators on each side in both tests. The 325-mode, 21-operator combination is a scaling test we chose. Its use by the group is unconfirmed.
+
+Each round uses a fresh process for each method and one common input pair. Each process times a first call, including workspace growth, and three repeated calls with reusable workspace. Input loading and verification occur outside the timer. We rotated the five methods across rounds. The three round figures are medians of repeated calls. First, repeated and peak memory columns report medians across the three processes. Four calls is the median of each process’s actual sum of four calls. All times are milliseconds. Memory is the process peak in MiB, including input and scratch storage.
+
+| Side | Method | First | Three round medians | Repeated | Four calls | Peak MiB |
+|---:|---|---:|---|---:|---:|---:|
+| 800 | Bismuth | 82.115 | 62.016, 62.456, 61.837 | 62.016 | 267.36 | 392.9 |
+| 800 | Intel oneMKL | 178.541 | 90.212, 92.768, 91.236 | 91.236 | 450.23 | 601.8 |
+| 800 | OpenBLAS | 185.729 | 97.726, 98.928, 98.230 | 98.230 | 477.92 | 575.3 |
+| 800 | Intel oneMKL 3M | 206.608 | 119.524, 122.297, 119.099 | 119.524 | 564.57 | 910.8 |
+| 800 | OpenBLAS 3M | 201.165 | 110.669, 113.500, 109.571 | 110.669 | 529.03 | 551.4 |
+| 1,300 | Bismuth | 428.435 | 370.551, 377.618, 373.879 | 373.879 | 1,539.23 | 2,618.2 |
+| 1,300 | Intel oneMKL | 549.657 | 325.726, 318.250, 327.322 | 325.726 | 1,518.47 | 1,488.3 |
+| 1,300 | OpenBLAS | 567.327 | 342.095, 354.139, 356.903 | 354.139 | 1,634.31 | 1,445.7 |
+| 1,300 | Intel oneMKL 3M | 649.492 | 423.667, 420.075, 436.382 | 423.667 | 1,928.19 | 2,161.8 |
+| 1,300 | OpenBLAS 3M | 635.820 | 403.250, 407.210, 410.895 | 407.210 | 1,862.74 | 1,422.6 |
+
+At 800 Bismuth used 32.0% less repeated time than Intel and 36.9% less than OpenBLAS. At 1,300 Bismuth used 14.8% more than Intel and 5.6% more than OpenBLAS. Both rankings held in each round. At 1,300 the four-call gap to Intel was smaller, with totals of 1,539.23, 1,567.32, 1,538.04 ms for Bismuth against 1,532.11, 1,505.79, 1,518.47 ms for Intel. Heat-related counters advanced during testing. The close four-call margins warrant more runs before extrapolation.
+
+At 1,300 both Bismuth and the Intel control reserved 1,085.8 MiB of caller workspace. Bismuth’s peak process memory was 75.9% higher. The [specialized schedule](src/complex.rs#L869-L880) requires half the side to be in 256–512 and divisible by eight. Half of 1,300 is 650, so this test used the general route. The measurements do not separate the costs of memory allocation, worker scratch, packing and arithmetic.
+
+The vendor controls use the MC1 outer schedule with one thread inside Intel oneMKL 2025.3 or OpenBLAS 0.3.34. The ordinary and 3M variants call `cblas_zgemm` and `cblas_zgemm3m` respectively. The Rust API uses its released scheduling choices. These are comparisons with specific programs on one machine.
+
+The reference uses full matrices in NumPy backed by OpenBLAS, independent of Bismuth’s block calculation but sharing a library with the OpenBLAS control. The seeded generator uses small binary fractions. All 120 calls passed all 441 checks. The archived results from the first repeated call in each process match the 13,230 reference entries including repetitions byte for byte. This test has little sensitivity to realistic rounding errors.
+
+The coordinator retained `persistent/options325/` with the generator, hashes, dense references and raw measurements. From there run `sha256sum --quiet -c CHECKSUMS`, `python3 verify.py 800` and `python3 verify.py 1300`. The 800 measurements are under `calibration/case/scale/`, the 1,300 measurements under `scale/`. See `summary.json` for the individual calls.
+
 ## Killed hypotheses
 
 - Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.
