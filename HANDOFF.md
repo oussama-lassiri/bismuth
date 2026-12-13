@@ -5,6 +5,14 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-13 · Partial column groups and incomplete row tiles
+
+On `astra-interim`, BENCHLOG rows 183–184 cover P-Z69b (`9abddb5`, `src/complex.rs`) and P-L14b (tested tree `7550226f23`, `src/lu.rs`). Both passed the frozen gate with 85 release tests and zero vector spills in 17 kernels. Cumulative source change against local `main` is 118/120 lines. Public signatures, dependencies, frozen files, low-level arithmetic kernels and the shipped benchmark are unchanged. No deployment or merge to `main`.
+
+On 24 physical CPU cores versus `903e799`, complex inversion from factors reached 1.220× (5/5 faster) on the five target orders and 1.067× (7/10 faster) at the separate ten orders. Real factorization and solve reached 1.028× (7/10 faster) and 0.969× (14/20 faster) respectively. The 301 solve took 0.523 → 0.489 ms, the 335 factorization 0.526 → 0.507 ms and the 335 complex inverse 3.275 → 2.445 ms. Time ratios are geometric means across cases. The timings retain utilization warnings. One-core runs are diagnostic. The extra real results include slowdowns at 271, 304 and 440. The 440 scheduling decisions match the baseline. Omitting L14b failed to recover 271 and 304. In the combined build all 15 target and extra complex inversion cases were still slower than OpenBLAS. The reverse-swap hypothesis stopped after two misses and `src/zlu.rs` remains unchanged from the prior round.
+
+For reproduction extract `persistent/round6/bismuth-round6.zip`, run `sha256sum --quiet -c SHA256SUMS`, then `python3 -B report.py` and `python3 -B graph.py Final`. The two sets of timings use the same release sources. Each 24-core comparison uses the median of three process medians, with 11 calls following warmup. Keep scratch builds in a shared Cargo folder. Future work should isolate the cost of the small triangular inversions left in the profile and verify improvements on the separate orders. This round does not replace the published full-suite results.
+
 ## 2026-12-13 · Irregular solves and complex inverses
 
 On `astra-interim`, BENCHLOG rows 181–182 cover P-L13b (`0d27731`, `src/lu.rs`) and P-Z68b (tested tree `6be83178ec`, `src/zlu.rs`). Both passed the frozen gate, each with 85 release tests and all 17 kernels free of vector spills. Total changes against `main` use 107/120 lines. Public signatures, dependencies, frozen files and the shipped benchmark are unchanged. No deployment or merge to `main`.

@@ -155,8 +155,9 @@ where T: Copy + Send + Sync + PartialOrd + Sub<Output = T> + Mul<Output = T> + D
     // Tall, short panels can pay for four workers even when the update is only 32 columns wide.
     // A wide or incomplete NN update takes one continuous dot. Do not cut
     // it into column strips that switch to two independent K partials.
-    if t > 1 && ((64..=128).contains(&n1) && n2 >= 64 && work >= 1 << 21
-              && (n1 == 64 || n2 % 4 == 0 && n <= m)
+    // If m is not divisible by eight, m - n1 cannot fill a direct row tile in either precision.
+    if t > 1 && ((64..=128).contains(&n1) && n2 >= 64 && work >= 1 << 19
+              && (n1 == 64 || m % 8 != 0 || n2 % 4 == 0 && n <= m)
               || n1 == 32 && n2 >= 32 && n2 <= 64 && work >= 1 << 20) {
         let w = match n2.div_ceil(t) { 0..=8 => 8, 9..=12 => 12, c => c.div_ceil(12).min(4) * 12 };
         strips(r, lda, n2, w, &upd); // independent column strips, each with its own A12 scratch

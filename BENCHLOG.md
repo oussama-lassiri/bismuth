@@ -3435,6 +3435,32 @@ For a complex product with more than 128 terms, a row count indivisible by eight
 | ZGETRI | 640 | 7.677 | 7.456 | 1.030× | 2/3 | 3.44e-15 |
 | ZGETRI | 769 | 10.654 | 10.075 | 1.057× | 3/3 | 3.24e-15 |
 
+## Row 184 (P-L14b) share real matrix updates on incomplete row tiles
+
+2026-12-13 · P-L14b on 9abddb5 · tested tree `7550226f23` · load 5.26 · gate PASS 118/120 vs main · 85 tests · 17 kernels with zero spills. The gate measured 86.17 and 174.96 GFLOP/s at 2048³ on one core for f64 and f32. Ticket +3/−2 in `src/lu.rs`.
+
+Limit the new jobs to updates with 64–128 terms. Both the initial split width and the row kernel heights are multiples of eight. If m is indivisible by eight the update cannot enter the direct path at any width. A one-column tail takes one reduction. For other rows the earlier guard retains the original grouping. Pivot order and error reporting are unchanged. The first attempt reached 0.9655x -3.57% time saved, 4/10 faster, below its acceptance requirement. Against `903e799` the five target orders gave **1.0621x +5.84% time saved, 9/10 faster**, including 1.0412x +3.96% time saved, 1/2 faster for the 301 solve and 335 factorization together. The independent target compares the isolated patch with the prior local version. The 24-core supplemental `bench_openblas` runs use equal inputs, one warmup, 11 calls per implementation and the median of three process medians. The score uses the geometric mean of throughput ratios. The 640 and 769 checks are outside that score. Timing includes low-utilization warnings. The probes compared 112 real cases per precision, including 56 singular inputs bit for bit on one, eight and 24 cores. Evidence is under `persistent/round6`.
+
+| Operation | Size | Prior ms | New ms | Prior/new | Faster runs | Max residual |
+|---|---:|---:|---:|---:|---:|---:|
+| GETRF | 301 | 0.478 | 0.436 | 1.096× | 2/3 | 4.59e-16 |
+| GETRF | 335 | 0.526 | 0.532 | 0.989× | 1/3 | 3.25e-16 |
+| GETRF | 367 | 0.636 | 0.575 | 1.106× | 2/3 | 3.23e-16 |
+| GETRF | 421 | 0.815 | 0.742 | 1.098× | 2/3 | 4.65e-16 |
+| GETRF | 479 | 1.001 | 0.960 | 1.043× | 3/3 | 3.25e-16 |
+| GETRF | 640 | 1.311 | 1.298 | 1.010× | 3/3 | 4.69e-16 |
+| GETRF | 769 | 2.414 | 2.381 | 1.014× | 2/3 | 3.25e-16 |
+| GESV | 301 | 0.523 | 0.477 | 1.096× | 2/3 | 2.51e-16 |
+| GESV | 335 | 0.584 | 0.507 | 1.152× | 3/3 | 3.21e-16 |
+| GESV | 367 | 0.644 | 0.638 | 1.009× | 2/3 | 2.76e-16 |
+| GESV | 421 | 0.878 | 0.845 | 1.039× | 1/3 | 3.02e-16 |
+| GESV | 479 | 1.042 | 1.038 | 1.004× | 2/3 | 2.6e-16 |
+| GESV | 640 | 1.423 | 1.373 | 1.036× | 3/3 | 3.5e-16 |
+| GESV | 769 | 2.531 | 2.497 | 1.014× | 3/3 | 2.85e-16 |
+
+
+**Combined 24-core check for rows 183–184.** The same sources passed both campaigns. Relative to `903e799`, complex inversion ran at 1.220× (5/5 faster) on the five targets and 1.067× (7/10 faster) on ten separate sizes. Real factorization and solve together reached 1.028× (7/10 faster) on the five targets and 0.969× (14/20 faster) on the separate cases. For the individual cases, see `persistent/round6/report.md`. This comparison uses fresh controls and leaves the historical OpenBLAS score unchanged. Receipts and raw repetitions are in `persistent/round6/bismuth-round6.zip`.
+
 ## Killed hypotheses
 
 - Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.
