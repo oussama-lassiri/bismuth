@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How much of a 100-minute analysis could Bismuth save?</title>
+<style>
+:root{color-scheme:light dark;--txt:var(--foreground,CanvasText);--sub:color-mix(in srgb,var(--txt) 74%,transparent);--current:var(--chart-1,#496aca);--rest:color-mix(in srgb,var(--txt) 21%,transparent);--new:var(--chart-2,#008879);--cost:var(--chart-4,#d5912e)}
+body{margin:0;color:var(--txt);font:14px/1.45 var(--font-sans,system-ui,sans-serif);font-variant-numeric:tabular-nums}
+h2{font-size:16px;line-height:1.3;margin:0}
+p{margin:5px 0 11px;color:var(--sub);font-size:13px}
+.line,.legend,.ctrl{display:flex;gap:12px;align-items:center;justify-content:space-between}
+.line,.legend{flex-wrap:wrap}
+select{max-width:100%;font:inherit;font-size:13px;padding:5px 7px;border-radius:var(--radius,5px);color:inherit;background:var(--background,Canvas);border:1px solid var(--border,ButtonBorder)}
+.ctrl{margin:9px 0;display:grid;grid-template-columns: minmax(210px,37%) minmax(80px,1fr) 65px}
+input{width:100%;margin:0;accent-color:var(--new);cursor:pointer} output{text-align:right;font-weight:650}
+input:focus-visible,select:focus-visible{outline:2px solid var(--ring,var(--current));outline-offset:3px}
+#msg{margin-top:11px;display:block;font-size:15px}
+.row{display:grid;grid-template-columns:87px 1fr 94px;gap:7px;align-items:center;margin-top:8px;font-size:13px}
+.bar{display:flex;height:17px}
+.bar div{height:100%}.base{background:var(--rest)}.current{background:var(--current)}.new{background:var(--new)}
+.cost{background:repeating-linear-gradient(45deg, var(--cost) 0px, var(--cost) 2px, transparent 2px, transparent 4px)}
+.legend{margin:12px 0 2px;justify-content:start;column-gap:18px;row-gap:2px;color:var(--sub);font-size:12px}
+.legend i{display:inline-block;width:10px;height:10px;margin-right:5px}
+.row output{white-space:nowrap} .foot{font-size:12px;margin:6px 0 0}
+@media(max-width:530px){.line{gap:7px}.ctrl{grid-template-columns:1fr 72px;gap:5px}.ctrl input{grid-row:2;grid-column:span 2}.row{grid-template-columns:74px 1fr 80px;font-size:12px}.ctrl{font-size:13px}.legend{column-gap:10px}}
+</style>
+<div class="line"><h2>What would change in a 100-minute job?</h2><select id="case" aria-label="Matrix size and source"></select></div>
+<p>This is an illustration. We don’t know how much time the Wuppertal team spends on this calculation.</p>
+<div class="ctrl"><label for="share">Time spent building tables</label><input id="share" type="range" min="0" max="100" step="1" value="10"><output id="s" for="share"></output></div>
+<div class="ctrl"><label for="extra">Extra work per table</label><input id="extra" type="range" min="0" max="60" step="1" value="0"><output id="e" for="extra"></output></div>
+<div id="bars"></div>
+<div class="legend"><span><i class="base"></i>Other work</span><span><i class="current"></i>Intel tables</span><span><i class="new"></i>Bismuth tables</span><span><i class="cost"></i>Extra work</span></div>
+<strong id="msg" aria-live="polite"></strong>
+<p class="foot" id="basis"></p>
+<script>
+const bench=[["800 × 800 · reconstructed", 93.297786, 62.492383], ["800 × 800 · generated", 91.235705, 62.015819], ["1,300 × 1,300 · generated", 325.725849, 373.879221]];
+const id=x=>document.getElementById(x);
+for(const [name] of bench)id('case').add(new Option(name));
+function clock(s){const v=Math.round(Math.abs(s)*60);return Math.floor(v/60)+' min '+String(v%60).padStart(2,'0')+' s'}
+function draw(){
+ const [name,intel,bi]=bench[id('case').selectedIndex];
+ const share=+id('share').value,extra=+id('extra').value;
+ const fixed=100-share, changed=share*bi/intel, overhead=share*extra/intel,total=fixed+changed+overhead;
+ const max=Math.max(100,total),diff=100-total;
+ id('s').value=share+'%';id('e').value=extra+' ms';
+ const part=(type,width)=>'<div class="'+type+'" style="width:'+100*width/max+'%"></div>';
+ const row=(name,label,run,cost)=>'<div class="row"><span>'+name+'</span><div aria-hidden="true" class="bar">'+part('base',fixed)+part(label,run)+part('cost',cost)+'</div><output>'+clock(fixed+run+cost)+'</output></div>';
+ id('bars').innerHTML=row('Intel oneMKL','current',share,0)+row('Bismuth','new',changed,overhead);
+ id('msg').textContent=Math.round(Math.abs(diff)*60)==0?'No change to the nearest second.':clock(diff)+(diff>0?' saved':' added')+' if the measured rates carry over.';
+ id('basis').textContent='Measured repeated time per table on 24 CPU cores was '+intel.toFixed(2)+' ms for Intel and '+bi.toFixed(2)+' ms for Bismuth. The model keeps other work fixed and adds conversion or transfer time only to Bismuth.';
+}
+for(const v of ['case','share','extra'])id(v).addEventListener('input',draw);
+draw()
+</script></html>

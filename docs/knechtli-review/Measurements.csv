@@ -1,0 +1,30 @@
+Evidence set,Inputs,Matrix side,Implementation,Median first call (ms),Median repeated (ms),Round 1 (ms),Round 2 (ms),Round 3 (ms),"Median first + next three, total (ms)",Median peak host process (MiB)
+exact24,"Reconstructed, one CPU table",800,Earlier Bismuth,120.476,69.965,69.528,69.965,70.428,,444.6
+exact24,"Reconstructed, one CPU table",800,Bismuth,83.598,62.492,62.492,63.189,62.269,,392.7
+exact24,"Reconstructed, one CPU table",800,Intel oneMKL,182.266,93.298,93.340,93.105,93.298,,598.8
+exact24,"Reconstructed, one CPU table",800,OpenBLAS,192.141,100.420,99.990,100.776,100.420,,575.8
+800,"Generated, one CPU table",800,Bismuth,82.115,62.016,62.016,62.456,61.837,267.36,392.9
+800,"Generated, one CPU table",800,Intel oneMKL,178.541,91.236,90.212,92.768,91.236,450.23,601.8
+800,"Generated, one CPU table",800,OpenBLAS,185.729,98.230,97.726,98.928,98.230,477.92,575.3
+800,"Generated, one CPU table",800,Intel oneMKL 3M,206.608,119.524,119.524,122.297,119.099,564.57,910.8
+800,"Generated, one CPU table",800,OpenBLAS 3M,201.165,110.669,110.669,113.500,109.571,529.03,551.4
+1300,"Generated, one CPU table",1300,Bismuth,428.435,373.879,370.551,377.618,373.879,1539.23,2618.2
+1300,"Generated, one CPU table",1300,Intel oneMKL,549.657,325.726,325.726,318.250,327.322,1518.47,1488.3
+1300,"Generated, one CPU table",1300,OpenBLAS,567.327,354.139,342.095,354.139,356.903,1634.31,1445.7
+1300,"Generated, one CPU table",1300,Intel oneMKL 3M,649.492,423.667,423.667,420.075,436.382,1928.19,2161.8
+1300,"Generated, one CPU table",1300,OpenBLAS 3M,635.820,407.210,403.250,407.210,410.895,1862.74,1422.6
+issued,Six explicit CPU tables,800,Earlier Bismuth,464.110,418.759,416.866,418.759,470.970,,1076.7
+issued,Six explicit CPU tables,800,Bismuth,400.295,377.045,377.045,476.558,370.472,,1024.7
+issued,Six explicit CPU tables,800,Intel oneMKL,645.035,557.485,556.782,568.222,557.485,,1240.9
+issued,Six explicit CPU tables,800,OpenBLAS,679.821,602.276,607.655,602.276,599.879,,1206.4
+fullgpu,Six explicit GPU tables,800,cuBLAS sum,526.465,209.787,210.430,209.624,209.787,,1499.2
+fullgpu,Six explicit GPU tables,800,Custom GPU sum,325.841,150.881,150.782,150.881,150.932,,1105.9
+gpu-final,"Six GPU results, three computed",800,cuBLAS sum,404.044,90.614,92.069,90.382,90.614,,1498.8
+gpu-final,"Six GPU results, three computed",800,Custom GPU sum,205.508,60.743,60.928,60.672,60.743,,1105.6
+split,"Six explicit tables, shared test",800,GPU 6,296.273,150.931,150.958,150.859,150.931,,1090.5
+split,"Six explicit tables, shared test",800,Bismuth 1 and GPU 5,272.196,129.477,129.453,129.477,129.524,,1352.0
+split,"Six explicit tables, shared test",800,Bismuth 2 and GPU 4,277.495,137.874,139.250,137.874,136.824,,1347.1
+split,"Six explicit tables, shared test",800,oneMKL 1 and GPU 5,309.048,143.831,143.530,143.831,144.993,,1548.9
+split,"Six explicit tables, shared test",800,OpenBLAS 1 and GPU 5,306.557,152.287,152.287,151.953,152.472,,1523.4
+joint,"Six results, three computed, shared test",800,GPU 3,203.546,60.727,60.795,60.714,60.727,,1105.6
+joint,"Six results, three computed, shared test",800,Bismuth 1 and GPU 2,211.056,67.983,68.753,67.765,67.983,,1367.1

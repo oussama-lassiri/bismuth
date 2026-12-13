@@ -1,0 +1,8 @@
+# Preserve the published files and checksums across checkouts.
+*.pdf binary
+*.docx binary
+*.zip binary
+*.csv -text whitespace=cr-at-eol
+*.md text eol=lf
+*.html text eol=lf
+SHA256SUMS text eol=lf
