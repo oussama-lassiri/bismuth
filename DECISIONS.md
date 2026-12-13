@@ -104,4 +104,4 @@ Every self-chosen optimization, pivot, or architectural change is pre-registered
 - Roofline math: Fusing clover into Dslash lifts effective Schur AI from ~4.5 to ~8.4 FLOP/B (FP32) and ~15+ FLOP/B (scaled-FP16), targeting >= 2.5-3.5x speedup over fair optimized `R=1` on CPU and >= 4-6x on RTX 5080.
 - Scope & Risk: `src/dirac/mrhs.rs`, `src/dirac/mod.rs`, `src/bin/bench_openblas.rs` (spill-check call), `gpu/dirac_gpu.cu`; zero frozen files touched.
 - Kill criterion: Any spill in `gate.sh` step 6, any accuracy defect > `1e-14` (f64) / `1e-5` (f32) vs Phase 1 reference, or < `2.0x` mRHS speedup vs fair `R=1` forces immediate fix/pivot.
-- Outcome: PENDING
+- Outcome: KEPT (D14a `0913d04`: 4/4 new AVX2 kernels 0 spills, Em1 48x24^3 CPU 293.6 GFLOP/s [2.93x vs fair R=1 100.0]; D14b `gpu/dirac_gpu.cu`: 0 spill stores/loads across all CUDA kernels, verified `9.47e-8` FP32 / `2.70e-4` scaled-FP16 vs FP64 CPU ref, Em1 RTX 5080 FP32 R=8 4.72 TFLOP/s [2.67x] and Scaled-FP16 R=32 **9.38 TFLOP/s [5.31x vs fair R=1 1.77 TFLOP/s]**; 16x8^3 reaches **11.50 TFLOP/s**)
