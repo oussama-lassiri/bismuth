@@ -56,4 +56,4 @@ Every self-chosen optimization, pivot, or architectural change is pre-registered
 - Roofline math: Zero extra DRAM reads and < 0.5% overhead on normal well-conditioned inputs (keeps full 3M speed ~245ms at N=1300), while structurally eliminating silent imaginary/real loss across all operator types and scales.
 - Scope & Risk: `src/complex.rs` (<= 115 changed LOC), followed by adversarial `tests/cancellation_torture.rs`.
 - Kill criterion: Any gate/test failure, > 2% slowdown at N=800/1300, or any silent cancellation failure in `tests/cancellation_torture.rs` forces immediate revert.
-- Outcome: PENDING
+- Outcome: KEPT (D07a 75 LOC + D07b 105 LOC + tests/cancellation_torture.rs 112 LOC; N=800 61.2ms [-36.3% MKL], N=1300 248.6ms [-27.0% MKL, 1003 vs 1497 MiB]; all 3 adversarial torture tests pass across 2^60, 10^12 orthogonal & complex unitary rotations, Diagonal/Paired/Cross, and cross-chunk cancellation)
