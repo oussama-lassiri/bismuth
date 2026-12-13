@@ -258,33 +258,33 @@ impl TwoGridMg {
     }
 
     /// Parallel Red-Black SAP sweep on full lattice (`n_mr` local Dirichlet Minimal Residual steps per block).
+    /// Snapshots `x` before each color pass so workers read immutable slices while writing strictly disjoint
+    /// block sites (zero Stacked-Borrows aliasing UB, zero periodic odd-extent data races).
     pub fn sap_sweep(&self, op: &DiracOp, rhs: &[Spinor], x: &mut [Spinor], n_mr: usize) {
-        let xp = SyncPtr(x.as_mut_ptr());
-        let rp = SyncPtr(rhs.as_ptr() as *mut Spinor);
+        assert_eq!(rhs.len(), op.lat.vol, "sap_sweep: rhs length mismatch");
+        assert_eq!(x.len(), op.lat.vol, "sap_sweep: x length mismatch");
         let nthr = if self.cvol >= 16 { pool::threads() } else { 1 };
+        let mut x_snap = vec![[[[0.0; 2]; 3]; 4]; op.lat.vol];
         for color in 0u8..2 {
+            x_snap.copy_from_slice(x);
+            let xp = SyncPtr(x.as_mut_ptr());
             let next = AtomicUsize::new(0);
             pool::run(nthr, &|| {
                 let mut r_b = vec![[[[0.0; 2]; 3]; 4]; self.bvol];
                 let mut ar_b = vec![[[[0.0; 2]; 3]; 4]; self.bvol];
                 let mut x_loc = vec![[[[0.0; 2]; 3]; 4]; self.bvol];
-                // Map fine id -> local idx within this block via small lookup
                 loop {
                     let cid = next.fetch_add(1, Ordering::Relaxed);
                     if cid >= self.cvol { break; }
                     if self.blk_color[cid] != color { continue; }
                     let sites = &self.blk_sites[cid];
-                    // SAFETY: Red/Black coloring guarantees disjoint writes; neighbors are opposite color (read-only).
-                    let x_slice = unsafe { core::slice::from_raw_parts(xp.ptr(), op.lat.vol) };
-                    let rhs_slice = unsafe { core::slice::from_raw_parts(rp.ptr(), op.lat.vol) };
                     for (li, &id) in sites.iter().enumerate() {
-                        let dx = apply_site_full(op, &self.blk_of_id, id, x_slice, None);
-                        for sp in 0..4 { for c in 0..3 { r_b[li][sp][c] = csub(rhs_slice[id][sp][c], dx[sp][c]); } }
-                        x_loc[li] = x_slice[id];
+                        let dx = apply_site_full(op, &self.blk_of_id, id, &x_snap, None);
+                        for sp in 0..4 { for c in 0..3 { r_b[li][sp][c] = csub(rhs[id][sp][c], dx[sp][c]); } }
+                        x_loc[li] = x_snap[id];
                     }
                     // Local Dirichlet MR iterations (100% cache-resident inside block!)
                     for _ in 0..n_mr {
-                        // Temporarily stage r_b into block positions? Instead compute local D_B * r_b directly via sites list!
                         for (li, &id) in sites.iter().enumerate() {
                             let mut acc = clover_site(&op.clover_f64[id], &r_b[li]);
                             let opp = (1 - id / op.lat.half) * op.lat.half;
@@ -316,9 +316,9 @@ impl TwoGridMg {
                             r_b[li][sp][c] = csub(r_b[li][sp][c], cmul(om, ar_b[li][sp][c]));
                         }}}
                     }
-                    // Write updated block back
+                    // Write updated block back; disjoint blocks guarantee unique site ids per worker.
                     for (li, &id) in sites.iter().enumerate() {
-                        // SAFETY: disjoint block sites for this color.
+                        // SAFETY: blk_sites partitions 0..vol into disjoint blocks; each cid claimed once via AtomicUsize.
                         unsafe { *xp.ptr().add(id) = x_loc[li]; }
                     }
                 }

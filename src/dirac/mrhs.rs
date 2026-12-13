@@ -97,7 +97,7 @@ fn unpack12_f64(p: &[f64; 12]) -> [f64; 18] {
 }
 
 macro_rules! define_avx2_kernels {
-    ($dslash:ident, $clover:ident, $T:ty, $W:expr, $V:ty, $Cl:ty,
+    (fn $dslash:ident, fn $clover:ident, $T:ty, $W:expr, $V:ty, $Cl:ty,
      $set1:ident, $load:ident, $store:ident, $add:ident, $sub:ident, $mul:ident, $fmadd:ident, $fnmadd:ident) => {
         /// Spill-free AVX2 mRHS single-hop + spin-project/reconstruct kernel (<= 10 live YMM, 0 stack spills).
         /// `u` points to 18 floats (already reconstructed 3x3 SU(3) link, pre-scaled by `bc * (-0.5)`, conjugated+transposed if `plus`).
@@ -208,15 +208,36 @@ macro_rules! define_avx2_kernels {
 }
 
 define_avx2_kernels!(
-    bismuth_ukr_dslash_f32_w8, bismuth_ukr_clover_f32_w8, f32, 8, __m256, CloverF32,
+    fn bismuth_ukr_dslash_f32_w8, fn bismuth_ukr_clover_f32_w8, f32, 8, __m256, CloverF32,
     _mm256_set1_ps, _mm256_loadu_ps, _mm256_storeu_ps, _mm256_add_ps, _mm256_sub_ps, _mm256_mul_ps,
     _mm256_fmadd_ps, _mm256_fnmadd_ps
 );
 define_avx2_kernels!(
-    bismuth_ukr_dslash_f64_w4, bismuth_ukr_clover_f64_w4, f64, 4, __m256d, CloverF64,
+    fn bismuth_ukr_dslash_f64_w4, fn bismuth_ukr_clover_f64_w4, f64, 4, __m256d, CloverF64,
     _mm256_set1_pd, _mm256_loadu_pd, _mm256_storeu_pd, _mm256_add_pd, _mm256_sub_pd, _mm256_mul_pd,
     _mm256_fmadd_pd, _mm256_fnmadd_pd
 );
+
+#[inline(always)]
+fn check_avx2_fma() {
+    #[cfg(target_arch = "x86_64")]
+    assert!(std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("fma"), "AVX2+FMA required for Dirac mRHS kernels");
+    #[cfg(not(target_arch = "x86_64"))]
+    panic!("AVX2+FMA Dirac mRHS kernels require x86_64");
+}
+
+fn check_op_invariants(op: &DiracOp) {
+    let (v, h) = (op.lat.vol, op.lat.half);
+    assert_eq!(v, h * 2);
+    assert!(op.lat.fwd.len() == v && op.lat.bwd.len() == v && op.t_wrap.len() == v);
+    assert!(op.links12_f32.len() == v * 4 && op.links12_f64.len() == v * 4);
+    assert!(op.clover_f32.len() == v && op.clover_inv_f32.len() == v && op.clover_f64.len() == v && op.clover_inv_f64.len() == v);
+    for id in 0..v {
+        for mu in 0..4 {
+            assert!(op.lat.fwd[id][mu] < h && op.lat.bwd[id][mu] < h, "corrupt lattice neighbor index");
+        }
+    }
+}
 
 /// (q0_sp, q1_sp, pmode0, pmode1, rmode0, rmode1) for (mu, plus).
 const HOP_CFG: [[(usize, usize, u8, u8, u8, u8); 2]; 4] = [
@@ -259,7 +280,13 @@ impl DiracOp {
         &self, parity_out: usize, inv_clover: bool, x_in: &MrhsHalf<f32, 8>,
         x_diag: Option<&MrhsHalf<f32, 8>>, y_out: &mut MrhsHalf<f32, 8>,
     ) {
+        check_avx2_fma();
+        assert!(parity_out < 2);
         let half = self.lat.half;
+        check_op_invariants(self);
+        assert!(x_in.half == half && x_in.data.len() == half * 192);
+        assert!(y_out.half == half && y_out.data.len() == half * 192);
+        if let Some(xd) = x_diag { assert!(xd.half == half && xd.data.len() == half * 192); }
         let base_out = parity_out * half;
         let base_in = (1 - parity_out) * half;
         let cl = if inv_clover { &self.clover_inv_f32 } else { &self.clover_f32 };
@@ -321,7 +348,13 @@ impl DiracOp {
         &self, parity_out: usize, inv_clover: bool, x_in: &MrhsHalf<f64, 4>,
         x_diag: Option<&MrhsHalf<f64, 4>>, y_out: &mut MrhsHalf<f64, 4>,
     ) {
+        check_avx2_fma();
+        assert!(parity_out < 2);
         let half = self.lat.half;
+        check_op_invariants(self);
+        assert!(x_in.half == half && x_in.data.len() == half * 96);
+        assert!(y_out.half == half && y_out.data.len() == half * 96);
+        if let Some(xd) = x_diag { assert!(xd.half == half && xd.data.len() == half * 96); }
         let base_out = parity_out * half;
         let base_in = (1 - parity_out) * half;
         let cl = if inv_clover { &self.clover_inv_f64 } else { &self.clover_f64 };
@@ -383,10 +416,21 @@ impl DiracOp {
         x_diag: Option<&[MrhsHalf<f32, 8>]>, y_out: &mut [MrhsHalf<f32, 8>],
     ) {
         let nb = x_in.len();
+        assert!(nb > 0 && y_out.len() == nb && parity_out < 2);
         if nb == 1 {
             return self.apply_hop_fused_f32_w8(parity_out, inv_clover, &x_in[0], x_diag.map(|d| &d[0]), &mut y_out[0]);
         }
+        check_avx2_fma();
+        check_op_invariants(self);
         let half = self.lat.half;
+        for b in 0..nb {
+            assert!(x_in[b].half == half && x_in[b].data.len() == half * 192);
+            assert!(y_out[b].half == half && y_out[b].data.len() == half * 192);
+        }
+        if let Some(xd) = x_diag {
+            assert_eq!(xd.len(), nb);
+            for b in 0..nb { assert!(xd[b].half == half && xd[b].data.len() == half * 192); }
+        }
         let (base_out, base_in) = (parity_out * half, (1 - parity_out) * half);
         let cl = if inv_clover { &self.clover_inv_f32 } else { &self.clover_f32 };
         let next = AtomicUsize::new(0);
@@ -454,7 +498,11 @@ impl DiracOp {
         &self, parity_out: usize, inv_clover: bool, x_in: &[[f32; 24]],
         x_diag: Option<&[[f32; 24]]>, y_out: &mut [[f32; 24]],
     ) {
+        assert!(parity_out < 2);
+        check_op_invariants(self);
         let half = self.lat.half;
+        assert!(x_in.len() == half && y_out.len() == half);
+        if let Some(xd) = x_diag { assert_eq!(xd.len(), half); }
         let (base_out, base_in) = (parity_out * half, (1 - parity_out) * half);
         let cl = if inv_clover { &self.clover_inv_f32 } else { &self.clover_f32 };
         let next = AtomicUsize::new(0);

@@ -4,12 +4,14 @@ use super::{cadd, cconj, cmul, csub, su3_dag, su3_mul, C64, GaugeField, Su3};
 
 /// Compact 72-float Hermitian chiral clover site: two 6x6 Hermitian blocks (spins 0..2 and 2..4).
 /// Each half stores 6 real diagonals followed by 15 upper-triangle (r < c) complex pairs (re, im).
+#[repr(C)]
 #[derive(Clone, Copy)]
 pub struct CloverF64 {
     pub d: [[f64; 6]; 2],
     pub u: [[[f64; 2]; 15]; 2],
 }
 
+#[repr(C)]
 #[derive(Clone, Copy)]
 pub struct CloverF32 {
     pub d: [[f32; 6]; 2],

@@ -92,8 +92,10 @@ fn solve_gpu_mixed(
             }}}
         }
         op.eo_reconstruct_x(&bs[r][h..], &xe, &mut xs[r], &mut tmp_o);
-        max_true = max_true.max(true_rel_residual(op, &xs[r], &bs[r]));
+        let rr = true_rel_residual(op, &xs[r], &bs[r]);
+        max_true = if max_true.is_nan() || rr.is_nan() { f64::NAN } else { max_true.max(rr) };
     }
+    assert!(max_true.is_finite() && max_true <= tol, "GPU solver residual {max_true:.2e} > tol {tol:.0e}");
     (xs, mv as usize, rst as usize, max_true, gms, wall_ms)
 }
 

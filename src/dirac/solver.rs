@@ -29,22 +29,55 @@ fn cdiv(a: C64, b: C64) -> C64 {
     if d == 0.0 { [0.0, 0.0] } else { [(a[0]*b[0] + a[1]*b[1]) / d, (a[1]*b[0] - a[0]*b[1]) / d] }
 }
 
+#[inline(always)]
+fn fmax_nan(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() { f64::NAN } else { a.max(b) }
+}
+
+fn spinor_max_abs(x: &[Spinor]) -> f64 {
+    let mut mx = 0.0f64;
+    for s in x { for sp in s { for c in sp {
+        if !c[0].is_finite() || !c[1].is_finite() { return f64::NAN; }
+        mx = mx.max(c[0].abs()).max(c[1].abs());
+    }}}
+    mx
+}
+
 pub fn spinor_norm2(x: &[Spinor]) -> f64 {
     x.iter().flat_map(|s| s.iter().flat_map(|c| c.iter())).map(|z| z[0]*z[0] + z[1]*z[1]).sum()
 }
 
+fn scaled_norm(x: &[Spinor]) -> f64 {
+    let mx = spinor_max_abs(x);
+    if !mx.is_finite() { return f64::NAN; }
+    if mx == 0.0 { return 0.0; }
+    let inv = 1.0 / mx;
+    let s: f64 = x.iter().flat_map(|s| s.iter().flat_map(|c| c.iter()))
+        .map(|z| { let (a, b) = (z[0]*inv, z[1]*inv); a*a + b*b }).sum();
+    mx * s.sqrt()
+}
+
 pub fn true_rel_residual(op: &DiracOp, x: &[Spinor], b: &[Spinor]) -> f64 {
+    assert_eq!(x.len(), op.lat.vol);
+    assert_eq!(b.len(), op.lat.vol);
     let mut dx = vec![[[[0.0; 2]; 3]; 4]; op.lat.vol];
     op.apply_full(x, &mut dx);
+    let mx = fmax_nan(spinor_max_abs(&dx), spinor_max_abs(b));
+    if !mx.is_finite() { return f64::NAN; }
+    if mx == 0.0 { return 0.0; }
+    let inv = 1.0 / mx;
     let (mut num, mut den) = (0.0, 0.0);
     for (a, c) in dx.iter().zip(b) {
         for sp in 0..4 { for co in 0..3 {
-            let d = csub(a[sp][co], c[sp][co]);
-            num += d[0]*d[0] + d[1]*d[1];
-            den += c[sp][co][0]*c[sp][co][0] + c[sp][co][1]*c[sp][co][1];
+            let dr = (a[sp][co][0] - c[sp][co][0]) * inv;
+            let di = (a[sp][co][1] - c[sp][co][1]) * inv;
+            let br = c[sp][co][0] * inv;
+            let bi = c[sp][co][1] * inv;
+            num += dr*dr + di*di;
+            den += br*br + bi*bi;
         }}
     }
-    (num / den.max(1e-300)).sqrt()
+    if den == 0.0 { if num == 0.0 { 0.0 } else { f64::INFINITY } } else { (num / den).sqrt() }
 }
 
 fn dot_f32_single(a: &[[f32; 24]], b: &[[f32; 24]]) -> C64 {
@@ -66,13 +99,27 @@ fn norm2_f32_single(a: &[[f32; 24]]) -> f64 {
 /// Fair optimized single-RHS baseline: exact f64 outer defect correction + f32 fused even-odd BiCGStab.
 pub fn solve_single_bicgstab(op: &DiracOp, b: &[Spinor], tol: f64, max_iters: usize) -> (Vec<Spinor>, SolveStats) {
     let (v, h) = (op.lat.vol, op.lat.half);
+    assert_eq!(b.len(), v, "solve_single_bicgstab: b.len() != vol");
     let mut x = vec![[[[0.0; 2]; 3]; 4]; v];
+    let bmax = spinor_max_abs(b);
+    if !bmax.is_finite() || !tol.is_finite() || tol < 0.0 {
+        return (x, SolveStats { outer_restarts: 0, inner_matvecs: 0, max_true_rel_res: f64::NAN, converged: false });
+    }
+    if bmax == 0.0 {
+        return (x, SolveStats { outer_restarts: 0, inner_matvecs: 0, max_true_rel_res: 0.0, converged: true });
+    }
+    let inv_b = 1.0 / bmax;
+    let b_sc: Vec<Spinor> = b.iter().map(|s| core::array::from_fn(|sp| core::array::from_fn(|c| [s[sp][c][0]*inv_b, s[sp][c][1]*inv_b]))).collect();
     let mut xe = vec![[[[0.0; 2]; 3]; 4]; h];
     let (mut bt, mut tmp_o, mut tmp_o2, mut re64) = (
         vec![[[[0.0;2];3];4]; h], vec![[[[0.0;2];3];4]; h], vec![[[[0.0;2];3];4]; h], vec![[[[0.0;2];3];4]; h],
     );
-    op.eo_prepare_rhs(b, &mut bt, &mut tmp_o);
-    let bn = spinor_norm2(&bt).sqrt().max(1e-300);
+    op.eo_prepare_rhs(&b_sc, &mut bt, &mut tmp_o);
+    let bn = scaled_norm(&bt);
+    if !bn.is_finite() {
+        return (x, SolveStats { outer_restarts: 0, inner_matvecs: 0, max_true_rel_res: f64::NAN, converged: false });
+    }
+    let bn_den = bn.max(1e-300);
 
     let (mut r, mut r0, mut p, mut vv, mut s, mut t, mut dx, mut to32) = (
         vec![[0.0f32; 24]; h], vec![[0.0f32; 24]; h], vec![[0.0f32; 24]; h], vec![[0.0f32; 24]; h],
@@ -83,15 +130,12 @@ pub fn solve_single_bicgstab(op: &DiracOp, b: &[Spinor], tol: f64, max_iters: us
     while matvecs < max_iters && restarts < 12 {
         restarts += 1;
         op.apply_schur_ee(&xe, &mut re64, &mut tmp_o, &mut tmp_o2);
-        let mut rn2 = 0.0;
         for i in 0..h { for sp in 0..4 { for co in 0..3 {
-            let d = csub(bt[i][sp][co], re64[i][sp][co]);
-            re64[i][sp][co] = d;
-            rn2 += d[0]*d[0] + d[1]*d[1];
+            re64[i][sp][co] = csub(bt[i][sp][co], re64[i][sp][co]);
         }}}
-        let rel = rn2.sqrt() / bn;
-        if rel <= tol * 0.5 { break; }
-        let scale = rn2.sqrt();
+        let scale = scaled_norm(&re64);
+        let rel = scale / bn_den;
+        if !rel.is_finite() || rel <= tol * 0.5 || scale == 0.0 { break; }
         let inv_sc = 1.0 / scale;
         for i in 0..h { for k in 0..24 {
             let z = re64[i][k/6][(k%6)/2][k%2] * inv_sc;
@@ -145,9 +189,10 @@ pub fn solve_single_bicgstab(op: &DiracOp, b: &[Spinor], tol: f64, max_iters: us
             xe[i][k/6][(k%6)/2][k%2] += scale * dx[i][k] as f64;
         }}
     }
-    op.eo_reconstruct_x(&b[h..], &xe, &mut x, &mut tmp_o);
+    op.eo_reconstruct_x(&b_sc[h..], &xe, &mut x, &mut tmp_o);
+    for s in &mut x { for sp in s { for c in sp { c[0] *= bmax; c[1] *= bmax; } } }
     let true_res = true_rel_residual(op, &x, b);
-    (x, SolveStats { outer_restarts: restarts, inner_matvecs: matvecs, max_true_rel_res: true_res, converged: true_res <= tol })
+    (x, SolveStats { outer_restarts: restarts, inner_matvecs: matvecs, max_true_rel_res: true_res, converged: true_res.is_finite() && true_res <= tol })
 }
 
 fn dot_mrhs(a: &[MrhsHalf<f32, 8>], b: &[MrhsHalf<f32, 8>], r_cnt: usize) -> Vec<C64> {
@@ -229,16 +274,44 @@ fn par_mrhs_sites<F: Fn(usize, usize) + Sync>(h: usize, f: F) {
 /// Guarantees exact unpreconditioned f64 residual `<= tol` for EVERY individual RHS.
 pub fn solve_mrhs_bicgstab(op: &DiracOp, bs: &[Vec<Spinor>], tol: f64, max_iters: usize) -> (Vec<Vec<Spinor>>, SolveStats) {
     let nrhs = bs.len();
-    let nb = (nrhs + 7) / 8;
     let (v, h) = (op.lat.vol, op.lat.half);
+    if nrhs == 0 {
+        return (Vec::new(), SolveStats { outer_restarts: 0, inner_matvecs: 0, max_true_rel_res: 0.0, converged: true });
+    }
     let mut xs = vec![vec![[[[0.0; 2]; 3]; 4]; v]; nrhs];
+    if !tol.is_finite() || tol < 0.0 {
+        return (xs, SolveStats { outer_restarts: 0, inner_matvecs: 0, max_true_rel_res: f64::NAN, converged: false });
+    }
+    let mut bmaxs = vec![0.0f64; nrhs];
+    let mut b_sc = vec![vec![[[[0.0; 2]; 3]; 4]; v]; nrhs];
+    for r in 0..nrhs {
+        assert_eq!(bs[r].len(), v, "solve_mrhs_bicgstab: bs[{r}].len() != vol");
+        let bm = spinor_max_abs(&bs[r]);
+        if !bm.is_finite() {
+            return (xs, SolveStats { outer_restarts: 0, inner_matvecs: 0, max_true_rel_res: f64::NAN, converged: false });
+        }
+        bmaxs[r] = bm;
+        if bm > 0.0 {
+            let inv = 1.0 / bm;
+            for i in 0..v { for sp in 0..4 { for co in 0..3 {
+                b_sc[r][i][sp][co] = [bs[r][i][sp][co][0]*inv, bs[r][i][sp][co][1]*inv];
+            }}}
+        }
+    }
+    let nb = (nrhs + 7) / 8;
     let mut xes = vec![vec![[[[0.0; 2]; 3]; 4]; h]; nrhs];
     let mut bts = vec![vec![[[[0.0; 2]; 3]; 4]; h]; nrhs];
     let mut tmp_o = vec![[[[0.0;2];3];4]; h];
     let mut bns = vec![0.0; nrhs];
+    let mut active = vec![true; nrhs];
     for r in 0..nrhs {
-        op.eo_prepare_rhs(&bs[r], &mut bts[r], &mut tmp_o);
-        bns[r] = spinor_norm2(&bts[r]).sqrt().max(1e-300);
+        if bmaxs[r] == 0.0 { active[r] = false; bns[r] = 1.0; continue; }
+        op.eo_prepare_rhs(&b_sc[r], &mut bts[r], &mut tmp_o);
+        let bn = scaled_norm(&bts[r]);
+        if !bn.is_finite() {
+            return (xs, SolveStats { outer_restarts: 0, inner_matvecs: 0, max_true_rel_res: f64::NAN, converged: false });
+        }
+        bns[r] = bn.max(1e-300);
     }
 
     let mk = || -> Vec<MrhsHalf<f32, 8>> { (0..nb).map(|_| MrhsHalf::<f32, 8>::zeros(h)).collect() };
@@ -246,9 +319,8 @@ pub fn solve_mrhs_bicgstab(op: &DiracOp, bs: &[Vec<Spinor>], tol: f64, max_iters
     let (mut x64, mut y64, mut o64) = (MrhsHalf::<f64, 4>::zeros(h), MrhsHalf::<f64, 4>::zeros(h), MrhsHalf::<f64, 4>::zeros(h));
     let mut re64 = vec![vec![[[[0.0;2];3];4]; h]; nrhs];
     let (mut matvecs, mut restarts) = (0usize, 0usize);
-    let mut active = vec![true; nrhs];
 
-    while matvecs < max_iters && restarts < 12 {
+    while matvecs < max_iters && restarts < 12 && active.iter().any(|&a| a) {
         restarts += 1;
         let mut scales = vec![1.0; nrhs];
         let mut max_rel = 0.0f64;
@@ -262,19 +334,19 @@ pub fn solve_mrhs_bicgstab(op: &DiracOp, bs: &[Vec<Spinor>], tol: f64, max_iters
             let mut rmut: Vec<&mut [Spinor]> = re64[b0..b0 + lim].iter_mut().map(|v| v.as_mut_slice()).collect();
             y64.unpack_to(&mut rmut);
         }
+        let mut any_nonfinite = false;
         for r in 0..nrhs {
             if !active[r] { continue; }
-            let mut rn2 = 0.0;
             for i in 0..h { for sp in 0..4 { for co in 0..3 {
-                let d = csub(bts[r][i][sp][co], re64[r][i][sp][co]);
-                re64[r][i][sp][co] = d;
-                rn2 += d[0]*d[0] + d[1]*d[1];
+                re64[r][i][sp][co] = csub(bts[r][i][sp][co], re64[r][i][sp][co]);
             }}}
-            let rel = rn2.sqrt() / bns[r];
-            if rel <= tol * 0.5 { active[r] = false; scales[r] = 0.0; }
-            else { scales[r] = rn2.sqrt(); max_rel = max_rel.max(rel); }
+            let sc = scaled_norm(&re64[r]);
+            let rel = sc / bns[r];
+            if !rel.is_finite() { any_nonfinite = true; break; }
+            if rel <= tol * 0.5 || sc == 0.0 { active[r] = false; scales[r] = 0.0; }
+            else { scales[r] = sc; max_rel = fmax_nan(max_rel, rel); }
         }
-        if active.iter().all(|&a| !a) { break; }
+        if any_nonfinite || active.iter().all(|&a| !a) { break; }
 
         // Pack scaled residuals into W=8 AVX2 tiles
         for ti in 0..nb {
@@ -459,10 +531,14 @@ pub fn solve_mrhs_bicgstab(op: &DiracOp, bs: &[Vec<Spinor>], tol: f64, max_iters
 
     let mut max_true = 0.0f64;
     for r in 0..nrhs {
-        op.eo_reconstruct_x(&bs[r][h..], &xes[r], &mut xs[r], &mut tmp_o);
-        max_true = max_true.max(true_rel_residual(op, &xs[r], &bs[r]));
+        if bmaxs[r] > 0.0 {
+            op.eo_reconstruct_x(&b_sc[r][h..], &xes[r], &mut xs[r], &mut tmp_o);
+            let bm = bmaxs[r];
+            for s in &mut xs[r] { for sp in s { for c in sp { c[0] *= bm; c[1] *= bm; } } }
+        }
+        max_true = fmax_nan(max_true, true_rel_residual(op, &xs[r], &bs[r]));
     }
-    (xs, SolveStats { outer_restarts: restarts, inner_matvecs: matvecs, max_true_rel_res: max_true, converged: max_true <= tol })
+    (xs, SolveStats { outer_restarts: restarts, inner_matvecs: matvecs, max_true_rel_res: max_true, converged: max_true.is_finite() && max_true <= tol })
 }
 
 /// Right-preconditioned FGMRES(m) on the even-odd Schur complement with FP64 MGS2 Gram.
@@ -474,11 +550,25 @@ where
     F: FnMut(&[Spinor], &mut [Spinor]),
 {
     let (v_vol, h) = (op.lat.vol, op.lat.half);
+    assert_eq!(b.len(), v_vol, "solve_fgmres_precond: b.len() != vol");
     let mut x = vec![[[[0.0; 2]; 3]; 4]; v_vol];
+    let bmax = spinor_max_abs(b);
+    if !bmax.is_finite() || !tol.is_finite() || tol < 0.0 || m == 0 {
+        return (x, SolveStats { outer_restarts: 0, inner_matvecs: 0, max_true_rel_res: f64::NAN, converged: false });
+    }
+    if bmax == 0.0 {
+        return (x, SolveStats { outer_restarts: 0, inner_matvecs: 0, max_true_rel_res: 0.0, converged: true });
+    }
+    let inv_b = 1.0 / bmax;
+    let b_sc: Vec<Spinor> = b.iter().map(|s| core::array::from_fn(|sp| core::array::from_fn(|c| [s[sp][c][0]*inv_b, s[sp][c][1]*inv_b]))).collect();
     let mut xe = vec![[[[0.0; 2]; 3]; 4]; h];
     let (mut bt, mut tmp_o, mut tmp_o2) = (vec![[[[0.0;2];3];4]; h], vec![[[[0.0;2];3];4]; h], vec![[[[0.0;2];3];4]; h]);
-    op.eo_prepare_rhs(b, &mut bt, &mut tmp_o);
-    let bn = spinor_norm2(&bt).sqrt().max(1e-300);
+    op.eo_prepare_rhs(&b_sc, &mut bt, &mut tmp_o);
+    let bn = scaled_norm(&bt);
+    if !bn.is_finite() {
+        return (x, SolveStats { outer_restarts: 0, inner_matvecs: 0, max_true_rel_res: f64::NAN, converged: false });
+    }
+    let bn_den = bn.max(1e-300);
 
     let (mut matvecs, mut restarts) = (0usize, 0usize);
     let mut r = vec![[[[0.0; 2]; 3]; 4]; h];
@@ -486,8 +576,8 @@ where
         restarts += 1;
         op.apply_schur_ee(&xe, &mut r, &mut tmp_o, &mut tmp_o2);
         for i in 0..h { for sp in 0..4 { for co in 0..3 { r[i][sp][co] = csub(bt[i][sp][co], r[i][sp][co]); } } }
-        let beta0 = spinor_norm2(&r).sqrt();
-        if beta0 / bn <= tol * 0.5 { break; }
+        let beta0 = scaled_norm(&r);
+        if !beta0.is_finite() || beta0 / bn_den <= tol * 0.5 || beta0 == 0.0 { break; }
 
         let mut v_basis = vec![vec![[[[0.0; 2]; 3]; 4]; h]; m + 1];
         let mut z_basis = vec![vec![[[[0.0; 2]; 3]; 4]; h]; m];
@@ -548,7 +638,7 @@ where
                 g_rhs[j] = g0; g_rhs[j+1] = g1;
             }
             k_done = j + 1;
-            if g_rhs[j+1][0].hypot(g_rhs[j+1][1]) / bn <= tol * 0.4 { break; }
+            if g_rhs[j+1][0].hypot(g_rhs[j+1][1]) / bn_den <= tol * 0.4 { break; }
         }
         // Back-solve upper triangular H y = g
         let mut y = vec![[0.0; 2]; k_done];
@@ -563,7 +653,8 @@ where
             }}}
         }
     }
-    op.eo_reconstruct_x(&b[h..], &xe, &mut x, &mut tmp_o);
+    op.eo_reconstruct_x(&b_sc[h..], &xe, &mut x, &mut tmp_o);
+    for s in &mut x { for sp in s { for c in sp { c[0] *= bmax; c[1] *= bmax; } } }
     let true_res = true_rel_residual(op, &x, b);
-    (x, SolveStats { outer_restarts: restarts, inner_matvecs: matvecs, max_true_rel_res: true_res, converged: true_res <= tol })
+    (x, SolveStats { outer_restarts: restarts, inner_matvecs: matvecs, max_true_rel_res: true_res, converged: true_res.is_finite() && true_res <= tol })
 }

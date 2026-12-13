@@ -79,6 +79,17 @@ int main(void) {
     // In-place aliasing (rhs == sol) must also converge cleanly
     drc = bismuth_dirac_solve_mrhs(dop, 1, dr, dr, 1e-12, 400, &diters, &dmax_res);
     assert(drc == 0 && dmax_res <= 1e-12);
+    // Sol audit repros: NaN RHS must fail (rc != 0); tiny 1e-200 RHS must converge with nonzero solution!
+    double *dr_nan = malloc((size_t)2 * vol * 24 * sizeof(double));
+    double *dx_nan = malloc((size_t)2 * vol * 24 * sizeof(double));
+    for (size_t i = 0; i < (size_t)2 * vol * 24; i++) dr_nan[i] = 1.0;
+    dr_nan[0] = NAN;
+    drc = bismuth_dirac_solve_mrhs(dop, 2, dr_nan, dx_nan, 1e-12, 400, &diters, &dmax_res);
+    assert(drc != 0 && isnan(dmax_res));
+    for (size_t i = 0; i < (size_t)vol * 24; i++) dr_nan[i] = 1e-200 * sin((double)(i + 1) * 0.13);
+    drc = bismuth_dirac_solve_mrhs(dop, 1, dr_nan, dx_nan, 1e-12, 400, &diters, &dmax_res);
+    assert(drc == 0 && isfinite(dmax_res) && dmax_res <= 1e-12 && fabs(dx_nan[0]) > 0.0);
+    free(dr_nan); free(dx_nan);
     free(dr); free(dx); bismuth_dirac_destroy(dop);
     printf("CABI_CONFORMANCE_PASS\n");
     return 0;

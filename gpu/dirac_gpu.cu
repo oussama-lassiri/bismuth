@@ -26,13 +26,13 @@ struct DiracGpuCtx {
     cudaStream_t stream;
 };
 
-#define CK(x) do { cudaError_t e = (x); if (e != cudaSuccess) { \
+#define CK_FAIL(x) do { cudaError_t e = (x); if (e != cudaSuccess) { \
     fprintf(stderr, "CUDA error %s at %s:%d\n", cudaGetErrorString(e), __FILE__, __LINE__); \
-    return nullptr; } } while(0)
+    goto fail; } } while(0)
 
-#define CK_INT(x) do { cudaError_t e = (x); if (e != cudaSuccess) { \
+#define CK_CLEAN(x) do { cudaError_t e = (x); if (e != cudaSuccess) { \
     fprintf(stderr, "CUDA error %s at %s:%d\n", cudaGetErrorString(e), __FILE__, __LINE__); \
-    return -1; } } while(0)
+    rc = -2; goto cleanup; } } while(0)
 
 __global__ void f32_to_f16_arr(const float *__restrict__ in, __half *__restrict__ out, size_t n) {
     size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
@@ -210,9 +210,6 @@ __global__ void hop_fused_mrhs_k(
     T out[24];
     if (mode == 0) {
         apply_clover_reg(cl_arr + id, acc, out);
-    } else if (mode == 2) {
-        // K = A_ee^{-1} D_eo tmp_o (pure clover_inv * acc, zero x_diag read!)
-        apply_clover_reg(cl_arr + id, acc, out);
     } else {
         T xd[24], cd[24];
         if (R_TILE == 1) {
@@ -246,8 +243,8 @@ __global__ void pack_scaled_fp16_k(int half_vol, int R, const float *__restrict_
     float mx = 0.0f;
     #pragma unroll
     for (int k = 0; k < 24; ++k) mx = fmaxf(mx, fabsf(pi[(size_t)k * R]));
-    float sc = (mx > 0.0f) ? (mx * (1.0f / 32768.0f)) : 1.0f;
-    float inv = (mx > 0.0f) ? (32768.0f / mx) : 0.0f;
+    float sc = (mx > 1e-30f) ? (mx * (1.0f / 32768.0f)) : 1.0f;
+    float inv = (mx > 1e-30f) ? (32768.0f / mx) : 0.0f;
     scale[(size_t)s * R + r] = sc;
     __half *po = out_h + (size_t)s * 24 * R + r;
     #pragma unroll
@@ -345,8 +342,8 @@ __global__ void hop_fused_mrhs_fp16_k(
         float mx = 0.0f;
         #pragma unroll
         for (int k = 0; k < 24; ++k) mx = fmaxf(mx, fabsf(out[k]));
-        float sc = (mx > 0.0f) ? (mx * (1.0f / 32768.0f)) : 1.0f;
-        float inv = (mx > 0.0f) ? (32768.0f / mx) : 0.0f;
+        float sc = (mx > 1e-30f) ? (mx * (1.0f / 32768.0f)) : 1.0f;
+        float inv = (mx > 1e-30f) ? (32768.0f / mx) : 0.0f;
         y_sc[(size_t)s * R + r] = sc;
         __half *po = y_out + (size_t)s * 24 * R + r;
         #pragma unroll
@@ -421,10 +418,10 @@ __global__ void dot_coal_mrhs_k(
     }
 }
 
-// On-GPU exact f64 residual `r64 = bt64 - ax64` and per-RHS `norm2(r64)` (100% coalesced!).
+// On-GPU exact in-place f64 residual `r64 = bt64 - r64` and per-RHS `norm2(r64)` (zero __restrict__ aliasing!).
 template <int R_TILE>
-__global__ void f64_sub_norm_k(
-    int half_vol, int R, const double *__restrict__ bt, const double *__restrict__ ax,
+__global__ void f64_sub_norm_inplace_k(
+    int half_vol, int R, const double *__restrict__ bt,
     double *__restrict__ r64, double *__restrict__ out_n2
 ) {
     int tid = threadIdx.x;
@@ -440,7 +437,7 @@ __global__ void f64_sub_norm_k(
                 #pragma unroll
                 for (int k = 0; k < 24; ++k) {
                     size_t idx = (size_t)k * half_vol + s;
-                    double d = bt[idx] - ax[idx];
+                    double d = bt[idx] - r64[idx];
                     r64[idx] = d; sn += d * d;
                 }
             } else {
@@ -448,7 +445,7 @@ __global__ void f64_sub_norm_k(
                 #pragma unroll
                 for (int k = 0; k < 24; ++k) {
                     size_t idx = base + (size_t)k * R;
-                    double d = bt[idx] - ax[idx];
+                    double d = bt[idx] - r64[idx];
                     r64[idx] = d; sn += d * d;
                 }
             }
@@ -610,61 +607,80 @@ __global__ void bicg_xr_norm_rho_k(
 
 extern "C" {
 
+void dirac_gpu_destroy(DiracGpuCtx *ctx) {
+    if (!ctx) return;
+    cudaFree(ctx->d_links12); cudaFree(ctx->d_links12_64); cudaFree(ctx->d_links12_h);
+    cudaFree(ctx->d_cl); cudaFree(ctx->d_cl_inv); cudaFree(ctx->d_cl64); cudaFree(ctx->d_cl64_inv);
+    cudaFree(ctx->d_fwd); cudaFree(ctx->d_bwd); cudaFree(ctx->d_twrap);
+    if (ctx->stream) cudaStreamDestroy(ctx->stream);
+    delete ctx;
+}
+
 DiracGpuCtx* dirac_gpu_create(
     int lt, int lx, int ly, int lz,
     const float *links12_f32, const Clover32 *cl_f32, const Clover32 *cl_inv_f32,
     const double *links12_f64, const Clover64 *cl_f64, const Clover64 *cl_inv_f64,
     const int *fwd, const int *bwd, const uint8_t *twrap
 ) {
-    DiracGpuCtx *ctx = new DiracGpuCtx();
-    ctx->lt = lt; ctx->lx = lx; ctx->ly = ly; ctx->lz = lz;
-    ctx->vol = lt * lx * ly * lz; ctx->half_vol = ctx->vol / 2;
-    size_t l_n = (size_t)ctx->vol * 4 * 12;
-    CK(cudaStreamCreate(&ctx->stream));
-    CK(cudaMalloc(&ctx->d_links12, l_n * sizeof(float)));
-    CK(cudaMalloc(&ctx->d_links12_64, l_n * sizeof(double)));
-    CK(cudaMalloc(&ctx->d_links12_h, l_n * sizeof(__half)));
-    CK(cudaMalloc(&ctx->d_cl, (size_t)ctx->vol * sizeof(Clover32)));
-    CK(cudaMalloc(&ctx->d_cl_inv, (size_t)ctx->vol * sizeof(Clover32)));
-    CK(cudaMalloc(&ctx->d_cl64, (size_t)ctx->vol * sizeof(Clover64)));
-    CK(cudaMalloc(&ctx->d_cl64_inv, (size_t)ctx->vol * sizeof(Clover64)));
-    CK(cudaMalloc(&ctx->d_fwd, (size_t)ctx->vol * 4 * sizeof(int)));
-    CK(cudaMalloc(&ctx->d_bwd, (size_t)ctx->vol * 4 * sizeof(int)));
-    CK(cudaMalloc(&ctx->d_twrap, (size_t)ctx->vol * sizeof(uint8_t)));
-    CK(cudaMemcpyAsync(ctx->d_links12, links12_f32, l_n * sizeof(float), cudaMemcpyHostToDevice, ctx->stream));
-    CK(cudaMemcpyAsync(ctx->d_links12_64, links12_f64, l_n * sizeof(double), cudaMemcpyHostToDevice, ctx->stream));
-    CK(cudaMemcpyAsync(ctx->d_cl, cl_f32, (size_t)ctx->vol * sizeof(Clover32), cudaMemcpyHostToDevice, ctx->stream));
-    CK(cudaMemcpyAsync(ctx->d_cl_inv, cl_inv_f32, (size_t)ctx->vol * sizeof(Clover32), cudaMemcpyHostToDevice, ctx->stream));
-    CK(cudaMemcpyAsync(ctx->d_cl64, cl_f64, (size_t)ctx->vol * sizeof(Clover64), cudaMemcpyHostToDevice, ctx->stream));
-    CK(cudaMemcpyAsync(ctx->d_cl64_inv, cl_inv_f64, (size_t)ctx->vol * sizeof(Clover64), cudaMemcpyHostToDevice, ctx->stream));
-    CK(cudaMemcpyAsync(ctx->d_fwd, fwd, (size_t)ctx->vol * 4 * sizeof(int), cudaMemcpyHostToDevice, ctx->stream));
-    CK(cudaMemcpyAsync(ctx->d_bwd, bwd, (size_t)ctx->vol * 4 * sizeof(int), cudaMemcpyHostToDevice, ctx->stream));
-    CK(cudaMemcpyAsync(ctx->d_twrap, twrap, (size_t)ctx->vol * sizeof(uint8_t), cudaMemcpyHostToDevice, ctx->stream));
-    f32_to_f16_arr<<<(l_n + 255) / 256, 256, 0, ctx->stream>>>(ctx->d_links12, ctx->d_links12_h, l_n);
-    CK(cudaStreamSynchronize(ctx->stream));
-    return ctx;
-}
+    if (lt < 2 || lx < 2 || ly < 2 || lz < 2 || (lt & 1) || (lx & 1) || (ly & 1) || (lz & 1)) return nullptr;
+    if (!links12_f32 || !cl_f32 || !cl_inv_f32 || !links12_f64 || !cl_f64 || !cl_inv_f64 || !fwd || !bwd || !twrap) return nullptr;
+    size_t v_sz = (size_t)lt * (size_t)lx * (size_t)ly * (size_t)lz;
+    if (v_sz == 0 || v_sz > 16000000ULL) return nullptr;
 
-void dirac_gpu_destroy(DiracGpuCtx *ctx) {
-    if (!ctx) return;
-    cudaFree(ctx->d_links12); cudaFree(ctx->d_links12_64); cudaFree(ctx->d_links12_h);
-    cudaFree(ctx->d_cl); cudaFree(ctx->d_cl_inv); cudaFree(ctx->d_cl64); cudaFree(ctx->d_cl64_inv);
-    cudaFree(ctx->d_fwd); cudaFree(ctx->d_bwd); cudaFree(ctx->d_twrap);
-    cudaStreamDestroy(ctx->stream);
-    delete ctx;
+    DiracGpuCtx *ctx = new DiracGpuCtx{};
+    ctx->lt = lt; ctx->lx = lx; ctx->ly = ly; ctx->lz = lz;
+    ctx->vol = (int)v_sz; ctx->half_vol = (int)(v_sz / 2);
+    size_t l_n = v_sz * 4 * 12;
+    CK_FAIL(cudaStreamCreate(&ctx->stream));
+    CK_FAIL(cudaMalloc(&ctx->d_links12, l_n * sizeof(float)));
+    CK_FAIL(cudaMalloc(&ctx->d_links12_64, l_n * sizeof(double)));
+    CK_FAIL(cudaMalloc(&ctx->d_links12_h, l_n * sizeof(__half)));
+    CK_FAIL(cudaMalloc(&ctx->d_cl, v_sz * sizeof(Clover32)));
+    CK_FAIL(cudaMalloc(&ctx->d_cl_inv, v_sz * sizeof(Clover32)));
+    CK_FAIL(cudaMalloc(&ctx->d_cl64, v_sz * sizeof(Clover64)));
+    CK_FAIL(cudaMalloc(&ctx->d_cl64_inv, v_sz * sizeof(Clover64)));
+    CK_FAIL(cudaMalloc(&ctx->d_fwd, v_sz * 4 * sizeof(int)));
+    CK_FAIL(cudaMalloc(&ctx->d_bwd, v_sz * 4 * sizeof(int)));
+    CK_FAIL(cudaMalloc(&ctx->d_twrap, v_sz * sizeof(uint8_t)));
+    CK_FAIL(cudaMemcpyAsync(ctx->d_links12, links12_f32, l_n * sizeof(float), cudaMemcpyHostToDevice, ctx->stream));
+    CK_FAIL(cudaMemcpyAsync(ctx->d_links12_64, links12_f64, l_n * sizeof(double), cudaMemcpyHostToDevice, ctx->stream));
+    CK_FAIL(cudaMemcpyAsync(ctx->d_cl, cl_f32, v_sz * sizeof(Clover32), cudaMemcpyHostToDevice, ctx->stream));
+    CK_FAIL(cudaMemcpyAsync(ctx->d_cl_inv, cl_inv_f32, v_sz * sizeof(Clover32), cudaMemcpyHostToDevice, ctx->stream));
+    CK_FAIL(cudaMemcpyAsync(ctx->d_cl64, cl_f64, v_sz * sizeof(Clover64), cudaMemcpyHostToDevice, ctx->stream));
+    CK_FAIL(cudaMemcpyAsync(ctx->d_cl64_inv, cl_inv_f64, v_sz * sizeof(Clover64), cudaMemcpyHostToDevice, ctx->stream));
+    CK_FAIL(cudaMemcpyAsync(ctx->d_fwd, fwd, v_sz * 4 * sizeof(int), cudaMemcpyHostToDevice, ctx->stream));
+    CK_FAIL(cudaMemcpyAsync(ctx->d_bwd, bwd, v_sz * 4 * sizeof(int), cudaMemcpyHostToDevice, ctx->stream));
+    CK_FAIL(cudaMemcpyAsync(ctx->d_twrap, twrap, v_sz * sizeof(uint8_t), cudaMemcpyHostToDevice, ctx->stream));
+    f32_to_f16_arr<<<(l_n + 255) / 256, 256, 0, ctx->stream>>>(ctx->d_links12, ctx->d_links12_h, l_n);
+    CK_FAIL(cudaGetLastError());
+    CK_FAIL(cudaStreamSynchronize(ctx->stream));
+    return ctx;
+fail:
+    dirac_gpu_destroy(ctx);
+    return nullptr;
 }
 
 int dirac_gpu_bench_schur(
     DiracGpuCtx *ctx, int R, int prec_mode, int iters,
     const float *h_x, float *h_y, double *out_ms_per_op
 ) {
-    if (!ctx || R <= 0 || iters <= 0) return -1;
+    if (!ctx || !h_x || R < 1 || R > 32 || iters <= 0 || prec_mode < 0 || prec_mode > 2 || (prec_mode == 2 && R != 1)) return -1;
+    int rc = 0;
     size_t n_f = (size_t)ctx->half_vol * 24 * R;
     float *d_x = nullptr, *d_y = nullptr, *d_t = nullptr;
-    CK_INT(cudaMalloc(&d_x, n_f * 4)); CK_INT(cudaMalloc(&d_y, n_f * 4)); CK_INT(cudaMalloc(&d_t, n_f * 4));
-    CK_INT(cudaMemcpyAsync(d_x, h_x, n_f * 4, cudaMemcpyHostToDevice, ctx->stream));
-    cudaEvent_t ev0, ev1; CK_INT(cudaEventCreate(&ev0)); CK_INT(cudaEventCreate(&ev1));
+    __half *hx = nullptr, *ht = nullptr, *hy = nullptr;
+    float *sx = nullptr, *st = nullptr, *sy = nullptr;
+    cudaEvent_t ev0 = nullptr, ev1 = nullptr;
     int blk = 128;
+    float ms = 0.0f;
+
+    CK_CLEAN(cudaMalloc(&d_x, n_f * 4));
+    CK_CLEAN(cudaMalloc(&d_y, n_f * 4));
+    CK_CLEAN(cudaMalloc(&d_t, n_f * 4));
+    CK_CLEAN(cudaMemcpyAsync(d_x, h_x, n_f * 4, cudaMemcpyHostToDevice, ctx->stream));
+    CK_CLEAN(cudaEventCreate(&ev0));
+    CK_CLEAN(cudaEventCreate(&ev1));
+
     if (prec_mode == 2) {
         int grd = (ctx->half_vol + blk - 1) / blk;
         auto run1 = [&]() {
@@ -672,9 +688,9 @@ int dirac_gpu_bench_schur(
             hop_fused_mrhs_k<float, Clover32, 1><<<grd, blk, 0, ctx->stream>>>(ctx->half_vol, 0, 1, ctx->d_links12, ctx->d_cl, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, d_t, d_x, d_y, 1);
         };
         for (int i = 0; i < 3; ++i) run1();
-        CK_INT(cudaEventRecord(ev0, ctx->stream));
+        CK_CLEAN(cudaEventRecord(ev0, ctx->stream));
         for (int i = 0; i < iters; ++i) run1();
-        CK_INT(cudaEventRecord(ev1, ctx->stream));
+        CK_CLEAN(cudaEventRecord(ev1, ctx->stream));
     } else if (prec_mode == 0) {
         int rtile = (R <= 8) ? 8 : (R <= 16 ? 16 : 32);
         int grd = (int)(((size_t)ctx->half_vol * rtile + blk - 1) / blk);
@@ -691,15 +707,14 @@ int dirac_gpu_bench_schur(
             }
         };
         for (int i = 0; i < 3; ++i) launch();
-        CK_INT(cudaEventRecord(ev0, ctx->stream));
+        CK_CLEAN(cudaEventRecord(ev0, ctx->stream));
         for (int i = 0; i < iters; ++i) launch();
-        CK_INT(cudaEventRecord(ev1, ctx->stream));
+        CK_CLEAN(cudaEventRecord(ev1, ctx->stream));
     } else {
         int rtile = (R <= 8) ? 8 : (R <= 16 ? 16 : 32);
         size_t n_sc = (size_t)ctx->half_vol * R;
-        __half *hx, *ht, *hy; float *sx, *st, *sy;
-        CK_INT(cudaMalloc(&hx, n_f*2)); CK_INT(cudaMalloc(&ht, n_f*2)); CK_INT(cudaMalloc(&hy, n_f*2));
-        CK_INT(cudaMalloc(&sx, n_sc*4)); CK_INT(cudaMalloc(&st, n_sc*4)); CK_INT(cudaMalloc(&sy, n_sc*4));
+        CK_CLEAN(cudaMalloc(&hx, n_f*2)); CK_CLEAN(cudaMalloc(&ht, n_f*2)); CK_CLEAN(cudaMalloc(&hy, n_f*2));
+        CK_CLEAN(cudaMalloc(&sx, n_sc*4)); CK_CLEAN(cudaMalloc(&st, n_sc*4)); CK_CLEAN(cudaMalloc(&sy, n_sc*4));
         int grd = (int)(((size_t)ctx->half_vol * rtile + blk - 1) / blk);
         if (rtile == 8) pack_scaled_fp16_k<8><<<grd, blk, 0, ctx->stream>>>(ctx->half_vol, R, d_x, hx, sx);
         else if (rtile == 16) pack_scaled_fp16_k<16><<<grd, blk, 0, ctx->stream>>>(ctx->half_vol, R, d_x, hx, sx);
@@ -717,67 +732,92 @@ int dirac_gpu_bench_schur(
             }
         };
         for (int i = 0; i < 3; ++i) launch16();
-        CK_INT(cudaEventRecord(ev0, ctx->stream));
+        CK_CLEAN(cudaEventRecord(ev0, ctx->stream));
         for (int i = 0; i < iters; ++i) launch16();
-        CK_INT(cudaEventRecord(ev1, ctx->stream));
+        CK_CLEAN(cudaEventRecord(ev1, ctx->stream));
         if (h_y) {
             if (rtile == 8) unpack_scaled_fp16_k<8><<<grd, blk, 0, ctx->stream>>>(ctx->half_vol, R, hy, sy, d_y);
             else if (rtile == 16) unpack_scaled_fp16_k<16><<<grd, blk, 0, ctx->stream>>>(ctx->half_vol, R, hy, sy, d_y);
             else unpack_scaled_fp16_k<32><<<grd, blk, 0, ctx->stream>>>(ctx->half_vol, R, hy, sy, d_y);
         }
-        CK_INT(cudaStreamSynchronize(ctx->stream));
-        cudaFree(hx); cudaFree(ht); cudaFree(hy); cudaFree(sx); cudaFree(st); cudaFree(sy);
     }
-    CK_INT(cudaEventSynchronize(ev1));
-    float ms = 0.0f; CK_INT(cudaEventElapsedTime(&ms, ev0, ev1));
+    CK_CLEAN(cudaGetLastError());
+    CK_CLEAN(cudaEventSynchronize(ev1));
+    CK_CLEAN(cudaEventElapsedTime(&ms, ev0, ev1));
     if (out_ms_per_op) *out_ms_per_op = (double)ms / (double)iters;
-    if (h_y) CK_INT(cudaMemcpyAsync(h_y, d_y, n_f * 4, cudaMemcpyDeviceToHost, ctx->stream));
-    CK_INT(cudaStreamSynchronize(ctx->stream));
-    cudaEventDestroy(ev0); cudaEventDestroy(ev1);
+    if (h_y) CK_CLEAN(cudaMemcpyAsync(h_y, d_y, n_f * 4, cudaMemcpyDeviceToHost, ctx->stream));
+    CK_CLEAN(cudaStreamSynchronize(ctx->stream));
+
+cleanup:
+    if (ev0) cudaEventDestroy(ev0);
+    if (ev1) cudaEventDestroy(ev1);
+    cudaFree(hx); cudaFree(ht); cudaFree(hy); cudaFree(sx); cudaFree(st); cudaFree(sy);
     cudaFree(d_x); cudaFree(d_y); cudaFree(d_t);
-    return 0;
+    return rc;
 }
 
 // 100% ON-GPU Mixed-Precision Even-Odd Solver (outer f64 defect correction + inner f32 / scaled-f16 BiCGStab).
 // Zero PCIe transfers between restarts! Automatically falls back from scaled-FP16 -> FP32 on stagnation.
+// Returns: 0 = all RHS converged to <= tol; 1 = did not converge within budget; -1 = invalid args; -2 = CUDA error; -3 = NaN/Inf.
 int dirac_gpu_solve_schur_f64(
     DiracGpuCtx *ctx, int R, int prec_mode, double tol, int max_iters,
     const double *h_bt64, double *h_xe64, int *out_matvecs, int *out_restarts, double *out_gpu_ms
 ) {
-    if (!ctx || R <= 0 || R > 32) return -1;
+    if (!ctx || !h_bt64 || !h_xe64 || R < 1 || R > 32 || prec_mode < 0 || prec_mode > 4
+        || (prec_mode == 2 && R != 1) || !std::isfinite(tol) || tol < 0.0 || max_iters < 0) {
+        return -1;
+    }
+    int rc = 0;
     int is_soa1 = (prec_mode == 2) ? 1 : 0;
     int rtile = is_soa1 ? 1 : ((R <= 8) ? 8 : (R <= 16 ? 16 : 32));
     size_t nf = (size_t)ctx->half_vol * 24 * R;
-    // Minimal VRAM footprint: only 3 f64 buffers (d_bt64, d_xe64, d_r64) + 1 contiguous f32 pool (8*nf floats,
-    // whose first 2*nf floats double as d_to64 during outer f64 residual -> saves 3.82 GiB on Em1 R=32!).
-    double *d_bt64, *d_xe64, *d_r64;
-    CK_INT(cudaMalloc(&d_bt64, nf*8)); CK_INT(cudaMalloc(&d_xe64, nf*8)); CK_INT(cudaMalloc(&d_r64, nf*8));
-    float *d_pool;
-    CK_INT(cudaMalloc(&d_pool, nf * 8 * sizeof(float)));
-    float *d_p = d_pool, *d_v = d_pool + nf, *d_r = d_pool + 2*nf, *d_r0 = d_pool + 3*nf;
-    float *d_s = d_pool + 4*nf, *d_t = d_pool + 5*nf, *d_dx = d_pool + 6*nf, *d_to = d_pool + 7*nf;
-    double *d_to64 = (double*)d_pool; // Aliases d_p + d_v (never live during outer f64 check!)
+
+    double *d_bt64 = nullptr, *d_xe64 = nullptr, *d_r64 = nullptr;
+    float *d_pool = nullptr;
     __half *d_hx = nullptr, *d_ht = nullptr; float *d_sx = nullptr, *d_st = nullptr;
-    if (prec_mode == 1 || prec_mode == 3 || prec_mode == 4) {
-        size_t nsc = (size_t)ctx->half_vol * R;
-        CK_INT(cudaMalloc(&d_hx, nf*2)); CK_INT(cudaMalloc(&d_ht, nf*2));
-        CK_INT(cudaMalloc(&d_sx, nsc*4)); CK_INT(cudaMalloc(&d_st, nsc*4));
-    }
-    double *d_red, *d_n2, *d_al, *d_om, *d_bt, *d_sc, *d_invsc; uint8_t *d_act;
-    CK_INT(cudaMalloc(&d_red, 64*8)); CK_INT(cudaMalloc(&d_n2, 32*8));
-    CK_INT(cudaMalloc(&d_al, 64*8)); CK_INT(cudaMalloc(&d_om, 64*8)); CK_INT(cudaMalloc(&d_bt, 64*8));
-    CK_INT(cudaMalloc(&d_sc, 32*8)); CK_INT(cudaMalloc(&d_invsc, 32*8)); CK_INT(cudaMalloc(&d_act, 32));
+    double *d_red = nullptr, *d_n2 = nullptr, *d_al = nullptr, *d_om = nullptr, *d_bt = nullptr, *d_sc = nullptr, *d_invsc = nullptr;
+    uint8_t *d_act = nullptr;
+    cudaEvent_t ev0 = nullptr, ev1 = nullptr;
 
-    CK_INT(cudaMemcpyAsync(d_bt64, h_bt64, nf*8, cudaMemcpyHostToDevice, ctx->stream));
-    CK_INT(cudaMemsetAsync(d_xe64, 0, nf*8, ctx->stream));
-    CK_INT(cudaMemsetAsync(d_r64, 0, nf*8, ctx->stream));
-
+    float *d_p = nullptr, *d_v = nullptr, *d_r = nullptr, *d_r0 = nullptr;
+    float *d_s = nullptr, *d_t = nullptr, *d_dx = nullptr, *d_to = nullptr;
+    double *d_to64 = nullptr;
     int blk = 128;
     int grd_op = (int)(((size_t)ctx->half_vol * rtile + blk - 1) / blk);
     int grd_vec24 = (int)(((size_t)ctx->half_vol * 24 * R + 255) / 256);
-    int grd_red = (ctx->half_vol >= 65536) ? 336 : 84; // 4x or 1x SM count on RTX 5080 (84 SMs)
+    int grd_red = (ctx->half_vol >= 65536) ? 336 : 84;
+    int cur_prec = prec_mode;
+    int matvecs = 0, restarts = 0;
+    double prev_max_rel = 1e9;
+    double bn[32] = {0}, rn2[32] = {0}, sc[32] = {0}, inv_sc[32] = {0};
+    double rho[64] = {0}, al[64] = {0}, om[64] = {0}, bt[64] = {0}, h_red[64] = {0}, h_red2[64] = {0}, h_n2[32] = {0};
+    uint8_t act[32] = {0};
+    bool has_nan = false, converged = false, updated = false;
+    float ms = 0.0f;
 
-    auto launch_f64 = [&]() {
+    CK_CLEAN(cudaMalloc(&d_bt64, nf*8));
+    CK_CLEAN(cudaMalloc(&d_xe64, nf*8));
+    CK_CLEAN(cudaMalloc(&d_r64, nf*8));
+    CK_CLEAN(cudaMalloc(&d_pool, nf * 8 * sizeof(float)));
+    d_p = d_pool; d_v = d_pool + nf; d_r = d_pool + 2*nf; d_r0 = d_pool + 3*nf;
+    d_s = d_pool + 4*nf; d_t = d_pool + 5*nf; d_dx = d_pool + 6*nf; d_to = d_pool + 7*nf;
+    d_to64 = (double*)d_pool; // Aliases d_p + d_v (never live during outer f64 check!)
+
+    if (prec_mode == 1 || prec_mode == 3 || prec_mode == 4) {
+        size_t nsc = (size_t)ctx->half_vol * R;
+        CK_CLEAN(cudaMalloc(&d_hx, nf*2)); CK_CLEAN(cudaMalloc(&d_ht, nf*2));
+        CK_CLEAN(cudaMalloc(&d_sx, nsc*4)); CK_CLEAN(cudaMalloc(&d_st, nsc*4));
+    }
+    CK_CLEAN(cudaMalloc(&d_red, 64*8)); CK_CLEAN(cudaMalloc(&d_n2, 32*8));
+    CK_CLEAN(cudaMalloc(&d_al, 64*8)); CK_CLEAN(cudaMalloc(&d_om, 64*8)); CK_CLEAN(cudaMalloc(&d_bt, 64*8));
+    CK_CLEAN(cudaMalloc(&d_sc, 32*8)); CK_CLEAN(cudaMalloc(&d_invsc, 32*8)); CK_CLEAN(cudaMalloc(&d_act, 32));
+
+    CK_CLEAN(cudaMemcpyAsync(d_bt64, h_bt64, nf*8, cudaMemcpyHostToDevice, ctx->stream));
+    CK_CLEAN(cudaMemsetAsync(d_xe64, 0, nf*8, ctx->stream));
+    CK_CLEAN(cudaMemsetAsync(d_r64, 0, nf*8, ctx->stream));
+
+    {
+    auto launch_f64 = [&]() -> cudaError_t {
         if (rtile == 1) {
             hop_fused_mrhs_k<double, Clover64, 1><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, 1, 0, ctx->d_links12_64, ctx->d_cl64_inv, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, d_xe64, nullptr, d_to64, 1);
             hop_fused_mrhs_k<double, Clover64, 1><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, 0, 1, ctx->d_links12_64, ctx->d_cl64, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, d_to64, d_xe64, d_r64, 1);
@@ -791,31 +831,34 @@ int dirac_gpu_solve_schur_f64(
             hop_fused_mrhs_k<double, Clover64, 32><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, 1, 0, ctx->d_links12_64, ctx->d_cl64_inv, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, d_xe64, nullptr, d_to64, R);
             hop_fused_mrhs_k<double, Clover64, 32><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, 0, 1, ctx->d_links12_64, ctx->d_cl64, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, d_to64, d_xe64, d_r64, R);
         }
+        return cudaGetLastError();
     };
-    auto launch_sub_n2 = [&](double *h_out_n2) {
-        cudaMemsetAsync(d_n2, 0, R * 8, ctx->stream);
-        // In-place r64 = bt64 - r64 (ax64)
-        if (rtile == 1) f64_sub_norm_k<1><<<grd_red, 256, 0, ctx->stream>>>(ctx->half_vol, 1, d_bt64, d_r64, d_r64, d_n2);
-        else if (rtile == 8) f64_sub_norm_k<8><<<grd_red, 256, 0, ctx->stream>>>(ctx->half_vol, R, d_bt64, d_r64, d_r64, d_n2);
-        else if (rtile == 16) f64_sub_norm_k<16><<<grd_red, 256, 0, ctx->stream>>>(ctx->half_vol, R, d_bt64, d_r64, d_r64, d_n2);
-        else f64_sub_norm_k<32><<<grd_red, 256, 0, ctx->stream>>>(ctx->half_vol, R, d_bt64, d_r64, d_r64, d_n2);
-        cudaMemcpyAsync(h_out_n2, d_n2, R * 8, cudaMemcpyDeviceToHost, ctx->stream);
-        cudaStreamSynchronize(ctx->stream);
+    auto launch_sub_n2 = [&](double *h_out_n2) -> cudaError_t {
+        cudaError_t e = cudaMemsetAsync(d_n2, 0, R * 8, ctx->stream);
+        if (e != cudaSuccess) return e;
+        if (rtile == 1) f64_sub_norm_inplace_k<1><<<grd_red, 256, 0, ctx->stream>>>(ctx->half_vol, 1, d_bt64, d_r64, d_n2);
+        else if (rtile == 8) f64_sub_norm_inplace_k<8><<<grd_red, 256, 0, ctx->stream>>>(ctx->half_vol, R, d_bt64, d_r64, d_n2);
+        else if (rtile == 16) f64_sub_norm_inplace_k<16><<<grd_red, 256, 0, ctx->stream>>>(ctx->half_vol, R, d_bt64, d_r64, d_n2);
+        else f64_sub_norm_inplace_k<32><<<grd_red, 256, 0, ctx->stream>>>(ctx->half_vol, R, d_bt64, d_r64, d_n2);
+        e = cudaGetLastError(); if (e != cudaSuccess) return e;
+        e = cudaMemcpyAsync(h_out_n2, d_n2, R * 8, cudaMemcpyDeviceToHost, ctx->stream); if (e != cudaSuccess) return e;
+        return cudaStreamSynchronize(ctx->stream);
     };
-    auto dot_coal = [&](const float *a, const float *b, double *h_dot, double *h_n2) {
-        if (h_dot) cudaMemsetAsync(d_red, 0, R * 16, ctx->stream);
-        if (h_n2)  cudaMemsetAsync(d_n2, 0, R * 8, ctx->stream);
+    auto dot_coal = [&](const float *a, const float *b, double *h_dot, double *h_n2) -> cudaError_t {
+        cudaError_t e = cudaSuccess;
+        if (h_dot) { e = cudaMemsetAsync(d_red, 0, R * 16, ctx->stream); if (e != cudaSuccess) return e; }
+        if (h_n2)  { e = cudaMemsetAsync(d_n2, 0, R * 8, ctx->stream); if (e != cudaSuccess) return e; }
         double *pd = h_dot ? d_red : nullptr, *pn = h_n2 ? d_n2 : nullptr;
         if (rtile == 1) dot_coal_mrhs_k<1><<<grd_red, 256, 0, ctx->stream>>>(ctx->half_vol, 1, a, b, pd, pn);
         else if (rtile == 8) dot_coal_mrhs_k<8><<<grd_red, 256, 0, ctx->stream>>>(ctx->half_vol, R, a, b, pd, pn);
         else if (rtile == 16) dot_coal_mrhs_k<16><<<grd_red, 256, 0, ctx->stream>>>(ctx->half_vol, R, a, b, pd, pn);
         else dot_coal_mrhs_k<32><<<grd_red, 256, 0, ctx->stream>>>(ctx->half_vol, R, a, b, pd, pn);
-        if (h_dot) cudaMemcpyAsync(h_dot, d_red, R * 16, cudaMemcpyDeviceToHost, ctx->stream);
-        if (h_n2)  cudaMemcpyAsync(h_n2, d_n2, R * 8, cudaMemcpyDeviceToHost, ctx->stream);
-        cudaStreamSynchronize(ctx->stream);
+        e = cudaGetLastError(); if (e != cudaSuccess) return e;
+        if (h_dot) { e = cudaMemcpyAsync(h_dot, d_red, R * 16, cudaMemcpyDeviceToHost, ctx->stream); if (e != cudaSuccess) return e; }
+        if (h_n2)  { e = cudaMemcpyAsync(h_n2, d_n2, R * 8, cudaMemcpyDeviceToHost, ctx->stream); if (e != cudaSuccess) return e; }
+        return cudaStreamSynchronize(ctx->stream);
     };
 
-    int cur_prec = prec_mode; // 0=FP32, 1=FP16, 2=Fair R=1 SoA, 3=FP16 Poly2 (I-K^2), 4=FP16 Poly4 (I-K^4) + FP32 final!
     auto apply_inner = [&](const float *xin, float *yout) {
         if (rtile == 1) {
             hop_fused_mrhs_k<float, Clover32, 1><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, 1, 0, ctx->d_links12, ctx->d_cl_inv, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, xin, nullptr, d_to, 1);
@@ -832,7 +875,6 @@ int dirac_gpu_solve_schur_f64(
                 hop_fused_mrhs_k<float, Clover32, 32><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, 0, 1, ctx->d_links12, ctx->d_cl, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, d_to, xin, yout, R);
             }
         } else if (cur_prec == 3 || cur_prec == 4) {
-            // Poly2: (I - K^2), Poly4: (I - K^4) completely in 9.38 TFLOP/s scaled-FP16!
             int steps = (cur_prec == 4) ? 4 : 2;
             auto run_poly = [&](auto tag) {
                 constexpr int RT = decltype(tag)::value;
@@ -872,49 +914,51 @@ int dirac_gpu_solve_schur_f64(
         or_ = ar*br - ai*bi; oi = ar*bi + ai*br;
     };
 
-    cudaEvent_t ev0, ev1; cudaEventCreate(&ev0); cudaEventCreate(&ev1);
-    cudaEventRecord(ev0, ctx->stream);
+    CK_CLEAN(cudaEventCreate(&ev0)); CK_CLEAN(cudaEventCreate(&ev1));
+    CK_CLEAN(cudaEventRecord(ev0, ctx->stream));
 
-    double bn[32], rn2[32], sc[32], inv_sc[32];
-    launch_sub_n2(rn2); // d_ax64 == 0 -> computes norm2(bt64) and r64 = bt64!
-    for (int r = 0; r < R; ++r) bn[r] = fmax(sqrt(rn2[r]), 1e-300);
+    CK_CLEAN(launch_sub_n2(rn2)); // d_r64 == 0 -> computes norm2(bt64) and r64 = bt64!
+    for (int r = 0; r < R; ++r) {
+        if (!std::isfinite(rn2[r])) { has_nan = true; break; }
+        bn[r] = sqrt(rn2[r]);
+    }
 
-    int matvecs = 0, restarts = 0;
-    double prev_max_rel = 1e9;
-    double rho[64], al[64], om[64], bt[64], h_red[64], h_red2[64], h_n2[32];
-    uint8_t act[32];
-
-    while (matvecs < max_iters && restarts < 14) {
+    while (!has_nan && matvecs < max_iters && restarts < 14) {
         restarts++;
-        if (restarts > 1) { launch_f64(); launch_sub_n2(rn2); }
+        if (restarts > 1) { CK_CLEAN(launch_f64()); CK_CLEAN(launch_sub_n2(rn2)); }
         double max_rel = 0.0;
+        int any_need = 0;
         for (int r = 0; r < R; ++r) {
-            double rn = sqrt(rn2[r]), rel = rn / bn[r];
-            if (rel > tol * 0.4) { sc[r] = rn; inv_sc[r] = 1.0 / rn; act[r] = 1; max_rel = fmax(max_rel, rel); }
+            if (!std::isfinite(rn2[r])) { has_nan = true; break; }
+            double rn = sqrt(rn2[r]);
+            double rel = (bn[r] > 0.0) ? (rn / bn[r]) : (rn > 0.0 ? INFINITY : 0.0);
+            if (!std::isfinite(rel)) { has_nan = true; break; }
+            if (rel > tol * 0.4) { sc[r] = rn; inv_sc[r] = 1.0 / rn; act[r] = 1; any_need = 1; if (rel > max_rel) max_rel = rel; }
             else { sc[r] = 0.0; inv_sc[r] = 0.0; act[r] = 0; }
         }
-        if (max_rel <= tol * 0.4) break;
+        if (has_nan) break;
+        if (!any_need) { converged = true; break; }
         if ((cur_prec == 1 || cur_prec == 3 || cur_prec == 4) && restarts > 2 && max_rel > 0.5 * prev_max_rel) cur_prec = 0;
         prev_max_rel = max_rel;
 
-        cudaMemcpyAsync(d_invsc, inv_sc, R*8, cudaMemcpyHostToDevice, ctx->stream);
-        cudaMemcpyAsync(d_sc, sc, R*8, cudaMemcpyHostToDevice, ctx->stream);
+        CK_CLEAN(cudaMemcpyAsync(d_invsc, inv_sc, R*8, cudaMemcpyHostToDevice, ctx->stream));
+        CK_CLEAN(cudaMemcpyAsync(d_sc, sc, R*8, cudaMemcpyHostToDevice, ctx->stream));
         f64_to_f32_scaled_k<<<grd_vec24, 256, 0, ctx->stream>>>(ctx->half_vol, R, is_soa1, d_r64, d_invsc, d_r, d_r0);
         if (cur_prec == 3 || cur_prec == 4) {
             if (rtile == 8) apply_cl_inv_f32_k<8><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, R, ctx->d_cl_inv, d_r0, d_r);
             else if (rtile == 16) apply_cl_inv_f32_k<16><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, R, ctx->d_cl_inv, d_r0, d_r);
             else apply_cl_inv_f32_k<32><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, R, ctx->d_cl_inv, d_r0, d_r);
-            cudaMemcpyAsync(d_r0, d_r, nf*4, cudaMemcpyDeviceToDevice, ctx->stream);
+            CK_CLEAN(cudaMemcpyAsync(d_r0, d_r, nf*4, cudaMemcpyDeviceToDevice, ctx->stream));
         }
-        cudaMemsetAsync(d_p, 0, nf*4, ctx->stream);
-        cudaMemsetAsync(d_v, 0, nf*4, ctx->stream);
-        cudaMemsetAsync(d_dx, 0, nf*4, ctx->stream);
+        CK_CLEAN(cudaMemsetAsync(d_p, 0, nf*4, ctx->stream));
+        CK_CLEAN(cudaMemsetAsync(d_v, 0, nf*4, ctx->stream));
+        CK_CLEAN(cudaMemsetAsync(d_dx, 0, nf*4, ctx->stream));
         for (int r = 0; r < R; ++r) { rho[r*2]=1; rho[r*2+1]=0; al[r*2]=1; al[r*2+1]=0; om[r*2]=1; om[r*2+1]=0; }
 
         double inner_tol = fmax(tol * 0.25 / max_rel, (cur_prec == 1 || cur_prec == 3 || cur_prec == 4) ? 4e-3 : 3e-6);
         int lim_mv = matvecs + ((max_iters - matvecs < 260) ? (max_iters - matvecs) : 260);
         if (cur_prec == 3 || cur_prec == 4) {
-            dot_coal(d_r0, d_r, h_red, h_n2);
+            CK_CLEAN(dot_coal(d_r0, d_r, h_red, h_n2));
             double r0n = 0.0; for (int r = 0; r < R; ++r) r0n = fmax(r0n, sqrt(h_n2[r]));
             inner_tol *= fmax(r0n, 1e-12);
         } else {
@@ -923,7 +967,7 @@ int dirac_gpu_solve_schur_f64(
         while (matvecs < lim_mv) {
             int any_act = 0;
             for (int r = 0; r < R; ++r) {
-                if (!act[r] || hypot(h_red[r*2], h_red[r*2+1]) < 1e-30) { act[r]=0; bt[r*2]=0; bt[r*2+1]=0; continue; }
+                if (!act[r] || hypot(h_red[r*2], h_red[r*2+1]) < 1e-30 || !std::isfinite(h_red[r*2]) || !std::isfinite(h_red[r*2+1])) { act[r]=0; bt[r*2]=0; bt[r*2+1]=0; continue; }
                 double q1r, q1i, q2r, q2i;
                 cdiv_d(h_red[r*2], h_red[r*2+1], rho[r*2], rho[r*2+1], q1r, q1i);
                 cdiv_d(al[r*2], al[r*2+1], om[r*2], om[r*2+1], q2r, q2i);
@@ -931,54 +975,52 @@ int dirac_gpu_solve_schur_f64(
                 any_act = 1;
             }
             if (!any_act) break;
-            cudaMemcpyAsync(d_om, om, R*16, cudaMemcpyHostToDevice, ctx->stream);
-            cudaMemcpyAsync(d_bt, bt, R*16, cudaMemcpyHostToDevice, ctx->stream);
-            cudaMemcpyAsync(d_act, act, R, cudaMemcpyHostToDevice, ctx->stream);
+            CK_CLEAN(cudaMemcpyAsync(d_om, om, R*16, cudaMemcpyHostToDevice, ctx->stream));
+            CK_CLEAN(cudaMemcpyAsync(d_bt, bt, R*16, cudaMemcpyHostToDevice, ctx->stream));
+            CK_CLEAN(cudaMemcpyAsync(d_act, act, R, cudaMemcpyHostToDevice, ctx->stream));
             if (rtile == 1) bicg_p_upd_fast_k<1><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, 1, d_r, d_v, d_p, d_om, d_bt, d_act);
             else if (rtile == 8) bicg_p_upd_fast_k<8><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, R, d_r, d_v, d_p, d_om, d_bt, d_act);
             else if (rtile == 16) bicg_p_upd_fast_k<16><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, R, d_r, d_v, d_p, d_om, d_bt, d_act);
             else bicg_p_upd_fast_k<32><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, R, d_r, d_v, d_p, d_om, d_bt, d_act);
             apply_inner(d_p, d_v); matvecs++;
-            dot_coal(d_r0, d_v, h_red2, nullptr);
+            CK_CLEAN(dot_coal(d_r0, d_v, h_red2, nullptr));
             for (int r = 0; r < R; ++r) {
-                if (!act[r] || hypot(h_red2[r*2], h_red2[r*2+1]) < 1e-30) { act[r]=0; al[r*2]=0; al[r*2+1]=0; }
+                if (!act[r] || hypot(h_red2[r*2], h_red2[r*2+1]) < 1e-30 || !std::isfinite(h_red2[r*2])) { act[r]=0; al[r*2]=0; al[r*2+1]=0; }
                 else cdiv_d(h_red[r*2], h_red[r*2+1], h_red2[r*2], h_red2[r*2+1], al[r*2], al[r*2+1]);
             }
-            cudaMemcpyAsync(d_al, al, R*16, cudaMemcpyHostToDevice, ctx->stream);
+            CK_CLEAN(cudaMemcpyAsync(d_al, al, R*16, cudaMemcpyHostToDevice, ctx->stream));
             if (rtile == 1) bicg_s_upd_fast_k<1><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, 1, d_r, d_v, d_s, d_al);
             else if (rtile == 8) bicg_s_upd_fast_k<8><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, R, d_r, d_v, d_s, d_al);
             else if (rtile == 16) bicg_s_upd_fast_k<16><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, R, d_r, d_v, d_s, d_al);
             else bicg_s_upd_fast_k<32><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, R, d_r, d_v, d_s, d_al);
             apply_inner(d_s, d_t); matvecs++;
-            // FUSED dot(t, s) AND norm2(t) in ONE coalesced GDDR7 pass!
-            dot_coal(d_t, d_s, h_red2, h_n2);
+            CK_CLEAN(dot_coal(d_t, d_s, h_red2, h_n2));
             for (int r = 0; r < R; ++r) {
-                if (!act[r] || h_n2[r] < 1e-30) { om[r*2]=0; om[r*2+1]=0; }
+                if (!act[r] || h_n2[r] < 1e-30 || !std::isfinite(h_n2[r])) { om[r*2]=0; om[r*2+1]=0; }
                 else { om[r*2] = h_red2[r*2]/h_n2[r]; om[r*2+1] = h_red2[r*2+1]/h_n2[r]; }
             }
-            cudaMemcpyAsync(d_om, om, R*16, cudaMemcpyHostToDevice, ctx->stream);
-            cudaMemcpyAsync(d_act, act, R, cudaMemcpyHostToDevice, ctx->stream);
-            // FUSED dx/r update + norm2(r) + next rho_new = <r0, r> in ONE coalesced pass!
-            cudaMemsetAsync(d_red, 0, R * 16, ctx->stream);
-            cudaMemsetAsync(d_n2, 0, R * 8, ctx->stream);
+            CK_CLEAN(cudaMemcpyAsync(d_om, om, R*16, cudaMemcpyHostToDevice, ctx->stream));
+            CK_CLEAN(cudaMemcpyAsync(d_act, act, R, cudaMemcpyHostToDevice, ctx->stream));
+            CK_CLEAN(cudaMemsetAsync(d_red, 0, R * 16, ctx->stream));
+            CK_CLEAN(cudaMemsetAsync(d_n2, 0, R * 8, ctx->stream));
             if (rtile == 1) bicg_xr_norm_rho_k<1><<<grd_red, 256, 0, ctx->stream>>>(ctx->half_vol, 1, d_r0, d_p, d_s, d_t, d_dx, d_r, d_al, d_om, d_act, d_red, d_n2);
             else if (rtile == 8) bicg_xr_norm_rho_k<8><<<grd_red, 256, 0, ctx->stream>>>(ctx->half_vol, R, d_r0, d_p, d_s, d_t, d_dx, d_r, d_al, d_om, d_act, d_red, d_n2);
             else if (rtile == 16) bicg_xr_norm_rho_k<16><<<grd_red, 256, 0, ctx->stream>>>(ctx->half_vol, R, d_r0, d_p, d_s, d_t, d_dx, d_r, d_al, d_om, d_act, d_red, d_n2);
             else bicg_xr_norm_rho_k<32><<<grd_red, 256, 0, ctx->stream>>>(ctx->half_vol, R, d_r0, d_p, d_s, d_t, d_dx, d_r, d_al, d_om, d_act, d_red, d_n2);
+            CK_CLEAN(cudaGetLastError());
             for (int r = 0; r < R; ++r) { rho[r*2] = h_red[r*2]; rho[r*2+1] = h_red[r*2+1]; }
-            cudaMemcpyAsync(h_red, d_red, R * 16, cudaMemcpyDeviceToHost, ctx->stream);
-            cudaMemcpyAsync(h_n2, d_n2, R * 8, cudaMemcpyDeviceToHost, ctx->stream);
-            cudaStreamSynchronize(ctx->stream);
+            CK_CLEAN(cudaMemcpyAsync(h_red, d_red, R * 16, cudaMemcpyDeviceToHost, ctx->stream));
+            CK_CLEAN(cudaMemcpyAsync(h_n2, d_n2, R * 8, cudaMemcpyDeviceToHost, ctx->stream));
+            CK_CLEAN(cudaStreamSynchronize(ctx->stream));
             int rem = 0;
             for (int r = 0; r < R; ++r) {
                 if (!act[r]) continue;
-                if (sqrt(h_n2[r]) <= inner_tol || hypot(om[r*2], om[r*2+1]) < 1e-30) act[r] = 0;
+                if (!std::isfinite(h_n2[r]) || sqrt(h_n2[r]) <= inner_tol || hypot(om[r*2], om[r*2+1]) < 1e-30) act[r] = 0;
                 else rem = 1;
             }
             if (!rem) break;
         }
         if (cur_prec == 3 || cur_prec == 4) {
-            // Post-map: Poly2 -> (I + K) y; Poly4 -> (I + K)(I + K^2) y = y + K(y + K(y + K y)) via Horner in FP16!
             int deg = (cur_prec == 4) ? 3 : 1;
             auto post_poly = [&](auto tag) {
                 constexpr int RT = decltype(tag)::value;
@@ -996,22 +1038,39 @@ int dirac_gpu_solve_schur_f64(
         } else {
             f32_accum_to_f64_k<<<grd_vec24, 256, 0, ctx->stream>>>(ctx->half_vol, R, is_soa1, d_dx, d_sc, d_xe64);
         }
+        CK_CLEAN(cudaGetLastError());
+        updated = true;
     }
 
-    cudaEventRecord(ev1, ctx->stream);
-    cudaEventSynchronize(ev1);
-    float ms = 0.0f; cudaEventElapsedTime(&ms, ev0, ev1);
+    if (!has_nan && !converged) {
+        if (updated) { CK_CLEAN(launch_f64()); CK_CLEAN(launch_sub_n2(rn2)); }
+        converged = true;
+        for (int r = 0; r < R; ++r) {
+            if (!std::isfinite(rn2[r])) { has_nan = true; converged = false; break; }
+            double rn = sqrt(rn2[r]);
+            if (bn[r] > 0.0) { if (rn > tol * bn[r]) converged = false; }
+            else { if (rn > 0.0) converged = false; }
+        }
+    }
+
+    CK_CLEAN(cudaEventRecord(ev1, ctx->stream));
+    CK_CLEAN(cudaEventSynchronize(ev1));
+    CK_CLEAN(cudaEventElapsedTime(&ms, ev0, ev1));
     if (out_matvecs) *out_matvecs = matvecs;
     if (out_restarts) *out_restarts = restarts;
     if (out_gpu_ms) *out_gpu_ms = (double)ms;
-    CK_INT(cudaMemcpyAsync(h_xe64, d_xe64, nf*8, cudaMemcpyDeviceToHost, ctx->stream));
-    CK_INT(cudaStreamSynchronize(ctx->stream));
+    CK_CLEAN(cudaMemcpyAsync(h_xe64, d_xe64, nf*8, cudaMemcpyDeviceToHost, ctx->stream));
+    CK_CLEAN(cudaStreamSynchronize(ctx->stream));
+    rc = has_nan ? -3 : (converged ? 0 : 1);
+    }
 
-    cudaEventDestroy(ev0); cudaEventDestroy(ev1);
+cleanup:
+    if (ev0) cudaEventDestroy(ev0);
+    if (ev1) cudaEventDestroy(ev1);
     cudaFree(d_bt64); cudaFree(d_xe64); cudaFree(d_r64); cudaFree(d_pool);
-    if (d_hx) { cudaFree(d_hx); cudaFree(d_ht); cudaFree(d_sx); cudaFree(d_st); }
+    cudaFree(d_hx); cudaFree(d_ht); cudaFree(d_sx); cudaFree(d_st);
     cudaFree(d_red); cudaFree(d_n2); cudaFree(d_al); cudaFree(d_om); cudaFree(d_bt); cudaFree(d_sc); cudaFree(d_invsc); cudaFree(d_act);
-    return 0;
+    return rc;
 }
 
 } // extern "C"

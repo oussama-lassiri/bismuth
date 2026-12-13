@@ -324,7 +324,7 @@ pub unsafe extern "C" fn bismuth_dirac_solve_mrhs(
         }
         if !out_iters.is_null() { out_iters.write(st.inner_matvecs as c_int); }
         if !out_max_res.is_null() { out_max_res.write(st.max_true_rel_res); }
-        rc = if st.converged { 0 } else { 1 };
+        rc = if st.converged && st.max_true_rel_res.is_finite() && st.max_true_rel_res <= tol { 0 } else { 1 };
     });
     rc
 }

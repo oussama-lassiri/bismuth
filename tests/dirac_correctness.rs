@@ -341,3 +341,45 @@ fn dirac_end_to_end_distillation_perambulator_and_meson_correlators() {
     assert!(out[0][0].is_finite() && out[0][1].is_finite() && out[0][0].hypot(out[0][1]) > 1e-8);
     println!("[DISTILL] Unified Dirac -> ZGEMM Perambulator -> meson_correlators out0 = ({:.6e}, {:.6e})", out[0][0], out[0][1]);
 }
+
+#[test]
+fn dirac_sol_audit_repros_nan_tiny_odd_sap_and_offdiag_mg() {
+    use bismuth::dirac::mg::TwoGridMg;
+    use bismuth::dirac::solver::{solve_mrhs_bicgstab, solve_single_bicgstab};
+    // 1. Odd coarse extent [6,4,4,4] with [2,2,2,2] blocks (cdims[0]=3 odd): zero race/UB in SAP + exact off-diag coarse gamma5-Hermiticity!
+    let lat = Lattice::new([6, 4, 4, 4]);
+    let gf = GaugeField::thermalized(lat.clone(), 5.8, 6, 0x6444);
+    let op = DiracOp::new(&gf, 0.15, 1.769);
+    let mg = TwoGridMg::setup(&op, [2, 2, 2, 2], 6, 2, 0x5555);
+    let mut max_off = 0.0f64;
+    for cid in 0..mg.cvol {
+        for mu in 0..4 {
+            let nf = mg.cfwd[cid][mu];
+            for r in 0..mg.nc { for c in 0..mg.nc {
+                let sgn = if (r < mg.nvec) == (c < mg.nvec) { 1.0 } else { -1.0 };
+                let a = mg.dc_f64[cid][1 + mu][c * mg.nc + r];       // (cid, +mu)_{r, c}
+                let b = cconj(mg.dc_f64[nf][5 + mu][r * mg.nc + c]); // (nf, -mu)^H_{r, c}
+                max_off = max_off.max((a[0] - sgn * b[0]).hypot(a[1] - sgn * b[1]));
+            }}
+        }
+    }
+    assert!(max_off < 1e-13, "coarse off-diag gamma5-Hermiticity failed: {max_off:.3e}");
+
+    // 2. Multi-tile R=16 CPU solver check + NaN rejection + tiny 1e-200 source exact convergence
+    let lat2 = Lattice::new([2, 2, 2, 2]);
+    let gf2 = GaugeField::thermalized(lat2.clone(), 5.8, 4, 0x2222);
+    let op2 = DiracOp::new(&gf2, 0.2, 1.5);
+    let bs16: Vec<Vec<Spinor>> = (0..16).map(|r| rand_spinors(lat2.vol, 700 + r as u64)).collect();
+    let (_, st16) = solve_mrhs_bicgstab(&op2, &bs16, 1e-12, 400);
+    assert!(st16.converged && st16.max_true_rel_res <= 1e-12);
+
+    let mut b_nan = bs16[0].clone();
+    b_nan[0][0][0] = [f64::NAN, 0.0];
+    let (_, st_nan) = solve_mrhs_bicgstab(&op2, &[b_nan, bs16[1].clone()], 1e-12, 400);
+    assert!(!st_nan.converged && st_nan.max_true_rel_res.is_nan());
+
+    let b_tiny: Vec<Spinor> = bs16[0].iter().map(|s| core::array::from_fn(|sp| core::array::from_fn(|c| [s[sp][c][0]*1e-200, s[sp][c][1]*1e-200]))).collect();
+    let (x_tiny, st_tiny) = solve_single_bicgstab(&op2, &b_tiny, 1e-12, 400);
+    assert!(st_tiny.converged && st_tiny.max_true_rel_res <= 1e-12);
+    assert!(x_tiny[0][0][0][0].abs() + x_tiny[0][0][0][1].abs() > 0.0);
+}
