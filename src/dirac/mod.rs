@@ -4,6 +4,7 @@
 pub mod gauge;
 pub mod clover;
 pub mod op;
+pub mod mrhs;
 
 pub type C64 = [f64; 2];
 pub type Su3 = [[C64; 3]; 3];

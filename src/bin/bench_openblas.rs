@@ -298,6 +298,15 @@ fn main() {
             assert_eq!(b, [1.; 128]);
         }
     }
+    {
+        let gf = bismuth::dirac::GaugeField::unit(bismuth::dirac::Lattice::new([2, 2, 2, 2]));
+        let op = bismuth::dirac::op::DiracOp::new(&gf, 0.1, 1.0);
+        let (x32, mut y32, mut t32) = (bismuth::dirac::mrhs::MrhsHalf::<f32, 8>::zeros(8), bismuth::dirac::mrhs::MrhsHalf::<f32, 8>::zeros(8), bismuth::dirac::mrhs::MrhsHalf::<f32, 8>::zeros(8));
+        op.apply_schur_f32_w8(black_box(&x32), &mut y32, &mut t32);
+        let (x64, mut y64, mut t64) = (bismuth::dirac::mrhs::MrhsHalf::<f64, 4>::zeros(8), bismuth::dirac::mrhs::MrhsHalf::<f64, 4>::zeros(8), bismuth::dirac::mrhs::MrhsHalf::<f64, 4>::zeros(8));
+        op.apply_schur_f64_w4(black_box(&x64), &mut y64, &mut t64);
+        black_box((y32.data[0], y64.data[0]));
+    }
     println!("# bismuth bench_openblas");
     println!("openblas_get_corename()     = {}", ob::corename());
     println!("openblas_get_config()       = {}", ob::config());

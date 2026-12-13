@@ -206,3 +206,50 @@ fn dirac_free_field_antiperiodic_spectrum() {
     let err = diff_norm(&dd_psi, &expected);
     assert!(err < 1e-14, "antiperiodic free-field eigenvalue error: {err:.3e}");
 }
+
+#[test]
+fn dirac_avx2_mrhs_matches_reference_schur() {
+    use bismuth::dirac::mrhs::MrhsHalf;
+    let lat = Lattice::new([4, 4, 4, 4]);
+    let gf = GaugeField::thermalized(lat.clone(), 5.8, 8, 0x4242);
+    let op = DiracOp::new(&gf, -0.2, 1.769);
+    let h = lat.half;
+    let xs: Vec<Vec<Spinor>> = (0..8).map(|r| rand_spinors(h, 500 + r as u64)).collect();
+    let mut refs = vec![vec![[[[0.0; 2]; 3]; 4]; h]; 8];
+    let (mut t1, mut t2) = (vec![[[[0.0; 2]; 3]; 4]; h], vec![[[[0.0; 2]; 3]; 4]; h]);
+    for r in 0..8 { op.apply_schur_ee(&xs[r], &mut refs[r], &mut t1, &mut t2); }
+
+    // f64 W=4 exact check (< 1e-14)
+    let (mut x64, mut y64, mut o64) = (MrhsHalf::<f64, 4>::zeros(h), MrhsHalf::<f64, 4>::zeros(h), MrhsHalf::<f64, 4>::zeros(h));
+    let xrefs: Vec<&[Spinor]> = xs[..4].iter().map(|v| v.as_slice()).collect();
+    x64.pack_from(&xrefs);
+    op.apply_schur_f64_w4(&x64, &mut y64, &mut o64);
+    let mut out64 = vec![vec![[[[0.0; 2]; 3]; 4]; h]; 4];
+    let mut omut: Vec<&mut [Spinor]> = out64.iter_mut().map(|v| v.as_mut_slice()).collect();
+    y64.unpack_to(&mut omut);
+    for r in 0..4 {
+        let e = diff_norm(&out64[r], &refs[r]);
+        assert!(e < 1e-14, "AVX2 f64 W=4 rhs {r} mismatch: {e:.3e}");
+    }
+
+    // f32 W=8 check (< 2e-6)
+    let (mut x32, mut y32, mut o32) = (MrhsHalf::<f32, 8>::zeros(h), MrhsHalf::<f32, 8>::zeros(h), MrhsHalf::<f32, 8>::zeros(h));
+    let xrefs8: Vec<&[Spinor]> = xs.iter().map(|v| v.as_slice()).collect();
+    x32.pack_from_f64(&xrefs8);
+    op.apply_schur_f32_w8(&x32, &mut y32, &mut o32);
+    let mut out32 = vec![vec![[[[0.0; 2]; 3]; 4]; h]; 8];
+    let mut omut8: Vec<&mut [Spinor]> = out32.iter_mut().map(|v| v.as_mut_slice()).collect();
+    y32.unpack_to_f64(&mut omut8);
+    for r in 0..8 {
+        let e = diff_norm(&out32[r], &refs[r]);
+        assert!(e < 2e-6, "AVX2 f32 W=8 rhs {r} mismatch: {e:.3e}");
+    }
+
+    // Fair single-RHS f32 fused baseline check (< 2e-6)
+    let x1: Vec<[f32; 24]> = xs[0].iter().map(|sp| core::array::from_fn(|k| sp[k/6][(k%6)/2][k%2] as f32)).collect();
+    let (mut y1, mut t1s) = (vec![[0.0f32; 24]; h], vec![[0.0f32; 24]; h]);
+    op.apply_schur_single_f32(&x1, &mut y1, &mut t1s);
+    let y1_sp: Vec<Spinor> = y1.iter().map(|a| core::array::from_fn(|s| core::array::from_fn(|c| [a[(s*3+c)*2] as f64, a[(s*3+c)*2+1] as f64]))).collect();
+    let e1 = diff_norm(&y1_sp, &refs[0]);
+    assert!(e1 < 2e-6, "single-RHS f32 baseline mismatch: {e1:.3e}");
+}
