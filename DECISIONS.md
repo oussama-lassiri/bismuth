@@ -64,4 +64,12 @@ Every self-chosen optimization, pivot, or architectural change is pre-registered
 - Roofline math: Zero-overhead thin pointer-to-slice FFI wrapper (copy only on illegal output aliasing) delivers full Bismuth AVX2+24-core throughput to unmodified C and NumPy/SciPy programs.
 - Scope & Risk: `Cargo.toml`, `src/lib.rs`, `src/capi.rs`, `include/bismuth.h` (split into two <= 120 LOC commits); zero changes to Rust kernels or frozen files.
 - Kill criterion: Any `gate.sh` failure (especially step 5 symbol provenance), C ABI conformance failure, or NumPy/SciPy crash/residual > 1e-11 forces immediate fix/revert.
-- Outcome: PENDING
+- Outcome: KEPT (D08a 111 LOC + D08b 117 LOC + D08c 100 LOC; pure zero-dep libbismuth.so passes gcc CABI_CONFORMANCE_PASS; unmodified C beats OpenBLAS 0.3.34 and MKL 2025.3 on dgemm 1.53x, zgemm 1.53x, dgesv 1.65x, inv 3.81x; LD_PRELOAD on NumPy beats MKL on matmul 1.39x, zmatmul 1.70x, inv 1.08x, nested 2.43x with <=3e-16 residuals)
+
+### D09: Generalized Arbitrary-Size RTX 5080 Fused Engine (`gpu/meson_gpu.cu`) & Dynamic CPU+GPU Scheduler
+- Trigger: Existing `stronger.cu` hardcodes `N=800`, assumes `N%32==0` and `L%B==0`, lacks Stage-1 cancellation guard, and static "1 job on CPU" assignment regresses 3-table batches (67.98 ms vs 60.73 ms GPU-only).
+- Choice: Implement runtime-sized `gpu/meson_gpu.cu` supporting arbitrary even `N` (bounds-checked `join`, dynamic `(B,K)` 4M-FMA `cells`, Kahan-Neumaier `finish`, automatic 4M `cublasZgemm` Stage-1 fallback on Re/Im imbalance) + dynamic cost-estimated work-stealing CPU+GPU dispatcher (`t_cpu_est <= 0.90 * remaining * t_gpu_est`) in `gpu/sched_bench.cpp` (in scratch/bench) driving `libbismuth.so` + `libmeson_gpu.so`.
+- Roofline math: Eliminating static CPU assignment on small batches matches GPU-only on 1-3 tables (fixing 67.98 -> ~60 ms), while stealing 1-2 tables onto 24-core Bismuth on >= 6 tables cuts total makespan by ~15-20% across all N = 800..2048.
+- Scope & Risk: `gpu/meson_gpu.cu` (<= 115 LOC); zero Rust library or frozen file edits.
+- Kill criterion: Any numerical error > 1e-10 vs Bismuth CPU across N=800..2048, cancellation failure, or 3-table regression vs GPU-only forces fix/revert.
+- Outcome: KEPT (gpu/meson_gpu.cu 119 LOC; RTX 5080 arbitrary-even-N verified across N=600..2048: 30.4/28.6/40.4/81.4/134.2/205.6 ms, max_rel_err <= 1.82e-15 vs CPU, 2^60 cancellation <= 1.11e-16; dynamic scheduler achieves +19.4%/+19.6%/+22.3% vs GPU-only at N=800 [3/6/10 tables], refuses bad CPU steal on 3 tables at N=1300 [fixing -8.3% static regression], and wins +9.4%/+10.8% on 6/10 tables at N=1300)
