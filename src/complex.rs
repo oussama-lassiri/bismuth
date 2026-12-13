@@ -827,7 +827,10 @@ pub fn meson_correlators(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>],
     let ops = (s + t).checked_mul(nn).expect("operator scratch size overflows");
     let need = nn.div_ceil(CHUNK).checked_mul(pairs).and_then(|p| p.checked_add(ops)).expect("scratch size overflows");
     if pairs == 0 { return; }
-    if work.len() < need { work.resize(need, [0.; 2]); }
+    if work.capacity() < need { // MC7: free the old scratch, then a zeroed vec (calloc) leaves first touch to the parallel jobs
+        *work = Vec::new();
+        *work = vec![[0.; 2]; need];
+    } else if work.len() < need { work.resize(need, [0.; 2]); }
     let (ops, parts) = work[..need].split_at_mut(ops);
     let big = s.saturating_add(t).saturating_mul(nn) >= 1 << 14; // below this the pool costs more than it saves
     // MC2b: 16+ threads, both banks >= 8 operators, h in 256..=512 divisible by 8: one packed schedule, any range miss reruns MC1.
