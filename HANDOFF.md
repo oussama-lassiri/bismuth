@@ -7,6 +7,8 @@ step. Newest entry first.
 
 ## 2026-12-13 · Bismuth and the Wuppertal calculation
 
+The [full assessment and supporting files](https://github.com/oussama-lassiri/bismuth/tree/1d6920ffff0376cd4110a0748965c839d3d67416/docs/knechtli-review) include the seven-page report, editable copy, measurements, interactive time model and checksums.
+
 **We have made a specific calculation faster on our machine. We have no measured saving for Professor Francesco Knechtli’s team.** Our next decision should depend on whether this calculation costs the group enough time to justify integrating Bismuth.
 
 This assessment covers `astra-interim` at `e9cf828` (library change `dcd4b7e`). The [size comparison](BENCHLOG.md#two-sizes-for-one-connected-table) adds measurements on the same source. The CPU routine is part of the Rust library. The GPU and combined CPU/GPU programs are separate examples.
