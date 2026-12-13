@@ -3521,6 +3521,14 @@ For row 185’s 21 × 21 table with 800-dimensional inputs on 24 physical cores,
 
 Each worker gets exclusive slices for the two output blocks. It writes the finished complex values in the final reduction group, removing a separate pass over the intermediate results. Additional checks covered 21 boundary and range cases on 16 workers, concurrent calls in both orientations, signed zeros and the 200-term cancellation boundary. Starting load reflects recent compilation. The host check found zero busy CPUs before the gate.
 
+## Row 189 (MC5ship) fit smaller operator groups into the first-level cache
+
+2026-12-13 on `3d3de4b`, tested tree `accbf96c02`, starting load 0.60. Only `src/complex.rs` changed in the ticket (+8, −6). The frozen gate and `scripts/gate_mt.sh 363` passed with 351 cumulative lines, 87 tests and 17 spill-free kernels. The cap allows the 349 previous lines and the 14 in this ticket. One-core 2048³ measured 86.11 and 174.68 GFLOP/s for f64 and f32. The three-run medians were 86.11 and 174.92.
+
+For row 185’s 21 × 21 table with 800-dimensional inputs on 24 physical cores, the warm median was 95.821 ms (95.858, 95.821, 95.593) or 622.01 useful GFLOP/s. The first call took 182.42 ms. Paired MC4 measured 101.264 ms, giving 5.68% more tables per second. The three saved outputs match row 187 byte for byte. See `persistent/accelerate/regular` and `receipt/P-MC5ship.*`.
+
+Two 8-row panels replace eight panels per job. At the 200-term grouping, two A panels and a six-column B panel occupy 35,200 bytes per plane. A job uses at most 144 KiB for the operator data across three planes, with additional capacity possible in the existing worker buffer. The public 16-worker test at n=528 exercises a partial last group. All 21 boundary and range outputs matched the control, including signs of zero, with NaNs compared by class. The exact benchmark and gate exports differ only in two comments clarifying buffer capacity. The compiled benchmark code sections matched byte for byte in `logs/same-code.txt`.
+
 ## Killed hypotheses
 
 - Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.

@@ -654,14 +654,15 @@ pub enum MesonOp<'a> {
     Cross(&'a [[f64; 2]]),
 }
 const CHUNK: usize = 4096; // trace-index elements per final-stage product
-const NC: usize = 204; const GP: usize = 8; const NB: usize = 16; // JC slab columns (multiple of 6), 8-row panels per IC job, operators per batch
+const NC: usize = 204; const GP: usize = 2; const NB: usize = 16; // JC slab columns (multiple of 6), 8-row panels per IC job, operators per batch
 /// Fast stage 1 (private), BLIS order per batch of at most NB `Paired`/`Cross` operators: JC slabs of NC columns, the real driver's
-/// balanced K groups (at most 384) as PC, shared 3M B planes of both banks packed once per (JC, PC), then IC jobs per (operator, 64
+/// balanced K groups (at most 384) as PC, shared 3M B planes of both banks packed once per (JC, PC), then IC jobs per (operator, 16
 /// rows of H) pack A once and run JR/IR over both row blocks. Partial planes persist across PC in scratch (beta 0, then 1); in the
 /// last PC the same IC job combines its tiles and stores them into its own disjoint slices of the operator's `dst` (`U = op F` for
 /// sinks, `W = (op R)^T` for sources), so no separate scatter pass runs over cold memory: bit for bit what two serial
 /// [`zgemm`] calls give. Returns false, `ops` unspecified, if any entry read is NaN or above 1e100 (the caller reruns MC1).
-/// Caller: AVX2/FMA, h in 256..=512, h % 8 == 0, so every size here is small.
+/// Caller: AVX2/FMA, h in 256..=512, h % 8 == 0, so every size here is small. The shared `bp` and `sc` are freed on return. Each
+/// job uses at most 144 KiB of A planes. The shared thread-local S64 buffer can retain more.
 fn meson_fast(h: usize, n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forward: &[[f64; 2]], reverse: &[[f64; 2]],
               ops: &mut [[f64; 2]]) -> bool {
     use {std::sync::atomic::{AtomicBool, Ordering::Relaxed}, MesonOp::{Cross, Paired}};
@@ -697,7 +698,7 @@ fn meson_fast(h: usize, n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], 
                     } }
                 });
                 let bp = &bp[..4 * spn * 18 * kk];
-                each(true, sc.chunks_mut(CH).zip(views.iter_mut()), |q, (t, vw)| { // IC job: operator q / ng, rows g * 64.. of H
+                each(true, sc.chunks_mut(CH).zip(views.iter_mut()), |q, (t, vw)| { // IC job: operator q / ng, rows g * 16.. of H
                     let ((sunk, cross, hm), g, rows) = (meta[q / ng], q % ng, GP.min(h / 8 - q % ng * GP));
                     S64.with(|cell| {
                         let (mut ap, mut ok) = (cell.borrow_mut(), true); // A planes: panel x, plane p, (l, i) at (x * 3 + p) * 8kk + 8l + i
@@ -746,7 +747,8 @@ fn meson_fast(h: usize, n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], 
 /// `work` is caller-owned scratch, grown only (never shrunk) to `(sink.len() + source.len()) * n^2 + ceil(n^2 / 4096) *
 /// sink.len() * source.len()` elements (16 bytes each). Its contents on entry and return are unspecified. If either bank
 /// is empty the arguments are still validated, then nothing is written. With 16+ threads, `n` in 512..=1024 divisible by 16 and at least
-/// eight operators per bank, it also allocates temporary packed planes, up to about 70 MB at n = 800, freed on return.
+/// eight operators per bank, it also allocates shared packed planes and slab scratch, up to about 70 MB at n = 800, freed on return.
+/// A job uses up to 144 KiB for packed operator planes. Worker scratch can retain more capacity.
 ///
 /// # Panics
 /// If `n` is zero or odd, `forward` or `reverse` is not exactly `n * n` long, a `Diagonal` is not `n` long, a `Paired` or
@@ -1139,7 +1141,7 @@ fn meson_table_matches_dense_traces() {
 fn meson_fast_stage_matches_zgemm_bitwise() {
     use MesonOp::{Cross, Diagonal, Paired};
     if !(is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")) { return }
-    let (h, n, nn) = (400, 800, 640000); // two k groups, a 16-row last IC group, a 188-column last slab ending in a 2-column panel
+    let (h, n, nn) = (400, 800, 640000); // two k groups, 25 full 16-row IC groups, a 188-column last slab ending in a 2-column panel
     let fill = |len: usize, s: usize| -> Vec<[f64; 2]> { (0..len).map(|i| if i % h % 7 == s { [0., -0.] } // exact zero rows
         else { [((i * 7 + s * 13) % 29) as f64 / 14. - 1., ((i * 11 + s * 5) % 31) as f64 / 15. - 1.] }).collect() };
     let (f, r, d, m) = (fill(nn, 1), fill(nn, 2), vec![2.; n], [3, 4, 5, 6].map(|s| fill(h * h, s)));
