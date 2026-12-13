@@ -22,7 +22,7 @@ fn run(threads: usize, f: impl Fn() + Sync) {
     crate::pool::run(threads, &f);
 }
 /// [`pack_into`] a grow-only Vec; returns off: the rows.div_ceil(w) panels start at dst[off], 64-byte aligned.
-fn pack<T: Copy + From<i8>, const W: usize>(dst: &mut Vec<T>, src: &[T], rows: usize, kc: usize, rs: usize, cs: usize) -> usize {
+fn pack<T: Copy + From<i8> + 'static, const W: usize>(dst: &mut Vec<T>, src: &[T], rows: usize, kc: usize, rs: usize, cs: usize) -> usize {
     let len = rows.div_ceil(W) * W * kc; // grow-only: dst.len() >= whole panels for this block
     if dst.len() < len + 64 / size_of::<T>() { dst.resize(len + 64 / size_of::<T>(), T::from(0)); }
     let off = dst.as_ptr().align_offset(64); // off < 64 / size_of::<T>()
@@ -253,21 +253,102 @@ pub(crate) fn pack_columns<T: Copy, const W: usize>(dst: &mut [T], src: &[T], kc
     }
 }
 
+/// AVX2 transpose packers for `cs == 1` full panels (`W = 16/8/6`).
+/// # Safety: CPU has AVX2; `dst` has `W * kc` and `src` covers `W` rows of stride `rs` and length `kc`.
+#[target_feature(enable = "avx2")]
+unsafe fn pack_t_f32_16(dst: &mut [f32], src: &[f32], kc: usize, rs: usize) {
+    use core::arch::x86_64::*;
+    let (mut p, dp, sp) = (0, dst.as_mut_ptr(), src.as_ptr());
+    while p + 8 <= kc {
+        for h in 0..2 { unsafe { // SAFETY: (h*8+r)*rs + p + 8 <= 15*rs + kc; dp + (p+7)*16 + h*8 + 8 <= 16*kc.
+            let mut v: [__m256; 8] = core::array::from_fn(|r| _mm256_loadu_ps(sp.add((h * 8 + r) * rs + p)));
+            for i in [0, 2, 4, 6] { let (x, y) = (v[i], v[i + 1]); v[i] = _mm256_unpacklo_ps(x, y); v[i + 1] = _mm256_unpackhi_ps(x, y); }
+            for i in [0, 4] {
+                let (x, y, z, w) = (v[i], v[i + 1], v[i + 2], v[i + 3]);
+                v[i] = _mm256_shuffle_ps::<0x44>(x, z); v[i + 1] = _mm256_shuffle_ps::<0xee>(x, z);
+                v[i + 2] = _mm256_shuffle_ps::<0x44>(y, w); v[i + 3] = _mm256_shuffle_ps::<0xee>(y, w);
+            }
+            for j in 0..4 {
+                _mm256_storeu_ps(dp.add((p + j) * 16 + h * 8), _mm256_permute2f128_ps::<0x20>(v[j], v[j + 4]));
+                _mm256_storeu_ps(dp.add((p + j + 4) * 16 + h * 8), _mm256_permute2f128_ps::<0x31>(v[j], v[j + 4]));
+            }
+        } }
+        p += 8;
+    }
+    for pp in p..kc { for l in 0..16 { dst[pp * 16 + l] = src[l * rs + pp]; } }
+}
+#[target_feature(enable = "avx2")]
+unsafe fn pack_t_f64<const W: usize>(dst: &mut [f64], src: &[f64], kc: usize, rs: usize) {
+    use core::arch::x86_64::*;
+    let (mut p, dp, sp) = (0, dst.as_mut_ptr(), src.as_ptr());
+    while p + 4 <= kc {
+        unsafe { // SAFETY: (W-1)*rs + p + 4 <= src.len(); (p+3)*W + W <= dst.len().
+            for h in 0..(W / 4) {
+                let r: [__m256d; 4] = core::array::from_fn(|i| _mm256_loadu_pd(sp.add((h * 4 + i) * rs + p)));
+                let (t0, t1, t2, t3) = (_mm256_unpacklo_pd(r[0], r[1]), _mm256_unpackhi_pd(r[0], r[1]), _mm256_unpacklo_pd(r[2], r[3]), _mm256_unpackhi_pd(r[2], r[3]));
+                for (k, cv) in [_mm256_permute2f128_pd::<0x20>(t0, t2), _mm256_permute2f128_pd::<0x20>(t1, t3), _mm256_permute2f128_pd::<0x31>(t0, t2), _mm256_permute2f128_pd::<0x31>(t1, t3)].into_iter().enumerate() {
+                    _mm256_storeu_pd(dp.add((p + k) * W + h * 4), cv);
+                }
+            }
+            if W == 6 {
+                let (r4, r5) = (_mm256_loadu_pd(sp.add(4 * rs + p)), _mm256_loadu_pd(sp.add(5 * rs + p)));
+                let (u0, u1) = (_mm256_unpacklo_pd(r4, r5), _mm256_unpackhi_pd(r4, r5));
+                for (k, pv) in [_mm256_castpd256_pd128(u0), _mm256_castpd256_pd128(u1), _mm256_extractf128_pd::<1>(u0), _mm256_extractf128_pd::<1>(u1)].into_iter().enumerate() {
+                    _mm_storeu_pd(dp.add((p + k) * 6 + 4), pv);
+                }
+            }
+        }
+        p += 4;
+    }
+    for pp in p..kc { for l in 0..W { dst[pp * W + l] = src[l * rs + pp]; } }
+}
+#[target_feature(enable = "avx2")]
+unsafe fn pack_t_f32_6(dst: &mut [f32], src: &[f32], kc: usize, rs: usize) {
+    use core::arch::x86_64::*;
+    let (mut p, dp, sp) = (0, dst.as_mut_ptr(), src.as_ptr());
+    while p + 4 <= kc {
+        unsafe { // SAFETY: 5*rs + p + 4 <= src.len(); (p+3)*6 + 6 <= dst.len().
+            let r: [__m128; 4] = core::array::from_fn(|i| _mm_loadu_ps(sp.add(i * rs + p)));
+            let (t0, t1, t2, t3) = (_mm_unpacklo_ps(r[0], r[1]), _mm_unpackhi_ps(r[0], r[1]), _mm_unpacklo_ps(r[2], r[3]), _mm_unpackhi_ps(r[2], r[3]));
+            for (k, cv) in [_mm_movelh_ps(t0, t2), _mm_movehl_ps(t2, t0), _mm_movelh_ps(t1, t3), _mm_movehl_ps(t3, t1)].into_iter().enumerate() {
+                _mm_storeu_ps(dp.add((p + k) * 6), cv);
+                *dp.add((p + k) * 6 + 4) = *sp.add(4 * rs + p + k);
+                *dp.add((p + k) * 6 + 5) = *sp.add(5 * rs + p + k);
+            }
+        }
+        p += 4;
+    }
+    for pp in p..kc { for l in 0..6 { dst[pp * 6 + l] = src[l * rs + pp]; } }
+}
+
 /// Pack full panels in groups. When K is contiguous in the source,
 /// interleave the lanes in destination order, including in a short last
 /// group. The final partial panel still needs padding.
-fn stream_pack<T: Copy + From<i8>, const W: usize>(dst: &mut [T], src: &[T], rows: usize, kc: usize, rs: usize, cs: usize) {
+fn stream_pack<T: Copy + From<i8> + 'static, const W: usize>(dst: &mut [T], src: &[T], rows: usize, kc: usize, rs: usize, cs: usize) {
     let count = dst.len() / kc;
     if count <= rows && rs == 1 {
         pack_columns::<T, W>(dst, src, kc, cs);
     } else if cs == 1 {
         let full = count.min(rows) / W * W;
         let (body, tail) = dst.split_at_mut(full * kc);
+        let (f32_t, f64_t) = (core::any::TypeId::of::<T>() == core::any::TypeId::of::<f32>(), core::any::TypeId::of::<T>() == core::any::TypeId::of::<f64>());
         for (q, panel) in body.chunks_exact_mut(W * kc).enumerate() {
-            let lanes: [&[T]; W] = core::array::from_fn(|l| &src[(q * W + l) * rs..][..kc]);
-            for (p, row) in panel.as_chunks_mut::<W>().0.iter_mut().enumerate() {
-                *row = core::array::from_fn(|l| lanes[l][p]);
+            let sub = &src[q * W * rs..];
+            // SAFETY: stream_pack is only called from AVX2+FMA backends; sub covers W rows of stride rs and length kc.
+            if f32_t && (W == 16 && kc >= 8 || W == 6 && kc >= 4) {
+                unsafe {
+                    let (d, s) = (core::slice::from_raw_parts_mut(panel.as_mut_ptr() as *mut f32, panel.len()), core::slice::from_raw_parts(sub.as_ptr() as *const f32, sub.len()));
+                    if W == 16 { pack_t_f32_16(d, s, kc, rs) } else { pack_t_f32_6(d, s, kc, rs) }
+                }; continue;
             }
+            if f64_t && (W == 8 || W == 6) && kc >= 4 {
+                unsafe {
+                    let (d, s) = (core::slice::from_raw_parts_mut(panel.as_mut_ptr() as *mut f64, panel.len()), core::slice::from_raw_parts(sub.as_ptr() as *const f64, sub.len()));
+                    pack_t_f64::<W>(d, s, kc, rs);
+                }; continue;
+            }
+            let lanes: [&[T]; W] = core::array::from_fn(|l| &sub[l * rs..][..kc]);
+            for (p, row) in panel.as_chunks_mut::<W>().0.iter_mut().enumerate() { *row = core::array::from_fn(|l| lanes[l][p]); }
         }
         if !tail.is_empty() {
             pack_into(tail, &src[full * rs..], rows - full, kc, rs, cs, W);
@@ -293,7 +374,7 @@ fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T,
         dir6: unsafe fn(usize, *const T, usize, *const T, usize, *mut T, usize, T, T),
         buf: &'static std::thread::LocalKey<RefCell<(Vec<T>, Vec<T>)>>, shb: &'static Mutex<(Vec<T>, Vec<T>)>, tri: Option<bool>, cut: Option<bool>, ta: bool, tb: bool, m: usize, n: usize, k: usize,
         alpha: T, a: &[T], lda: usize, b: &[T], ldb: usize, beta: T, c: &mut [T], ldc: usize)
-    where T: Copy + PartialEq + From<i8> + core::ops::Add<Output = T> + core::ops::Mul<Output = T> + Send + Sync {
+    where T: Copy + PartialEq + From<i8> + core::ops::Add<Output = T> + core::ops::Mul<Output = T> + Send + Sync + 'static {
     // Tall dense NN products whose two packed A panels (all rows) far exceed cache: hand drive successive
     // row groups of 4 * 48 rows per worker, so the active packed storage stays bounded. Each C element keeps
     // its k-blocks (kb depends only on k) and kernel order; B, alpha and beta are unchanged.
@@ -321,7 +402,7 @@ fn drive<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T
         dir6: unsafe fn(usize, *const T, usize, *const T, usize, *mut T, usize, T, T),
         buf: &'static std::thread::LocalKey<RefCell<(Vec<T>, Vec<T>)>>, shb: &'static Mutex<(Vec<T>, Vec<T>)>, tri: Option<bool>, cut: Option<Cut>, ta: bool, tb: bool, m: usize, n: usize, k: usize,
         alpha: T, a: &[T], lda: usize, b: &[T], ldb: usize, beta: T, c: &mut [T], ldc: usize)
-    where T: Copy + PartialEq + From<i8> + core::ops::Add<Output = T> + core::ops::Mul<Output = T> + Send + Sync {
+    where T: Copy + PartialEq + From<i8> + core::ops::Add<Output = T> + core::ops::Mul<Output = T> + Send + Sync + 'static {
     let (zero, one) = (T::from(0), T::from(1));
     assert!(MR * NR <= 96, "edge tile t holds 96 values");
     if m == 0 || n == 0 || k == 0 || alpha == zero {
@@ -755,7 +836,7 @@ fn cross<T: Copy + From<i8>>(l: bool, n1: usize, n2: usize, a: &[T], lda: usize,
 fn serial<T, const MR: usize, const NR: usize, const TRI: bool, const CUT: bool>(ukr: unsafe fn(usize, *const T, *const T, *mut T, usize, T, T),
         buf: &'static std::thread::LocalKey<RefCell<(Vec<T>, Vec<T>)>>, m: usize, n: usize, k: usize, kb: usize, mb: usize,
         (rsa, csa, rsb, csb): (usize, usize, usize, usize), alpha: T, a: &[T], b: &[T], beta: T, c: &mut [T], ldc: usize, lower: bool)
-    where T: Copy + PartialEq + From<i8> + core::ops::Add<Output = T> + core::ops::Mul<Output = T> {
+    where T: Copy + PartialEq + From<i8> + core::ops::Add<Output = T> + core::ops::Mul<Output = T> + 'static {
     let (zero, one) = (T::from(0), T::from(1));
     buf.with_borrow_mut(|(pa, pb)| for jc in (0..n).step_by(NC) {
         let nc = NC.min(n - jc);
@@ -796,6 +877,12 @@ fn serial<T, const MR: usize, const NR: usize, const TRI: bool, const CUT: bool>
                         // SAFETY: AVX2+FMA detected; ukr is MR x NR; ap/bp hold MR*kc / NR*kc; last element
                         // (jc+jr+NR-1)*ldc+ic+ir+MR-1 <= ldc*(n-1)+m-1.
                         unsafe { ukr(kc, ap, bp, c[c0..].as_mut_ptr(), ldc, alpha, beta_p) }
+                    } else if !TRI {
+                        let mut t = [zero; 96];
+                        if beta_p != zero { for j in 0..nr { t[j * MR..][..mr].copy_from_slice(&c[c0 + j * ldc..][..mr]); } }
+                        // SAFETY: AVX2+FMA detected; ap/bp as above; t holds MR*NR <= 96 at ldc = MR.
+                        unsafe { ukr(kc, ap, bp, t.as_mut_ptr(), MR, alpha, beta_p) }
+                        for j in 0..nr { c[c0 + j * ldc..][..mr].copy_from_slice(&t[j * MR..][..mr]); }
                     } else {
                         // Give the kernel beta*C through its normal fused epilogue.
                         let mut t = [zero; 96];
@@ -821,7 +908,7 @@ fn direct_aligned<T, const MR: usize>(dir: unsafe fn(usize, *const T, usize, *co
         dirp: unsafe fn(usize, *const T, usize, *const T, usize, *mut T, usize, T, T),
         dir6: unsafe fn(usize, *const T, usize, *const T, usize, *mut T, usize, T, T),
         m: usize, n: usize, k: usize, alpha: T, a: &[T], lda: usize, b: &[T], ldb: usize, beta: T, c: &mut [T], ldc: usize)
-    where T: Copy + PartialEq + From<i8> + core::ops::Add<Output = T> + core::ops::Mul<Output = T> {
+    where T: Copy + PartialEq + From<i8> + core::ops::Add<Output = T> + core::ops::Mul<Output = T> + 'static {
     let (zero, one, r0) = (T::from(0), T::from(1), (64 - a.as_ptr() as usize % 64) / size_of::<T>()); // 1 <= r0 < MR
     let wd = |jr: usize| if n - jr >= 10 || n - jr == 6 { 6 } else { 4 }; // as in gemm's direct block
     let cols = || core::iter::successors(Some(0), move |&jr| Some(jr + wd(jr))).take_while(move |&jr| jr < n);

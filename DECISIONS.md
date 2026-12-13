@@ -17,3 +17,11 @@ Every self-chosen optimization, pivot, or architectural change is pre-registered
 - Scope & Risk: `src/blis.rs` only, <= 100 changed LOC; preserves exact K-blocking and `nested`/`nested1` contention behavior.
 - Kill criterion: Any gate failure, regression > 2% on `bench_openblas` 1T/8P/24c or `nested`/`nested1`, or failure to improve unseen 24T GEMM win rate forces immediate revert.
 - Outcome: KEPT (gate PASS loc=790/805, commit 119 LOC net -21; 24T unseen GEMMs jumped 22/32 -> 28/32, +31% to +133% on rectangular/medium shapes, zero bench_openblas regression)
+
+### D03: AVX2 Vectorized Transpose Packing (`cs == 1`) & Fast Edge Copy in `src/blis.rs`
+- Trigger: 1T unseen GEMM losses on transposed/NoTrans-B/short-k shapes (`53x176x202` f32 0.77x, `273x221x21` f32 0.76x / f64 0.91x, `194x213x76` f32 0.87x, `393x137x339` f32 0.94x, `804x519x30` f32 0.91x) where `stream_pack` with `cs == 1` executes scalar W-way strided gathers per k-step and `serial` copies edge C tiles element-by-element.
+- Choice: Add AVX2 in-register 8x8 f32 / 4x4 f64 / 4x6 f32 / 4x6 f64 transpose packers inside `stream_pack` (under `cs == 1`) and column-slice edge copy for `!TRI` in `serial()`, rather than adding specialized direct kernels for every transpose combo.
+- Roofline math: Packing `cs == 1` accounts for 15-35% of wall time at `k = 21..202`; 4-8x wider SIMD loads and sequential vector stores cut packing cycles by ~3-5x (+5-20% net GFLOP/s on short-k and transposed GEMMs).
+- Scope & Risk: `src/blis.rs` only, <= 95 changed LOC; zero API/numerical changes (bit-identical packing layout).
+- Kill criterion: Any test/gate failure or < +3% gain on target 1T transposed/short-k unseen GEMMs forces immediate revert.
+- Outcome: KEPT (gate PASS loc=895/910, commit 105 LOC; 24T unseen GEMMs 28/32 both ways / 30/32 ref-first, 1T transposed/short-k f32 +8.8% to +24.2%, 16x4096x64 f32 167 GFLOP/s)
