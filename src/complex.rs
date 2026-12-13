@@ -654,6 +654,89 @@ pub enum MesonOp<'a> {
     Cross(&'a [[f64; 2]]),
 }
 const CHUNK: usize = 4096; // trace-index elements per final-stage product
+const NC: usize = 204; const GP: usize = 8; const NB: usize = 16; // JC slab columns (multiple of 6), 8-row panels per IC job, operators per batch
+/// Fast stage 1 (private), BLIS order per batch of at most NB `Paired`/`Cross` operators: JC slabs of NC columns, the real driver's
+/// balanced K groups (at most 384) as PC, shared 3M B planes of both banks packed once per (JC, PC), then IC jobs per (operator, 64
+/// rows of H) pack A once and run JR/IR over both row blocks. Partial planes persist across PC in scratch (beta 0, then 1); after the
+/// last PC each operator's `dst` (`U = op F` for sinks, `W = (op R)^T` for sources) is scattered from it, bit for bit what two serial
+/// [`zgemm`] calls give. Returns false, `ops` unspecified, if any entry read is NaN or above 1e100 (the caller reruns MC1).
+/// Caller: AVX2/FMA, h in 256..=512, h % 8 == 0, so every size here is small.
+fn meson_fast(h: usize, n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forward: &[[f64; 2]], reverse: &[[f64; 2]],
+              ops: &mut [[f64; 2]]) -> bool {
+    use {std::sync::atomic::{AtomicBool, Ordering::Relaxed}, MesonOp::{Cross, Paired}};
+    const CH: usize = 2 * (NC / 6) * GP * 144; // scratch per IC job: block, panel jp, A panel, plane, 8 x 6 tile
+    let (s, kg, ng, bad) = (sink.len(), h.div_ceil(h.div_ceil(384)), (h / 8).div_ceil(GP), AtomicBool::new(false));
+    let (mut meta, mut dsts) = (vec![], vec![]);
+    for (q, d) in ops.chunks_mut(n * n).enumerate() { // sinks first, then sources
+        let op = if q < s { sink[q] } else { source[q - s] };
+        if let Paired(m) | Cross(m) = op { meta.push((q < s, matches!(op, Cross(_)), m)); dsts.push(d) }
+    }
+    let mut bp = vec![0.; 4 * (NC / 6) * 18 * kg]; // set 2 * bank + half, panel jp, plane, (l, jj) at 6l + jj
+    for (meta, dsts) in meta.chunks(NB).zip(dsts.chunks_mut(NB)) {
+        let Some(mut sc) = meta.len().checked_mul(ng * CH).map(|len| vec![0.; len]) else { return false };
+        for j0 in (0..n).step_by(NC) {
+            let (w, spn) = (NC.min(n - j0), NC.min(n - j0).div_ceil(6));
+            for k0 in (0..h).step_by(kg) {
+                let kk = kg.min(h - k0);
+                if bad.load(Relaxed) { return false } // a miss: stop early
+                each(true, bp[..4 * spn * 18 * kk].chunks_mut(18 * kk), |q, pan| { // pack B for this slab and group
+                    let (m, r0, jp) = (if q / spn < 2 { forward } else { reverse }, q / spn % 2 * h + k0, q % spn);
+                    for jj in 0..6 { for l in 0..kk { // missing columns of the last panel are zero
+                        let [re, im] = if j0 + 6 * jp + jj < n { m[r0 + l + n * (j0 + 6 * jp + jj)] } else { [0.; 2] };
+                        if !(re.abs() <= 1e100 && im.abs() <= 1e100) { bad.store(true, Relaxed) }
+                        (pan[6 * l + jj], pan[6 * kk + 6 * l + jj], pan[12 * kk + 6 * l + jj]) = (re, im, re + im);
+                    } }
+                });
+                let bp = &bp[..4 * spn * 18 * kk];
+                each(true, sc.chunks_mut(CH), |q, t| { // IC job: operator q / ng, rows g * 64.. of H
+                    let ((sunk, cross, hm), g, rows) = (meta[q / ng], q % ng, GP.min(h / 8 - q % ng * GP));
+                    S64.with(|cell| {
+                        let (mut ap, mut ok) = (cell.borrow_mut(), true); // A planes: panel x, plane p, (l, i) at (x * 3 + p) * 8kk + 8l + i
+                        if ap.len() < 24 * GP * kg { ap.resize(24 * GP * kg, 0.) }
+                        for x in 0..rows { for l in 0..kk { for (i, &[re, im]) in hm[(k0 + l) * h + (g * GP + x) * 8..][..8].iter().enumerate() {
+                            ok &= re.abs() <= 1e100 && im.abs() <= 1e100;
+                            let o = x * 24 * kk + 8 * l + i;
+                            (ap[o], ap[o + 8 * kk], ap[o + 16 * kk]) = (re, im, re + im);
+                        } } }
+                        bad.fetch_or(!ok, Relaxed);
+                        for blk in 0..2 { // Cross swaps the two row blocks and negates the second one
+                            let (src, a) = if cross { (1 - blk, if blk == 0 { 1. } else { -1. }) } else { (blk, 1.) };
+                            let b = &bp[(2 * !sunk as usize + src) * spn * 18 * kk..];
+                            for p in 0..3 { for jp in 0..spn { for x in 0..rows {
+                                let tile = &mut t[(((blk * spn + jp) * GP + x) * 3 + p) * 48..][..48];
+                                let (pa, pb) = (&ap[(x * 3 + p) * 8 * kk..][..8 * kk], &b[(jp * 3 + p) * 6 * kk..][..6 * kk]);
+                                // SAFETY: AVX2/FMA detected by the caller. pa holds 8kk and pb 6kk doubles (checked slices), tile is
+                                // an exclusive 8x6 block with ldc 8. k0 > 0 accumulates onto the earlier groups; beta 0 never reads it.
+                                unsafe { crate::ukr::bismuth_ukr_f64_8x6(kk, pa.as_ptr(), pb.as_ptr(), tile.as_mut_ptr(), 8, 1., (k0 > 0) as u8 as f64) }
+                            } } }
+                            if k0 + kk != h { continue }
+                            for (_, v) in t[blk * spn * GP * 144..][..spn * GP * 144].chunks_mut(144).enumerate().filter(|(i, _)| i % GP < rows) {
+                                for e in 0..48 { // last group: planes (p1, p2, p3) -> (re, im) in place
+                                    let (re, im) = (v[e] - v[48 + e], v[96 + e] - v[e] - v[48 + e]);
+                                    (v[e], v[48 + e]) = (0. + (a * re - 0. * im), 0. + (a * im + 0. * re));
+                                }
+                            }
+                        }
+                    });
+                });
+            }
+            let (sc, pieces) = (&sc[..], dsts.iter_mut().enumerate().flat_map(|(o, d)| d.chunks_mut(6 * n).enumerate().map(move |(c, p)| (o, c, p))));
+            each(true, pieces, |_, (o, c, piece)| { // scatter this slab: 6 dst columns of operator o
+                let at = |blk: usize, r: usize, jc: usize| { // (re, im) of row r of block blk, slab column jc
+                    let b = (o * ng + r / (8 * GP)) * CH + ((blk * spn + jc / 6) * GP + r / 8 % GP) * 144 + jc % 6 * 8 + r % 8; [sc[b], sc[b + 48]]
+                };
+                for (cc, col) in piece.chunks_mut(n).enumerate() {
+                    if !meta[o].0 { // source: dst[j + n * (blk * h + r)]
+                        for jc in 0..w { col[j0 + jc] = at((6 * c + cc) / h, (6 * c + cc) % h, jc) }
+                    } else if (j0..j0 + w).contains(&(6 * c)) { // sink: dst[blk * h + r + n * j]
+                        for blk in 0..2 { for r in 0..h { col[blk * h + r] = at(blk, r, 6 * c + cc - j0) } }
+                    }
+                }
+            });
+        }
+    }
+    !bad.into_inner()
+}
 /// Compute the connected meson table `out[i + sink.len() * j] = -Tr((sink[i] * forward) * (source[j] * reverse))` for every sink `i`
 /// and source `j`, full complex (no conjugation, no factor 2). `forward` and `reverse` are `n x n` complex column-major.
 /// Each operator is applied once (`U_i = sink_i F`, `W_j = (source_j R)^T`, using [`zgemm`] or row scaling), then
@@ -662,7 +745,8 @@ const CHUNK: usize = 4096; // trace-index elements per final-stage product
 ///
 /// `work` is caller-owned scratch, grown only (never shrunk) to `(sink.len() + source.len()) * n^2 + ceil(n^2 / 4096) *
 /// sink.len() * source.len()` elements (16 bytes each). Its contents on entry and return are unspecified. If either bank
-/// is empty the arguments are still validated, then nothing is written.
+/// is empty the arguments are still validated, then nothing is written. With 16+ threads, `n` in 512..=1024 divisible by 16 and at least
+/// eight operators per bank, it also allocates temporary packed planes, up to about 70 MB at n = 800, freed on return.
 ///
 /// # Panics
 /// If `n` is zero or odd, `forward` or `reverse` is not exactly `n * n` long, a `Diagonal` is not `n` long, a `Paired` or
@@ -684,6 +768,9 @@ pub fn meson_correlators(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>],
     if work.len() < need { work.resize(need, [0.; 2]); }
     let (ops, parts) = work[..need].split_at_mut(ops);
     let big = s.saturating_add(t).saturating_mul(nn) >= 1 << 14; // below this the pool costs more than it saves
+    // MC2b: 16+ threads, both banks >= 8 operators, h in 256..=512 divisible by 8: one packed schedule, any range miss reruns MC1.
+    let fast = crate::pool::threads() >= 16 && s >= 8 && t >= 8 && (256..=512).contains(&h) && h % 8 == 0
+        && is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") && meson_fast(h, n, sink, source, forward, reverse, ops);
     each(big, ops.chunks_mut(nn), |q, dst| { // sink blocks U_i = A F, then source blocks W_j = (B R)^T, in place
         let (op, sunk) = if q < s { (sink[q], true) } else { (source[q - s], false) };
         match op {
@@ -691,6 +778,7 @@ pub fn meson_correlators(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>],
                 let (x, w) = if sunk { (forward[k], d[k % n]) } else { (reverse[k % n * n + k / n], d[k / n]) };
                 *o = [w * x[0], w * x[1]];
             },
+            Paired(_) | Cross(_) if fast => {} // written by meson_fast
             Paired(m) | Cross(m) => for blk in 0..2 { // Cross swaps the two row blocks and negates the second one
                 let (src, alpha) = if matches!(op, Cross(_)) { (1 - blk, if blk == 0 { 1. } else { -1. }) } else { (blk, 1.) };
                 if sunk { zgemm(Layout::ColMajor, CTranspose::NoTrans, CTranspose::NoTrans, h, n, h, [alpha, 0.], m, h,
@@ -1046,4 +1134,33 @@ fn meson_table_matches_dense_traces() {
         assert!((g[0] - want[0]).abs() + (g[1] - want[1]).abs() < 1e-9 * (1. + want[0].abs() + want[1].abs()), "{i},{j}: {g:?} vs {want:?}");
     } }
     meson_correlators(n, &sink, &[], &f, &r, &mut work, &mut []); // empty bank: no-op
+}
+#[test]
+fn meson_fast_stage_matches_zgemm_bitwise() {
+    use MesonOp::{Cross, Diagonal, Paired};
+    if !(is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")) { return }
+    let (h, n, nn) = (400, 800, 640000); // two k groups, a 16-row last IC group, a 188-column last slab ending in a 2-column panel
+    let fill = |len: usize, s: usize| -> Vec<[f64; 2]> { (0..len).map(|i| if i % h % 7 == s { [0., -0.] } // exact zero rows
+        else { [((i * 7 + s * 13) % 29) as f64 / 14. - 1., ((i * 11 + s * 5) % 31) as f64 / 15. - 1.] }).collect() };
+    let (f, r, d, m) = (fill(nn, 1), fill(nn, 2), vec![2.; n], [3, 4, 5, 6].map(|s| fill(h * h, s)));
+    let (sink, source, mut got) = ([Paired(&m[0]), Diagonal(&d), Cross(&m[1])], [Cross(&m[2]), Paired(&m[3])], vec![[9.; 2]; 5 * nn]);
+    let want = Mutex::new(vec![[0.; 2]; 5 * nn]);
+    assert!(meson_fast(h, n, &sink, &source, &f, &r, &mut got));
+    crate::pool::run(1, &|| { // one worker: zgemm takes the route it has inside a meson job
+        let mut want = want.lock().unwrap();
+        for (q, op) in sink.iter().chain(&source).enumerate() {
+            let (sunk, cross, x) = match *op { Paired(x) => (q < 3, false, x), Cross(x) => (q < 3, true, x), Diagonal(_) => continue };
+            for blk in 0..2 {
+                let (src, alpha) = if cross { (1 - blk, if blk == 0 { 1. } else { -1. }) } else { (blk, 1.) };
+                let c = &mut want[q * nn..][..nn];
+                if sunk { zgemm(Layout::ColMajor, CTranspose::NoTrans, CTranspose::NoTrans, h, n, h, [alpha, 0.], x, h, &f[src * h..], n, [0.; 2], &mut c[blk * h..], n) }
+                else { zgemm(Layout::ColMajor, CTranspose::Trans, CTranspose::Trans, n, h, h, [alpha, 0.], &r[src * h..], n, x, h, [0.; 2], &mut c[blk * n * h..], n) }
+            }
+        }
+    });
+    let want = want.into_inner().unwrap();
+    for q in [0, 2, 3, 4] { assert!((q * nn..(q + 1) * nn).all(|x| (0..2).all(|k| got[x][k].to_bits() == want[x][k].to_bits())), "operator {q}") } // bits, so signed zeros count
+    let (mut big, mut nan) = (f.clone(), m[0].clone()); (big[7][0], nan[5][1]) = (2e100, f64::NAN);
+    assert!(!meson_fast(h, n, &sink, &source, &big, &r, &mut got)); // bank out of range
+    assert!(!meson_fast(h, n, &[Paired(&nan), Diagonal(&d), Cross(&m[1])], &source, &f, &r, &mut got)); // operator out of range
 }

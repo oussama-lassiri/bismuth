@@ -5,6 +5,12 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-13 · Shared meson input panels
+
+Row 187 records the accepted MC2b revision on astra-interim. Its tested tree is `7344cb955c`. Both gate stages and the numerical checks passed. On the reconstructed 21 × 21 workload, 24-core time fell from 130.53 to 112.73 ms, with 634 MiB peak process memory. The paired OpenBLAS control still finished in 100.03 ms. The two packing attempts are closed.
+
+Use the current source, not the excluded MC2 patch. The previous section describes the MC1 control. Extract both archives in `persistent/meson` and follow `meson/START-HERE.md`. The current release uses MC1 when fewer than 16 workers are available. The broader assessment in `persistent/physics` concerns the same CPU calculation, additional vendor controls and the limits of extrapolation to production.
+
 ## 2026-12-13 · Connected meson tables
 
 `1934757` on `astra-interim` adds [MesonOp and meson_correlators](src/complex.rs#L648), with no dependencies or changes to existing signatures. BENCHLOG rows 185 and 186 contain the CPU controls and the first implementation. Gate and three-run wrapper passed on tree `294d42bb1e` with 86 tests and 17 spill-free kernel symbols. Use the existing cumulative argument to the gate for this stack. The first 118 lines were already present against local main, and MC1 added 114 of its 120 permitted lines. No push or merge to main.
@@ -15,7 +21,7 @@ This is a reconstruction of one CPU step on a public 8⁴ test lattice. The grou
 
 The offline x86-64 Linux example produced the same 1,323 entries on 1, 8 and 24 cores. Its binary has no OpenBLAS dependency. A build from source still needs the OpenBLAS development library for the frozen build script. The extracted binary and fresh source build both reproduced the CSV. The independent rotated trace check in `qa/rotated.py` agreed on all entries, including the last two columns. For the double-precision API, use the negative trace and supply the source adjoint explicitly.
 
-The first shared-packing attempt, MC2, took 105.30 ms on 24 cores. It passed the automated gate but moved the reduction loop inside the column and row loops. This conflicts with SPEC §6.1 and stays out. The only remaining attempt on this hypothesis is MC2b with the required order. The next scientific validation requires production propagators and operator matrices or a run of the same contraction on the group’s hardware. No such input is assumed to be available.
+The first shared-packing attempt, MC2, took 105.30 ms on 24 cores. It passed the automated gate but moved the reduction loop inside the column and row loops. This conflicts with SPEC §6.1 and stays out. The second attempt, MC2b, passed with the required order. The next scientific validation requires production propagators and operator matrices or a run of the same contraction on the group’s hardware. No such input is assumed to be available.
 
 ## 2026-12-13 · Partial column groups and incomplete row tiles
 
