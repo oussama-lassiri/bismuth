@@ -5,6 +5,18 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-13 · Connected meson tables
+
+`1934757` on `astra-interim` adds [MesonOp and meson_correlators](src/complex.rs#L648), with no dependencies or changes to existing signatures. BENCHLOG rows 185 and 186 contain the CPU controls and the first implementation. Gate and three-run wrapper passed on tree `294d42bb1e` with 86 tests and 17 spill-free kernel symbols. Use the existing cumulative argument to the gate for this stack. The first 118 lines were already present against local main, and MC1 added 114 of its 120 permitted lines. No push or merge to main.
+
+For each time pair, the new function computes all negative traces with the caller-supplied source adjoint. For an 800-dimensional propagator and 21 operators on each side, reuse the 411.21 MiB workspace. The 24-core measurement was 131.46 ms compared with 2123.70 ms when evaluating entries separately, 181.44 ms with general Bismuth reuse, and 98.23 ms with OpenBLAS multiplications under MC1 scheduling. An interleaved check against general Bismuth reuse replicated the gain in all three rounds. On one core MC1 took 2.6% longer than general Bismuth reuse. Separate first-call and peak-memory figures matter. MC1 peaked at 983 MiB for the whole 24-core process.
+
+This is a reconstruction of one CPU step on a public 8⁴ test lattice. The group’s Em1 inputs, sparse production solver and end-to-end simulation were outside the benchmark. The local `persistent/meson` directory contains the pure Rust example, offline inputs, reference checks, timing records and source patch. The exported `bismuth-meson.zip` and `matrix-inputs.zip` share a root. Check both manifests, then run `python3 score.py` from meson. The test binary uses the original benchmark plus an external driver in a source export. The normal gate always uses the unchanged repository benchmark.
+
+The offline x86-64 Linux example produced the same 1,323 entries on 1, 8 and 24 cores. Its binary has no OpenBLAS dependency. A build from source still needs the OpenBLAS development library for the frozen build script. The extracted binary and fresh source build both reproduced the CSV. The independent rotated trace check in `qa/rotated.py` agreed on all entries, including the last two columns. For the double-precision API, use the negative trace and supply the source adjoint explicitly.
+
+The first shared-packing attempt, MC2, took 105.30 ms on 24 cores. It passed the automated gate but moved the reduction loop inside the column and row loops. This conflicts with SPEC §6.1 and stays out. The only remaining attempt on this hypothesis is MC2b with the required order. The next scientific validation requires production propagators and operator matrices or a run of the same contraction on the group’s hardware. No such input is assumed to be available.
+
 ## 2026-12-13 · Partial column groups and incomplete row tiles
 
 On `astra-interim`, BENCHLOG rows 183–184 cover P-Z69b (`9abddb5`, `src/complex.rs`) and P-L14b (tested tree `7550226f23`, `src/lu.rs`). Both passed the frozen gate with 85 release tests and zero vector spills in 17 kernels. Cumulative source change against local `main` is 118/120 lines. Public signatures, dependencies, frozen files, low-level arithmetic kernels and the shipped benchmark are unchanged. No deployment or merge to `main`.
