@@ -5,6 +5,27 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-13 · Ultimate Mission Complete: 4D Wilson-Clover mRHS Dirac Solver, RTX 5080 Poly4 Engine, Streaming Distillation & Sol Phase 5 Audit Hardening
+
+Latest verified code commit `7b9650e` on `astra-interim` (base `main` fast-forwarded to `6cdb389`, tag `v1.0-avx2`; `6/6` frozen files match `main`; **25/25 `bismuth_ukr_*` CPU kernels = 0 stack spills** [21 BLAS + 4 Dirac]; **24/24 CUDA kernels = 0 spills**; `./scripts/gate.sh` **PASS**). See [DIRAC_VERDICT.md](DIRAC_VERDICT.md) for the plain-English summary and full SC/ICS tables, [DECISIONS.md](DECISIONS.md) (`D12`–`D18`), and [BENCHLOG.md](BENCHLOG.md) (Rows `211`–`218`).
+
+### What was built and verified (Phases 1–5)
+1. **Exact 4D Wilson-Clover Physics (`D12`–`D13`, `src/dirac/{mod,gauge,clover,op}.rs`):** Exact `openQCD` 2.4.3 chiral basis (`e_0=-I, e_k=-i*sigma_k`, `gamma_5=diag(+I,-I)`), periodic `det=+1` 12-float SU(3) links with anti-periodic temporal `-1` wrap applied on both `+t`/`-t` hops, full chiral clover + exact 6×6 inverses, Wilson Metropolis thermalizer (`<P> ~ 0.555–0.568`), and even-odd Schur complement `D_hat_ee`. Verified `< 1e-14` against independent dense `4×4` reference, `gamma_5`-Hermiticity, local SU(3) gauge covariance, free-field anti-periodic dispersion, and Schur identity (`tests/dirac_correctness.rs`).
+2. **Spill-Free mRHS Kernels (`D14a–b`, `src/dirac/mrhs.rs`, `gpu/dirac_gpu.cu`):** 4 AVX2+FMA kernels (`dslash_f32_w8`, `clover_f32_w8`, `dslash_f64_w4`, `clover_f64_w4`, 0 spills) + RTX 5080 FP32 & per-site-scaled FP16 kernels (0 spills) vs fair optimized `R=1` baselines. 3-run medians on Em1 `48×24³`: **277.8 GFLOP/s** CPU (`3.40×` vs fair R=1 `81.8`), **8.81 TFLOP/s** RTX 5080 scaled-FP16 `R=16` (`5.02×` vs fair R=1 `1.76 TFLOP/s`); `16×8³` hits **11.18 TFLOP/s** (`10.96×`).
+3. **Mixed-Precision mRHS Solvers, Poly4 Preconditioner & Two-Grid MG (`D15`–`D16`, `src/dirac/{solver,mg}.rs`, `gpu/dirac_gpu.cu`):** 100% on-GPU mixed-precision `f64/f32/scaled-f16` solver with coalesced reductions, `-3.82 GiB` aliased VRAM pool, and self-invented **Polynomial-4 `(I - K^4)` Scaled-FP16** preconditioner; 24c parallel CPU mRHS BiCGStab; chiral-split Adaptive Two-Grid MG cutting rough light-mass iterations **10.1×** (`395 -> 39`, coarse `D_c` `gamma_5`-Hermiticity `4.59e-16`). Post-D18 3-run medians (`tol=1e-10` / `1e-12`, all true `f64` residuals verified):
+   - **Em1 `48×24³` Charm (`<P>=0.555`):** CPU R=1 `3,049 / 3,665 ms` -> CPU `mRHS-16` `1,365 / 1,575 ms` (`2.23× / 2.33×`) -> GPU R=1 `60.8 / 74.6 ms` -> GPU Poly4 **`33.99 / 40.31 ms/RHS`** (`16 / 18` iters, res `9.4e-13 / 4.1e-14`, **`1.79× / 1.85×`** GPU R=1, **`89.7× / 90.9×`** CPU R=1 -> **21.8 / 25.8 min for all 38,400 Em1 RHS on 1 RTX 5080**).
+   - **`32×16³` Light (`m0=-0.33`):** GPU Poly4 **`32.21 / 36.21 ms/RHS`** (`2.03× / 2.29×` GPU R=1, **`90.6× / 104.3×`** CPU R=1).
+   - **`16×8³` Light (`m0=-0.33`):** GPU Poly4 **`2.19 / 2.58 ms/RHS`** (`8.97× / 9.43×` GPU R=1, **`98.8× / 101.1×`** CPU R=1).
+4. **Unified Streaming Distillation & `libbismuth.so` C ABI (`D17`, `src/dirac/distill.rs`, `src/capi.rs`, `include/bismuth.h`):** Streams `B=16` RHS -> `V^H X` via `bismuth::zgemm` -> `meson_correlators` (`32×16³` 64-RHS slice: `g5_err=6.06e-12`, RTX 5080 vs 24c CPU `3.77e-14`). Exported `bismuth_dirac_{setup,solve_mrhs,destroy}` passing `CABI_CONFORMANCE_PASS`.
+5. **GPT-6.2 Sol Phase 5 Audit Hardening (`D18`, `7b9650e`):** Fixed all 9 `[CRITICAL]` findings (safe-API invariant checks, AVX2+FMA runtime guard & `gate.sh` kernel scan, `sap_sweep` aliasing/odd-extent fix, `NaN`/`1e-200` scaling, GPU `budget=0`/NaN/convergence return codes, `f64_sub_norm_inplace_k`, GPU RAII `cleanup:` & error checks, GPU FFI validation, `#[repr(C)]` clovers, FP16 subnormal guard). All repros pass (`6/6` `dirac_correctness`, `CABI_CONFORMANCE_PASS`, `GPU_SOL_REPRO_PASS`).
+
+### Next steps for production / cluster deployment
+1. Move `eo_prepare_rhs`/`eo_reconstruct_x` and persistent VRAM workspace onto the GPU stream in distillation to eliminate the ~21 ms/RHS host/PCIe wrapper overhead on Em1.
+2. Port `mg.rs` Red-Black SAP smoother from scalar FP64 to AVX2/CUDA `f32` mRHS kernels so Two-Grid MG beats Poly4 BiCGStab in wall time at ultra-light physical-pion masses.
+3. On PLEIADES / JUPITER (where MPI is installed): run direct apples-to-apples timings against `openQCD`/`DDalphaAMG`/`QUDA`, add 4D MPI halo exchange + ILDG/`openQCD` gauge file reader, and compile `gpu/dirac_gpu.cu` with `-arch=sm_90` for GH200 Hopper GPUs.
+
+---
+
 ## 2026-12-13 · Neon Waves 1–5 Complete: Unseen Dominance, Zero 1,300 Cliff, `libbismuth.so`, Generalized RTX 5080 & Sol Audit Hardening
 
 Latest code commit `bb21696` on `astra-interim` (cumulative code diff vs `main`: `1,941/2,007` LOC; 0 frozen files touched; 21/21 `bismuth_ukr_*` kernels at 0 stack spills). See [VERDICT.md](VERDICT.md) for the full SC/ICS tables, [DECISIONS.md](DECISIONS.md) for pre-registered decisions `D01`–`D11`, and [BENCHLOG.md](BENCHLOG.md#rows-197210-waves-15-d01d11-neon-resume) for the commit-by-commit log.
