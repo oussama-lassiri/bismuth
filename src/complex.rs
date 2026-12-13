@@ -828,7 +828,7 @@ fn meson_fast(h: usize, n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], 
 /// off its shape (AVX2/FMA, s and t in 8..=32, len in 256..=CHUNK) or if a component read is NaN or above 1e145 in magnitude: accepted
 /// plane products stay below 4e290 * 4096 < MAX / 8, where zgemm takes this route too. Scratch is S64, released before returning.
 fn meson_trace(s: usize, t: usize, len: usize, u: &[[f64; 2]], w: &[[f64; 2]], ld: usize, p: &mut [[f64; 2]]) -> bool {
-    trace_with(s, t, len, u, w, ld, p, None)
+    trace_with(s, t, len, u, w, ld, p, None, None)
 }
 struct Lead<'a, 'b> { n: usize, c0: usize, sink: &'a [MesonOp<'b>], source: &'a [MesonOp<'b>], forward: &'a [[f64; 2]], reverse: &'a [[f64; 2]] }
 /// Fills lane `k` of `dg` (384 apart) with trace entries `xs..xs + kk` of the block `ops[k]` stores on the dense path, the same
@@ -848,12 +848,12 @@ fn diag_lanes(sunk: bool, ops: &[MesonOp<'_>], m: &[[f64; 2]], n: usize, xs: usi
 }
 /// With a leading diagonal group, `u` and `w` begin at the first stored operator. Every sum keeps its original order.
 #[allow(clippy::too_many_arguments)]
-fn trace_with(s: usize, t: usize, len: usize, u: &[[f64; 2]], w: &[[f64; 2]], ld: usize, p: &mut [[f64; 2]], lead: Option<&Lead>) -> bool {
+fn trace_with(s: usize, t: usize, len: usize, u: &[[f64; 2]], w: &[[f64; 2]], ld: usize, p: &mut [[f64; 2]], lead: Option<&Lead>, norms: Option<&Mutex<Vec<[f64; 4]>>>) -> bool {
     static Z: [[f64; 2]; 384] = [[0.; 2]; 384]; // what the lanes past the last operator read
     let min_len = if lead.is_some() { 1 } else { 256 };
     if !((8..=32).contains(&s) && (8..=32).contains(&t) && (min_len..=CHUNK).contains(&len)
         && is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")) { return false }
-    let (sp, tp, (ds, dt)) = (s.div_ceil(8), t.div_ceil(6), lead.map_or((0, 0), |e| (e.sink.len(), e.source.len())));
+    let (sp, tp, (ds, dt), mut loc) = (s.div_ceil(8), t.div_ceil(6), lead.map_or((0, 0), |e| (e.sink.len(), e.source.len())), [[0f64; 4]; 64]);
     S64.with_borrow_mut(|sc| {
         let need = 1152 * (8 * sp + 6 * tp) + 240 * sp * tp + if lead.is_some() { 6144 } else { 0 }; // one K group of U and W planes, per tile 3 planes and (re, im) sums, 8 lanes
         if sc.len() < need { sc.resize(need, 0.) }
@@ -872,9 +872,16 @@ fn trace_with(s: usize, t: usize, len: usize, u: &[[f64; 2]], w: &[[f64; 2]], ld
                         else if 6 * q + j < t { &w[x0 + ld * (6 * q + j - dt)..][..kk] } else { &Z[..kk] });
                     let (re, rest) = pan.as_chunks_mut::<6>().0.split_at_mut(kk);
                     let (im, sum) = rest.split_at_mut(kk);
-                    for (l, ((re, im), sum)) in re.iter_mut().zip(im).zip(sum).enumerate() {
+                    for (l, ((re, im), sum)) in re.iter_mut().zip(&mut *im).zip(sum).enumerate() {
                         let v: [[f64; 2]; 6] = std::array::from_fn(|j| ln[j][l]);
                         for j in 0..6 { ok &= (v[j][0].abs() <= 1e145) & (v[j][1].abs() <= 1e145); (re[j], im[j], sum[j]) = (v[j][0], v[j][1], v[j][0] + v[j][1]) }
+                    }
+                    if norms.is_some() {
+                        let (mut rl, mut rm, mut il, mut im_) = ([0f64; 6], [0f64; 6], [0f64; 6], [0f64; 6]);
+                        for (r, imv) in re.iter().zip(im.iter()) {
+                            for j in 0..6 { let (ar, ai) = (r[j].abs(), imv[j].abs()); rl[j] += ar; rm[j] = fmax(rm[j], ar); il[j] += ai; im_[j] = fmax(im_[j], ai); }
+                        }
+                        for j in 0..6.min(t - 6 * q) { let m = &mut loc[s + 6 * q + j]; m[0] += rl[j]; m[1] = fmax(m[1], rm[j]); m[2] += il[j]; m[3] = fmax(m[3], im_[j]); }
                     }
                 }
                 for (q, pan) in ap[..24 * kk * sp].chunks_mut(24 * kk).enumerate() { // panel q, plane c, (l, i) at 8 * (c * kk + l) + i
@@ -883,9 +890,16 @@ fn trace_with(s: usize, t: usize, len: usize, u: &[[f64; 2]], w: &[[f64; 2]], ld
                         else if 8 * q + i < s { &u[x0 + ld * (8 * q + i - ds)..][..kk] } else { &Z[..kk] });
                     let (re, rest) = pan.as_chunks_mut::<8>().0.split_at_mut(kk);
                     let (im, sum) = rest.split_at_mut(kk);
-                    for (l, ((re, im), sum)) in re.iter_mut().zip(im).zip(sum).enumerate() {
+                    for (l, ((re, im), sum)) in re.iter_mut().zip(&mut *im).zip(sum).enumerate() {
                         let v: [[f64; 2]; 8] = std::array::from_fn(|i| ln[i][l]);
                         for i in 0..8 { ok &= (v[i][0].abs() <= 1e145) & (v[i][1].abs() <= 1e145); (re[i], im[i], sum[i]) = (v[i][0], v[i][1], v[i][0] + v[i][1]) }
+                    }
+                    if norms.is_some() {
+                        let (mut rl, mut rm, mut il, mut im_) = ([0f64; 8], [0f64; 8], [0f64; 8], [0f64; 8]);
+                        for (r, imv) in re.iter().zip(im.iter()) {
+                            for i in 0..8 { let (ar, ai) = (r[i].abs(), imv[i].abs()); rl[i] += ar; rm[i] = fmax(rm[i], ar); il[i] += ai; im_[i] = fmax(im_[i], ai); }
+                        }
+                        for i in 0..8.min(s - 8 * q) { let m = &mut loc[8 * q + i]; m[0] += rl[i]; m[1] = fmax(m[1], rm[i]); m[2] += il[i]; m[3] = fmax(m[3], im_[i]); }
                     }
                 }
                 if !ok { return false } // out of range: nothing was published
@@ -905,6 +919,7 @@ fn trace_with(s: usize, t: usize, len: usize, u: &[[f64; 2]], w: &[[f64; 2]], ld
             let (v, e) = (&tiles[x / s / 6 * sp + x % s / 8], x / s % 6 * 8 + x % s % 8);
             *o = if len > TILE { [0. + (1. * v[144 + e] - 0. * v[192 + e]), 0. + (1. * v[192 + e] + 0. * v[144 + e])] } else { [v[144 + e], v[192 + e]] };
         }
+        if let Some(nm) = norms { let mut g = nm.lock().unwrap(); for (d, a) in g.iter_mut().zip(&loc[..s + t]) { d[0] += a[0]; d[1] = fmax(d[1], a[1]); d[2] += a[2]; d[3] = fmax(d[3], a[3]); } }
         true
     })
 }
@@ -986,28 +1001,40 @@ pub fn meson_correlators(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>],
         zgemm(Layout::ColMajor, CTranspose::Trans, CTranspose::NoTrans, s, t, len, [1., 0.], &u[c0..], nn, &w[c0..], nn, [0.; 2], p, s);
     });
     fold(parts, out);
-    restore_cancelled_imag(n, sink, source, forward, reverse, out);
+    let norms: Vec<[f64; 4]> = ops.chunks(nn).map(|b| b.iter().fold([0.; 4], |mut m, &[r, i]| {
+        let (ar, ai) = (r.abs(), i.abs()); m[0] += ar; m[1] = fmax(m[1], ar); m[2] += ai; m[3] = fmax(m[3], ai); m
+    })).collect();
+    verify_cancelled(n, sink, source, forward, reverse, ops, 0, 0, &norms, out);
 }
-/// MC11 (private) narrow repair after `fold`: a Diagonal x Diagonal entry with imaginary part exactly zero and a finite real part
-/// can hide a nonzero imaginary trace, because the 3M plane sum `p3 - p1 - p2` swallows a component `b` of `F` or `R` next to
-/// `a != 0` when `a + b == a` or `== b`. Only if such a component exists (one scan per call, after a cheap zero-imaginary
-/// check) is that imaginary trace recomputed exactly with `inverse_dot` (the negative sum, as `fold` stores) over the original
-/// rounded products `U.re W.im` and `U.im W.re`. A finite nonzero result replaces it; real parts, zero signs and nonfinite slots stay.
-fn restore_cancelled_imag(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forward: &[[f64; 2]], reverse: &[[f64; 2]],
-                          out: &mut [[f64; 2]]) {
-    use MesonOp::Diagonal;
-    let zero = |o: &[f64; 2]| o[1] == 0. && o[0].is_finite();
-    let swallowed = |m: &[[f64; 2]]| m.iter().any(|&[a, b]| a != 0. && b != 0. && a.is_finite() && b.is_finite() && { let c = a + b; c == a || c == b });
-    if !out.iter().any(zero) || !(swallowed(forward) || swallowed(reverse)) { return }
-    for (x, o) in out.iter_mut().enumerate().filter(|(_, o)| zero(o)) {
-        let (Diagonal(d), Diagonal(e)) = (sink[x % sink.len()], source[x / sink.len()]) else { continue };
-        let terms = (0..n * n).flat_map(|k| {
-            let (row, col, f, r) = (k % n, k / n, forward[k], reverse[k % n * n + k / n]); // U = d[row] F[k], W = e[col] R[k % n * n + k / n]
-            let (u, w) = ([d[row] * f[0], d[row] * f[1]], [e[col] * r[0], e[col] * r[1]]);
-            [(u[0], w[1]), (u[1], w[0])]
-        });
-        let im = crate::cholesky::inverse_dot(terms, 1.0);
-        if im.is_finite() && im != 0. { o[1] = im }
+/// Structural cancellation verifier: checks every (sink, source) pair against overflow-free (L1, max) bounds for Re, Im,
+/// and 3M cross-talk. Any entry whose Re or Im cancelled below 1e-11 of its bound is recomputed via exact Kulisch `inverse_dot`
+/// over the 4M-safe `U_i, W_j` (on-the-fly for leading compact `Diagonal` ops, stored in `ops` for all others).
+#[allow(clippy::too_many_arguments)]
+fn verify_cancelled(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forward: &[[f64; 2]], reverse: &[[f64; 2]],
+                    ops: &[[f64; 2]], ds: usize, dt: usize, norms: &[[f64; 4]], out: &mut [[f64; 2]]) {
+    let (s, nn) = (sink.len(), n * n);
+    let get = |sunk: bool, idx: usize, k: usize| -> [f64; 2] {
+        let (op, lead, base) = if sunk { (sink[idx], ds, 0) } else { (source[idx], dt, s - ds) };
+        if idx < lead {
+            let MesonOp::Diagonal(d) = op else { unreachable!() };
+            let (x, w) = if sunk { (forward[k], d[k % n]) } else { (reverse[k % n * n + k / n], d[k / n]) };
+            [w * x[0], w * x[1]]
+        } else { ops[(base + idx - lead) * nn + k] }
+    };
+    for (x, o) in out.iter_mut().enumerate() {
+        let (i, j) = (x % s, x / s);
+        let ([url, urm, uil, uim], [wrl, wrm, wil, wim]) = (norms[i], norms[s + j]);
+        let bre = (url * wrm).min(urm * wrl) + (uil * wim).min(uim * wil);
+        let bim = (url * wim).min(urm * wil) + (uil * wrm).min(uim * wrl);
+        let b3 = fmax(bre, bim);
+        if o[0].is_finite() && bre > 0. && o[0].abs() < 1e-11 * bre {
+            let re = crate::cholesky::inverse_dot((0..nn).flat_map(|k| { let (u, w) = (get(true, i, k), get(false, j, k)); [(u[0], w[0]), (-u[1], w[1])] }), 1.0);
+            if re.is_finite() && (re != 0. || o[0] != 0.) { o[0] = re }
+        }
+        if o[1].is_finite() && bim > 0. && (o[1].abs() < 1e-11 * bim || o[1].abs() < 1e-11 * b3) {
+            let im = crate::cholesky::inverse_dot((0..nn).flat_map(|k| { let (u, w) = (get(true, i, k), get(false, j, k)); [(u[0], w[1]), (u[1], w[0])] }), 1.0);
+            if im.is_finite() && (im != 0. || o[1] != 0.) { o[1] = im }
+        }
     }
 }
 fn grow_meson(work: &mut Vec<[f64; 2]>, need: usize) {
@@ -1020,8 +1047,15 @@ fn grow_meson(work: &mut Vec<[f64; 2]>, need: usize) {
 fn fold(parts: &[[f64; 2]], out: &mut [[f64; 2]]) {
     let pairs = out.len();
     for (x, o) in out.iter_mut().enumerate() {
-        let sum = parts.chunks(pairs).fold([0.; 2], |a, p| [a[0] + p[x][0], a[1] + p[x][1]]);
-        *o = [-sum[0], -sum[1]];
+        let (mut s, mut c) = ([0.; 2], [0.; 2]);
+        for p in parts.chunks(pairs) {
+            for k in 0..2 {
+                let (v, t) = (p[x][k], s[k] + p[x][k]);
+                c[k] += if s[k].abs() >= v.abs() { (s[k] - t) + v } else { (v - t) + s[k] };
+                s[k] = t;
+            }
+        }
+        *o = [-(s[0] + c[0]), -(s[1] + c[1])];
     }
 }
 /// Generate up to eight leading diagonal operators on each side inside the trace. Store only the dense suffix.
@@ -1033,7 +1067,7 @@ fn meson_compact(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forward
     let (nn, s, t, ds, dt) = (n * n, sink.len(), source.len(), lead(sink), lead(source));
     if !((8..=32).contains(&s) && (8..=32).contains(&t) && (1..=8).contains(&ds) && (1..=8).contains(&dt) && ds < s && dt < t
         && !sink[ds..].iter().chain(&source[dt..]).any(|op| matches!(op, Diagonal(_)))) { return false }
-    let (ops, pairs, declined) = ((s - ds + t - dt) * nn, s * t, AtomicBool::new(false));
+    let (ops, pairs, declined, norms) = ((s - ds + t - dt) * nn, s * t, AtomicBool::new(false), Mutex::new(vec![[0.; 4]; s + t]));
     let need = ops + nn.div_ceil(CHUNK) * pairs; // below the checked dense size
     grow_meson(work, need);
     let (ops, parts) = work[..need].split_at_mut(ops);
@@ -1042,11 +1076,11 @@ fn meson_compact(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forward
     each(true, parts.chunks_mut(pairs), |q, p| {
         let c0 = q * CHUNK;
         let e = Lead { n, c0, sink: &sink[..ds], source: &source[..dt], forward, reverse };
-        if !trace_with(s, t, CHUNK.min(nn - c0), &u[c0..], &w[c0..], nn, p, Some(&e)) { declined.store(true, Relaxed) }
+        if !trace_with(s, t, CHUNK.min(nn - c0), &u[c0..], &w[c0..], nn, p, Some(&e), Some(&norms)) { declined.store(true, Relaxed) }
     });
     if declined.into_inner() { return false } // joined above: the caller reruns the stored path
     fold(parts, out);
-    restore_cancelled_imag(n, sink, source, forward, reverse, out);
+    verify_cancelled(n, sink, source, forward, reverse, ops, ds, dt, &norms.into_inner().unwrap(), out);
     true
 }
 
@@ -1491,11 +1525,8 @@ fn cancelled_imag_is_restored_for_diagonal_pairs() {
     (f[0], f[3], r[0], r[3]) = ([big, 1.], [-8. * big, 0.], [1., 0.], [1., 0.]); // F component 1 is swallowed next to 2^60
     for reverse in [false, true] {
         if reverse { (f[0], f[3], r[0], r[3]) = ([1., 0.], [1., 0.], [big, 1.], [-8. * big, 0.]) }
-        let mut out = vec![[f64::NAN; 2]; 4];
-        meson_correlators(n, &sink[..2], &source, &f, &r, &mut vec![], &mut out); // Diagonal pairs only: ordinary fold path
-        assert_eq!(out.iter().map(|o| o[1]).collect::<Vec<_>>(), [-4., -8., 0., 0.], "reverse = {reverse}");
-        let mut dg = [[0., -0.], [f64::NAN, 0.], [1., 0.]]; // helper alone, sinks a, b, Paired: -0 is a zero, NaN real and Paired stay
-        restore_cancelled_imag(n, &sink, &source[..1], &f, &r, &mut dg);
-        assert_eq!((dg[0][1], dg[1][1].to_bits(), dg[2][1]), (-4., 0, 0.));
+        let mut out = vec![[f64::NAN; 2]; 6];
+        meson_correlators(n, &sink, &source, &f, &r, &mut vec![], &mut out); // Diagonal + Paired pairs
+        assert_eq!(out.iter().map(|o| o[1]).collect::<Vec<_>>(), [-4., -8., -4., 0., 0., 0.], "reverse = {reverse}");
     }
 }
