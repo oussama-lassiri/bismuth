@@ -425,73 +425,49 @@ fn drive<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T
         return;
     }
     let ((rsa, csa), (rsb, csb)) = (if ta { (lda, 1) } else { (1, lda) }, if tb { (ldb, 1) } else { (1, ldb) });
-    let (kb, mb) = (k.div_ceil(k.div_ceil(KC)), m.div_ceil(m.div_ceil(MC)).next_multiple_of(MR)); // even blocks; mb < MC + MR
+    let kb = k.div_ceil(k.div_ceil(KC));
+    let mc_cap = ((768 << 10) / (kb * size_of::<T>())).clamp(MC, 512) / MR * MR;
+    let mb = m.div_ceil(m.div_ceil(mc_cap)).next_multiple_of(MR); // even blocks; L2-sized per precision
     // Match the direct reduction's 64-term partials, including its short tail.
     let kb = if short && n <= m { kb.min(64) } else { kb };
-    // If A fits a private cache, let each worker pack its own copy and
-    // finish a whole group of output columns without another pool barrier.
-    // GM1 (A): thin/rectangular medium shapes (min side 40..79) gain from these
-    // private-A paths too. GM1 (B): 2^24..2^25 may use only the 4-band grid
-    // below (no column-strip fallback); else it continues to the shared path.
-    let mid = (1<<24..1<<25).contains(&work) && m.min(n) >= 80;
-    if tri.is_none() && cut.is_none() && m.min(n) >= 40 &&
-        k <= KC && ((1<<19..1<<24).contains(&work) || mid) && m*k <= (1<<20)/size_of::<T>() {
-        let t = crate::pool::threads().min(n.div_ceil(NR)).min(work >> 17);
-        // A whole copy of A per worker costs more than the output on narrow
-        // strips. Split both axes on micro-tile boundaries, keeping the local
-        // output within 32 KiB. Only external edges can be incomplete.
-        if t >= 12 {
-            let h = m.div_ceil(4).next_multiple_of(MR);
-            let w = n.div_ceil(t/4).next_multiple_of(NR);
-            let bands = m.div_ceil(h);
-            if bands == 4 && h*w <= 32768/size_of::<T>() {
-                let queue = Mutex::new(((0..m).step_by(h).flat_map(|i| (0..n).step_by(w).map(move |j| (i,j))),
-                    c.chunks_mut(ldc).take(n).map(|col| col[..m].chunks_mut(h)).collect::<Vec<_>>()));
-                return run(t, || {
-                    let mut tile = vec![zero; h*w];
-                    let mut cols = Vec::with_capacity(w);
-                    loop {
-                        let (i,j) = {
-                            let mut q = queue.lock().unwrap();
-                            let Some((i,j)) = q.0.next() else { break };
-                            cols.extend(q.1[j..(j+w).min(n)].iter_mut().map(|x| x.next().unwrap()));
-                            (i,j)
-                        };
-                        let rows = h.min(m-i);
-                        if beta != zero {
-                            for (a,y) in tile.chunks_mut(h).zip(&cols) { a[..rows].copy_from_slice(y) }
+    static ACTIVE: AtomicUsize = AtomicUsize::new(0);
+    struct Active(bool); impl Drop for Active { fn drop(&mut self) { if self.0 { ACTIVE.fetch_sub(1, Relaxed); } } }
+    let par_ok = crate::pool::threads() > 1 && work >= 1 << 18 && m * n >= 2 * MR * NR;
+    let (_act, contended) = (Active(par_ok), par_ok && ACTIVE.fetch_add(1, Relaxed) > 0);
+    // One-barrier lock-free column strips when A fits in private L2 (<= 160 KiB): pack A once per worker, claim strips atomically.
+    if par_ok && !contended && tri.is_none() && cut.is_none() && k <= kb && work < 1 << 23
+        && m * k * size_of::<T>() <= 160 << 10 && n >= 2 * NR {
+        let t = crate::pool::threads().min(n.div_ceil(NR)).min((work >> 15).max(1));
+        if t > 1 && n.div_ceil(NR) >= t {
+            let step = (n.div_ceil(2 * t).max(1)).next_multiple_of(NR);
+            let (chunks, next, cp) = (n.div_ceil(step), AtomicUsize::new(0), CPtr(c.as_mut_ptr()));
+            return run(t, || buf.with_borrow_mut(|(pa, pb)| {
+                let oa = pack::<T, MR>(pa, a, m, k, rsa, csa);
+                loop {
+                    let q = next.fetch_add(1, Relaxed); if q >= chunks { break }
+                    let (j, nc) = (q * step, step.min(n - q * step));
+                    let ob = pack::<T, NR>(pb, &b[j * csb..], nc, k, csb, rsb);
+                    for (jr, ir) in (0..nc).step_by(NR).flat_map(|jr| (0..m).step_by(MR).map(move |ir| (jr, ir))) {
+                        let (mr, nr, c0) = (MR.min(m - ir), NR.min(nc - jr), (j + jr) * ldc + ir);
+                        let (ap, bp) = (pa[oa + ir * k..].as_ptr(), pb[ob + jr * k..].as_ptr());
+                        // SAFETY: AVX2+FMA; pa/pb hold packed MR*k/NR*k; worker owns disjoint columns j..j+nc.
+                        unsafe {
+                            if mr == MR && nr == NR { ukr(k, ap, bp, cp.at(c0), ldc, alpha, beta); continue; }
+                            let mut tl = [zero; 96];
+                            if beta != zero { for jj in 0..nr { core::ptr::copy_nonoverlapping(cp.at(c0 + jj * ldc), tl[jj * MR..].as_mut_ptr(), mr) } }
+                            ukr(k, ap, bp, tl.as_mut_ptr(), MR, alpha, beta);
+                            for jj in 0..nr { core::ptr::copy_nonoverlapping(tl[jj * MR..].as_ptr(), cp.at(c0 + jj * ldc), mr) }
                         }
-                        serial::<T,MR,NR,false,false>(ukr,buf,rows,cols.len(),k,kb,mb,
-                            (rsa,csa,rsb,csb),alpha,&a[i*rsa..],&b[j*csb..],beta,&mut tile,h,false);
-                        for (x,y) in cols.drain(..).zip(tile.chunks(h)) { x.copy_from_slice(&y[..rows]) }
                     }
-                });
-            }
-        }
-        if t > 1 && !mid {
-            // Advance B by its effective column stride, including for Trans.
-            // Align boundaries to the original packed columns. Only the last
-            // strip can contain an incomplete six-column tile.
-            let step = n.div_ceil(t).next_multiple_of(NR);
-            let todo = Mutex::new(c.chunks_mut(step*ldc).take(n.div_ceil(step)).enumerate());
-            return run(t, || loop {
-                let Some((q, dst)) = ({ todo.lock().unwrap().next() }) else { break };
-                let j = q*step;
-                serial::<T,MR,NR,false,false>(ukr,buf,m,step.min(n-j),k,kb,mb,
-                    (rsa,csa,rsb,csb),alpha,a,&b[j*csb..],beta,dst,ldc,false);
-            });
+                }
+            }));
         }
     }
-    let threads = if work >= 1 << 24 { crate::pool::threads() } else { 1 };
-    // Keep at least 2^21 terms per participant on moderate dense products.
-    // Extra pool workers would contend with simultaneous callers running serially.
-    let threads = if tri.is_none() && work < 1<<26 { threads.min((work >> 21).max(1)) } else { threads };
-    // Below 2^26 queueing on a busy shared buffer costs more than running serially, so only take it if free.
-    // For modest work, pack the first panel locally before waking workers. If
-    // other callers need the same workspace, give them the CPUs instead.
+    let threads = if par_ok { crate::pool::threads().min((work >> 16).max(1)) } else { 1 };
+    let threads = if tri.is_none() && work < 1 << 26 && (contended || ACTIVE.load(Relaxed) > 1) { threads.min((work >> 21).max(1)) } else { threads };
     static CONFLICTS: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
     let conflicts = &CONFLICTS[usize::from(size_of::<T>() == 8)];
-    let probe = work < 1<<25 && tri.is_none();
+    let probe = (contended || ACTIVE.load(Relaxed) > 1) && work < 1 << 25 && tri.is_none();
     let guard = if threads <= 1 { None } else if work < 1 << 26 && tri.is_none() {
         match shb.try_lock() {
             Ok(g) => Some(g), Err(TryLockError::Poisoned(e)) => Some(e.into_inner()),
@@ -551,9 +527,11 @@ fn drive<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T
     if let Some(mut v) = guard.filter(|_| fringe <= (8 << 20) / size_of::<Mutex<[T;96]>>()) {
         let seen = if probe { conflicts.load(Relaxed) } else { 0 };
         // Per k block: pack A (m x kc, MR-row panels) and B (kc x n, NR-column panels) once, shared by all participants,
-        // then compute MT x NT tiles of C (edge tiles smaller). Panel ir/MR of A starts at ir*kc, panel jr/NR of B at jr*kc.
-        const MT: usize = 48; const NT: usize = 48;
-        assert!(MT % MR == 0 && NT % NR == 0, "tiles hold whole micro-tiles except at the m/n edges");
+        // then compute mt x nt tiles of C (48x48 on large matrices; halved to MR/NR multiples to feed all workers on smaller shapes).
+        let (mut mt, mut nt) = (48usize, 48usize);
+        while mt > MR && m.div_ceil(mt) * n.div_ceil(nt) < 3 * threads { mt = (mt / 2).max(MR) / MR * MR; }
+        while nt > NR && m.div_ceil(mt) * n.div_ceil(nt) < 3 * threads { nt = (nt / 2).max(NR) / NR * NR; }
+        assert!(mt % MR == 0 && nt % NR == 0, "tiles hold whole micro-tiles except at the m/n edges");
         let (mp, np, al) = (m.div_ceil(MR), n.div_ceil(NR), 64 / size_of::<T>());
         let (va, vb) = &mut *v;
         // Two buffer sets per Vec (set 1 starts sa / sb after set 0, both 64-byte aligned): block r is packed into set r % 2.
@@ -589,7 +567,7 @@ fn drive<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T
             }
         };
         if beta != zero { transfer(c, &mut tiles, true); }
-        let (oa, ob, (tm, tn), cp) = (va.as_ptr().align_offset(64), vb.as_ptr().align_offset(64), (m.div_ceil(MT), n.div_ceil(NT)), CPtr(c.as_mut_ptr()));
+        let (oa, ob, (tm, tn), cp) = (va.as_ptr().align_offset(64), vb.as_ptr().align_offset(64), (m.div_ceil(mt), n.div_ceil(nt)), CPtr(c.as_mut_ptr()));
         // A private queue per row band keeps packed A panels in a worker's L2. Any
         // participant can steal at tile granularity, including the caller running alone.
         #[repr(align(64))]
@@ -602,15 +580,16 @@ fn drive<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T
             rows: height + usize::from(i < extra), packs: 0, total: 0, phase: 0,
         }).collect();
         // Step s computes the tiles of block s - 1 (none at s = 0) and packs block s (none at s = blocks), in one run.
+        let pg = (mp + np).div_ceil(2 * threads).clamp(1, 8);
         for s in 0..=blocks {
             let (a0, a1) = va[oa..oa + 2 * sa].split_at_mut(sa);
             let (b0, b1) = vb[ob..ob + 2 * sb].split_at_mut(sb);
             let ((wa, ra), (wb, rb)) = if s % 2 == 0 { ((a0, a1), (b0, b1)) } else { ((a1, a0), (b1, b0)) };
-            // Pack items: groups of 8 micro-panels of block s (A, then B); chunks_mut pieces are disjoint `&mut`.
+            // Pack items: groups of pg micro-panels of block s (A, then B); chunks_mut pieces are disjoint `&mut`.
             let (pw, kw) = (s * kb, if s < blocks { kb.min(k - s * kb) } else { 0 });
             let pieces: Vec<_> = if kw == 0 { Vec::new() } else {
-                wa[..mp * MR * kw].chunks_mut(8 * MR * kw).enumerate().map(|(i, p)| (true, 8 * MR * i, p))
-                    .chain(wb[..np * NR * kw].chunks_mut(8 * NR * kw).enumerate().map(|(i, p)| (false, 8 * NR * i, p))).collect()
+                wa[..mp * MR * kw].chunks_mut(pg * MR * kw).enumerate().map(|(i, p)| (true, pg * MR * i, p))
+                    .chain(wb[..np * NR * kw].chunks_mut(pg * NR * kw).enumerate().map(|(i, p)| (false, pg * NR * i, p))).collect()
             };
             let (pn, pieces) = (pieces.len(), Mutex::new(pieces.into_iter()));
             // Ordering: the tiles read set (s - 1) % 2, completely packed by run s - 1 (a run's end is a barrier: every
@@ -646,11 +625,11 @@ fn drive<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T
                     continue;
                 }
                 let u = u - pk;
-                let (ic, jc) = ((band.top + u % band.rows) * MT, u / band.rows * NT);
+                let (ic, jc) = ((band.top + u % band.rows) * mt, u / band.rows * nt);
                 if gram && ic.max(jc) >= pc + kc { continue }
-                if cut == Some(Cut::UpperRight) && jc + NT <= pc { continue }
-                if tri.is_some_and(|lo| if lo { ic + MT <= jc } else { ic >= jc + NT }) { continue; } // tile outside triangle
-                for (jr, ir) in (jc..n.min(jc + NT)).step_by(NR).flat_map(|jr| (ic..m.min(ic + MT)).step_by(MR).map(move |ir| (jr, ir))) {
+                if cut == Some(Cut::UpperRight) && jc + nt <= pc { continue }
+                if tri.is_some_and(|lo| if lo { ic + mt <= jc } else { ic >= jc + nt }) { continue; } // tile outside triangle
+                for (jr, ir) in (jc..n.min(jc + nt)).step_by(NR).flat_map(|jr| (ic..m.min(ic + mt)).step_by(MR).map(move |ir| (jr, ir))) {
                     let (mr, nr, c0) = (MR.min(m - ir), NR.min(n - jr), jr * ldc + ir); // MT % MR == 0: m is the only edge
                     // Omit only a known zero prefix or suffix of the triangular factor.
                     // A right factor can skip an initial panel because its destination starts at zero.
