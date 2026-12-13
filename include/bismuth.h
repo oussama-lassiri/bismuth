@@ -32,6 +32,10 @@ void dpotri_(const char *uplo, const int *n, double *a, const int *lda, int *inf
 void zgetrf_(const int *m, const int *n, void *a, const int *lda, int *ipiv, int *info);
 void zgetrs_(const char *trans, const int *n, const int *nrhs, const void *a, const int *lda, const int *ipiv, void *b, const int *ldb, int *info);
 void zgetri_(const int *n, void *a, const int *lda, const int *ipiv, void *work, const int *lwork, int *info);
+typedef struct BismuthDirac BismuthDirac;
+BismuthDirac *bismuth_dirac_setup(int lt, int lx, int ly, int lz, double m0, double c_sw, const double *links18_lex);
+int bismuth_dirac_solve_mrhs(const BismuthDirac *op, int nrhs, const double *rhs_lex, double *sol_lex, double tol, int max_iters, int *out_iters, double *out_max_res);
+void bismuth_dirac_destroy(BismuthDirac *op);
 #ifdef __cplusplus
 }
 #endif

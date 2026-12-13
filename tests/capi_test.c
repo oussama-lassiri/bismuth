@@ -67,6 +67,19 @@ int main(void) {
     pthread_t th[4]; int ids[4] = {0, 1, 2, 3};
     for (int i = 0; i < 4; i++) pthread_create(&th[i], NULL, nested_worker, &ids[i]);
     for (int i = 0; i < 4; i++) pthread_join(th[i], NULL);
+    // 6. 4D Wilson-Clover mRHS Dirac C ABI (setup, solve 4 RHS into uninit malloc + in-place alias, destroy)
+    BismuthDirac *dop = bismuth_dirac_setup(4, 4, 4, 4, 0.2, 1.5, NULL);
+    assert(dop != NULL);
+    int vol = 4*4*4*4, drhs = 4, diters = 0; double dmax_res = 1.0;
+    double *dr = malloc((size_t)drhs * vol * 24 * sizeof(double));
+    double *dx = malloc((size_t)drhs * vol * 24 * sizeof(double)); // intentionally uninitialized!
+    for (size_t i = 0; i < (size_t)drhs * vol * 24; i++) dr[i] = sin((double)(i + 1) * 0.37);
+    int drc = bismuth_dirac_solve_mrhs(dop, drhs, dr, dx, 1e-12, 400, &diters, &dmax_res);
+    assert(drc == 0 && diters > 0 && dmax_res <= 1e-12);
+    // In-place aliasing (rhs == sol) must also converge cleanly
+    drc = bismuth_dirac_solve_mrhs(dop, 1, dr, dr, 1e-12, 400, &diters, &dmax_res);
+    assert(drc == 0 && dmax_res <= 1e-12);
+    free(dr); free(dx); bismuth_dirac_destroy(dop);
     printf("CABI_CONFORMANCE_PASS\n");
     return 0;
 }

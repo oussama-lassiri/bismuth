@@ -7,6 +7,7 @@ pub mod op;
 pub mod mrhs;
 pub mod solver;
 pub mod mg;
+pub mod distill;
 
 pub type C64 = [f64; 2];
 pub type Su3 = [[C64; 3]; 3];

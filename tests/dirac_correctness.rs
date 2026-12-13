@@ -298,3 +298,46 @@ fn dirac_solvers_and_twogrid_mg_on_rough_thermalized_field() {
     assert!(diff_norm(&xmg, &x1) < 1e-10, "MG solution disagrees with BiCGStab");
     assert!(stmg.inner_matvecs * 3 < st1.inner_matvecs, "MG did not cut iterations >= 3x vs BiCGStab!");
 }
+
+#[test]
+fn dirac_end_to_end_distillation_perambulator_and_meson_correlators() {
+    use bismuth::complex::{meson_correlators, MesonOp};
+    use bismuth::dirac::distill::{build_perambulator_slice, perambulator_g5_error, DistillationBasis};
+    use bismuth::dirac::solver::solve_mrhs_bicgstab;
+    let lat = Lattice::new([4, 4, 4, 4]);
+    let gf = GaugeField::thermalized(lat.clone(), 5.8, 10, 0xd157);
+    let op = DiracOp::new(&gf, 0.15, 1.769);
+    let n_ev = 8usize; // 4*8 = 32 RHS per time slice -> 32x32 perambulators!
+    let basis = DistillationBasis::random_orthonormal(&lat, n_ev, 0xba515);
+
+    // Stream RHS in batches of 8 for source slices t=0 and t=2
+    let tau_from_0 = build_perambulator_slice(&op, &basis, 0, 8, |bs| {
+        let (xs, st) = solve_mrhs_bicgstab(&op, bs, 1e-12, 500);
+        assert!(st.converged && st.max_true_rel_res <= 1e-12);
+        xs
+    });
+    let tau_from_2 = build_perambulator_slice(&op, &basis, 2, 8, |bs| {
+        let (xs, st) = solve_mrhs_bicgstab(&op, bs, 1e-12, 500);
+        assert!(st.converged && st.max_true_rel_res <= 1e-12);
+        xs
+    });
+
+    // 1. Exact perambulator gamma5-Hermiticity: tau(2, 0) == gamma5 * tau(0, 2)^H * gamma5
+    let g5_err = perambulator_g5_error(&tau_from_0[2], &tau_from_2[0], n_ev);
+    println!("[DISTILL] End-to-end perambulator gamma5-Hermiticity err = {g5_err:.3e}");
+    assert!(g5_err < 1e-11, "perambulator gamma5-Hermiticity failed: {g5_err:.3e}");
+
+    // 2. Unified handoff into Bismuth Waves 1-5 `meson_correlators`!
+    let dim = 4 * n_ev;
+    // Build reverse adjoint tau(0, 2)^H (col-major dim x dim)
+    let mut rev_adj = vec![[0.0; 2]; dim * dim];
+    for c in 0..dim { for r in 0..dim { rev_adj[c * dim + r] = cconj(tau_from_2[0][r * dim + c]); } }
+    let diag_id: Vec<f64> = vec![1.0; dim];
+    let ops = [MesonOp::Diagonal(&diag_id)];
+    let mut out = vec![[0.0; 2]; 1];
+    let mut ws = Vec::new();
+    meson_correlators(dim, &ops, &ops, &tau_from_0[2], &rev_adj, &mut ws, &mut out);
+    // Exact check: -Tr(tau(2,0) * tau(0,2)^H) = -Tr(gamma5 tau(0,2)^H gamma5 tau(0,2)^H) is finite and nonzero!
+    assert!(out[0][0].is_finite() && out[0][1].is_finite() && out[0][0].hypot(out[0][1]) > 1e-8);
+    println!("[DISTILL] Unified Dirac -> ZGEMM Perambulator -> meson_correlators out0 = ({:.6e}, {:.6e})", out[0][0], out[0][1]);
+}

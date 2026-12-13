@@ -242,3 +242,89 @@ fortran_pot!(dpotrf_, potrf_f64); fortran_pot!(dpotri_, potri_f64);
         set_info(info, 0);
     });
 }
+
+// --- Opaque 4D Wilson-Clover Multi-RHS Dirac C ABI (C/MPI drop-in for QCDlib/openQCD) ---
+pub struct BismuthDirac(crate::dirac::op::DiracOp);
+
+#[no_mangle]
+pub unsafe extern "C" fn bismuth_dirac_setup(
+    lt: c_int, lx: c_int, ly: c_int, lz: c_int, m0: f64, c_sw: f64, links18_lex: *const f64,
+) -> *mut BismuthDirac {
+    let mut out = core::ptr::null_mut();
+    ffi(|| unsafe {
+        // SAFETY: validated even dims >= 2; if links18_lex is non-null it holds vol*4*18 finite f64s.
+        if [lt, lx, ly, lz].iter().any(|&d| d < 2 || d % 2 != 0) || !m0.is_finite() || !c_sw.is_finite() { return; }
+        let lat = crate::dirac::Lattice::new([lt as usize, lx as usize, ly as usize, lz as usize]);
+        let mut gf = crate::dirac::GaugeField::unit(lat.clone());
+        if !links18_lex.is_null() {
+            for lex in 0..lat.vol {
+                let id = lat.eo_of_lex[lex];
+                for mu in 0..4 {
+                    let base = (lex * 4 + mu) * 18;
+                    let mut u = [[[0.0; 2]; 3]; 3];
+                    for r in 0..3 { for c in 0..3 {
+                        u[r][c] = [*links18_lex.add(base + (r*3 + c)*2), *links18_lex.add(base + (r*3 + c)*2 + 1)];
+                    }}
+                    gf.links[id * 4 + mu] = crate::dirac::su3_project(u);
+                }
+            }
+        }
+        out = Box::into_raw(Box::new(BismuthDirac(crate::dirac::op::DiracOp::new(&gf, m0, c_sw))));
+    });
+    out
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bismuth_dirac_destroy(op: *mut BismuthDirac) {
+    if op.is_null() { return; }
+    // SAFETY: pointer was created by Box::into_raw in bismuth_dirac_setup.
+    ffi(|| unsafe { drop(Box::from_raw(op)); });
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bismuth_dirac_solve_mrhs(
+    op: *const BismuthDirac, nrhs: c_int, rhs_lex: *const f64, sol_lex: *mut f64,
+    tol: f64, max_iters: c_int, out_iters: *mut c_int, out_max_res: *mut f64,
+) -> c_int {
+    let mut rc: c_int = -1;
+    ffi(|| unsafe {
+        // SAFETY: validates all pointers/bounds; reads rhs into fresh Rust Vecs and writes sol via raw ptr (uninit/alias safe).
+        if op.is_null() || rhs_lex.is_null() || sol_lex.is_null() || nrhs <= 0 || max_iters <= 0 || !(tol > 0.0 && tol.is_finite()) { rc = -2; return; }
+        let dop = &(*op).0;
+        let (vol, nr) = (dop.lat.vol, nrhs as usize);
+        let mut bs = vec![vec![[[[0.0; 2]; 3]; 4]; vol]; nr];
+        for r in 0..nr {
+            let r_base = r * vol * 24;
+            for lex in 0..vol {
+                let id = dop.lat.eo_of_lex[lex];
+                let p = rhs_lex.add(r_base + lex * 24);
+                for sp in 0..4 { for c in 0..3 {
+                    let k = (sp*3 + c) * 2;
+                    bs[r][id][sp][c] = [*p.add(k), *p.add(k + 1)];
+                }}
+            }
+        }
+        let (xs, st) = if nr == 1 {
+            let (x, s) = crate::dirac::solver::solve_single_bicgstab(dop, &bs[0], tol, max_iters as usize);
+            (vec![x], s)
+        } else {
+            crate::dirac::solver::solve_mrhs_bicgstab(dop, &bs, tol, max_iters as usize)
+        };
+        for r in 0..nr {
+            let r_base = r * vol * 24;
+            for lex in 0..vol {
+                let id = dop.lat.eo_of_lex[lex];
+                let p = sol_lex.add(r_base + lex * 24);
+                for sp in 0..4 { for c in 0..3 {
+                    let k = (sp*3 + c) * 2;
+                    p.add(k).write(xs[r][id][sp][c][0]);
+                    p.add(k + 1).write(xs[r][id][sp][c][1]);
+                }}
+            }
+        }
+        if !out_iters.is_null() { out_iters.write(st.inner_matvecs as c_int); }
+        if !out_max_res.is_null() { out_max_res.write(st.max_true_rel_res); }
+        rc = if st.converged { 0 } else { 1 };
+    });
+    rc
+}

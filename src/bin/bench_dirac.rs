@@ -267,15 +267,75 @@ fn bench_lattice(dims: [usize; 4], iters_cpu: usize, iters_gpu: usize, gpu: Opti
     }
 }
 
+fn read_vm_hwm_mib() -> f64 {
+    let s = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    for line in s.lines() {
+        if let Some(rest) = line.strip_prefix("VmHWM:") {
+            if let Some(kb) = rest.split_whitespace().next().and_then(|v| v.parse::<f64>().ok()) {
+                return kb / 1024.0;
+            }
+        }
+    }
+    0.0
+}
+
+fn bench_distill(dims: [usize; 4], n_ev: usize, m0: f64, gpu: Option<&GpuLib>) {
+    use bismuth::dirac::distill::{build_perambulator_slice, perambulator_g5_error, DistillationBasis};
+    let lat = Lattice::new(dims);
+    let gf = GaugeField::thermalized(lat.clone(), 5.8, 8, 0xd157);
+    let op = DiracOp::new(&gf, m0, 1.769);
+    let basis = DistillationBasis::random_orthonormal(&lat, n_ev, 0xba515);
+    let total_rhs = 4 * n_ev;
+    println!("\n=== END-TO-END DISTILLATION PERAMBULATOR {:?} n_ev={n_ev} ({total_rhs} RHS/slice) m0={m0:+.2} ===", dims);
+
+    let t0 = Instant::now();
+    let tau_cpu = build_perambulator_slice(&op, &basis, 0, 16, |bs| {
+        let (xs, st) = solve_mrhs_bicgstab(&op, bs, 1e-10, 600);
+        assert!(st.converged);
+        xs
+    });
+    let cpu_ms = t0.elapsed().as_secs_f64() * 1e3;
+    println!("  CPU 24c mRHS-16 + ZGEMM proj : {:8.1} ms total ({:6.2} ms/RHS) | VmHWM={:.1} MiB", cpu_ms, cpu_ms / total_rhs as f64, read_vm_hwm_mib());
+
+    if let Some(gpu) = gpu {
+        let ctx = unsafe { gpu.make_ctx(&op) };
+        let t0 = Instant::now();
+        let tau_g0 = build_perambulator_slice(&op, &basis, 0, 16, |bs| {
+            let (xs, _, _, res, _, _) = solve_gpu_mixed(gpu, ctx, &op, bs, 4, 1e-10, 600);
+            assert!(res <= 1e-10);
+            xs
+        });
+        let gpu_ms = t0.elapsed().as_secs_f64() * 1e3;
+        let tau_g1 = build_perambulator_slice(&op, &basis, 1, 16, |bs| {
+            let (xs, _, _, res, _, _) = solve_gpu_mixed(gpu, ctx, &op, bs, 4, 1e-10, 600);
+            assert!(res <= 1e-10);
+            xs
+        });
+        let g5_err = perambulator_g5_error(&tau_g0[1], &tau_g1[0], n_ev);
+        let mut diff = 0.0f64;
+        for (a, b) in tau_cpu[1].iter().zip(&tau_g0[1]) { diff = diff.max((a[0]-b[0]).hypot(a[1]-b[1])); }
+        println!("  RTX 5080 Poly4  + ZGEMM proj : {:8.1} ms total ({:6.2} ms/RHS, {:.2}x vs CPU) | g5_err={g5_err:.2e} | cpu_vs_gpu={diff:.2e} | VmHWM={:.1} MiB",
+                 gpu_ms, gpu_ms / total_rhs as f64, cpu_ms / gpu_ms, read_vm_hwm_mib());
+        unsafe { (gpu.destroy)(ctx) };
+    }
+}
+
 fn main() {
     let gpu = GpuLib::load();
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--distill") {
+        bench_distill([16, 8, 8, 8], 16, 0.15, gpu.as_ref());
+        bench_distill([32, 16, 16, 16], 16, 0.15, gpu.as_ref());
+        return;
+    }
     if args.iter().any(|a| a == "--solvers") {
-        bench_solvers([16, 8, 8, 8], 0.15, "CHARM 16x8^3", 1e-12, false, gpu.as_ref());
-        bench_solvers([16, 8, 8, 8], -0.33, "LIGHT 16x8^3", 1e-12, false, gpu.as_ref());
-        bench_solvers([32, 16, 16, 16], 0.15, "CHARM 32x16^3", 1e-12, false, gpu.as_ref());
-        bench_solvers([32, 16, 16, 16], -0.33, "LIGHT 32x16^3", 1e-12, false, gpu.as_ref());
-        bench_solvers([48, 24, 24, 24], 0.15, "CHARM Em1 48x24^3", 1e-12, false, gpu.as_ref());
+        let tol = if args.iter().any(|a| a == "--tol10") { 1e-10 } else { 1e-12 };
+        bench_solvers([16, 8, 8, 8], 0.15, "CHARM 16x8^3", tol, false, gpu.as_ref());
+        bench_solvers([16, 8, 8, 8], -0.33, "LIGHT 16x8^3", tol, false, gpu.as_ref());
+        bench_solvers([32, 16, 16, 16], 0.15, "CHARM 32x16^3", tol, false, gpu.as_ref());
+        bench_solvers([32, 16, 16, 16], -0.33, "LIGHT 32x16^3", tol, false, gpu.as_ref());
+        bench_solvers([48, 24, 24, 24], 0.15, "CHARM Em1 48x24^3", tol, false, gpu.as_ref());
+        println!("Peak process RSS (VmHWM): {:.1} MiB", read_vm_hwm_mib());
         return;
     }
     if let Some(ref g) = gpu { verify_gpu_vs_cpu(g); } else { println!("[WARN] libdirac_gpu.so not found"); }
