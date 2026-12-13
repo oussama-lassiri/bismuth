@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <mutex>
 #include <cuda_runtime.h>
 #include <cublas_v2.h>
 using Z = cuDoubleComplex; static constexpr int M = 21;
@@ -40,34 +41,66 @@ template<bool P3M> __global__ void join(const Z *x, const double *d, const Z *tm
         for (int q = 0; q < 32; q += 8) { int ty = blockIdx.x * 32 + threadIdx.y + q;
             if (tx < N && ty < N) out[(M + op) * L + tx + (size_t)N * ty] = tile[threadIdx.x][threadIdx.y + q]; } }
 }
-__global__ void cells(const Z *__restrict__ bank, Z *__restrict__ part, size_t L, int B, size_t K) {
+__device__ __forceinline__ void two_sum(double &hi, double &lo, double v) {
+    double s = hi + v;
+    if (isfinite(s)) { double bv = s - hi; lo += (hi - (s - bv)) + (v - bv); }
+    hi = s;
+}
+template<bool Exact> __global__ void cells(const Z *__restrict__ bank, Z *__restrict__ part, size_t L, int B, size_t K) {
     constexpr int G = 3, D = M / G; int lane = threadIdx.x & 31, unit = (blockIdx.x * blockDim.x + threadIdx.x) >> 5;
     if (unit >= B * D * D) return;
     int i = G * (unit % D), j = G * (unit / D % D), piece = unit / (D * D);
-    size_t q0 = (size_t)piece * K, q1 = q0 + K < L ? q0 + K : L; Z acc[G][G] = {};
+    size_t q0 = (size_t)piece * K, q1 = q0 + K < L ? q0 + K : L;
+    Z acc[G][G] = {}, err[G][G] = {};
     for (size_t q = q0 + lane; q < q1; q += 32) {
         Z a[G], b[G]; for (int p = 0; p < G; p++) { a[p] = bank[(i + p) * L + q]; b[p] = bank[(M + j + p) * L + q]; }
         for (int r = 0; r < G; r++) for (int c = 0; c < G; c++) {
-            acc[r][c].x = __fma_rn(a[r].x, b[c].x, acc[r][c].x); acc[r][c].y = __fma_rn(a[r].x, b[c].y, acc[r][c].y);
-            acc[r][c].x = __fma_rn(-a[r].y, b[c].y, acc[r][c].x); acc[r][c].y = __fma_rn(a[r].y, b[c].x, acc[r][c].y);
+            if constexpr (Exact) {
+                two_sum(acc[r][c].x, err[r][c].x, a[r].x * b[c].x); two_sum(acc[r][c].x, err[r][c].x, -a[r].y * b[c].y);
+                two_sum(acc[r][c].y, err[r][c].y, a[r].x * b[c].y); two_sum(acc[r][c].y, err[r][c].y,  a[r].y * b[c].x);
+            } else {
+                acc[r][c].x = __fma_rn(a[r].x, b[c].x, acc[r][c].x); acc[r][c].y = __fma_rn(a[r].x, b[c].y, acc[r][c].y);
+                acc[r][c].x = __fma_rn(-a[r].y, b[c].y, acc[r][c].x); acc[r][c].y = __fma_rn(a[r].y, b[c].x, acc[r][c].y);
+            }
         }
     }
     for (int c = 0; c < G; c++) for (int r = 0; r < G; r++) {
-        Z v = acc[r][c]; for (int s = 16; s; s >>= 1) { v.x += __shfl_down_sync(0xffffffff, v.x, s); v.y += __shfl_down_sync(0xffffffff, v.y, s); }
-        if (!lane) part[piece * M * M + (j + c) * M + i + r] = v;
+        double hx = acc[r][c].x, lx = err[r][c].x, hy = acc[r][c].y, ly = err[r][c].y;
+        for (int s = 16; s; s >>= 1) {
+            double ohx = __shfl_down_sync(0xffffffff, hx, s), ohy = __shfl_down_sync(0xffffffff, hy, s);
+            if constexpr (Exact) {
+                double olx = __shfl_down_sync(0xffffffff, lx, s), oly = __shfl_down_sync(0xffffffff, ly, s);
+                if (lane + s < 32) { two_sum(hx, lx, ohx); lx += olx; two_sum(hy, ly, ohy); ly += oly; }
+            } else if (lane + s < 32) { hx += ohx; hy += ohy; }
+        }
+        if (!lane) part[piece * M * M + (j + c) * M + i + r] = {hx + lx, hy + ly};
     }
 }
 __global__ void finish(Z *o, const Z *sum, int B) {
     int i = threadIdx.x; if (i >= M * M) return;
-    double sx = 0, cx = 0, sy = 0, cy = 0;
-    for (int b = 0; b < B; b++) { Z u = sum[b * M * M + i];
+    double sx = 0, cx = 0, sy = 0, cy = 0; bool fx = true, fy = true;
+    for (int b = 0; b < B; b++) { Z u = sum[b * M * M + i]; fx &= isfinite(u.x); fy &= isfinite(u.y);
         double tx = sx + u.x; cx += fabs(sx) >= fabs(u.x) ? (sx - tx) + u.x : (u.x - tx) + sx; sx = tx;
         double ty = sy + u.y; cy += fabs(sy) >= fabs(u.y) ? (sy - ty) + u.y : (u.y - ty) + sy; sy = ty; }
-    o[i] = {-(sx + cx), -(sy + cy)};
+    double rx = sx + cx, ry = sy + cy;
+    if ((!isfinite(rx) && fx) || (!isfinite(ry) && fy)) { // overflow-safe rescaled reduction
+        const double sc = 1.0 / 1024.0; sx = cx = sy = cy = 0;
+        for (int b = 0; b < B; b++) { Z u = sum[b * M * M + i];
+            double vx = u.x * sc, tx = sx + vx; cx += fabs(sx) >= fabs(vx) ? (sx - tx) + vx : (vx - tx) + sx; sx = tx;
+            double vy = u.y * sc, ty = sy + vy; cy += fabs(sy) >= fabs(vy) ? (sy - ty) + vy : (vy - ty) + sy; sy = ty; }
+        if (!isfinite(rx) && fx) rx = (sx + cx) * 1024.0;
+        if (!isfinite(ry) && fy) ry = (sy + cy) * 1024.0;
+    }
+    o[i] = {-rx, -ry};
 }
-static bool host_imbal(const Z *x, size_t n) {
+static bool host_imbal(const Z *x, size_t n, double &peak) {
     double mr = 0, mi = 0;
-    for (size_t i = 0; i < n; i++) { double a = fabs(x[i].x), b = fabs(x[i].y); if (a > mr) mr = a; if (b > mi) mi = b; }
+    for (size_t i = 0; i < n; i++) {
+        double a = fabs(x[i].x), b = fabs(x[i].y);
+        if (a > 0 && b > 0 && (a > 1e9 * b || b > 1e9 * a)) { peak = fmax(peak, fmax(a, b)); return true; }
+        if (a > mr) mr = a; if (b > mi) mi = b;
+    }
+    peak = fmax(peak, fmax(mr, mi));
     return mr > 0 && mi > 0 && (mr > 1e6 * mi || mi > 1e6 * mr);
 }
 struct GpuCtx {
@@ -89,11 +122,15 @@ struct GpuCtx {
     ~GpuCtx() { release(); if (st) cudaStreamDestroy(st); if (h) cublasDestroy(h); }
 };
 extern "C" void bismuth_gpu_meson(int N, const Z *f, const Z *r, const double *const *ds, const Z *const *hs, Z *out) {
+    if (N <= 0 || (N & 1) != 0 || !f || !r || !ds || !hs || !out) return;
+    static std::mutex g_mu; std::lock_guard<std::mutex> lk(g_mu);
     static GpuCtx g; g.ensure(N);
     int H = N / 2, S = 14 * H; size_t L = (size_t)N * N, AL = (size_t)S * H, P = 14 * L;
     int B = (int)((L + 4095) / 4096); B = B < 1 ? 1 : (B > 256 ? 256 : B); size_t K = (L + B - 1) / B;
-    bool use4m = host_imbal(f, L) || host_imbal(r, L);
-    for (int j = 0; !use4m && j < 28; j++) use4m = host_imbal(hs[j], (size_t)H * H);
+    double pf = 0, pr_ = 0, ph = 0;
+    bool use4m = host_imbal(f, L, pf) | host_imbal(r, L, pr_);
+    for (int j = 0; j < 28; j++) use4m |= host_imbal(hs[j], (size_t)H * H, ph);
+    double bound = pf * pr_ * (ph > 1.0 ? ph * ph : 1.0);
     OK(cudaMemcpyAsync(g.x, f, L * sizeof(Z), cudaMemcpyHostToDevice, g.st));
     OK(cudaMemcpyAsync(g.x + L, r, L * sizeof(Z), cudaMemcpyHostToDevice, g.st));
     for (int j = 0; j < 14; j++) OK(cudaMemcpyAsync(g.d + (size_t)j * N, ds[j], N * sizeof(double), cudaMemcpyHostToDevice, g.st));
@@ -112,8 +149,19 @@ extern "C" void bismuth_gpu_meson(int N, const Z *f, const Z *r, const double *c
         for (int b = 0; b < 2; b++) OK(cublasZgemm(g.h, CUBLAS_OP_N, CUBLAS_OP_N, S, 2 * N, H, &one, wide + b * AL, S, g.x + b * L, H, &zero, raw + b * P, S));
         join<false><<<jg, jb, 0, g.st>>>(g.x, g.d, raw, nullptr, g.bank, N, H, S, L, P);
     }
-    cells<<<(B * 49 + 3) / 4, 128, 0, g.st>>>(g.bank, g.part, L, B, K);
+    if (use4m) cells<true><<<(B * 49 + 3) / 4, 128, 0, g.st>>>(g.bank, g.part, L, B, K);
+    else cells<false><<<(B * 49 + 3) / 4, 128, 0, g.st>>>(g.bank, g.part, L, B, K);
     finish<<<1, 448, 0, g.st>>>(g.out, g.part, B);
     OK(cudaMemcpyAsync(out, g.out, M * M * sizeof(Z), cudaMemcpyDeviceToHost, g.st));
     OK(cudaStreamSynchronize(g.st));
+    if (!use4m && bound > 0.0) { // detect intra-warp cancellation (e.g. 2^60 + 1 - 2^60) and replay with TwoSum
+        bool retry = false;
+        for (int i = 0; i < M * M; i++) if ((isfinite(out[i].x) && fabs(out[i].x) <= 1e-11 * bound) || (isfinite(out[i].y) && fabs(out[i].y) <= 1e-11 * bound)) { retry = true; break; }
+        if (retry) {
+            cells<true><<<(B * 49 + 3) / 4, 128, 0, g.st>>>(g.bank, g.part, L, B, K);
+            finish<<<1, 448, 0, g.st>>>(g.out, g.part, B);
+            OK(cudaMemcpyAsync(out, g.out, M * M * sizeof(Z), cudaMemcpyDeviceToHost, g.st));
+            OK(cudaStreamSynchronize(g.st));
+        }
+    }
 }
