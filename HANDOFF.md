@@ -5,6 +5,16 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-13 · Local projections, diagonal cancellation and a faster GPU example
+
+Latest library commit `dcd4b7e` on `astra-interim`. Rows 194–196 cover MC9, MC10 and MC11. Each passed the frozen gate and three-run wrapper. Public signatures are unchanged. Workers finish projection tiles locally, compact diagonal banks are eligible from four threads, and a targeted check recovers an imaginary term lost in the diagonal trace. In the constructed example this corrected 49 of 441 entries. The check does not guarantee componentwise accuracy for general complex data.
+
+The previous and current 24-core CPU times were 69.965 / 62.492 ms per table and 418.759 / 377.045 ms for all six independent directions. The external GPU example on an RTX 5080 took 150.881 ms for six explicit directions and 60.743 ms for six tables with verified reverse reuse. These are separate workloads. See the table after row 196 for matched vendor controls and the faster shared CPU/GPU assignment on independent jobs.
+
+`persistent/flow/bismuth-check.zip` checks user-supplied pairs locally. `persistent/flow/bismuth-flow.zip` contains the crate, CPU and CUDA sources, full demonstration, references, gate records, raw measurements, interactive chart and report. Check the sidecar SHA-256 files before unpacking. In the full kit run `python3 verify-data.py`, `python3 verify-split.py`, `bash demo/replay cpu`, `python3 verify-replay.py` and `python3 client/selftest.py`. The client accepts independent forward and reverse inputs. The GPU and mixed assignments are research examples for specific dimensions.
+
+The demonstration starts from a small public test field. Before making a production claim, compare unaveraged tables and the full analysis using the group's own matrices, conventions, hardware and optimized code. Include input preparation, transfers and any effects on fitted observables.
+
 ## 2026-12-13 · Smaller meson workspace and an independent input check
 
 Latest library commit `cc8c533` on `astra-interim`. Rows 191–193 cover MC7, MC8 and MC6. Each passed the frozen gate and three-run wrapper. Final checks covered 89 tests and 17 spill-free kernel checks. The regular 24-core calculation fell from 78.468 to 70.511 ms per table and from 411.2 to 274.5 MiB of caller workspace with a fresh vector. No API changes. The compact path still retries the full route on unsupported values.

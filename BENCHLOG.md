@@ -3611,6 +3611,26 @@ This is an accuracy fix. Between two real diagonal operators, a zero imaginary r
 
 For two large cancelling terms the exact response is −i. On the 21×21 reproducer the old build missed all 49 diagonal pairs. The new build matched all 441 entries. A separate public probe failed on the old build and passed on the new build at one and eight workers with nonuniform weights, swapped propagators, reordered operators and a tiny component. All three physical tables remained byte-identical. On 24 cores, n=800 took 62.492, 63.189, 62.269 ms for a median of 62.492 ms (953.75 useful GFLOP/s). The interleaved MC10 control took 62.364 ms (-0.21% throughput change). See `persistent/flow/exact24`, `qa/diagonal.rs`, `logs/candidate-client.log` and `receipt/P-Exact.*`.
 
+## Connected meson replay after row 196
+
+Compared `e3694af` with `dcd4b7e` on the i9-14900KF and RTX 5080. These measurements cover the connected part of [Eq. 9](https://arxiv.org/html/2603.20178v1#S4.E9) with 800×800 propagation matrices and 21 operators on each side. The three pairs use one reconstructed public 8⁴ test field, a simpler Wilson calculation and rescaled profiles. The authors' production application, data and full analysis were unavailable. The comparisons start with prepared inputs. All CPU vendor baselines use the same outer job scheduling with single-threaded library calls.
+
+Times in ms are medians of three process medians, three repeated calls per process after a separately recorded first call. Compare columns only within a row. The second CPU row evaluates all six directions explicitly. The third uses the exchange relation after verifying it, with the CPU scheduling changes through MC10. `persistent/flow/report.md` includes the first calls, individual rounds, process memory, error limits and caveats.
+
+| CPU test, 24 cores | Previous Bismuth | Bismuth | Intel oneMKL | OpenBLAS |
+|---|---:|---:|---:|---:|
+| One connected table | 69.965 | 62.492 | 93.298 | 100.420 |
+| Six independent directions | 418.759 | 377.045 | 557.485 | 602.276 |
+| Six tables using three verified pairs | 207.332 | 189.639 | 279.214 | 294.617 |
+
+The final independent CPU rounds were 377.045, 476.558, 370.472 ms vs 416.866, 418.759, 470.970 ms before. The second round was slower for Bismuth than its previous build. Thermal counters increased during parts of the campaign. Small differences and the size of any speedup need replication.
+
+The separate CUDA example retains the cuBLAS 13.4.3 projections and replaces the final batched sum with a warp computing a 3×3 section of the table. Both timings include the specified input transfers and output copy. With three checked pairs, the cuBLAS sum and custom sum took 90.614 / 60.743 ms (33.0% less time). With both matrices and all operators supplied per direction, the corresponding six-job times were 209.787 / 150.881 ms (28.1% less). Each comparison holds the input format fixed.
+
+With six independent jobs, GPU alone, one or two Bismuth CPU jobs and the remaining work on GPU took 150.931 / 129.477 / 137.874 ms. Assigning one job to oneMKL or OpenBLAS took 143.831 / 152.287 ms. With only three jobs the GPU alone won, 60.727 ms vs 67.983 ms for a CPU job plus two GPU jobs. These CPU assignments rotate across trials and use MC10. Every stored direction matches its assigned control byte for byte, with distinguishable CPU and GPU controls. The mixed schedule and GPU code are external research examples.
+
+The largest absolute difference across reported physical test sets was 4e-15 and the largest per-entry relative difference was 3.2e-13. The tolerance is `1e-14 + 1e-12 × abs(reference)` per complex entry. Two preflight issues were corrected before measurements. An early GPU launcher found conflicting cuBLAS versions, and a dependency check initially required a library omitted by the independent executable. The retained GPU runs check the loaded libraries. A three-product spin shortcut lost to the regular projection in one exploratory run (75.506 vs 60.782 ms) and changes rounding. It was excluded. Receipts, raw logs, reproducible examples and reference checks are packaged in `persistent/flow/bismuth-flow.zip`.
+
 ## Killed hypotheses
 
 - Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.
