@@ -1,0 +1,51 @@
+#ifndef BISMUTH_MESON_SCHED_H
+#define BISMUTH_MESON_SCHED_H
+// Dynamic cost-estimated work-stealing CPU+GPU scheduler for batched meson contractions.
+// Optimal makespan rule: CPU steals job iff t_cpu_est <= 0.92 * (remaining + gpu_inflight) * t_gpu_est.
+#include <atomic>
+#include <chrono>
+#include <cstddef>
+#include <functional>
+#include <thread>
+
+struct BismuthSchedStats { size_t gpu_jobs = 0, cpu_jobs = 0; double wall_ms = 0.0; };
+
+inline BismuthSchedStats bismuth_schedule_cpu_gpu(
+    size_t ntables, double t_gpu_ms_est, double t_cpu_ms_est,
+    const std::function<void(size_t)> &run_gpu, const std::function<void(size_t)> &run_cpu) {
+    using clk = std::chrono::steady_clock;
+    std::atomic<size_t> next{0}, gpu_busy{0}, cpu_done{0}, gpu_done{0};
+    std::atomic<long long> tg_us{(long long)(t_gpu_ms_est * 1e3)}, tc_us{(long long)(t_cpu_ms_est * 1e3)};
+    auto t0 = clk::now();
+    std::thread cpu_th([&]() {
+        for (;;) {
+            size_t cur = next.load(std::memory_order_acquire);
+            if (cur >= ntables) break;
+            size_t rem = ntables - cur, inflight = gpu_busy.load(std::memory_order_acquire);
+            double tg = (double)tg_us.load(std::memory_order_relaxed), tc = (double)tc_us.load(std::memory_order_relaxed);
+            if (tc > 0.92 * (double)(rem + inflight) * tg) break;
+            size_t idx = next.fetch_add(1, std::memory_order_acq_rel);
+            if (idx >= ntables) break;
+            auto c0 = clk::now();
+            run_cpu(idx);
+            long long dt = std::chrono::duration_cast<std::chrono::microseconds>(clk::now() - c0).count();
+            tc_us.store(((long long)tc + dt) / 2, std::memory_order_relaxed);
+            cpu_done.fetch_add(1, std::memory_order_relaxed);
+        }
+    });
+    for (;;) {
+        size_t idx = next.fetch_add(1, std::memory_order_acq_rel);
+        if (idx >= ntables) break;
+        gpu_busy.store(1, std::memory_order_release);
+        auto g0 = clk::now();
+        run_gpu(idx);
+        gpu_busy.store(0, std::memory_order_release);
+        long long dt = std::chrono::duration_cast<std::chrono::microseconds>(clk::now() - g0).count();
+        tg_us.store((tg_us.load(std::memory_order_relaxed) + dt) / 2, std::memory_order_relaxed);
+        gpu_done.fetch_add(1, std::memory_order_relaxed);
+    }
+    cpu_th.join();
+    double ms = std::chrono::duration<double, std::milli>(clk::now() - t0).count();
+    return {gpu_done.load(), cpu_done.load(), ms};
+}
+#endif

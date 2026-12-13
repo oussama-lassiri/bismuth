@@ -159,10 +159,18 @@ fn portable<T>(ta: bool, tb: bool, m: usize, n: usize, k: usize, alpha: T, a: &[
         }
     }
 }
-/// The backend, chosen on first use: AVX2+FMA when both are detected, else the scalar reference.
+/// The backend, chosen on first use: AVX2+FMA on x86_64 when detected, else scalar reference (multi-ISA safe).
 fn ops() -> &'static ArchOps {
     static OPS: OnceLock<&'static ArchOps> = OnceLock::new();
-    OPS.get_or_init(|| if is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") { &AVX2_FMA } else { &REFERENCE })
+    OPS.get_or_init(|| {
+        #[cfg(target_arch = "x86_64")]
+        if is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") { return &AVX2_FMA }
+        &REFERENCE
+    })
+}
+/// Demand-zero growth (`calloc`) so parallel workers first-touch packed panels onto their local NUMA node.
+fn numa_grow<T: Copy + From<i8>>(v: &mut Vec<T>, need: usize) {
+    if v.len() < need { *v = Vec::new(); *v = vec![T::from(0); need]; }
 }
 /// Column-major C <- alpha*op(A)*op(B) + beta*C. Arguments are already validated by lib.rs.
 #[allow(clippy::too_many_arguments)]
@@ -634,8 +642,8 @@ fn drive<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T
         let (va, vb) = &mut *v;
         // Two buffer sets per Vec (set 1 starts sa / sb after set 0, both 64-byte aligned): block r is packed into set r % 2.
         let (sa, sb, blocks) = ((mp * MR * kb).next_multiple_of(al), (np * NR * kb).next_multiple_of(al), k.div_ceil(kb));
-        if va.len() < 2 * sa + al { va.resize(2 * sa + al, zero); }
-        if vb.len() < 2 * sb + al { vb.resize(2 * sb + al, zero); }
+        numa_grow(va, 2 * sa + al);
+        numa_grow(vb, 2 * sb + al);
         assert!(MR >= NR);
         let edge = |i: usize, j: usize| {
             if j + NR > n { Some(i / MR) }

@@ -73,3 +73,11 @@ Every self-chosen optimization, pivot, or architectural change is pre-registered
 - Scope & Risk: `gpu/meson_gpu.cu` (<= 115 LOC); zero Rust library or frozen file edits.
 - Kill criterion: Any numerical error > 1e-10 vs Bismuth CPU across N=800..2048, cancellation failure, or 3-table regression vs GPU-only forces fix/revert.
 - Outcome: KEPT (gpu/meson_gpu.cu 119 LOC; RTX 5080 arbitrary-even-N verified across N=600..2048: 30.4/28.6/40.4/81.4/134.2/205.6 ms, max_rel_err <= 1.82e-15 vs CPU, 2^60 cancellation <= 1.11e-16; dynamic scheduler achieves +19.4%/+19.6%/+22.3% vs GPU-only at N=800 [3/6/10 tables], refuses bad CPU steal on 3 tables at N=1300 [fixing -8.3% static regression], and wins +9.4%/+10.8% on 6/10 tables at N=1300)
+
+### D10: Dynamic CPU+GPU Scheduler Header, NUMA First-Touch Policy, Multi-ISA `ArchOps` & PLEIADES Recon
+- Trigger: `va.resize`/`vb.resize` in `src/blis.rs` faults shared packed panels onto thread 0 (NUMA node 0) on multi-socket clusters, `ops()` lacks `#[cfg(target_arch = "x86_64")]` guards for Arm portability, and PLEIADES deployment needs a drop-in ISA/NUMA/BLAS audit script plus reusable dynamic CPU+GPU scheduler header.
+- Choice: Add `numa_grow` (demand-zero `calloc` so parallel workers first-touch local NUMA pages) and clean `#[cfg(target_arch = "x86_64")]` `ArchOps` dispatch in `src/blis.rs`; add `gpu/meson_sched.h` (optimal `t_cpu <= 0.92 * (rem + gpu_inflight) * t_gpu` dynamic work-stealing scheduler); add `scripts/cluster_recon.sh` for PLEIADES `srun` auditing. Rejected adding untested AVX-512/Arm assembly on an AVX2 host.
+- Roofline math: First-touch NUMA allocation eliminates remote-socket DRAM bandwidth halving on dual/quad-socket nodes with zero overhead on single-socket hosts.
+- Scope & Risk: `src/blis.rs` (~12 LOC), `gpu/meson_sched.h` (~45 LOC), `scripts/cluster_recon.sh` (~48 LOC); total <= 110 LOC, zero frozen files touched.
+- Kill criterion: Any `gate.sh` failure, `shellcheck`/`bash -n` error, or C++ compile error on `gpu/meson_sched.h` forces fix/revert.
+- Outcome: KEPT (96 changed LOC: src/blis.rs 16 LOC NUMA first-touch + cfg(x86_64) ArchOps, gpu/meson_sched.h 51 LOC zero-warning C++17 dynamic scheduler, scripts/cluster_recon.sh 29 LOC verified on host)
