@@ -3461,6 +3461,36 @@ Limit the new jobs to updates with 64–128 terms. Both the initial split width 
 
 **Combined 24-core check for rows 183–184.** The same sources passed both campaigns. Relative to `903e799`, complex inversion ran at 1.220× (5/5 faster) on the five targets and 1.067× (7/10 faster) on ten separate sizes. Real factorization and solve together reached 1.028× (7/10 faster) on the five targets and 0.969× (14/20 faster) on the separate cases. For the individual cases, see `persistent/round6/report.md`. This comparison uses fresh controls and leaves the historical OpenBLAS score unchanged. Receipts and raw repetitions are in `persistent/round6/bismuth-round6.zip`.
 
+## Row 185 (MC1 control) the complete connected meson table
+
+2026-12-13, `47b112e`, same host as row 184. That build passed the gate at 118 changed lines, measuring 86.17 and 174.96 GFLOP/s at 2048³ on one core. The additional CPU comparison ran in a source export through `bench_openblas`. Initial load for the shared controls was 0.94. Library sources were unchanged.
+
+[Eq. 9 in Urrea-Niño et al.](https://arxiv.org/pdf/2603.20178#page=5) gives one negative trace for each of 21 × 21 operator pairs. We reconstructed the operator blocks on the [public Gaugefields.jl 8⁴ sample](https://github.com/akio-tomiya/Gaugefields.jl/blob/556d63fde9e7cdd75d015dcb3a5f92117a6a5d6a/samples/measurements/conf_08080808.ildg), using 200 modes per spin, a simplified Wilson operator and seven Gaussian profiles rescaled to this sample’s spectral range. Times cover contraction of precomputed matrices for a single time pair. They exclude the propagator solves and the remaining physics workflow. The Wuppertal Em1 data and production software were unavailable here.
+
+| CPU cores | Separate pairs with Bismuth (ms) | Reuse with Bismuth (ms) | Reuse with OpenBLAS (ms) | Bismuth reuse (GFLOP/s) |
+|---:|---:|---:|---:|---:|
+| 1 | 12525.59 | 701.80 | 804.22 | 84.93 |
+| 24 | 2123.70 | 181.44 | 159.09 | 328.49 |
+
+The separate control skips zero spin blocks and scales diagonal rows directly. The shared controls also compute each operator product once and combine the flattened products with a single complex matrix multiply. Rate for the two reuse implementations counts 28 complex 400 × 1600 × 400 products plus 441 complex dots of length 640,000 at eight real operations per multiply-add. The fixed useful work excludes diagonal scalings. This convention measures throughput for the same table even if the complex kernel uses fewer arithmetic instructions.
+
+Each result is the median across separations 1, 2 and 3. Each shared control used two timed samples per separation on one core and three on 24 cores after warming up. Each separate control used one full timed table per separation after warming the nine operator combinations. Package thermal throttling increased by 39 ms during the first separate 24-core run. The two remaining runs were 2123.70 and 2118.14 ms. MC1 targets at least 3× the separate rate on 24 cores and must clear the 3% tax against the stronger 328.49 GFLOP/s reuse control on those cores.
+
+## Row 186 (MC1) connected meson tables with shared operator products
+
+2026-12-13, on `47b112e`, tested tree `294d42bb1e`, starting load 1.59 before the gate. The one-file ticket adds 114 lines in `src/complex.rs`. The unmodified gate passed with `scripts/gate_mt.sh 232` (118 previously accepted lines plus 114 for this ticket, independently checked against the 120-line per-ticket limit). All 86 tests passed, with 17 kernels free of spills. One-core 2048³ measured 85.97 and 174.36 GFLOP/s for f64 and f32. The three-run medians were 85.81 and 174.57 GFLOP/s.
+
+`complex::meson_correlators` applies each diagonal, paired or crossed operator once. It writes the source products in transposed order so the final dots read contiguous memory. Workers process independent operators and then independent 4096-element sections of all the dots. Each answer combines the sections in increasing order.
+
+| Cores | Bismuth warm ms | First call ms | Useful GFLOP/s | Rate vs separate | Rate vs Bismuth reuse | OpenBLAS with MC1 schedule, warm ms |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 719.99 | 806.74 | 82.78 | 17.40× | 0.975× | 811.02 |
+| 24 | 131.46 | 238.65 | 453.37 | 16.15× | 1.380× | 98.23 |
+
+The 24-core target clears the tax against row 185’s stronger control. This routine took 2.6% more time than generic Bismuth reuse on one core. The 24-core matched OpenBLAS backend was faster. That control uses the same Bismuth outer scheduler with single-threaded OpenBLAS for the complex kernels. Row 185 used each library’s normal scheduling. The two comparisons ran in separate sessions, with the same machine and inputs. The temperature counters recorded brief throttling during several 24-core runs. The workspace holds 411.21 MiB per active call for these dimensions, excluding input blocks and internal BLAS buffers.
+
+Three time separations, 441 entries each. The largest relative Frobenius difference against dense reference results was 4.78e-16, with a worst entrywise relative difference of 3.21e-13. After diagonal normalization and retaining the leading eight directions at separation two, relative differences in the small generalized eigenvalues stayed below 2.2e-13. These are consistency checks on one sample. They do not measure spectroscopy errors. Additional malformed input, reuse, concurrency and exact arithmetic probes passed on one and eight workers. The standalone Rust demo passed without OpenBLAS. The independent audit found no safety blocker. The scripts, input hashes, measurements and checks are in `persistent/meson`.
+
 ## Killed hypotheses
 
 - Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.

@@ -643,6 +643,74 @@ fn gemm3m<T>(real: Real<T>, scratch: &'static std::thread::LocalKey<RefCell<Vec<
     });
 }
 
+/// One meson operator acting on two equal blocks of spin and spatial modes, of total dimension `n = 2h`.
+#[derive(Clone, Copy, Debug)]
+pub enum MesonOp<'a> {
+    /// The `n` real entries of `diag(d)`.
+    Diagonal(&'a [f64]),
+    /// `[[H, 0], [0, H]]` with `H` complex `h x h` column-major (`h * h` entries).
+    Paired(&'a [[f64; 2]]),
+    /// `[[0, H], [-H, 0]]` with `H` as in `Paired`.
+    Cross(&'a [[f64; 2]]),
+}
+const CHUNK: usize = 4096; // trace-index elements per final-stage product
+/// Compute the connected meson table `out[i + sink.len() * j] = -Tr((sink[i] * forward) * (source[j] * reverse))` for every sink `i`
+/// and source `j`, full complex (no conjugation, no factor 2). `forward` and `reverse` are `n x n` complex column-major.
+/// Each operator is applied once (`U_i = sink_i F`, `W_j = (source_j R)^T`, using [`zgemm`] or row scaling), then
+/// every pair is one dot over the `n^2` trace index in chunks of at most 4096 elements,
+/// summed in increasing chunk order. Floating-point results can differ from a single continuous dot.
+///
+/// `work` is caller-owned scratch, grown only (never shrunk) to `(sink.len() + source.len()) * n^2 + ceil(n^2 / 4096) *
+/// sink.len() * source.len()` elements (16 bytes each). Its contents on entry and return are unspecified. If either bank
+/// is empty the arguments are still validated, then nothing is written.
+///
+/// # Panics
+/// If `n` is zero or odd, `forward` or `reverse` is not exactly `n * n` long, a `Diagonal` is not `n` long, a `Paired` or
+/// `Cross` is not `(n / 2)^2` long, `out.len() != sink.len() * source.len()`, or any size computation overflows `usize`.
+pub fn meson_correlators(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forward: &[[f64; 2]], reverse: &[[f64; 2]],
+                         work: &mut Vec<[f64; 2]>, out: &mut [[f64; 2]]) {
+    use MesonOp::{Cross, Diagonal, Paired};
+    assert!(n > 0 && n % 2 == 0, "meson_correlators: n = {n} must be even and positive");
+    let (h, nn, (s, t)) = (n / 2, n.checked_mul(n).expect("n * n overflows"), (sink.len(), source.len()));
+    assert!(forward.len() == nn && reverse.len() == nn, "meson_correlators: forward and reverse must hold n * n entries");
+    for op in sink.iter().chain(source) {
+        let (len, want) = match *op { Diagonal(d) => (d.len(), n), Paired(m) | Cross(m) => (m.len(), h * h) };
+        assert!(len == want, "meson_correlators: operator has {len} entries, expected {want}");
+    }
+    let pairs = s.checked_mul(t).filter(|&p| p == out.len()).expect("meson_correlators: out.len() != sink.len() * source.len()");
+    let ops = (s + t).checked_mul(nn).expect("operator scratch size overflows");
+    let need = nn.div_ceil(CHUNK).checked_mul(pairs).and_then(|p| p.checked_add(ops)).expect("scratch size overflows");
+    if pairs == 0 { return; }
+    if work.len() < need { work.resize(need, [0.; 2]); }
+    let (ops, parts) = work[..need].split_at_mut(ops);
+    let big = s.saturating_add(t).saturating_mul(nn) >= 1 << 14; // below this the pool costs more than it saves
+    each(big, ops.chunks_mut(nn), |q, dst| { // sink blocks U_i = A F, then source blocks W_j = (B R)^T, in place
+        let (op, sunk) = if q < s { (sink[q], true) } else { (source[q - s], false) };
+        match op {
+            Diagonal(d) => for (k, o) in dst.iter_mut().enumerate() {
+                let (x, w) = if sunk { (forward[k], d[k % n]) } else { (reverse[k % n * n + k / n], d[k / n]) };
+                *o = [w * x[0], w * x[1]];
+            },
+            Paired(m) | Cross(m) => for blk in 0..2 { // Cross swaps the two row blocks and negates the second one
+                let (src, alpha) = if matches!(op, Cross(_)) { (1 - blk, if blk == 0 { 1. } else { -1. }) } else { (blk, 1.) };
+                if sunk { zgemm(Layout::ColMajor, CTranspose::NoTrans, CTranspose::NoTrans, h, n, h, [alpha, 0.], m, h,
+                                &forward[src * h..], n, [0.; 2], &mut dst[blk * h..], n) }
+                else { zgemm(Layout::ColMajor, CTranspose::Trans, CTranspose::Trans, n, h, h, [alpha, 0.], &reverse[src * h..], n,
+                             m, h, [0.; 2], &mut dst[blk * n * h..], n) }
+            },
+        }
+    });
+    let (u, w) = (&*ops).split_at(s * nn);
+    each(big, parts.chunks_mut(pairs), |q, p| { // partial[i + s * j] = sum over this chunk of U_i[x] * W_j[x]
+        let (c0, len) = (q * CHUNK, CHUNK.min(nn - q * CHUNK));
+        zgemm(Layout::ColMajor, CTranspose::Trans, CTranspose::NoTrans, s, t, len, [1., 0.], &u[c0..], nn, &w[c0..], nn, [0.; 2], p, s);
+    });
+    for (x, o) in out.iter_mut().enumerate() {
+        let sum = parts.chunks(pairs).fold([0.; 2], |a, p| [a[0] + p[x][0], a[1] + p[x][1]]);
+        *o = [-sum[0], -sum[1]];
+    }
+}
+
 #[test]
 fn upper_product_preserves_range_and_packed_boundaries() {
     use CTranspose::NoTrans;
@@ -932,4 +1000,50 @@ fn one_worker_plane_lanes_and_range() {
         zgemm(Layout::ColMajor,NoTrans,NoTrans,m,n,k,[-1.,0.],&a,la,&b,lb,[1.,0.],&mut c,lc);
         assert_eq!(c[0],[-1.,-2f64.powi(-64)]);
     });
+}
+#[test]
+fn meson_table_matches_dense_traces() {
+    use MesonOp::{Cross, Diagonal, Paired};
+    let (n, h) = (66, 33); // n^2 = 4356 > CHUNK: two chunks, the second ragged
+    let fill = |len: usize, s: usize| -> Vec<[f64; 2]> { (0..len).map(|i| [((i * 7 + s * 13) % 29) as f64 / 14. - 1., ((i * 11 + s * 5) % 31) as f64 / 15. - 1.]).collect() };
+    let (f, r, d, d2) = (fill(n * n, 1), fill(n * n, 2), fill(n, 3).iter().map(|v| v[0]).collect::<Vec<_>>(), fill(n, 4).iter().map(|v| v[1]).collect::<Vec<_>>());
+    let (p, c, e) = (fill(h * h, 5), fill(h * h, 6), fill(h * h, 7));
+    let (sink, source) = ([Diagonal(&d), Paired(&p), Cross(&c)], [Cross(&e), Diagonal(&d2)]);
+    let dense = |op: &MesonOp| { // naive dense n x n operator
+        let mut m = vec![[0.; 2]; n * n];
+        match *op {
+            Diagonal(d) => for i in 0..n { m[i * (n + 1)] = [d[i], 0.] },
+            Paired(x) | Cross(x) => for (k, v) in x.iter().enumerate() {
+                let (i, j) = (k % h, k / h);
+                if matches!(op, Paired(_)) { m[i + n * j] = *v; m[h + i + n * (h + j)] = *v }
+                else { m[i + n * (h + j)] = *v; m[h + i + n * j] = [-v[0], -v[1]] }
+            },
+        }
+        m
+    };
+    let mul = |a: &[[f64; 2]], b: &[[f64; 2]]| {
+        let mut c = vec![[0.; 2]; n * n];
+        for j in 0..n { for k in 0..n { for i in 0..n {
+            let (x, y) = (a[i + n * k], b[k + n * j]);
+            c[i + n * j][0] += x[0] * y[0] - x[1] * y[1]; c[i + n * j][1] += x[0] * y[1] + x[1] * y[0];
+        } } }
+        c
+    };
+    let u: Vec<_> = sink.iter().map(|o| mul(&dense(o), &f)).collect();
+    let v: Vec<_> = source.iter().map(|o| mul(&dense(o), &r)).collect();
+    let (mut work, mut got, mut again) = (vec![[f64::NAN; 2]; 3], vec![[0.; 2]; 6], vec![[1.; 2]; 6]);
+    meson_correlators(n, &sink, &source, &f, &r, &mut work, &mut got);
+    let len = work.len();
+    meson_correlators(n, &sink, &source, &f, &r, &mut work, &mut again); // dirty, reused scratch
+    assert!(work.len() == len && got == again);
+    for (j, v) in v.iter().enumerate() { for (i, u) in u.iter().enumerate() {
+        let mut want = [0.; 2];
+        for q in 0..n { for p in 0..n {
+            let (x, y) = (u[p + n * q], v[q + n * p]);
+            want[0] -= x[0] * y[0] - x[1] * y[1]; want[1] -= x[0] * y[1] + x[1] * y[0];
+        } }
+        let g = got[i + 3 * j];
+        assert!((g[0] - want[0]).abs() + (g[1] - want[1]).abs() < 1e-9 * (1. + want[0].abs() + want[1].abs()), "{i},{j}: {g:?} vs {want:?}");
+    } }
+    meson_correlators(n, &sink, &[], &f, &r, &mut work, &mut []); // empty bank: no-op
 }
