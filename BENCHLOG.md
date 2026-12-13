@@ -3555,6 +3555,14 @@ On the row 190 workload, 24 physical CPU cores and an empty workspace, the first
 
 When capacity is insufficient the library releases the old workspace and requests a fresh zeroed vector. On this host the compiler emits calloc, which lets multiple workers touch pages for the first time. Other allocators may clear memory immediately. Existing buffers with enough capacity are retained. The complete one- and six-table outputs match the control byte for byte. The six-table wrapper failed after writing all samples when its script was edited during execution. The separate verifier recomputed both medians from all 24 records and checked every saved table. See `persistent/stream/cold`, `sixcold`, `logs/MC7-meson.dis` and `receipt/P-MC7.*`.
 
+## Row 192 (MC8) separate packing for the two operator banks
+
+2026-12-13 on `414e4a0`, tested tree `abd8fe60b6`, load 2.47. One file, `src/complex.rs`, +15/−9. Frozen gate and `scripts/gate_mt.sh 477` passed (459 cumulative lines, 88 tests, 17 spill-free kernel checks). One-core 2048³ measured 86.18 and 174.61 GFLOP/s for f64 and f32. The three-run medians were 86.05 and 174.61.
+
+On row 190's 21×21 connected table at n=800 on 24 physical CPU cores, the median repeated time fell from 79.416 to 74.912 ms (795.63 useful GFLOP/s), a 6.01% throughput gain against an interleaved MC7 control. MC8 won all three rounds. The first call took 127.440 against 128.777 ms. Median process peak fell from 587.7 to 580.4 MiB. The caller still needs 411.2 MiB. Each round is a fresh process with one cold and three repeated samples. Every saved table matches the previous regular CPU implementation byte for byte.
+
+Each group now packs the propagator for its own side only. A single scratch buffer serves both sides. The first part of each sum overwrites its tile. Empty dense sides keep the general route. Extra tests covered one, eight and sixteen available CPUs, including uneven batches, one-sided banks, exceptional values, cancellation, and dirty scratch. See `persistent/stream/allocation`, `qa/Pair8.boundary*` and `receipt/P-Pair8.*`.
+
 ## Killed hypotheses
 
 - Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.

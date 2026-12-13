@@ -661,7 +661,9 @@ const NC: usize = 204; const GP: usize = 2; const NB: usize = 16; // JC slab col
 /// last PC the same IC job combines its tiles and stores them into its own disjoint slices of the operator's `dst` (`U = op F` for
 /// sinks, `W = (op R)^T` for sources), so no separate scatter pass runs over cold memory: bit for bit what two serial
 /// [`zgemm`] calls give. Returns false, `ops` unspecified, if any entry read is NaN or above 1e100 (the caller reruns MC1).
-/// Caller: AVX2/FMA, h in 256..=512, h % 8 == 0, so every size here is small. The shared `bp` and `sc` are freed on return. Each
+/// Batches never mix sides (sinks, then sources, original order kept), so each packs only its own bank into two sets of `bp`; `sc` is
+/// sized once for the larger batch and reused. With dense operators on one side only it returns false (general path). Caller:
+/// AVX2/FMA, h in 256..=512, h % 8 == 0, so every size here is small. The shared `bp` and `sc` are freed on return. Each
 /// job uses at most 144 KiB of A planes. The shared thread-local S64 buffer can retain more.
 fn meson_fast(h: usize, n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forward: &[[f64; 2]], reverse: &[[f64; 2]],
               ops: &mut [[f64; 2]]) -> bool {
@@ -673,9 +675,13 @@ fn meson_fast(h: usize, n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], 
         let op = if q < s { sink[q] } else { source[q - s] };
         if let Paired(m) | Cross(m) = op { meta.push((q < s, matches!(op, Cross(_)), m)); dsts.push(d) }
     }
-    let mut bp = vec![0.; 4 * (NC / 6) * 18 * kg]; // set 2 * bank + half, panel jp, plane, (l, jj) at 6l + jj
-    for (meta, dsts) in meta.chunks(NB).zip(dsts.chunks_mut(NB)) {
-        let Some(mut sc) = meta.len().checked_mul(ng * CH).map(|len| vec![0.; len]) else { return false };
+    let split = meta.partition_point(|m| m.0); // sinks first: batches never mix sides, so each packs one bank
+    if split == 0 || split == meta.len() { return false } // one side only: the general path checks both propagators
+    let Some(mut sc) = split.min(NB).max((meta.len() - split).min(NB)).checked_mul(ng * CH).map(|len| vec![0.; len]) else { return false };
+    let mut bp = vec![0.; 2 * (NC / 6) * 18 * kg]; // set half of the batch's side, panel jp, plane, (l, jj) at 6l + jj
+    let (dl, dr) = dsts.split_at_mut(split);
+    for (meta, dsts) in meta[..split].chunks(NB).zip(dl.chunks_mut(NB)).chain(meta[split..].chunks(NB).zip(dr.chunks_mut(NB))) {
+        let (bank, sc) = (if meta[0].0 { forward } else { reverse }, &mut sc[..meta.len() * ng * CH]); // PC = 0 tiles start at beta 0
         for j0 in (0..n).step_by(NC) {
             let (w, spn) = (NC.min(n - j0), NC.min(n - j0).div_ceil(6));
             // Per IC job, its exclusive part of this slab of dst: sink [2 * column + block] = its rows, source [8 * rows * block + row] = the slab columns.
@@ -689,15 +695,15 @@ fn meson_fast(h: usize, n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], 
             for k0 in (0..h).step_by(kg) {
                 let kk = kg.min(h - k0);
                 if bad.load(Relaxed) { return false } // a miss: stop early
-                each(true, bp[..4 * spn * 18 * kk].chunks_mut(18 * kk), |q, pan| { // pack B for this slab and group
-                    let (m, r0, jp) = (if q / spn < 2 { forward } else { reverse }, q / spn % 2 * h + k0, q % spn);
+                each(true, bp[..2 * spn * 18 * kk].chunks_mut(18 * kk), |q, pan| { // pack B for this slab and group
+                    let (m, r0, jp) = (bank, q / spn * h + k0, q % spn);
                     for jj in 0..6 { for l in 0..kk { // missing columns of the last panel are zero
                         let [re, im] = if j0 + 6 * jp + jj < n { m[r0 + l + n * (j0 + 6 * jp + jj)] } else { [0.; 2] };
                         if !(re.abs() <= 1e100 && im.abs() <= 1e100) { bad.store(true, Relaxed) }
                         (pan[6 * l + jj], pan[6 * kk + 6 * l + jj], pan[12 * kk + 6 * l + jj]) = (re, im, re + im);
                     } }
                 });
-                let bp = &bp[..4 * spn * 18 * kk];
+                let bp = &bp[..2 * spn * 18 * kk];
                 each(true, sc.chunks_mut(CH).zip(views.iter_mut()), |q, (t, vw)| { // IC job: operator q / ng, rows g * 16.. of H
                     let ((sunk, cross, hm), g, rows) = (meta[q / ng], q % ng, GP.min(h / 8 - q % ng * GP));
                     S64.with(|cell| {
@@ -711,7 +717,7 @@ fn meson_fast(h: usize, n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], 
                         bad.fetch_or(!ok, Relaxed);
                         for blk in 0..2 { // Cross swaps the two row blocks and negates the second one
                             let (src, a) = if cross { (1 - blk, if blk == 0 { 1. } else { -1. }) } else { (blk, 1.) };
-                            let b = &bp[(2 * !sunk as usize + src) * spn * 18 * kk..];
+                            let b = &bp[src * spn * 18 * kk..];
                             for p in 0..3 { for jp in 0..spn { for x in 0..rows {
                                 let tile = &mut t[(((blk * spn + jp) * GP + x) * 3 + p) * 48..][..48];
                                 let (pa, pb) = (&ap[(x * 3 + p) * 8 * kk..][..8 * kk], &b[(jp * 3 + p) * 6 * kk..][..6 * kk]);
@@ -807,7 +813,7 @@ fn meson_trace(s: usize, t: usize, len: usize, u: &[[f64; 2]], w: &[[f64; 2]], l
 /// `work` is caller-owned scratch, grown only (never shrunk) to `(sink.len() + source.len()) * n^2 + ceil(n^2 / 4096) *
 /// sink.len() * source.len()` elements (16 bytes each). Its contents on entry and return are unspecified. If either bank
 /// is empty the arguments are still validated, then nothing is written. With 16+ threads, `n` in 512..=1024 divisible by 16 and at least
-/// eight operators per bank, it also allocates shared packed planes and slab scratch, up to about 70 MB at n = 800, freed on return.
+/// eight operators per bank, it also allocates shared packed planes and slab scratch, up to about 65 MB at n = 800 with NB = 16 (bp and sc, excluding worker scratch), freed on return.
 /// A job uses up to 144 KiB for packed operator planes. Worker scratch can retain more capacity.
 ///
 /// # Panics
