@@ -5,6 +5,12 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-13 · Reproducible comparison with CPU and accelerator alternatives
+
+The accepted CPU code is `578a042` on `astra-interim`. The joint measurements and the spin and CUDA experiments are separate from that library. The supplemental section after row 187 records the times. The user-facing package is `persistent/physics/bismuth-physics.zip` (SHA-256 `6f779f3871e3422a6a9123d0d2adafe258060081402c41d76f56f786b68a135f`). Read `physics/assessment.md` and `physics/README.md` in the archive. The first reconstruction shared a Cargo cache across distinct implementations with identical crate coordinates. The final package isolates them, checks symbols and reproduces all eight output files with both the supplied programs and fresh Rust builds. See `persistent/physics/kit.log`. No external distribution or deployment.
+
+The useful finding for a production comparison is the smaller transfer for the 21-operator basis, with the adjoint, profile and reverse-direction assumptions explicit. The fastest local six-table result used Intel and NVIDIA. Bismuth won the experimental one-core spin comparison. Keep the spin shortcut opt-in and reference-checked because `guard.py` exhibits cancellation even on a valid block. One public gauge field cannot establish production performance. The next decisive evidence would be the group's own prescribed data and code on the same hardware, with time spent on this stage measured separately and in the full pipeline.
+
 ## 2026-12-13 · Shared meson input panels
 
 Row 187 records the accepted MC2b revision on astra-interim. Its tested tree is `7344cb955c`. Both gate stages and the numerical checks passed. On the reconstructed 21 × 21 workload, 24-core time fell from 130.53 to 112.73 ms, with 634 MiB peak process memory. The paired OpenBLAS control still finished in 100.03 ms. The two packing attempts are closed.
