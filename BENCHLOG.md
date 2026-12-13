@@ -3595,6 +3595,14 @@ The row 193 connected table (n=800, 21×21, 24 physical CPU cores) took 64.111, 
 
 Each worker now completes both balanced reductions into a private tile before writing its results. This removes the shared partial-product array. The three tables matched the previous implementation byte for byte. Additional checks at 1, 8 and 16 CPUs exercised partial panels, cancellation and fallback. See `persistent/flow/local24`, `qa/Local.boundary*` and `receipt/P-Local.*`. Two preliminary runs were interrupted by edits to the scratch launch scripts. The timing campaign above used the final scripts and fresh output paths.
 
+## Row 195 (MC10) compact connected tables on mid-sized CPU pools
+
+2026-12-13 on `95c0bf4`, tested tree `5b311dc419`, initial load 1.86. One file, `src/complex.rs`, +8/−4. Frozen gate and `scripts/gate_mt.sh 562` passed (554 cumulative lines, 89 tests, 17 spill-free kernel checks). One-core 2048³ measured 86.17 and 175.00 GFLOP/s for f64 and f32. The three-run medians were 86.17 and 174.80. Bismuth led on 24/26 throughput rows.
+
+The 21×21 connected table (n=800, eight performance cores) took 92.566, 96.066, 92.924 ms. The median of 92.924 ms gives 641.41 useful GFLOP/s, 34.37% more tables/s than the MC9 control at 124.861 ms. Control round medians were 122.849, 159.829, 124.861 ms. The same scheduler around oneMKL and OpenBLAS took 120.031 and 122.928 ms respectively. The three input tables matched the preceding results bit for bit.
+
+For qualifying diagonal banks the compact schedule now starts at four threads. The ordinary dense schedule retains its 16-thread threshold. On four performance cores measured time went from 195.831 to 188.932 ms against e3694af. At n=800 the workspace probe used 411.2 MiB on one core and 274.5 MiB on four and eight. The 1-, 4-, 8- and 16-core ordered probes matched the prior implementation. Measurements are in `persistent/flow/eight`, `four`, `qa/Wide*` and `receipt/P-Wide.*`. The last eight-core round ran in a separate invocation with the same method rotation after the launcher exited between rounds.
+
 ## Killed hypotheses
 
 - Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.

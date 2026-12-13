@@ -841,7 +841,7 @@ fn trace_with(s: usize, t: usize, len: usize, u: &[[f64; 2]], w: &[[f64; 2]], ld
 /// on entry and return are unspecified. Empty banks still require valid inputs and leave the output untouched.
 ///
 /// The packed path requires AVX2/FMA, `n` in 512..=1024 divisible by 16 and at least eight operators per bank.
-/// It can run with 16+ threads. Shared packed panels
+/// It can run with 4+ threads for compact diagonal banks and 16+ threads otherwise. Shared packed panels
 /// use at most 5.1 MB excluding output views. Each worker uses up to 192 KiB of packed operator planes and
 /// a 2.25 KiB tile buffer. Reusable worker scratch can retain more capacity.
 ///
@@ -862,9 +862,13 @@ pub fn meson_correlators(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>],
     let ops = (s + t).checked_mul(nn).expect("operator scratch size overflows");
     let need = nn.div_ceil(CHUNK).checked_mul(pairs).and_then(|p| p.checked_add(ops)).expect("scratch size overflows");
     if pairs == 0 { return; }
-    let wide = crate::pool::threads() >= 16 && (256..=512).contains(&h) && h % 8 == 0
-        && is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma");
-    if wide && meson_compact(n, sink, source, forward, reverse, work, out) { return } // MC6; on a decline nothing was written to out
+    // MC10 thresholds: compact diagonal handling at >= COMPACT_THREADS, ordinary packed meson_fast only at >= FAST_THREADS.
+    const COMPACT_THREADS: usize = 4;
+    const FAST_THREADS: usize = 16;
+    let (threads, avx) = (crate::pool::threads(), is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma"));
+    let guard = (256..=512).contains(&h) && h % 8 == 0 && avx; // shared by both thresholds
+    let wide = threads >= FAST_THREADS && guard;
+    if threads >= COMPACT_THREADS && guard && meson_compact(n, sink, source, forward, reverse, work, out) { return } // MC6; on a decline nothing was written to out
     grow_meson(work, need);
     let (ops, parts) = work[..need].split_at_mut(ops);
     let big = s.saturating_add(t).saturating_mul(nn) >= 1 << 14; // below this the pool costs more than it saves
