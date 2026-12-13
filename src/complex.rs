@@ -738,6 +738,66 @@ fn meson_fast(h: usize, n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], 
     }
     !bad.into_inner()
 }
+/// MC3 (private) trace product `p[i + s * j] = sum over x < len of u[x + ld * i] * w[x + ld * j]`, bit for bit the serial Trans/NoTrans
+/// [`zgemm`] (alpha 1, beta 0) on finite data: K in TILE parts, in each the real driver's balanced K groups (at most 384), 3M planes of
+/// 8-row (U) and 6-column (W) panels packed straight from the banks, absent lanes zero, private 8 x 6 tiles kept across the groups
+/// (beta 0, then 1), one recombination per part onto +0 sums and, for two parts, zgemm's unit epilogue. Returns false, `p` untouched,
+/// off its shape (AVX2/FMA, s and t in 8..=32, len in 256..=CHUNK) or if a component read is NaN or above 1e145 in magnitude: accepted
+/// plane products stay below 4e290 * 4096 < MAX / 8, where zgemm takes this route too. Scratch is S64, released before returning.
+fn meson_trace(s: usize, t: usize, len: usize, u: &[[f64; 2]], w: &[[f64; 2]], ld: usize, p: &mut [[f64; 2]]) -> bool {
+    static Z: [[f64; 2]; 384] = [[0.; 2]; 384]; // what the lanes past the last operator read
+    if !((8..=32).contains(&s) && (8..=32).contains(&t) && (256..=CHUNK).contains(&len)
+        && is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")) { return false }
+    let (sp, tp) = (s.div_ceil(8), t.div_ceil(6));
+    S64.with_borrow_mut(|sc| {
+        let need = 1152 * (8 * sp + 6 * tp) + 240 * sp * tp; // one K group of U and W planes, then per tile 3 planes and (re, im) sums
+        if sc.len() < need { sc.resize(need, 0.) }
+        let (ap, rest) = sc[..need].split_at_mut(9216 * sp);
+        let (bp, tiles) = rest.split_at_mut(6912 * tp);
+        let (tiles, mut ok) = (tiles.as_chunks_mut::<240>().0, true);
+        for part in (0..len).step_by(TILE) {
+            let kp = TILE.min(len - part);
+            let kg = kp.div_ceil(kp.div_ceil(384));
+            for k0 in (0..kp).step_by(kg) {
+                let (kk, x0) = (kg.min(kp - k0), part + k0);
+                for (q, pan) in bp[..18 * kk * tp].chunks_mut(18 * kk).enumerate() { // panel q, plane c, (l, j) at 6 * (c * kk + l) + j
+                    let ln: [&[[f64; 2]]; 6] = std::array::from_fn(|j| if 6 * q + j < t { &w[x0 + ld * (6 * q + j)..][..kk] } else { &Z[..kk] });
+                    let (re, rest) = pan.as_chunks_mut::<6>().0.split_at_mut(kk);
+                    let (im, sum) = rest.split_at_mut(kk);
+                    for (l, ((re, im), sum)) in re.iter_mut().zip(im).zip(sum).enumerate() {
+                        let v: [[f64; 2]; 6] = std::array::from_fn(|j| ln[j][l]);
+                        for j in 0..6 { ok &= (v[j][0].abs() <= 1e145) & (v[j][1].abs() <= 1e145); (re[j], im[j], sum[j]) = (v[j][0], v[j][1], v[j][0] + v[j][1]) }
+                    }
+                }
+                for (q, pan) in ap[..24 * kk * sp].chunks_mut(24 * kk).enumerate() { // panel q, plane c, (l, i) at 8 * (c * kk + l) + i
+                    let ln: [&[[f64; 2]]; 8] = std::array::from_fn(|i| if 8 * q + i < s { &u[x0 + ld * (8 * q + i)..][..kk] } else { &Z[..kk] });
+                    let (re, rest) = pan.as_chunks_mut::<8>().0.split_at_mut(kk);
+                    let (im, sum) = rest.split_at_mut(kk);
+                    for (l, ((re, im), sum)) in re.iter_mut().zip(im).zip(sum).enumerate() {
+                        let v: [[f64; 2]; 8] = std::array::from_fn(|i| ln[i][l]);
+                        for i in 0..8 { ok &= (v[i][0].abs() <= 1e145) & (v[i][1].abs() <= 1e145); (re[i], im[i], sum[i]) = (v[i][0], v[i][1], v[i][0] + v[i][1]) }
+                    }
+                }
+                if !ok { return false } // out of range: nothing was published
+                for c in 0..3 { for (q, tile) in tiles.iter_mut().enumerate() { // plane c, tile q: W panel q / sp (JR), U panel q % sp (IR)
+                    let (pa, pb) = (&ap[(q % sp * 3 + c) * 8 * kk..][..8 * kk], &bp[(q / sp * 3 + c) * 6 * kk..][..6 * kk]);
+                    // SAFETY: AVX2/FMA detected above. pa holds 8kk and pb 6kk packed doubles (checked slices), and tile[48c..][..48] is
+                    // an exclusive 8x6 block with ldc 8. k0 > 0 accumulates onto this part's earlier groups; beta 0 never reads it.
+                    unsafe { crate::ukr::bismuth_ukr_f64_8x6(kk, pa.as_ptr(), pb.as_ptr(), tile[48 * c..][..48].as_mut_ptr(), 8, 1., (k0 > 0) as u8 as f64) }
+                } }
+            }
+            for v in tiles.iter_mut() { for e in 0..48 { // this part's planes (p1, p2, p3) join the (re, im) sums, +0 before the first
+                let (re, im, old) = (v[e] - v[48 + e], v[96 + e] - v[e] - v[48 + e], if part == 0 { [0.; 2] } else { [v[144 + e], v[192 + e]] });
+                (v[144 + e], v[192 + e]) = (old[0] + (1. * re - 0. * im), old[1] + (1. * im + 0. * re));
+            } }
+        }
+        for (x, o) in p[..s * t].iter_mut().enumerate() { // publish only the live cells; two parts take zgemm's epilogue
+            let (v, e) = (&tiles[x / s / 6 * sp + x % s / 8], x / s % 6 * 8 + x % s % 8);
+            *o = if len > TILE { [0. + (1. * v[144 + e] - 0. * v[192 + e]), 0. + (1. * v[192 + e] + 0. * v[144 + e])] } else { [v[144 + e], v[192 + e]] };
+        }
+        true
+    })
+}
 /// Compute the connected meson table `out[i + sink.len() * j] = -Tr((sink[i] * forward) * (source[j] * reverse))` for every sink `i`
 /// and source `j`, full complex (no conjugation, no factor 2). `forward` and `reverse` are `n x n` complex column-major.
 /// Each operator is applied once (`U_i = sink_i F`, `W_j = (source_j R)^T`, using [`zgemm`] or row scaling), then
@@ -793,6 +853,7 @@ pub fn meson_correlators(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>],
     let (u, w) = (&*ops).split_at(s * nn);
     each(big, parts.chunks_mut(pairs), |q, p| { // partial[i + s * j] = sum over this chunk of U_i[x] * W_j[x]
         let (c0, len) = (q * CHUNK, CHUNK.min(nn - q * CHUNK));
+        if n >= 256 && meson_trace(s, t, len, &u[c0..], &w[c0..], nn, p) { return } // MC3; when it declines, p is untouched
         zgemm(Layout::ColMajor, CTranspose::Trans, CTranspose::NoTrans, s, t, len, [1., 0.], &u[c0..], nn, &w[c0..], nn, [0.; 2], p, s);
     });
     for (x, o) in out.iter_mut().enumerate() {
@@ -1165,4 +1226,42 @@ fn meson_fast_stage_matches_zgemm_bitwise() {
     let (mut big, mut nan) = (f.clone(), m[0].clone()); (big[7][0], nan[5][1]) = (2e100, f64::NAN);
     assert!(!meson_fast(h, n, &sink, &source, &big, &r, &mut got)); // bank out of range
     assert!(!meson_fast(h, n, &[Paired(&nan), Diagonal(&d), Cross(&m[1])], &source, &f, &r, &mut got)); // operator out of range
+}
+#[test]
+fn meson_trace_matches_zgemm_bitwise() {
+    use {CTranspose::{NoTrans, Trans}, Layout::ColMajor};
+    if !(is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")) { return }
+    let same = |a: &[[f64; 2]], b: &[[f64; 2]]| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (0..2).all(|k| x[k].to_bits() == y[k].to_bits()));
+    let fill = |ld: usize, cols: usize, len: usize, m: usize| -> Vec<[f64; 2]> { (0..cols * ld).map(|i| if i % ld >= len { [f64::NAN; 2] } // never read
+        else if i % 13 == m { [0., -0.] } // exact zeros, then im spread over 2^-18..2^18
+        else { [((i * 7 + m * 13) % 29) as f64 / 14. - 1., (((i * 11 + m * 5) % 31) as f64 / 15. - 1.) * 2f64.powi((i % 5 * 9) as i32 - 18)] }).collect() };
+    // One group, six groups, then tails of one and three groups. The last case has two full parts and two live columns in its last W panel.
+    crate::pool::run(1, &|| for (s, t, len) in [(8, 8, 256), (16, 12, 2048), (13, 11, 2049), (9, 31, 2830), (32, 32, 4096)] {
+        let (ld, h) = (len + 3, 2f64.powi(400));
+        let (mut u, mut w, mut want, mut got) = (fill(ld, s, len, 1), fill(ld, t, len, 2), vec![[f64::NAN; 2]; s * t], vec![[f64::NAN; 2]; s * t]);
+        if len > TILE { // both parts hold terms near 2^800 that cancel across the cut at 2048, and inside the first part
+            (u[3 * ld + TILE - 1], u[3 * ld + TILE], w[2 * ld + TILE - 1], w[2 * ld + TILE]) = ([h, h], [-h, -h], [h, -h], [h, -h]);
+            (u[5 * ld + 7], u[5 * ld + 400], w[4 * ld + 7], w[4 * ld + 400]) = ([h, 0.], [0., h], [-h, h], [h, h]);
+        }
+        zgemm(ColMajor, Trans, NoTrans, s, t, len, [1., 0.], &u, ld, &w, ld, [0.; 2], &mut want, s);
+        S64.with_borrow_mut(|sc| sc.fill(f64::NAN)); // dirty scratch and output
+        assert!(meson_trace(s, t, len, &u, &w, ld, &mut got) && same(&got, &want), "{s} x {t}, len {len}");
+        for (side, bad) in [(0, 1.1e145), (1, -1.1e145), (0, f64::NAN), (1, f64::NAN)] { // a miss in the last group: declined before any write
+            let (mut u, mut w) = (u.clone(), w.clone());
+            if side == 0 { u[(s - 1) * ld + len - 1][1] = bad } else { w[(t - 1) * ld + len - 1][0] = bad }
+            assert!(!meson_trace(s, t, len, &u, &w, ld, &mut got) && same(&got, &want), "{s} x {t}, len {len}: {bad}");
+        }
+        assert!(!meson_trace(7, t, len, &u, &w, ld, &mut got) && !meson_trace(s, t, 255, &u, &w, ld, &mut got) && same(&got, &want)); // off shape
+    });
+    // The call site: 16 full chunks and a ragged one of 1028, each partial left in `work` against zgemm on that chunk of the stored banks.
+    let (n, nn) = (258, 258 * 258);
+    let d: Vec<Vec<f64>> = (0..16).map(|q| (0..n).map(|i| ((i * 3 + q * 7) % 11) as f64 / 4. - 1.25).collect()).collect();
+    let (ops, f, mut work, mut out) = (d.iter().map(|d| MesonOp::Diagonal(d)).collect::<Vec<_>>(), fill(nn, 1, nn, 3), vec![], vec![[0.; 2]; 64]);
+    meson_correlators(n, &ops[..8], &ops[8..], &f, &f, &mut work, &mut out);
+    let (uw, parts) = work.split_at(16 * nn);
+    crate::pool::run(1, &|| for (q, p) in parts.chunks(64).enumerate() {
+        let (c0, mut want) = (q * CHUNK, vec![[0.; 2]; 64]);
+        zgemm(ColMajor, Trans, NoTrans, 8, 8, CHUNK.min(nn - c0), [1., 0.], &uw[c0..], nn, &uw[8 * nn + c0..], nn, [0.; 2], &mut want, 8);
+        assert!(same(p, &want), "chunk {q}");
+    });
 }
