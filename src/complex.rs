@@ -510,7 +510,7 @@ fn gemm3m<T>(real: Real<T>, scratch: &'static std::thread::LocalKey<RefCell<Vec<
     // independent column ranges of all three planes *after* the full range check.
     let by_rows = k <= 128 && n <= 64 && m >= 512 && m % 64 == 0;
     let by_cols = k <= 64 && m <= 128 && n >= 256;
-    let spread = prod && ta == CTranspose::NoTrans && tb == CTranspose::NoTrans && n % 4 == 0
+    let spread = prod && ta == CTranspose::NoTrans && tb == CTranspose::NoTrans && (n % 4 == 0 || n >= 36 && (k <= 64 || k > 128 || n > m))
         && (work >= 1 << 18 || ((by_rows || by_cols) && work >= 1 << 16))
         && (k <= 128 || work < 1 << 24) && crate::pool::threads() > 1;
     let big = (work >= 1 << 24 || spread) && crate::pool::threads() > 1;
@@ -600,8 +600,8 @@ fn gemm3m<T>(real: Real<T>, scratch: &'static std::thread::LocalKey<RefCell<Vec<
             // Preserve blis::gemm's reduction boundaries. For k=65..128 a wide direct
             // product must stay wider than m (otherwise direct uses 64-term chunks).
             // For k>128 never shrink a packed call to the n<=32 direct path. All pieces
-            // are multiples of 4 and the last absorbs the remainder, including odd m.
-            let min = if k > 128 { 36 } else if k > 64 && n > m { (m / 4 + 1) * 4 } else { 4 };
+            // except the last have widths divisible by four. Incomplete row tiles rule out the direct path.
+            let min = if k > 128 { if m % 8 == 0 { 36 } else { 8 } } else if k > 64 && n > m { (m / 4 + 1) * 4 } else { 4 };
             let parts = (n / min).clamp(1, crate::pool::threads().div_ceil(3));
             let w = n / parts / 4 * 4;
             let jobs = pc.chunks_mut(mn).enumerate().flat_map(|(p, plane)| {

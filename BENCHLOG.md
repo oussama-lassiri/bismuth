@@ -3419,7 +3419,25 @@ The five ZGETRI targets reached **1.256× (5/5 cases faster)** against 068fe9c w
 
 The combined build measured 1.033× over the ten real factorization and solve targets (7/10 faster), below the 1.074× measured for L13b alone. The complex change does not run in either real operation. At 301 the real solve took 6.4% longer, and at 335 the factorization took 6.0% longer. The 335 solve changed from 0.603 to 0.604 ms. Keep these cases open. The 24-core measurements include utilization warnings.
 
+## Row 183 (P-Z69b) distribute uneven complex products across more workers
+
+2026-12-13 · P-Z69b on 903e799 · tested tree `a3c383f8ab` · load 4.07 · gate PASS 113/120 vs main · 85 tests · 17 kernels with zero spills. The gate measured 86.07 and 175.03 GFLOP/s at 2048³ on one core for f64 and f32. Ticket +3/−3 in `src/complex.rs`.
+
+For a complex product with more than 128 terms, a row count indivisible by eight cannot fill either real direct kernel. This permits eight-column pieces with the original packed reduction. For 65–128 terms the new incomplete groups require a result wider than tall, keeping the previous continuous sum. The final group absorbs any remainder. Every plane is packed and checked before writeback. The first attempt reached 1.0262x +2.55% time saved, 3/5 faster, below its acceptance requirement. Against `903e799` the five target orders gave **1.1774x +15.07% time saved, 5/5 faster**, including 1.3142x +23.91% time saved, 1/1 faster for the 335 inverse. The independent target compares the isolated patch with the prior local version. The 24-core supplemental `bench_openblas` runs use equal inputs, one warmup, 11 calls per implementation and the median of three process medians. The score uses the geometric mean of throughput ratios. The 640 and 769 checks are outside that score. Timing includes low-utilization warnings. The probes compared 30 complete inversions with minimal and padded strides and 124 complex products per precision bit for bit on one, eight and 24 cores. Evidence is under `persistent/round6`.
+
+| Operation | Size | Prior ms | New ms | Prior/new | Faster runs | Max residual |
+|---|---:|---:|---:|---:|---:|---:|
+| ZGETRI | 301 | 2.287 | 2.064 | 1.108× | 3/3 | 6.36e-16 |
+| ZGETRI | 335 | 3.275 | 2.492 | 1.314× | 3/3 | 6.08e-16 |
+| ZGETRI | 367 | 3.662 | 3.240 | 1.130× | 3/3 | 9.2e-16 |
+| ZGETRI | 421 | 4.216 | 3.729 | 1.131× | 3/3 | 1.22e-15 |
+| ZGETRI | 479 | 6.163 | 5.069 | 1.216× | 3/3 | 1.46e-15 |
+| ZGETRI | 640 | 7.677 | 7.456 | 1.030× | 2/3 | 3.44e-15 |
+| ZGETRI | 769 | 10.654 | 10.075 | 1.057× | 3/3 | 3.24e-15 |
+
 ## Killed hypotheses
+
+- Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.
 
 - G27 and G27b, two trials of direct short products on incomplete tiles, one core. Each trial used three runs per build across 24 targets and eight controls. G27 gained 28.34% on the targets (+20.31% f64, +36.92% f32). The 128³ f64 control fell by 6.77%, from 68.68 to 64.03 GFLOP/s, with OpenBLAS at 69.58. G27b isolated the helper from the common driver and used the corrected fused output on edges. It gained 27.33% (+18.45% f64, +36.88% f32). The same control fell by 7.25%, from 68.65 to 63.67 GFLOP/s, with OpenBLAS at 69.59. All three G27b samples were below all three paired controls. The 128³ control bypasses the proposed path. The cause of the slowdown is unresolved. Both trials failed the 5% regression limit and stayed out of the library.
 
