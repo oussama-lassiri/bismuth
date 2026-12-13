@@ -656,9 +656,12 @@ pub enum MesonOp<'a> {
 const CHUNK: usize = 4096; // trace-index elements per final-stage product
 const KS: usize = 1152; const GP: usize = 2; const NB: usize = 16; // max K slab (3*384), 8-row panels per IC job, operators per batch
 #[inline(always)] fn fmax(a: f64, b: f64) -> f64 { if a > b { a } else { b } }
+#[inline(always)] fn imbal_pair(re: f64, im: f64) -> bool {
+    let (a, b) = (re.abs(), im.abs()); a != 0. && b != 0. && (a > 1e9 * b || b > 1e9 * a)
+}
 #[inline(always)] fn imbal_slice(xs: &[[f64; 2]]) -> bool {
-    let (mr, mi) = xs.iter().fold((0f64, 0f64), |(r, i), &[a, b]| (fmax(r, a.abs()), fmax(i, b.abs())));
-    mr > 0. && mi > 0. && (mr > 1e6 * mi || mi > 1e6 * mr)
+    let (mr, mi, sw) = xs.iter().fold((0f64, 0f64, false), |(r, i, s), &[a, b]| (fmax(r, a.abs()), fmax(i, b.abs()), s || imbal_pair(a, b)));
+    sw || (mr > 0. && mi > 0. && (mr > 1e6 * mi || mi > 1e6 * mr))
 }
 #[cold]
 #[allow(clippy::too_many_arguments)]
@@ -744,7 +747,7 @@ fn meson_fast(h: usize, n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], 
                     for (g, band) in blk.chunks_mut(8 * GP).enumerate() { views[o * ng + g].push(band) }
                 } } } else { for (i, col) in d.chunks_mut(n).enumerate() { views[o * ng + i % h / (8 * GP)].push(&mut col[j0..][..w]) } }
             }
-            let mut bmax = vec![(0f64, 0f64); 2 * spn];
+            let mut bmax = vec![(0f64, 0f64, false); 2 * spn];
             each(true, bp[..2 * spn * 18 * ks].chunks_mut(18 * ks).zip(&mut bmax), |q, (pan, bm)| { // pack B for this slab
                 let (m, r0, jp) = (bank, q / spn * h + ks0, q % spn);
                 for jj in 0..6 { for l in 0..ks { // missing columns of the last panel are zero
@@ -752,15 +755,16 @@ fn meson_fast(h: usize, n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], 
                     if !(re.abs() <= 1e100 && im.abs() <= 1e100) { bad.store(true, Relaxed) }
                     (pan[6 * l + jj], pan[6 * ks + 6 * l + jj], pan[12 * ks + 6 * l + jj]) = (re, im, re + im);
                 } }
-                let (mut mr, mut mi) = (0f64, 0f64);
-                for &v in &pan[..6 * ks] { mr = fmax(mr, v.abs()) }
-                for &v in &pan[6 * ks..12 * ks] { mi = fmax(mi, v.abs()) }
-                *bm = (mr, mi);
+                let (mut mr, mut mi, mut sw) = (0f64, 0f64, false);
+                for (&r, &im) in pan[..6 * ks].iter().zip(&pan[6 * ks..12 * ks]) {
+                    mr = fmax(mr, r.abs()); mi = fmax(mi, im.abs()); sw |= imbal_pair(r, im);
+                }
+                *bm = (mr, mi, sw);
             });
             if bad.load(Relaxed) { return false } // a miss: stop before any dst store
             let bp = &bp[..2 * spn * 18 * ks];
-            let (bmr, bmi) = bmax.iter().fold((0f64, 0f64), |(r, i), &(a, b)| (fmax(r, a), fmax(i, b)));
-            let use4m_b = bmr > 0. && bmi > 0. && (bmr > 1e6 * bmi || bmi > 1e6 * bmr);
+            let (bmr, bmi, bsw) = bmax.iter().fold((0f64, 0f64, false), |(r, i, s), &(a, b, w)| (fmax(r, a), fmax(i, b), s || w));
+            let use4m_b = bsw || (bmr > 0. && bmi > 0. && (bmr > 1e6 * bmi || bmi > 1e6 * bmr));
             each(true, views.iter_mut(), |q, vw| { // IC job: operator q / ng, rows g * 16.. of H
                 let ((sunk, cross, hm), g) = (meta[q / ng], q % ng);
                 let (rows, m_g) = (GP.min(np - g * GP), (8 * GP).min(h - g * 8 * GP));
@@ -781,12 +785,13 @@ fn meson_fast(h: usize, n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], 
                     bad.fetch_or(!ok, Relaxed);
                     if !ok { return } // nothing of this job is stored
                     let use4m = use4m_b || {
-                        let (mut mr, mut mi) = (0f64, 0f64);
+                        let (mut mr, mut mi, mut sw) = (0f64, 0f64, false);
                         for x in 0..rows {
-                            for &v in &ap[x * 24 * ks..][..8 * ks] { mr = fmax(mr, v.abs()) }
-                            for &v in &ap[x * 24 * ks + 8 * ks..][..8 * ks] { mi = fmax(mi, v.abs()) }
+                            for (&r, &im) in ap[x * 24 * ks..][..8 * ks].iter().zip(&ap[x * 24 * ks + 8 * ks..][..8 * ks]) {
+                                mr = fmax(mr, r.abs()); mi = fmax(mi, im.abs()); sw |= imbal_pair(r, im);
+                            }
                         }
-                        mr > 0. && mi > 0. && (mr > 1e6 * mi || mi > 1e6 * mr)
+                        sw || (mr > 0. && mi > 0. && (mr > 1e6 * mi || mi > 1e6 * mr))
                     };
                     if use4m { meson_fast_4m_job(&ap, bp, spn, ks, kg, rows, m_g, w, sunk, cross, ks0, vw); return }
                     let mut tile = [0.; GP * 144]; // panel jp: x, plane p, 8 x 6 tile at (x * 3 + p) * 48; every tile is written (beta 0) before it is read
@@ -1027,11 +1032,11 @@ fn verify_cancelled(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forw
         let bre = (url * wrm).min(urm * wrl) + (uil * wim).min(uim * wil);
         let bim = (url * wim).min(urm * wil) + (uil * wrm).min(uim * wrl);
         let b3 = fmax(bre, bim);
-        if o[0].is_finite() && bre > 0. && o[0].abs() < 1e-11 * bre {
+        if o[0].is_finite() && bre > 0. && o[0].abs() <= 1e-11 * bre {
             let re = crate::cholesky::inverse_dot((0..nn).flat_map(|k| { let (u, w) = (get(true, i, k), get(false, j, k)); [(u[0], w[0]), (-u[1], w[1])] }), 1.0);
             if re.is_finite() && (re != 0. || o[0] != 0.) { o[0] = re }
         }
-        if o[1].is_finite() && bim > 0. && (o[1].abs() < 1e-11 * bim || o[1].abs() < 1e-11 * b3) {
+        if o[1].is_finite() && bim > 0. && (o[1].abs() <= 1e-11 * bim || o[1].abs() <= 1e-11 * b3) {
             let im = crate::cholesky::inverse_dot((0..nn).flat_map(|k| { let (u, w) = (get(true, i, k), get(false, j, k)); [(u[0], w[1]), (u[1], w[0])] }), 1.0);
             if im.is_finite() && (im != 0. || o[1] != 0.) { o[1] = im }
         }
@@ -1047,15 +1052,19 @@ fn grow_meson(work: &mut Vec<[f64; 2]>, need: usize) {
 fn fold(parts: &[[f64; 2]], out: &mut [[f64; 2]]) {
     let pairs = out.len();
     for (x, o) in out.iter_mut().enumerate() {
-        let (mut s, mut c) = ([0.; 2], [0.; 2]);
+        let (mut s, mut c, mut fin) = ([0.; 2], [0.; 2], [true; 2]);
         for p in parts.chunks(pairs) {
             for k in 0..2 {
                 let (v, t) = (p[x][k], s[k] + p[x][k]);
+                fin[k] &= v.is_finite();
                 c[k] += if s[k].abs() >= v.abs() { (s[k] - t) + v } else { (v - t) + s[k] };
                 s[k] = t;
             }
         }
-        *o = [-(s[0] + c[0]), -(s[1] + c[1])];
+        for k in 0..2 {
+            let sum = s[k] + c[k];
+            o[k] = if !sum.is_finite() && fin[k] { crate::cholesky::inverse_dot(parts.chunks(pairs).map(|p| (p[x][k], 1.0)), 1.0) } else { -sum };
+        }
     }
 }
 /// Generate up to eight leading diagonal operators on each side inside the trace. Store only the dense suffix.

@@ -110,3 +110,30 @@ fn cancellation_cross_chunk_real_and_imag() {
     meson_correlators(n, &[Diagonal(&d)], &[Diagonal(&d)], &f, &r, &mut work, &mut out);
     assert!((out[0][0] - 2.5).abs() < 1e-11 && (out[0][1] + 3.25).abs() < 1e-11, "got {:?}", out[0]);
 }
+
+#[test]
+fn audit_repros_balanced_maxima_fold_overflow_and_subnormal() {
+    use MesonOp::{Diagonal, Paired};
+    // 1. Sol CRITICAL #4: balanced maxima H[0,0]=2^60+i, H[1,0]=i*2^60 on both compact fast path and general path
+    let (n, h, big) = (128, 64, 2f64.powi(60));
+    let (mut f, mut r, mut hm, d) = (vec![[0.0; 2]; n * n], vec![[0.0; 2]; n * n], vec![[0.0; 2]; h * h], vec![1.0; n]);
+    f[0] = [1.0, 0.0]; r[0] = [1.0, 0.0]; hm[0] = [big, 1.0]; hm[1] = [0.0, big];
+    let bank: Vec<_> = (0..4).map(|_| Diagonal(&d)).chain((0..5).map(|_| Paired(&hm))).collect();
+    let (mut work, mut out) = (vec![], vec![[0.0; 2]; 81]);
+    meson_correlators(n, &bank, &bank, &f, &r, &mut work, &mut out);
+    assert_eq!(out[4], [-big, -1.0], "compact balanced-maxima: {:?}", out[4]);
+    let mut out1 = [[0.0; 2]];
+    meson_correlators(n, &[Paired(&hm)], &[Diagonal(&d)], &f, &r, &mut work, &mut out1);
+    assert_eq!(out1[0], [-big, -1.0], "general balanced-maxima: {:?}", out1[0]);
+    // 2. Sol CRITICAL #6: +1e308 + 1e308 - 1e308 across chunks must stay finite (-1e308), never NaN
+    let (n2, d2) = (92, vec![1.0; 92]);
+    let (mut f2, mut r2) = (vec![[0.0; 2]; n2 * n2], vec![[0.0; 2]; n2 * n2]);
+    for (idx, v) in [(0usize, 1e308), (4096, 1e308), (8192, -1e308)] { f2[idx] = [v, 0.0]; r2[idx % n2 * n2 + idx / n2] = [1.0, 0.0]; }
+    meson_correlators(n2, &[Diagonal(&d2)], &[Diagonal(&d2)], &f2, &r2, &mut work, &mut out1);
+    assert_eq!(out1[0][0], -1e308, "fold overflow: {:?}", out1[0]);
+    // 3. Sol NUMERICS: subnormal 2^-538 * 2^-537 underflowing bound * 1e-11
+    let (f3, r3) = (vec![[2f64.powi(-538), 0.0], [0.0; 2], [0.0; 2], [2f64.powi(-538), 0.0]],
+                    vec![[2f64.powi(-537), 0.0], [0.0; 2], [0.0; 2], [2f64.powi(-537), 0.0]]);
+    meson_correlators(2, &[Diagonal(&[1.0, 1.0])], &[Diagonal(&[1.0, 1.0])], &f3, &r3, &mut work, &mut out1);
+    assert_eq!(out1[0][0], -2f64.powi(-1074), "subnormal underflow: {:?}", out1[0]);
+}
