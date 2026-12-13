@@ -3662,6 +3662,27 @@ The reference uses full matrices in NumPy backed by OpenBLAS, independent of Bis
 
 The coordinator retained `persistent/options325/` with the generator, hashes, dense references and raw measurements. From there run `sha256sum --quiet -c CHECKSUMS`, `python3 verify.py 800` and `python3 verify.py 1300`. The 800 measurements are under `calibration/case/scale/`, the 1,300 measurements under `scale/`. See `summary.json` for the individual calls.
 
+## Rows 197–210 (Waves 1–5: D01–D11, Neon Resume)
+
+2026-12-13 on `astra-interim` (`948dcdb`..`bb21696`, cumulative gate `loc=1941/2007`, 21/21 `bismuth_ukr_*` kernels 0 spills, 6/6 frozen files match `main`). All 14 code commits passed `scripts/gate.sh` individually and cumulatively; every self-chosen architectural decision is pre-registered in `DECISIONS.md` (`D01`–`D11`), and the full rotated 3-round SC/ICS audit summary is in `VERDICT.md`.
+
+| Row | Commit | Decision | Target & Verified Outcome |
+|---:|---|---|---|
+| 197 | `948dcdb` | D01 | Dynamic Intel oneMKL 2025.3 `dlopen` loader (`src/dl.rs`) + `--mkl` in `bench_dominance` (85 LOC, gate PASS). |
+| 198 | `534cb35` | D02 | Contention-aware `ACTIVE` concurrency tracking, dynamic `(mt, nt)` tiles, L2-aware `MC` (`768 KiB`) in `src/blis.rs` (119 LOC, net -21). Unseen 24T GEMMs vs OB jumped `22/32 -> 28/32`. |
+| 199 | `f9b778d` | D03 | AVX2 in-register transpose packing (`cs == 1`) + column-slice edge copy in `src/blis.rs` (105 LOC). 1T transposed/short-k f32 `+8.8%..+24.2%`. |
+| 200 | `2e8c03b` | D04 | 4 spill-free half-tile tail kernels (`4x6`, `8x6`, `8x3`, `16x3`) in `src/ukr.rs` + `src/blis.rs` (112 LOC, 21/21 kernels 0 spills). 1T unseen GEMMs `20/32 -> 23/32` (f64 `14/16`); 24c `2048³` f32 `1,814 GFLOP/s`. |
+| 201 | `9c34c2a` | D05 | L3-resident column-strip parallel TRSM (`src/level3.rs`) + adaptive Cholesky `single=96`/`nb=128` & `potri` cutoff `256` (`src/cholesky.rs`, 61 LOC net +1). 24T `trsm 1032 f64` `+41%` (`1.29×` OB), `2048 f64` `1.03×` MKL, `potrf 373` `3.2×` faster, `potri 1024` `4.11×` MKL. |
+| 202 | `9c05412` | D06 | Generalized tiled `meson_fast` + `meson_compact` (`h >= 64`, arbitrary odd/even, `KS = 1152`, 11 MiB L3 `bp` slab, `FAST_THREADS = 4`) in `src/complex.rs` (75 LOC net +13). Eliminated the `N=1300` cliff & +1.13 GiB RAM bloat (`373.9 -> 244.8 ms`, `2,618 -> 1,003 MiB`). |
+| 203 | `b7a8367` | D07a | Structural Stage-1 4M cancellation guard (`meson_fast_4m_job`, `zgemm4m`) in `src/complex.rs` (75 LOC). |
+| 204 | `2934ee7` | D07b | Kahan-Neumaier `fold`, contiguous L1d `(L1, max)` norm pass, and general Kulisch `inverse_dot` recovery across `Diagonal`/`Paired`/`Cross` (`src/complex.rs`, 105 LOC). |
+| 205 | `be2b7b1` | D07c | Adversarial `tests/cancellation_torture.rs` (112 LOC): `2^60` all op pairs (`N=66, 130, 600`), `10^12` orthogonal & complex-unitary rotations, cross-chunk cancellation. |
+| 206 | `40c0f7b`..`3c03909` | D08a–c | Zero-dep `cdylib` (`target/release/libbismuth.so`, `capi` feature), 8 CBLAS + 14 Fortran BLAS/LAPACK exports (`src/capi.rs`), `include/bismuth.h`, `tests/capi_test.c`. Unmodified C & `LD_PRELOAD` NumPy beat MKL 2025.3 on `dgemm` (`1.53×`/`1.39×`), `zgemm` (`1.53×`/`1.70×`), `inv` (`3.81×`/`1.08×`), `nested` (NumPy `2.43×`). |
+| 207 | `aa9cca9` | D09 | Generalized arbitrary-even-`N` RTX 5080 fused contraction engine `gpu/meson_gpu.cu` (119 LOC; `N=600..2048`: `30.4 / 28.6 / 40.4 / 81.4 / 134.2 / 205.6 ms`, `max_rel_err <= 1.82e-15`, `2^60` cancel `0.00e0`). |
+| 208 | `02cecf1` | D10 | `numa_grow` demand-zero first-touch + `#[cfg(target_arch = "x86_64")]` `ArchOps` (`src/blis.rs`), dynamic CPU+GPU scheduler `gpu/meson_sched.h`, and `scripts/cluster_recon.sh` (96 LOC). |
+| 209 | `03eaf24`..`bb21696` | D11a–d | Wave 5 GPT-6.2 Sol audit hardening (4 commits: 103, 70, 76, 54 LOC). Fixed all 7 `[CRITICAL]` findings (zero-alpha scaling, uninit `malloc`/stride UB, GPU `std::mutex` + `N` bounds, balanced-maxima per-entry 4M guard on CPU & GPU, adaptive GPU `TwoSum` warp replay, `1e308` Kulisch/rescaled overflow, exception-safe `cpu_th.join()`) plus `WORK(1)`/`ipiv`/`info`, subnormal underflow, `CBLAS_H` guard, recon SIGPIPE, and MKL env label. |
+| 210 | `bb21696` | Wave 5 | Final rotated 3-round fresh-process medians (`N=600..2048` 24c): `28.63 ms / 234 MiB` (`N=600`, -33.0% MKL), `61.45 ms / 398 MiB` (`N=800`, -36.5% MKL), `119.09 ms / 605 MiB` (`N=1000`, -32.4% MKL), `251.14 ms / 1,003 MiB` (`N=1300`, -25.6% MKL, -482 MiB vs MKL), `465.50 ms / 1,493 MiB` (`N=1600`, -25.6% MKL), `1,005.87 ms / 2,416 MiB` (`N=2048`, -19.3% MKL, -1,096 MiB vs MKL). Held-out 24T GEMM: `30/32` both ways (`93.8%`, `31/32` ref-first) vs OpenBLAS, `26/32` (`81.3%`) vs MKL. |
+
 ## Killed hypotheses
 
 - Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.
@@ -4126,3 +4147,5 @@ Median of 3 runs on 24 (24c), with maximum independently checked Bismuth residua
   busy): 8 user threads x 512³ f64 concurrently, median wall 4.3 ms (current: callers queue, each runs on all cores)
   vs 10.9 ms with the fallback (one caller gets the pool, seven run single-threaded beside its workers). Kept the
   queueing; the nested-call guard (a GEMM inside a pool job runs serially) landed separately.
+- (Wave 1, D05) Capping `zlu.rs` recursive panel width (`nb = 112`) and shrinking `cholesky.rs` MT `nb = (n/12).clamp(64,192)` + `syrk_ok` `n >= 96`: regressed `zgetrf 2048` and `potrf 2048` on 24 cores due to extra barrier syncs and smaller BLAS-3 updates. Reverted; kept `single=96`/`nb=128`, `potri` cutoff `256`, and L3-resident parallel TRSM (`+41%` at `1032 f64`).
+- (Wave 5, D11c) Unconditional 106-bit `TwoSum` inside RTX 5080 `cells` warp reduction: doubled FP64 ALU pressure on Blackwell (1:64 FP64 rate), regressing `N=800` from `29 ms` to `~53 ms` (`+80%`). Replaced with templated `cells<bool Exact>` (`cells<false>` fast path at `29.6/83.9 ms` + automatic `cells<true>` replay on detected cancellation).
