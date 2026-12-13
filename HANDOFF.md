@@ -5,6 +5,12 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-13 · Faster verified CPU meson contractions
+
+The latest library code on `astra-interim` is `b47b7a1`. MC4, MC5 and MC3 passed the frozen gate individually, ending with 88 tests and 17 spill-free kernel symbols. See BENCHLOG rows 188–190 and the supplement. Repeated time for a 21 × 21 table with 800-dimensional inputs fell from 112.592 to 78.447 ms on 24 physical CPU cores. Six tables on three new pairs took 235.372 ms, with the original library results preserved byte for byte. The CPU controls use the same outer scheduler. The prototype is faster on these matrices but unsafe to generalize because it can lose a term in cancellation.
+
+The replay and evidence are in `persistent/accelerate/bismuth-meson-cpu.zip` and `bismuth-meson-cpu.zip.sha256`. From the extracted root, run `bash demo/replay` for arithmetic and `python3 verify-data.py` for archived scores. See `README.md` for rebuilding, rejected builds and provenance. The two example builds must use distinct target directories because they share Cargo package identifiers. The source and evidence are local and have not been distributed. The comparison uses a public test field and a simpler propagator. A trial against the group's production implementation requires representative projected matrices, their current code or measurements, and timing for the full workload, including required format conversions and transfers.
+
 ## 2026-12-13 · Reproducible comparison with CPU and accelerator alternatives
 
 The accepted CPU code is `578a042` on `astra-interim`. The joint measurements and the spin and CUDA experiments are separate from that library. The supplemental section after row 187 records the times. The user-facing package is `persistent/physics/bismuth-physics.zip` (SHA-256 `6f779f3871e3422a6a9123d0d2adafe258060081402c41d76f56f786b68a135f`). Read `physics/assessment.md` and `physics/README.md` in the archive. The first reconstruction shared a Cargo cache across distinct implementations with identical crate coordinates. The final package isolates them, checks symbols and reproduces all eight output files with both the supplied programs and fresh Rust builds. See `persistent/physics/kit.log`. No external distribution or deployment.
