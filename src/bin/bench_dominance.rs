@@ -178,7 +178,7 @@ pub fn run() {
         pin_all_threads(&cpus);
         return cats.iter().for_each(|c| rows(c, &format!("{th} ({})", args[1])));
     }
-    let mkl = args.iter().any(|a| a == "--mkl");
+    let mkl = args.iter().any(|a| a == "--mkl") || std::env::var("BISMUTH_REF").is_ok_and(|v| v.eq_ignore_ascii_case("mkl"));
     let cats: Vec<&str> = args.iter().filter(|a| a.as_str() != "--mkl").map(String::as_str).collect();
     let cats: Vec<&str> = if cats.is_empty() { CATS.to_vec() } else { cats };
     let vendor = if mkl { "Intel oneMKL 2025.3" } else { "OpenBLAS 0.3.34" };

@@ -25,5 +25,5 @@ for c in rustc cargo gcc g++ clang; do
 done
 for p in /opt /usr/lib /usr/lib64 "${MKLROOT:-}" "${OPENBLAS_LIB_DIR:-}" "$HOME/.local"; do
     [[ -n "$p" && -d "$p" ]] && find "$p" -maxdepth 4 \( -name 'libmkl_rt.so*' -o -name 'libopenblas.so*' -o -name 'libblis.so*' \) 2>/dev/null || true
-done | sort -u | head -n 20
+done | sort -u | awk 'NR<=20'
 echo "=== RECON COMPLETE ==="

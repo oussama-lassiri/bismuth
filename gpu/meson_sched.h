@@ -5,6 +5,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <exception>
 #include <functional>
 #include <thread>
 
@@ -16,35 +17,40 @@ inline BismuthSchedStats bismuth_schedule_cpu_gpu(
     using clk = std::chrono::steady_clock;
     std::atomic<size_t> next{0}, gpu_busy{0}, cpu_done{0}, gpu_done{0};
     std::atomic<long long> tg_us{(long long)(t_gpu_ms_est * 1e3)}, tc_us{(long long)(t_cpu_ms_est * 1e3)};
+    std::exception_ptr ex_cpu = nullptr, ex_gpu = nullptr;
     auto t0 = clk::now();
     std::thread cpu_th([&]() {
+        try {
+            for (;;) {
+                size_t cur = next.load(std::memory_order_acquire);
+                if (cur >= ntables) break;
+                size_t rem = ntables - cur, inflight = gpu_busy.load(std::memory_order_acquire);
+                double tg = (double)tg_us.load(std::memory_order_relaxed), tc = (double)tc_us.load(std::memory_order_relaxed);
+                if (tc > 0.92 * (double)(rem + inflight) * tg) break;
+                size_t idx = next.fetch_add(1, std::memory_order_acq_rel);
+                if (idx >= ntables) break;
+                auto c0 = clk::now(); run_cpu(idx);
+                long long dt = std::chrono::duration_cast<std::chrono::microseconds>(clk::now() - c0).count();
+                tc_us.store(((long long)tc + dt) / 2, std::memory_order_relaxed);
+                cpu_done.fetch_add(1, std::memory_order_relaxed);
+            }
+        } catch (...) { ex_cpu = std::current_exception(); }
+    });
+    try {
         for (;;) {
-            size_t cur = next.load(std::memory_order_acquire);
-            if (cur >= ntables) break;
-            size_t rem = ntables - cur, inflight = gpu_busy.load(std::memory_order_acquire);
-            double tg = (double)tg_us.load(std::memory_order_relaxed), tc = (double)tc_us.load(std::memory_order_relaxed);
-            if (tc > 0.92 * (double)(rem + inflight) * tg) break;
             size_t idx = next.fetch_add(1, std::memory_order_acq_rel);
             if (idx >= ntables) break;
-            auto c0 = clk::now();
-            run_cpu(idx);
-            long long dt = std::chrono::duration_cast<std::chrono::microseconds>(clk::now() - c0).count();
-            tc_us.store(((long long)tc + dt) / 2, std::memory_order_relaxed);
-            cpu_done.fetch_add(1, std::memory_order_relaxed);
+            gpu_busy.store(1, std::memory_order_release);
+            auto g0 = clk::now(); run_gpu(idx);
+            gpu_busy.store(0, std::memory_order_release);
+            long long dt = std::chrono::duration_cast<std::chrono::microseconds>(clk::now() - g0).count();
+            tg_us.store((tg_us.load(std::memory_order_relaxed) + dt) / 2, std::memory_order_relaxed);
+            gpu_done.fetch_add(1, std::memory_order_relaxed);
         }
-    });
-    for (;;) {
-        size_t idx = next.fetch_add(1, std::memory_order_acq_rel);
-        if (idx >= ntables) break;
-        gpu_busy.store(1, std::memory_order_release);
-        auto g0 = clk::now();
-        run_gpu(idx);
-        gpu_busy.store(0, std::memory_order_release);
-        long long dt = std::chrono::duration_cast<std::chrono::microseconds>(clk::now() - g0).count();
-        tg_us.store((tg_us.load(std::memory_order_relaxed) + dt) / 2, std::memory_order_relaxed);
-        gpu_done.fetch_add(1, std::memory_order_relaxed);
-    }
+    } catch (...) { gpu_busy.store(0, std::memory_order_release); ex_gpu = std::current_exception(); }
     cpu_th.join();
+    if (ex_gpu) std::rethrow_exception(ex_gpu);
+    if (ex_cpu) std::rethrow_exception(ex_cpu);
     double ms = std::chrono::duration<double, std::milli>(clk::now() - t0).count();
     return {gpu_done.load(), cpu_done.load(), ms};
 }
