@@ -3513,6 +3513,14 @@ For three additional time pairs, both orientations give 2,646 complex values. Re
 
 In the final comparison the CPU handled one pair and the GPU two. Intel + NVIDIA took 80.57 ms (89.19, 80.57, 79.52), OpenBLAS + NVIDIA 86.56 ms, GPU alone 91.02 ms and Bismuth + NVIDIA 136.38 ms. First calls took 321.69, 325.71, 328.32 and 363.10 ms respectively. The fastest method uses Intel and NVIDIA arithmetic. All 48 comparison rows passed the independent tolerance tests. Thermal counters moved in some rounds. See `persistent/physics/{assessment.md,results.csv,measurements.md,thermal.tsv,kit.log}` for attribution, dispersion, limitations and verification. These reconstructed time slices share one public gauge field. They do not measure a production simulation.
 
+## Row 188 (MC4) write completed meson blocks directly into their output slices
+
+2026-12-13 on `f788d06`, tested tree `2c5a05da48`, starting load 4.29. Only `src/complex.rs` changed in the ticket (+20, −20). The frozen gate and `scripts/gate_mt.sh 389` passed with 349 cumulative lines, 87 tests and 17 spill-free kernels. The cap allows the 349 previous lines and the 40 in this ticket. One-core 2048³ measured 85.96 and 173.21 GFLOP/s for f64 and f32. The three-run medians were 86.00 and 174.90.
+
+For row 185’s 21 × 21 table with 800-dimensional inputs on 24 physical cores, the warm median was 100.315 ms (101.584, 100.282, 100.315) or 594.15 useful GFLOP/s. The first call took 187.95 ms. Paired mc2b measured 111.912 ms, giving 11.56% more tables per second. The three saved outputs match row 187 byte for byte. See `persistent/accelerate/direct-write` and `receipt/P-MC4.*`.
+
+Each worker gets exclusive slices for the two output blocks. It writes the finished complex values in the final reduction group, removing a separate pass over the intermediate results. Additional checks covered 21 boundary and range cases on 16 workers, concurrent calls in both orientations, signed zeros and the 200-term cancellation boundary. Starting load reflects recent compilation. The host check found zero busy CPUs before the gate.
+
 ## Killed hypotheses
 
 - Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.

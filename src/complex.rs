@@ -657,8 +657,9 @@ const CHUNK: usize = 4096; // trace-index elements per final-stage product
 const NC: usize = 204; const GP: usize = 8; const NB: usize = 16; // JC slab columns (multiple of 6), 8-row panels per IC job, operators per batch
 /// Fast stage 1 (private), BLIS order per batch of at most NB `Paired`/`Cross` operators: JC slabs of NC columns, the real driver's
 /// balanced K groups (at most 384) as PC, shared 3M B planes of both banks packed once per (JC, PC), then IC jobs per (operator, 64
-/// rows of H) pack A once and run JR/IR over both row blocks. Partial planes persist across PC in scratch (beta 0, then 1); after the
-/// last PC each operator's `dst` (`U = op F` for sinks, `W = (op R)^T` for sources) is scattered from it, bit for bit what two serial
+/// rows of H) pack A once and run JR/IR over both row blocks. Partial planes persist across PC in scratch (beta 0, then 1); in the
+/// last PC the same IC job combines its tiles and stores them into its own disjoint slices of the operator's `dst` (`U = op F` for
+/// sinks, `W = (op R)^T` for sources), so no separate scatter pass runs over cold memory: bit for bit what two serial
 /// [`zgemm`] calls give. Returns false, `ops` unspecified, if any entry read is NaN or above 1e100 (the caller reruns MC1).
 /// Caller: AVX2/FMA, h in 256..=512, h % 8 == 0, so every size here is small.
 fn meson_fast(h: usize, n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forward: &[[f64; 2]], reverse: &[[f64; 2]],
@@ -676,6 +677,14 @@ fn meson_fast(h: usize, n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], 
         let Some(mut sc) = meta.len().checked_mul(ng * CH).map(|len| vec![0.; len]) else { return false };
         for j0 in (0..n).step_by(NC) {
             let (w, spn) = (NC.min(n - j0), NC.min(n - j0).div_ceil(6));
+            // Per IC job, its exclusive part of this slab of dst: sink [2 * column + block] = its rows, source [8 * rows * block + row] = the slab columns.
+            let mut views: Vec<Vec<&mut [[f64; 2]]>> = (0..meta.len() * ng)
+                .map(|q| Vec::with_capacity(if meta[q / ng].0 { 2 * w } else { 16 * GP.min(h / 8 - q % ng * GP) })).collect();
+            for (o, d) in dsts.iter_mut().enumerate() {
+                if meta[o].0 { for col in d[j0 * n..][..w * n].chunks_mut(n) { for blk in col.chunks_mut(h) {
+                    for (g, band) in blk.chunks_mut(8 * GP).enumerate() { views[o * ng + g].push(band) }
+                } } } else { for (i, col) in d.chunks_mut(n).enumerate() { views[o * ng + i % h / (8 * GP)].push(&mut col[j0..][..w]) } }
+            }
             for k0 in (0..h).step_by(kg) {
                 let kk = kg.min(h - k0);
                 if bad.load(Relaxed) { return false } // a miss: stop early
@@ -688,7 +697,7 @@ fn meson_fast(h: usize, n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], 
                     } }
                 });
                 let bp = &bp[..4 * spn * 18 * kk];
-                each(true, sc.chunks_mut(CH), |q, t| { // IC job: operator q / ng, rows g * 64.. of H
+                each(true, sc.chunks_mut(CH).zip(views.iter_mut()), |q, (t, vw)| { // IC job: operator q / ng, rows g * 64.. of H
                     let ((sunk, cross, hm), g, rows) = (meta[q / ng], q % ng, GP.min(h / 8 - q % ng * GP));
                     S64.with(|cell| {
                         let (mut ap, mut ok) = (cell.borrow_mut(), true); // A planes: panel x, plane p, (l, i) at (x * 3 + p) * 8kk + 8l + i
@@ -710,29 +719,20 @@ fn meson_fast(h: usize, n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], 
                                 unsafe { crate::ukr::bismuth_ukr_f64_8x6(kk, pa.as_ptr(), pb.as_ptr(), tile.as_mut_ptr(), 8, 1., (k0 > 0) as u8 as f64) }
                             } } }
                             if k0 + kk != h { continue }
-                            for (_, v) in t[blk * spn * GP * 144..][..spn * GP * 144].chunks_mut(144).enumerate().filter(|(i, _)| i % GP < rows) {
-                                for e in 0..48 { // last group: planes (p1, p2, p3) -> (re, im) in place
+                            for (c, v) in t[blk * spn * GP * 144..][..spn * GP * 144].chunks_exact(144).enumerate().filter(|(c, _)| c % GP < rows) {
+                                let z = |e: usize| { // last group: planes (p1, p2, p3) -> (re, im), stored straight to dst
                                     let (re, im) = (v[e] - v[48 + e], v[96 + e] - v[e] - v[48 + e]);
-                                    (v[e], v[48 + e]) = (0. + (a * re - 0. * im), 0. + (a * im + 0. * re));
-                                }
+                                    [0. + (a * re - 0. * im), 0. + (a * im + 0. * re)]
+                                };
+                                let (jp, x) = (c / GP, c % GP);
+                                let cw = 6.min(w - 6 * jp); // the last panel of a slab can hold fewer than 6 real columns
+                                if sunk { for jj in 0..cw { for (i, d) in vw[(6 * jp + jj) * 2 + blk][8 * x..][..8].iter_mut().enumerate() { *d = z(8 * jj + i) } } }
+                                else { for i in 0..8 { for (jj, d) in vw[(blk * rows + x) * 8 + i][6 * jp..][..cw].iter_mut().enumerate() { *d = z(8 * jj + i) } } }
                             }
                         }
                     });
                 });
             }
-            let (sc, pieces) = (&sc[..], dsts.iter_mut().enumerate().flat_map(|(o, d)| d.chunks_mut(6 * n).enumerate().map(move |(c, p)| (o, c, p))));
-            each(true, pieces, |_, (o, c, piece)| { // scatter this slab: 6 dst columns of operator o
-                let at = |blk: usize, r: usize, jc: usize| { // (re, im) of row r of block blk, slab column jc
-                    let b = (o * ng + r / (8 * GP)) * CH + ((blk * spn + jc / 6) * GP + r / 8 % GP) * 144 + jc % 6 * 8 + r % 8; [sc[b], sc[b + 48]]
-                };
-                for (cc, col) in piece.chunks_mut(n).enumerate() {
-                    if !meta[o].0 { // source: dst[j + n * (blk * h + r)]
-                        for jc in 0..w { col[j0 + jc] = at((6 * c + cc) / h, (6 * c + cc) % h, jc) }
-                    } else if (j0..j0 + w).contains(&(6 * c)) { // sink: dst[blk * h + r + n * j]
-                        for blk in 0..2 { for r in 0..h { col[blk * h + r] = at(blk, r, 6 * c + cc - j0) } }
-                    }
-                }
-            });
         }
     }
     !bad.into_inner()
