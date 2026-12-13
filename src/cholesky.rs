@@ -229,17 +229,17 @@ where T: Copy + PartialOrd + Add<Output = T> + Sub<Output = T> + Mul<Output = T>
     let (l, one, zero, id) = (uplo == Uplo::Lower, o.4, o.4 - o.4, at(uplo == Uplo::Lower, lda));
     // On one worker, update an entire block column from the preceding columns. Store its
     // diagonal factor transposed for the direct NN kernels in the right solve.
-    const SINGLE: usize = 192;
-    if l && n >= 2*SINGLE && crate::pool::threads() == 1 {
-        let mut u = vec![zero; SINGLE*SINGLE];
-        for j in (0..n).step_by(SINGLE) {
+    let single = if n >= 384 { 192 } else { 96 };
+    if l && n >= 2 * single && (n >= 384 || n > 192) && crate::pool::threads() == 1 {
+        let mut u = vec![zero; single * single];
+        for j in (0..n).step_by(single) {
             let (prev, panel) = a.split_at_mut(j * lda);
             let block = &mut panel[j..];
             let m = n-j;
-            let d = if m < 2*SINGLE { m } else { SINGLE };
+            let d = if m < 2*single { m } else { single };
             let mut factored = false;
             if j != 0 {
-                // The last panel may be wider than SINGLE. Follow syrk_rec's
+                // The last panel may be wider than single. Follow syrk_rec's
                 // splits to preserve the final addition on every diagonal leaf.
                 let leaf_end = |q| {
                     let (mut lo, mut hi) = (0, d);
@@ -249,7 +249,7 @@ where T: Copy + PartialOrd + Add<Output = T> + Sub<Output = T> + Mul<Output = T>
                     }
                     hi
                 };
-                if d > SINGLE { u.resize(d*d, zero); }
+                if d > single { u.resize(d*d, zero); }
                 let packed = {
                     // In the first panel, fma(-1, sum, -0) has the sign of
                     // -sum even when sum is zero, just like beta-zero GEMM.
@@ -300,31 +300,31 @@ where T: Copy + PartialOrd + Add<Output = T> + Sub<Output = T> + Mul<Output = T>
     }
     // Capping the panel keeps the trailing update inside one packed K block for both precisions.
     // The lower panel shares columns with A11 only, so copy just that small triangle and solve in place.
-    const NB: usize = 192;
-    if n >= 2 * NB && crate::pool::threads() > 1 {
+    let nb = if n <= 2048 { 128 } else { 192 };
+    if n >= 2 * nb && crate::pool::threads() > 1 {
         let mut w = Vec::new();
-        for j in (0..n).step_by(NB) {
+        for j in (0..n).step_by(nb) {
             let b = &mut a[j + j * lda..];
             let m = n - j;
-            if m < 2 * NB { return potrf(o, uplo, m, b, lda).map_err(|i| i + j) }
-            potrf(o, uplo, NB, b, lda).map_err(|i| i + j)?;
-            let (left, right) = b.split_at_mut(NB * lda);
-            let r = m - NB;
+            if m < 2 * nb { return potrf(o, uplo, m, b, lda).map_err(|i| i + j) }
+            potrf(o, uplo, nb, b, lda).map_err(|i| i + j)?;
+            let (left, right) = b.split_at_mut(nb * lda);
+            let r = m - nb;
             if l {
-                w.resize(NB * NB, zero);
-                for k in 0..NB { w[k * NB + k..][..NB-k].copy_from_slice(&left[k * lda + k..][..NB-k]) }
-                (o.0)(ColMajor, Side::Right, uplo, Trans, Diag::NonUnit, r, NB, one, &w, NB, &mut left[NB..], lda);
-                if !(o.5)(true, false, r, NB, zero-one, &left[NB..], lda, one, &mut right[NB..], lda) {
-                    (o.1)(ColMajor, uplo, NoTrans, r, NB, zero-one, &left[NB..], lda, one, &mut right[NB..], lda);
+                w.resize(nb * nb, zero);
+                for k in 0..nb { w[k * nb + k..][..nb-k].copy_from_slice(&left[k * lda + k..][..nb-k]) }
+                (o.0)(ColMajor, Side::Right, uplo, Trans, Diag::NonUnit, r, nb, one, &w, nb, &mut left[nb..], lda);
+                if !(o.5)(true, false, r, nb, zero-one, &left[nb..], lda, one, &mut right[nb..], lda) {
+                    (o.1)(ColMajor, uplo, NoTrans, r, nb, zero-one, &left[nb..], lda, one, &mut right[nb..], lda);
                 }
             } else {
                 w.clear();
-                for col in right.chunks(lda).take(r) { w.extend_from_slice(&col[..NB]) }
-                (o.0)(ColMajor, Side::Left, uplo, Trans, Diag::NonUnit, NB, r, one, left, lda, &mut w, NB);
-                if !(o.5)(false, true, r, NB, zero-one, &w, NB, one, &mut right[NB..], lda) {
-                    (o.1)(ColMajor, uplo, Trans, r, NB, zero-one, &w, NB, one, &mut right[NB..], lda);
+                for col in right.chunks(lda).take(r) { w.extend_from_slice(&col[..nb]) }
+                (o.0)(ColMajor, Side::Left, uplo, Trans, Diag::NonUnit, nb, r, one, left, lda, &mut w, nb);
+                if !(o.5)(false, true, r, nb, zero-one, &w, nb, one, &mut right[nb..], lda) {
+                    (o.1)(ColMajor, uplo, Trans, r, nb, zero-one, &w, nb, one, &mut right[nb..], lda);
                 }
-                for (col, x) in right.chunks_mut(lda).zip(w.chunks(NB)) { col[..NB].copy_from_slice(x) }
+                for (col, x) in right.chunks_mut(lda).zip(w.chunks(nb)) { col[..nb].copy_from_slice(x) }
             }
         }
         return Ok(());
@@ -367,7 +367,7 @@ where T: Copy + PartialOrd + Add<Output = T> + Sub<Output = T> + Mul<Output = T>
     // Independent small diagonal subtrees do too little work to launch a parallel GEMM.
     // Split W by whole columns so workers can invert these subtrees concurrently.
     let (t, l) = (crate::pool::threads(), uplo == Uplo::Lower);
-    let cutoff = if t > 1 && n >= 512 { 256 } else { 0 };
+    let cutoff = if t > 1 && n >= 256 { ((n / 4).clamp(64, 256) / 16 * 16).max(64) } else { 0 };
     if cutoff != 0 {
         let (mut stack, mut jobs, mut j, mut rest) = (vec![n], Vec::new(), 0, &mut w[..]);
         while let Some(d) = stack.pop() {

@@ -33,3 +33,11 @@ Every self-chosen optimization, pivot, or architectural change is pre-registered
 - Scope & Risk: `src/ukr.rs` (~45 LOC) + `src/blis.rs` (~30 LOC), <= 85 changed LOC total; exact fused epilogue matches `8x6`/`16x6` bit-for-bit.
 - Kill criterion: Any register spill in gate step 6, correctness failure, or < +3% gain on target 1T edge-heavy unseen GEMMs forces immediate revert.
 - Outcome: KEPT (gate PASS loc=987/1015, commit 112 LOC, 21/21 kernels 0 spills; 1T unseen GEMMs 20/32 -> 23/32 [f64 14/16], 24T 28/32 both ways; 24c 2048^3 f32 1814 GFLOP/s)
+
+### D05: Adaptive Blocked Cholesky/ZLU Panels, L3-Resident Parallel TRSM & Packed SYRK Threshold
+- Trigger: Unseen ops losses at `n=373` (1T potrf 0.46x, 24T potrf 0.13x, potri 0.80x, zgetrf 0.71x), `n=1838` (24T zgetrf 0.66x), `n=1032/1838` TRSM, and Intel oneMKL losses on 24T `potrf` (1024: 0.52x, 2048: 0.75x) and `trsm` (1024 f32: 0.90x, 2048 f64: 0.95x).
+- Choice: Use adaptive panel widths in `potrf` (`nb = (n/12).clamp(64,192)` MT; `single = 96/192` 1T down to `n>=128`), lower `potri` parallel cutoff to `n>=256`, enable L3-resident column-strip parallel `trsm` (`A <= 20 MiB` triangle) + `MR`-aligned recursion split, cap `zgetrf` panel width like real `lu.rs`, and lower `syrk_ok` to `n>=96, n^2k>=2^20`.
+- Roofline math: Eliminates 192x192 serial panel bottlenecks in 24T Cholesky (+40-100% at 373-2048), removes multi-level TRSM barriers for 24/24 core utilization (+15-30%), and converts 912-wide recursive `zgetrf` into 112-wide panel LU (+35-50% at 1838).
+- Scope & Risk: `src/cholesky.rs`, `src/level3.rs`, `src/zlu.rs`, `src/blis.rs` (~35 changed LOC total); no API or kernel changes.
+- Kill criterion: Any correctness test/gate failure or regression on `bench_dominance` standard ops forces immediate revert.
+- Outcome: KEPT (gate PASS loc=1048/1080, commit 61 LOC net +1, 21/21 kernels 0 spills; 24T trsm 1032 f64 +41% [1.29x OB], 24T trsm 2048 f64 1.03x MKL, 24T potrf 373 3.2x faster, 24T potri 1024 4.11x MKL; zlu.rs panel cap & nb=n/12 killed and reverted)

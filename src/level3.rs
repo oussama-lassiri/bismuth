@@ -141,12 +141,13 @@ where T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output
             }
         } });
     }
-    // For moderate left solves let workers finish each RHS strip through both
-    // recursive children. The parent width still governs the K partition.
-    let by_rhs = d <= 256 || (d <= 512 && o <= 768);
-    let t = if left && by_rhs && o >= 2 * 64 { crate::pool::threads() } else { 1 }; // 1 inside a pool job
+    // When A's triangle fits in shared L3 (<= 20 MiB) and RHS columns can feed all workers dynamically,
+    // split RHS columns at top level for zero-barrier parallel execution.
+    let t_avail = crate::pool::threads();
+    let by_rhs = d <= 256 || (d.saturating_mul(d).saturating_mul(size_of::<T>()) <= (40 << 20) && o >= 12 * t_avail);
+    let t = if left && by_rhs && o >= 2 * 64 { t_avail } else { 1 }; // 1 inside a pool job
     if t > 1 { // columns of B are independent: solve column chunks in parallel, each participant with its own scratch
-        let cw = if d > 256 { o.div_ceil(2*t).next_multiple_of(12) } else { left_width(d, o, t) };
+        let cw = if d > 256 { o.div_ceil(3 * t).clamp(12, 64).next_multiple_of(12) } else { left_width(d, o, t) };
         let pieces = std::sync::Mutex::new(b.chunks_mut(cw * ldb).take(o.div_ceil(cw)).enumerate());
         return crate::pool::run(t, &|| { let mut s = Vec::new(); loop {
             let Some((i, x)) = ({ let x = pieces.lock().unwrap().next(); x }) else { break }; // lock released before solving
