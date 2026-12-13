@@ -3603,6 +3603,14 @@ The 21×21 connected table (n=800, eight performance cores) took 92.566, 96.066,
 
 For qualifying diagonal banks the compact schedule now starts at four threads. The ordinary dense schedule retains its 16-thread threshold. On four performance cores measured time went from 195.831 to 188.932 ms against e3694af. At n=800 the workspace probe used 411.2 MiB on one core and 274.5 MiB on four and eight. The 1-, 4-, 8- and 16-core ordered probes matched the prior implementation. Measurements are in `persistent/flow/eight`, `four`, `qa/Wide*` and `receipt/P-Wide.*`. The last eight-core round ran in a separate invocation with the same method rotation after the launcher exited between rounds.
 
+## Row 196 (MC11) restore an imaginary trace lost to cancellation
+
+2026-12-13 on `25f5d11`, tested tree `deab2ef1bb`, initial load 2.69. One file, `src/complex.rs`, +46/−0. Frozen gate and `scripts/gate_mt.sh 600` passed (600 cumulative lines, 90 tests, 17 spill-free kernel checks). One-core 2048³ measured 86.07 and 175.03 GFLOP/s for f64 and f32. The three-run medians were 86.04 and 175.03. Bismuth led on 23/26 throughput rows.
+
+This is an accuracy fix. Between two real diagonal operators, a zero imaginary result can hide a nonzero component lost when adding real and imaginary inputs. If an input sum swallowed a component, recompute affected imaginary traces with the existing exact product accumulator on the rounded weighted operands. Only finite nonzero corrections are installed. This check can add work on exceptional data. It does not repair errors in general dense projections or certify all entries.
+
+For two large cancelling terms the exact response is −i. On the 21×21 reproducer the old build missed all 49 diagonal pairs. The new build matched all 441 entries. A separate public probe failed on the old build and passed on the new build at one and eight workers with nonuniform weights, swapped propagators, reordered operators and a tiny component. All three physical tables remained byte-identical. On 24 cores, n=800 took 62.492, 63.189, 62.269 ms for a median of 62.492 ms (953.75 useful GFLOP/s). The interleaved MC10 control took 62.364 ms (-0.21% throughput change). See `persistent/flow/exact24`, `qa/diagonal.rs`, `logs/candidate-client.log` and `receipt/P-Exact.*`.
+
 ## Killed hypotheses
 
 - Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.

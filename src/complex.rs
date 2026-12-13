@@ -835,6 +835,10 @@ fn trace_with(s: usize, t: usize, len: usize, u: &[[f64; 2]], w: &[[f64; 2]], ld
 /// every pair is one dot over the `n^2` trace index in chunks of at most 4096 elements,
 /// summed in increasing chunk order. Floating-point results can differ from a single continuous dot.
 ///
+/// For diagonal pairs with a zero imaginary result, a lost component in a propagator sum triggers a check.
+/// The check sums imaginary products of the rounded weighted entries exactly. Other entries still have the
+/// componentwise rounding limits of three-product complex multiplication.
+///
 /// `work` is caller-owned scratch, grown only (never shrunk) to at most `(sink.len() + source.len()) * n^2 + ceil(n^2 / 4096) *
 /// sink.len() * source.len()` elements (16 bytes each); when the fast path below generates `ds` leading sink and `dt` leading
 /// source `Diagonal` operators during the trace instead of storing them, `ds + dt` fewer blocks of `n^2` can suffice. Its contents
@@ -898,6 +902,29 @@ pub fn meson_correlators(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>],
         zgemm(Layout::ColMajor, CTranspose::Trans, CTranspose::NoTrans, s, t, len, [1., 0.], &u[c0..], nn, &w[c0..], nn, [0.; 2], p, s);
     });
     fold(parts, out);
+    restore_cancelled_imag(n, sink, source, forward, reverse, out);
+}
+/// MC11 (private) narrow repair after `fold`: a Diagonal x Diagonal entry with imaginary part exactly zero and a finite real part
+/// can hide a nonzero imaginary trace, because the 3M plane sum `p3 - p1 - p2` swallows a component `b` of `F` or `R` next to
+/// `a != 0` when `a + b == a` or `== b`. Only if such a component exists (one scan per call, after a cheap zero-imaginary
+/// check) is that imaginary trace recomputed exactly with `inverse_dot` (the negative sum, as `fold` stores) over the original
+/// rounded products `U.re W.im` and `U.im W.re`. A finite nonzero result replaces it; real parts, zero signs and nonfinite slots stay.
+fn restore_cancelled_imag(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forward: &[[f64; 2]], reverse: &[[f64; 2]],
+                          out: &mut [[f64; 2]]) {
+    use MesonOp::Diagonal;
+    let zero = |o: &[f64; 2]| o[1] == 0. && o[0].is_finite();
+    let swallowed = |m: &[[f64; 2]]| m.iter().any(|&[a, b]| a != 0. && b != 0. && a.is_finite() && b.is_finite() && { let c = a + b; c == a || c == b });
+    if !out.iter().any(zero) || !(swallowed(forward) || swallowed(reverse)) { return }
+    for (x, o) in out.iter_mut().enumerate().filter(|(_, o)| zero(o)) {
+        let (Diagonal(d), Diagonal(e)) = (sink[x % sink.len()], source[x / sink.len()]) else { continue };
+        let terms = (0..n * n).flat_map(|k| {
+            let (row, col, f, r) = (k % n, k / n, forward[k], reverse[k % n * n + k / n]); // U = d[row] F[k], W = e[col] R[k % n * n + k / n]
+            let (u, w) = ([d[row] * f[0], d[row] * f[1]], [e[col] * r[0], e[col] * r[1]]);
+            [(u[0], w[1]), (u[1], w[0])]
+        });
+        let im = crate::cholesky::inverse_dot(terms, 1.0);
+        if im.is_finite() && im != 0. { o[1] = im }
+    }
 }
 fn grow_meson(work: &mut Vec<[f64; 2]>, need: usize) {
     if work.capacity() < need { // MC7: free the old scratch, then a zeroed vec (calloc) leaves first touch to the parallel jobs
@@ -935,6 +962,7 @@ fn meson_compact(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forward
     });
     if declined.into_inner() { return false } // joined above: the caller reruns the stored path
     fold(parts, out);
+    restore_cancelled_imag(n, sink, source, forward, reverse, out);
     true
 }
 
@@ -1367,5 +1395,23 @@ fn meson_compact_matches_stored_path_bitwise() {
     for (a, b, f) in [(&wide[..], &source[..], &fb), (&sink[..8], &source[..], &f), (&sink[..], &late[..], &f), (&long[..], &source[..], &f)] {
         got.fill([f64::NAN; 2]); // declines: trace range, no later sink, a Diagonal after the run, a run of 9
         assert!(!meson_compact(n, a, b, f, &r, &mut fresh, &mut got) && untouched(&got));
+    }
+}
+#[test]
+fn cancelled_imag_is_restored_for_diagonal_pairs() {
+    use MesonOp::{Diagonal, Paired};
+    let (big, n) = (2f64.powi(60), 2);
+    let (a, b, e, z) = ([1., 1.], [2., 1.], [4., 1.], [0., 0.]);
+    let (sink, source) = ([Diagonal(&a), Diagonal(&b), Paired(&[[1., 0.]])], [Diagonal(&e), Diagonal(&z)]);
+    let (mut f, mut r) = (vec![[0.; 2]; 4], vec![[0.; 2]; 4]);
+    (f[0], f[3], r[0], r[3]) = ([big, 1.], [-8. * big, 0.], [1., 0.], [1., 0.]); // F component 1 is swallowed next to 2^60
+    for reverse in [false, true] {
+        if reverse { (f[0], f[3], r[0], r[3]) = ([1., 0.], [1., 0.], [big, 1.], [-8. * big, 0.]) }
+        let mut out = vec![[f64::NAN; 2]; 4];
+        meson_correlators(n, &sink[..2], &source, &f, &r, &mut vec![], &mut out); // Diagonal pairs only: ordinary fold path
+        assert_eq!(out.iter().map(|o| o[1]).collect::<Vec<_>>(), [-4., -8., 0., 0.], "reverse = {reverse}");
+        let mut dg = [[0., -0.], [f64::NAN, 0.], [1., 0.]]; // helper alone, sinks a, b, Paired: -0 is a zero, NaN real and Paired stay
+        restore_cancelled_imag(n, &sink, &source[..1], &f, &r, &mut dg);
+        assert_eq!((dg[0][1], dg[1][1].to_bits(), dg[2][1]), (-4., 0, 0.));
     }
 }
