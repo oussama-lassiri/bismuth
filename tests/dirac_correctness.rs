@@ -1,0 +1,208 @@
+//! Non-negotiable Physics Verification Suite for 4D Wilson-Clover Dirac operator (openQCD 2.4.3 basis).
+
+use bismuth::dirac::clover::field_strength;
+use bismuth::dirac::gauge::{random_gauge_transform, Rng};
+use bismuth::dirac::op::{DiracOp, Spinor};
+use bismuth::dirac::{cadd, cconj, cmul, csub, su3_dag, C64, GaugeField, Lattice};
+
+fn gamma_mats() -> ([[[C64; 4]; 4]; 4], [[C64; 4]; 4]) {
+    let z = [0.0, 0.0];
+    let mut g = [[[[0.0; 2]; 4]; 4]; 4];
+    // openQCD chiral basis: e0 = -I, ek = -i sigma_k; gamma_mu = [[0, e_mu], [e_mu^H, 0]].
+    let e: [[[C64; 2]; 2]; 4] = [
+        [[-1.0, 0.0], z, z, [-1.0, 0.0]].chunks(2).map(|r| [r[0], r[1]]).collect::<Vec<_>>().try_into().unwrap(),
+        [[z, [0.0, -1.0]], [[0.0, -1.0], z]],
+        [[z, [-1.0, 0.0]], [[1.0, 0.0], z]],
+        [[[0.0, -1.0], z], [z, [0.0, 1.0]]],
+    ];
+    for mu in 0..4 {
+        for r in 0..2 { for c in 0..2 {
+            g[mu][r][c + 2] = e[mu][r][c];
+            g[mu][c + 2][r] = cconj(e[mu][r][c]);
+        }}
+    }
+    let mut g5 = [[[0.0; 2]; 4]; 4];
+    g5[0][0] = [1.0, 0.0]; g5[1][1] = [1.0, 0.0]; g5[2][2] = [-1.0, 0.0]; g5[3][3] = [-1.0, 0.0];
+    (g, g5)
+}
+
+fn mat4_mul(a: &[[C64; 4]; 4], b: &[[C64; 4]; 4]) -> [[C64; 4]; 4] {
+    let mut c = [[[0.0; 2]; 4]; 4];
+    for i in 0..4 { for j in 0..4 { for k in 0..4 { c[i][j] = cadd(c[i][j], cmul(a[i][k], b[k][j])); } } }
+    c
+}
+
+/// Completely independent dense 4x4 gamma-matrix reference for full D psi.
+fn dense_reference_d(gf: &GaugeField, m0: f64, c_sw: f64, psi: &[Spinor]) -> Vec<Spinor> {
+    let (g, _) = gamma_mats();
+    let lt = gf.lat.dims[0];
+    let mut out = vec![[[[0.0; 2]; 3]; 4]; gf.lat.vol];
+    for id in 0..gf.lat.vol {
+        let t = gf.lat.t_of(id);
+        let mut acc = [[[0.0; 2]; 3]; 4];
+        // Diagonal mass term (4 + m0) psi
+        for sp in 0..4 { for c in 0..3 { acc[sp][c] = [(4.0 + m0) * psi[id][sp][c][0], (4.0 + m0) * psi[id][sp][c][1]]; } }
+        // Clover term: -c_sw/2 sum_{mu<nu} J_{mu nu} F_hat_{mu nu} psi
+        for mu in 0..4 { for nu in (mu + 1)..4 {
+            let ab = mat4_mul(&g[mu], &g[nu]);
+            let ba = mat4_mul(&g[nu], &g[mu]);
+            let f = field_strength(gf, id, mu, nu);
+            for s1 in 0..4 { for s2 in 0..4 {
+                let j_mn = [0.5 * (ab[s1][s2][0] - ba[s1][s2][0]), 0.5 * (ab[s1][s2][1] - ba[s1][s2][1])];
+                if j_mn[0] == 0.0 && j_mn[1] == 0.0 { continue; }
+                let coef = [-0.5 * c_sw * j_mn[0], -0.5 * c_sw * j_mn[1]];
+                for c1 in 0..3 { for c2 in 0..3 {
+                    acc[s1][c1] = cadd(acc[s1][c1], cmul(cmul(coef, f[c1][c2]), psi[id][s2][c2]));
+                }}
+            }}
+        }}
+        // Wilson hopping with anti-periodic temporal BCs on both wrap directions
+        for mu in 0..4 {
+            let nf = gf.step(id, mu, true);
+            let nb = gf.step(id, mu, false);
+            let u_f = gf.link(id, mu);
+            let u_b = su3_dag(gf.link(nb, mu));
+            let bc_f = if mu == 0 && t == lt - 1 { -1.0 } else { 1.0 };
+            let bc_b = if mu == 0 && t == 0 { -1.0 } else { 1.0 };
+            for s1 in 0..4 { for s2 in 0..4 {
+                let pf = csub([if s1 == s2 { 1.0 } else { 0.0 }, 0.0], g[mu][s1][s2]);
+                let pb = cadd([if s1 == s2 { 1.0 } else { 0.0 }, 0.0], g[mu][s1][s2]);
+                for c1 in 0..3 { for c2 in 0..3 {
+                    let tf = cmul(cmul(pf, u_f[c1][c2]), psi[nf][s2][c2]);
+                    let tb = cmul(cmul(pb, u_b[c1][c2]), psi[nb][s2][c2]);
+                    acc[s1][c1] = cadd(acc[s1][c1], [-0.5 * bc_f * tf[0], -0.5 * bc_f * tf[1]]);
+                    acc[s1][c1] = cadd(acc[s1][c1], [-0.5 * bc_b * tb[0], -0.5 * bc_b * tb[1]]);
+                }}
+            }}
+        }
+        out[id] = acc;
+    }
+    out
+}
+
+fn rand_spinors(n: usize, seed: u64) -> Vec<Spinor> {
+    let mut rng = Rng(seed);
+    (0..n).map(|_| core::array::from_fn(|_| core::array::from_fn(|_| [rng.sym(), rng.sym()]))).collect()
+}
+
+fn diff_norm(a: &[Spinor], b: &[Spinor]) -> f64 {
+    let (mut num, mut den) = (0.0, 0.0);
+    for (x, y) in a.iter().zip(b) {
+        for s in 0..4 { for c in 0..3 {
+            let d = csub(x[s][c], y[s][c]);
+            num += d[0]*d[0] + d[1]*d[1];
+            den += y[s][c][0]*y[s][c][0] + y[s][c][1]*y[s][c][1];
+        }}
+    }
+    (num / den.max(1e-30)).sqrt()
+}
+
+fn g5_inner(a: &[Spinor], b: &[Spinor]) -> C64 {
+    let mut s = [0.0; 2];
+    for (x, y) in a.iter().zip(b) {
+        for sp in 0..4 {
+            let sg = if sp < 2 { 1.0 } else { -1.0 };
+            for c in 0..3 {
+                let p = cmul(cconj(x[sp][c]), y[sp][c]);
+                s = [s[0] + sg * p[0], s[1] + sg * p[1]];
+            }
+        }
+    }
+    s
+}
+
+#[test]
+fn dirac_physics_dense_ref_gamma5_gauge_cov_and_schur() {
+    let lat = Lattice::new([4, 4, 4, 4]);
+    let gf = GaugeField::thermalized(lat.clone(), 5.8, 12, 0x51a7_c0de);
+    let plaq = gf.avg_plaquette();
+    assert!(plaq > 0.45 && plaq < 0.72, "unexpected thermalized plaquette {plaq}");
+    let (m0, c_sw) = (-0.25, 1.769);
+    let op = DiracOp::new(&gf, m0, c_sw);
+    let psi = rand_spinors(lat.vol, 101);
+    let phi = rand_spinors(lat.vol, 202);
+
+    // 1. Exact match against independent dense 4x4 gamma-matrix reference (tests clover sign + spin proj + 12-float SU(3) + wrap).
+    let d_ref = dense_reference_d(&gf, m0, c_sw, &psi);
+    let mut d_psi = vec![[[[0.0; 2]; 3]; 4]; lat.vol];
+    op.apply_full(&psi, &mut d_psi);
+    let err_ref = diff_norm(&d_psi, &d_ref);
+    assert!(err_ref < 1e-14, "dense reference mismatch: {err_ref:.3e}");
+
+    // 2. Exact gamma_5-Hermiticity of full D and Schur complement D_hat_ee.
+    let mut d_phi = vec![[[[0.0; 2]; 3]; 4]; lat.vol];
+    op.apply_full(&phi, &mut d_phi);
+    let lhs = g5_inner(&psi, &d_phi);
+    let rhs = cconj(g5_inner(&phi, &d_psi));
+    let g5_err = (lhs[0] - rhs[0]).hypot(lhs[1] - rhs[1]) / lhs[0].hypot(lhs[1]);
+    assert!(g5_err < 1e-14, "full D gamma5-Hermiticity failed: {g5_err:.3e}");
+
+    let h = lat.half;
+    let (mut s_psi, mut s_phi, mut t1, mut t2) = (vec![[[[0.0;2];3];4]; h], vec![[[[0.0;2];3];4]; h], vec![[[[0.0;2];3];4]; h], vec![[[[0.0;2];3];4]; h]);
+    op.apply_schur_ee(&psi[..h], &mut s_psi, &mut t1, &mut t2);
+    op.apply_schur_ee(&phi[..h], &mut s_phi, &mut t1, &mut t2);
+    let sl = g5_inner(&psi[..h], &s_phi);
+    let sr = cconj(g5_inner(&phi[..h], &s_psi));
+    let sg5_err = (sl[0] - sr[0]).hypot(sl[1] - sr[1]) / sl[0].hypot(sl[1]);
+    assert!(sg5_err < 1e-14, "Schur D_hat_ee gamma5-Hermiticity failed: {sg5_err:.3e}");
+
+    // 3. Exact local SU(3) gauge covariance across interior and anti-periodic temporal seam.
+    let g = random_gauge_transform(lat.vol, 0x9999);
+    let gf_g = gf.gauge_transform(&g);
+    let op_g = DiracOp::new(&gf_g, m0, c_sw);
+    let apply_g = |v: &[Spinor]| -> Vec<Spinor> {
+        v.iter().enumerate().map(|(id, sp)| {
+            core::array::from_fn(|s| core::array::from_fn(|c1| {
+                let mut acc = [0.0; 2];
+                for c2 in 0..3 { acc = cadd(acc, cmul(g[id][c1][c2], sp[s][c2])); }
+                acc
+            }))
+        }).collect()
+    };
+    let g_psi = apply_g(&psi);
+    let mut dg_gpsi = vec![[[[0.0; 2]; 3]; 4]; lat.vol];
+    op_g.apply_full(&g_psi, &mut dg_gpsi);
+    let g_dpsi = apply_g(&d_psi);
+    let cov_err = diff_norm(&dg_gpsi, &g_dpsi);
+    assert!(cov_err < 1e-14, "gauge covariance failed: {cov_err:.3e}");
+
+    // 4. Exact algebraic equivalence: b = D x => D_hat_ee x_e == b_tilde_e and eo_reconstruct recovers x_o.
+    let mut b_tilde = vec![[[[0.0; 2]; 3]; 4]; h];
+    op.eo_prepare_rhs(&d_psi, &mut b_tilde, &mut t1);
+    let schur_err = diff_norm(&s_psi, &b_tilde);
+    assert!(schur_err < 1e-14, "Schur RHS identity failed: {schur_err:.3e}");
+    let mut x_rec = vec![[[[0.0; 2]; 3]; 4]; lat.vol];
+    op.eo_reconstruct_x(&d_psi[h..], &psi[..h], &mut x_rec, &mut t1);
+    let rec_err = diff_norm(&x_rec, &psi);
+    assert!(rec_err < 1e-14, "even-odd reconstruction failed: {rec_err:.3e}");
+}
+
+#[test]
+fn dirac_free_field_antiperiodic_spectrum() {
+    let lat = Lattice::new([6, 4, 4, 4]);
+    let gf = GaugeField::unit(lat.clone());
+    let m0 = 0.17;
+    let op = DiracOp::new(&gf, m0, 1.5);
+    let p = [3.0 * std::f64::consts::PI / 6.0, 2.0 * std::f64::consts::PI / 4.0, 0.0, 2.0 * std::f64::consts::PI / 4.0];
+    let mut psi = vec![[[[0.0; 2]; 3]; 4]; lat.vol];
+    for id in 0..lat.vol {
+        let c = Lattice::coords_of(lat.dims, lat.lex_of_eo[id]);
+        let ph = p[0]*c[0] as f64 + p[1]*c[1] as f64 + p[2]*c[2] as f64 + p[3]*c[3] as f64;
+        psi[id][0][0] = [ph.cos(), ph.sin()];
+        psi[id][2][1] = [-0.5 * ph.sin(), 0.5 * ph.cos()];
+    }
+    let mut d_psi = vec![[[[0.0; 2]; 3]; 4]; lat.vol];
+    let mut dd_psi = vec![[[[0.0; 2]; 3]; 4]; lat.vol];
+    op.apply_full(&psi, &mut d_psi);
+    // D^H D psi = gamma5 D gamma5 D psi
+    let mut g5_d = d_psi.clone();
+    for sp in &mut g5_d { for s in 2..4 { for c in 0..3 { sp[s][c] = [-sp[s][c][0], -sp[s][c][1]]; } } }
+    op.apply_full(&g5_d, &mut dd_psi);
+    for sp in &mut dd_psi { for s in 2..4 { for c in 0..3 { sp[s][c] = [-sp[s][c][0], -sp[s][c][1]]; } } }
+    let re_mass = m0 + p.iter().map(|&x| 1.0 - x.cos()).sum::<f64>();
+    let eig = re_mass * re_mass + p.iter().map(|&x| x.sin().powi(2)).sum::<f64>();
+    let mut expected = psi.clone();
+    for sp in &mut expected { for s in 0..4 { for c in 0..3 { sp[s][c] = [eig * sp[s][c][0], eig * sp[s][c][1]]; } } }
+    let err = diff_norm(&dd_psi, &expected);
+    assert!(err < 1e-14, "antiperiodic free-field eigenvalue error: {err:.3e}");
+}
