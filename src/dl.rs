@@ -10,9 +10,11 @@ extern "C" {
 const RTLD_NOW: c_int = 0x2; const RTLD_NOLOAD: c_int = 0x4; // glibc x86_64 values
 const RTLD_LOCAL: c_int = 0x0; const RTLD_DEEPBIND: c_int = 0x8;
 static BLAS: OnceLock<Lib> = OnceLock::new(); static LAPACK: OnceLock<Lib> = OnceLock::new();
+static MKL: OnceLock<Lib> = OnceLock::new();
 const LAPACK_DEFAULT: &str = "/.local/opt/openblas-0.3.34-lapack/lib/libopenblas.so"; // under $HOME
+const MKL_DEFAULT: &str = "/.t3/scratch/bismuth-coordinator/persistent/physics/vendor/lib/libmkl_rt.so.2";
 /// A reference library: the global symbol scope (null handle, `RTLD_DEFAULT`) or a `dlopen` handle never closed.
-pub struct Lib { handle: *mut c_void, path: String }
+pub struct Lib { handle: *mut c_void, path: String, is_mkl: bool }
 // SAFETY: the handle is RTLD_DEFAULT or never closed (valid on any thread); `&Lib` only passes it to thread-safe dlsym.
 unsafe impl Send for Lib {} unsafe impl Sync for Lib {}
 fn dl_err() -> String {
@@ -33,29 +35,40 @@ fn defining_file(f: *mut c_void, name: &str) -> String {
     unsafe { CStr::from_ptr(info[0].cast()) }.to_string_lossy().into_owned()
 }
 impl Lib {
-    /// BLAS reference: the global symbol scope, which is the OpenBLAS build.rs linked (bismuth exports none of its
-    /// names). No path or env var picks it; `path()` is the file `dladdr` reports for `cblas_dgemm`.
+    /// BLAS reference: the global symbol scope (OpenBLAS), or Intel oneMKL when `BISMUTH_REF=mkl`.
     pub fn blas() -> &'static Lib {
+        if var("BISMUTH_REF").ok().as_deref() == Some("mkl") { return Self::mkl(); }
         BLAS.get_or_init(|| {
             // Keep the linked BLAS even under --as-needed when all callers use dynamic lookup.
             std::hint::black_box(crate::ffi_openblas::cblas_dgemm as *const ());
-            let f = Lib { handle: null_mut(), path: "global scope (is OpenBLAS linked?)".into() }.find("cblas_dgemm");
-            Lib { handle: null_mut(), path: defining_file(f.unwrap_or_else(|e| panic!("{e}")), "cblas_dgemm") }
+            let f = Lib { handle: null_mut(), path: "global scope (is OpenBLAS linked?)".into(), is_mkl: false }.find("cblas_dgemm");
+            Lib { handle: null_mut(), path: defining_file(f.unwrap_or_else(|e| panic!("{e}")), "cblas_dgemm"), is_mkl: false }
         })
     }
-    /// LAPACK reference: `$BISMUTH_LAPACK_LIB`, else `$HOME/.local/opt/openblas-0.3.34-lapack/lib/libopenblas.so`.
-    /// Panics if that file is already loaded, or is not a separate deep-bound OpenBLAS copy that itself defines
-    /// `dgetrf_` and `openblas_set_num_threads` (not, e.g., a wrapper depending on one).
+    /// Intel oneMKL 2025.3 reference (`$BISMUTH_MKL_LIB`, else vendor `libmkl_rt.so.2`), loaded via `dlopen`.
+    pub fn mkl() -> &'static Lib {
+        MKL.get_or_init(|| {
+            let path = var("BISMUTH_MKL_LIB").unwrap_or(var("HOME").unwrap_or_default() + MKL_DEFAULT);
+            let lib = Lib { handle: open(&path, RTLD_NOW | RTLD_LOCAL), path, is_mkl: true };
+            assert!(!lib.handle.is_null(), "dlopen({}) failed: {}", lib.path, dl_err());
+            let _ = lib.find("cblas_dgemm").unwrap_or_else(|e| panic!("{e}: not an MKL runtime"));
+            let _ = lib.find("MKL_Set_Num_Threads").unwrap_or_else(|e| panic!("{e}: not an MKL runtime"));
+            lib
+        })
+    }
+    /// LAPACK reference: `$BISMUTH_LAPACK_LIB`, else `$HOME/.local/opt/openblas-0.3.34-lapack/lib/libopenblas.so`,
+    /// or Intel oneMKL when `BISMUTH_REF=mkl`.
     pub fn lapack() -> &'static Lib {
+        if var("BISMUTH_REF").ok().as_deref() == Some("mkl") { return Self::mkl(); }
         LAPACK.get_or_init(|| {
             let path = var("BISMUTH_LAPACK_LIB").unwrap_or(var("HOME").unwrap_or_default() + LAPACK_DEFAULT);
             assert!(open(&path, RTLD_NOW | RTLD_NOLOAD).is_null(), "LAPACK reference {path} is already loaded (the \
                 linked BLAS, or bound without RTLD_DEEPBIND); point BISMUTH_LAPACK_LIB at a separate OpenBLAS+LAPACK");
-            let lib = Lib { handle: open(&path, RTLD_NOW | RTLD_LOCAL | RTLD_DEEPBIND), path };
+            let lib = Lib { handle: open(&path, RTLD_NOW | RTLD_LOCAL | RTLD_DEEPBIND), path, is_mkl: false };
             assert!(!lib.handle.is_null(), "dlopen({}) failed: {}", lib.path, dl_err());
             let getrf = lib.find("dgetrf_").unwrap_or_else(|e| panic!("{e}: not an OpenBLAS build with LAPACK"));
             let own = lib.find("openblas_set_num_threads").unwrap_or_else(|e| panic!("{e}: not an OpenBLAS build"));
-            let linked = Lib { handle: null_mut(), path: String::new() }.find("openblas_set_num_threads").ok();
+            let linked = Lib { handle: null_mut(), path: String::new(), is_mkl: false }.find("openblas_set_num_threads").ok();
             assert_ne!(Some(own), linked, "{}: openblas_set_num_threads is the linked copy's, not its own", lib.path);
             let canon = |p: &str| std::fs::canonicalize(p).unwrap_or_else(|e| panic!("canonicalize({p}) failed: {e}"));
             for (name, f) in [("dgetrf_", getrf), ("openblas_set_num_threads", own)] {
@@ -82,15 +95,24 @@ impl Lib {
         // SAFETY: F is pointer-sized (asserted above) and, by the caller's contract, the symbol's fn type.
         unsafe { core::mem::transmute_copy::<*mut c_void, F>(&p) }
     }
-    /// Sets this copy's OpenBLAS thread count to `n`; panics unless the effective count reads back as `n`.
+    /// Sets this copy's thread count to `n`; panics unless the effective count reads back as `n`.
     /// # Safety
-    /// No other thread may use either OpenBLAS copy during the call (the setter mutates unsynchronized globals).
+    /// No other thread may use this reference library during the call (the setter mutates unsynchronized globals).
     pub unsafe fn set_threads(&self, n: usize) {
         let n = c_int::try_from(n).expect("thread count overflows c_int");
-        // SAFETY: OpenBLAS exports both symbols with exactly these C signatures; exclusivity is the caller's contract.
-        let got = unsafe { self.sym::<unsafe extern "C" fn(c_int)>("openblas_set_num_threads")(n);
-            self.sym::<unsafe extern "C" fn() -> c_int>("openblas_get_num_threads")() };
-        assert_eq!(got, n, "{}: openblas_get_num_threads() = {got} after setting {n}", self.path);
+        let got = if self.is_mkl {
+            // SAFETY: MKL exports these three C symbols; exclusivity is the caller's contract.
+            unsafe {
+                self.sym::<unsafe extern "C" fn(c_int)>("MKL_Set_Dynamic")(0);
+                self.sym::<unsafe extern "C" fn(c_int)>("MKL_Set_Num_Threads")(n);
+                self.sym::<unsafe extern "C" fn() -> c_int>("MKL_Get_Max_Threads")()
+            }
+        } else {
+            // SAFETY: OpenBLAS exports both symbols with exactly these C signatures; exclusivity is the caller's contract.
+            unsafe { self.sym::<unsafe extern "C" fn(c_int)>("openblas_set_num_threads")(n);
+                self.sym::<unsafe extern "C" fn() -> c_int>("openblas_get_num_threads")() }
+        };
+        assert_eq!(got, n, "{}: thread count = {got} after setting {n}", self.path);
     }
     /// The file this library was opened from (for `blas()`, the file providing `cblas_dgemm`).
     pub fn path(&self) -> &str { &self.path }

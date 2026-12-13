@@ -178,8 +178,12 @@ pub fn run() {
         pin_all_threads(&cpus);
         return cats.iter().for_each(|c| rows(c, &format!("{th} ({})", args[1])));
     }
-    let cats: Vec<&str> = if args.is_empty() { CATS.to_vec() } else { args.iter().map(String::as_str).collect() };
-    println!("# bismuth bench_dominance\nOpenBLAS BLAS   = {} ({})", Lib::blas().path(), corename());
+    let mkl = args.iter().any(|a| a == "--mkl");
+    let cats: Vec<&str> = args.iter().filter(|a| a.as_str() != "--mkl").map(String::as_str).collect();
+    let cats: Vec<&str> = if cats.is_empty() { CATS.to_vec() } else { cats };
+    let vendor = if mkl { "Intel oneMKL 2025.3" } else { "OpenBLAS 0.3.34" };
+    println!("# bismuth bench_dominance ({vendor})");
+    if !mkl { println!("OpenBLAS BLAS   = {} ({})", Lib::blas().path(), corename()); }
     if cats.contains(&"checked") {
         println!("checked repeats the solve suite on permuted dominant and general dense inputs. OpenBLAS and pure LU reset inputs outside timing. IR and checked f64 include allocation and residual verification. Checked f64 runs first or last by family and size.");
     }
@@ -190,18 +194,31 @@ pub fn run() {
     println!("Order alternates by precision or caller count. TRSM includes both RHS resets.");
     println!("load = {}", std::fs::read_to_string("/proc/loadavg").unwrap_or_default());
     let mut table = String::new();
+    let mkl_lib = std::env::var("BISMUTH_MKL_LIB").unwrap_or_else(|_| {
+        std::env::var("HOME").unwrap_or_default() + "/.t3/scratch/bismuth-coordinator/persistent/physics/vendor/lib/libmkl_rt.so.2"
+    });
+    let mkl_dir = std::path::Path::new(&mkl_lib).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    let ld_path = match std::env::var("LD_LIBRARY_PATH") {
+        Ok(cur) if !cur.is_empty() => format!("{mkl_dir}:{cur}"),
+        _ => mkl_dir,
+    };
     for (suite, single) in [("1t",false), ("8p",false), ("24c",false), ("24c",true)] {
         let run: Vec<_> = cats.iter().filter(|&&c| (c == "nested1") == single).copied().collect();
         if run.is_empty() { continue }
         let count = if single { 1 } else { suite_cpus(suite).len() };
-        let out = Command::new(std::env::current_exe().expect("current_exe")).arg("--suite").arg(suite).args(&run)
-            .env("OPENBLAS_NUM_THREADS", count.to_string()).stderr(Stdio::inherit()).output()
-            .expect("spawn suite child");
+        let mut cmd = Command::new(std::env::current_exe().expect("current_exe"));
+        cmd.arg("--suite").arg(suite).args(&run).env("OPENBLAS_NUM_THREADS", count.to_string()).stderr(Stdio::inherit());
+        if mkl {
+            cmd.env("BISMUTH_REF", "mkl").env("BISMUTH_MKL_LIB", &mkl_lib).env("LD_LIBRARY_PATH", &ld_path)
+                .env("MKL_THREADING_LAYER", "GNU").env("MKL_INTERFACE_LAYER", "LP64")
+                .env("MKL_DYNAMIC", "FALSE").env("MKL_NUM_THREADS", count.to_string()).env("OMP_NUM_THREADS", count.to_string());
+        }
+        let out = cmd.output().expect("spawn suite child");
         for line in String::from_utf8_lossy(&out.stdout).lines() { match line.strip_prefix("ROW\t") {
             Some(r) => table += &format!("| {} |\n", r.replace('\t', " | ")), None => println!("{line}") } }
         assert!(out.status.success(), "suite {suite} failed: {}", out.status);
     }
-    println!("\n| Category | Shape | Type | Threads | OpenBLAS ms | bismuth ms | Speedup x | Max relative error or residual \
-        | OB cpu/wall | BI cpu/wall |\n|---|---|---|---|--:|--:|--:|--:|--:|--:|\n{table}");
+    println!("\n| Category | Shape | Type | Threads | {vendor} ms | bismuth ms | Speedup x | Max relative error or residual \
+        | Ref cpu/wall | BI cpu/wall |\n|---|---|---|---|--:|--:|--:|--:|--:|--:|\n{table}");
 }
 }
