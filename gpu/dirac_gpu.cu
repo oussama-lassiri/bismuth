@@ -500,3 +500,325 @@ int dirac_gpu_bench_schur(
 }
 
 } // extern "C"
+
+// --- Device-Resident RTX 5080 Mixed-Precision Even-Odd Solvers (Single SoA & mRHS FP32 / Scaled-FP16) ---
+
+// Scaled-FP16 input + FP16 links -> FP32 output fused Schur second pass (eliminates unpack kernel!).
+template <int R_TILE>
+__global__ void hop_fused_mrhs_fp16_to_f32_k(
+    int half_vol,
+    const __half *__restrict__ links12_h, const Clover32 *__restrict__ cl_arr,
+    const int *__restrict__ fwd, const int *__restrict__ bwd, const uint8_t *__restrict__ twrap,
+    const __half *__restrict__ x_in, const float *__restrict__ x_sc,
+    const float *__restrict__ x_diag_f32, float *__restrict__ y_out_f32, int R
+) {
+    int tid = blockIdx.x * blockDim.x + threadIdx.x;
+    int s = tid / R_TILE, r = tid % R_TILE;
+    if (s >= half_vol || r >= R) return;
+    int id = s;
+    uint8_t wrap = __ldg(twrap + id);
+    float acc[24];
+    #pragma unroll
+    for (int i = 0; i < 24; ++i) acc[i] = 0.0f;
+    #pragma unroll
+    for (int mu = 0; mu < 4; ++mu) {
+        int nf = __ldg(fwd + id * 4 + mu), nb = __ldg(bwd + id * 4 + mu);
+        float sf = ((mu == 0 && (wrap & 1)) ? 0.5f : -0.5f) * __ldg(x_sc + (size_t)nf * R + r);
+        float sb = ((mu == 0 && (wrap & 2)) ? 0.5f : -0.5f) * __ldg(x_sc + (size_t)nb * R + r);
+        float u[18], sp[24];
+        unpack12_load_h(links12_h + ((size_t)id * 4 + mu) * 12, false, sf, u);
+        const __half *pf = x_in + (size_t)nf * 24 * R + r;
+        #pragma unroll
+        for (int k = 0; k < 24; ++k) sp[k] = __half2float(__ldg(pf + (size_t)k * R));
+        apply_hop_reg(sp, acc, u, mu, false);
+        unpack12_load_h(links12_h + ((size_t)(half_vol + nb) * 4 + mu) * 12, true, sb, u);
+        const __half *pb = x_in + (size_t)nb * 24 * R + r;
+        #pragma unroll
+        for (int k = 0; k < 24; ++k) sp[k] = __half2float(__ldg(pb + (size_t)k * R));
+        apply_hop_reg(sp, acc, u, mu, true);
+    }
+    float xd[24], cd[24];
+    const float *pd = x_diag_f32 + (size_t)s * 24 * R + r;
+    #pragma unroll
+    for (int k = 0; k < 24; ++k) xd[k] = __ldg(pd + (size_t)k * R);
+    apply_clover_reg(cl_arr + id, xd, cd);
+    float *po = y_out_f32 + (size_t)s * 24 * R + r;
+    #pragma unroll
+    for (int k = 0; k < 24; ++k) po[(size_t)k * R] = cd[k] - acc[k];
+}
+
+// Per-RHS FP64 complex inner product <a, b> and norm2 <a, a> on layout [site][24][R] (or R=1 SoA [24][half]).
+__global__ void dot_norm_mrhs_k(
+    int half_vol, int R, int is_soa1,
+    const float *__restrict__ a, const float *__restrict__ b, double *__restrict__ out_ri
+) {
+    // One grid per RHS: blockIdx.y = r, blockIdx.x tiles sites
+    int r = blockIdx.y;
+    int s = blockIdx.x * blockDim.x + threadIdx.x;
+    double sr = 0.0, si = 0.0;
+    if (s < half_vol) {
+        if (is_soa1) {
+            #pragma unroll
+            for (int kc = 0; kc < 12; ++kc) {
+                double ar = (double)a[(size_t)(kc*2) * half_vol + s];
+                double ai = (double)a[(size_t)(kc*2+1) * half_vol + s];
+                double br = b ? (double)b[(size_t)(kc*2) * half_vol + s] : ar;
+                double bi = b ? (double)b[(size_t)(kc*2+1) * half_vol + s] : ai;
+                sr += ar*br + ai*bi; si += ar*bi - ai*br;
+            }
+        } else {
+            const float *pa = a + (size_t)s * 24 * R + r;
+            const float *pb = b ? (b + (size_t)s * 24 * R + r) : pa;
+            #pragma unroll
+            for (int kc = 0; kc < 12; ++kc) {
+                double ar = (double)pa[(size_t)(kc*2) * R], ai = (double)pa[(size_t)(kc*2+1) * R];
+                double br = (double)pb[(size_t)(kc*2) * R], bi = (double)pb[(size_t)(kc*2+1) * R];
+                sr += ar*br + ai*bi; si += ar*bi - ai*br;
+            }
+        }
+    }
+    // Warp reduce in FP64
+    for (int off = 16; off > 0; off >>= 1) {
+        sr += __shfl_down_sync(0xffffffff, sr, off);
+        si += __shfl_down_sync(0xffffffff, si, off);
+    }
+    __shared__ double sh_r[8], sh_i[8];
+    int lane = threadIdx.x & 31, warp = threadIdx.x >> 5;
+    if (lane == 0) { sh_r[warp] = sr; sh_i[warp] = si; }
+    __syncthreads();
+    if (threadIdx.x == 0) {
+        double tr = 0.0, ti = 0.0;
+        int nw = (blockDim.x + 31) >> 5;
+        for (int w = 0; w < nw; ++w) { tr += sh_r[w]; ti += sh_i[w]; }
+        atomicAdd(&out_ri[r * 2], tr);
+        if (b) atomicAdd(&out_ri[r * 2 + 1], ti);
+    }
+}
+
+__global__ void bicg_p_upd_k(
+    int half_vol, int R, int is_soa1,
+    const float *__restrict__ r_v, const float *__restrict__ vv, float *__restrict__ p,
+    const double *__restrict__ om_ri, const double *__restrict__ bt_ri, const uint8_t *__restrict__ act
+) {
+    size_t tid = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+    size_t tot = (size_t)half_vol * 12 * R;
+    if (tid >= tot) return;
+    int r = is_soa1 ? 0 : (int)(tid % R);
+    size_t idx_re, idx_im;
+    if (is_soa1) {
+        int s = (int)(tid % half_vol), kc = (int)(tid / half_vol);
+        idx_re = (size_t)(kc * 2) * half_vol + s; idx_im = (size_t)(kc * 2 + 1) * half_vol + s;
+    } else {
+        size_t q = tid / R; int kc = (int)(q % 12), s = (int)(q / 12);
+        idx_re = ((size_t)s * 24 + kc * 2) * R + r; idx_im = idx_re + R;
+    }
+    if (!act[r]) { p[idx_re] = 0.0f; p[idx_im] = 0.0f; return; }
+    float omr = (float)om_ri[r*2], omi = (float)om_ri[r*2+1];
+    float btr = (float)bt_ri[r*2], bti = (float)bt_ri[r*2+1];
+    float pr = p[idx_re] - (omr * vv[idx_re] - omi * vv[idx_im]);
+    float pi = p[idx_im] - (omr * vv[idx_im] + omi * vv[idx_re]);
+    p[idx_re] = r_v[idx_re] + (btr * pr - bti * pi);
+    p[idx_im] = r_v[idx_im] + (btr * pi + bti * pr);
+}
+
+__global__ void bicg_s_upd_k(
+    int half_vol, int R, int is_soa1,
+    const float *__restrict__ r_v, const float *__restrict__ vv, float *__restrict__ s_v,
+    const double *__restrict__ al_ri
+) {
+    size_t tid = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+    size_t tot = (size_t)half_vol * 12 * R;
+    if (tid >= tot) return;
+    int r = is_soa1 ? 0 : (int)(tid % R);
+    size_t idx_re, idx_im;
+    if (is_soa1) {
+        int s = (int)(tid % half_vol), kc = (int)(tid / half_vol);
+        idx_re = (size_t)(kc * 2) * half_vol + s; idx_im = (size_t)(kc * 2 + 1) * half_vol + s;
+    } else {
+        size_t q = tid / R; int kc = (int)(q % 12), s = (int)(q / 12);
+        idx_re = ((size_t)s * 24 + kc * 2) * R + r; idx_im = idx_re + R;
+    }
+    float alr = (float)al_ri[r*2], ali = (float)al_ri[r*2+1];
+    s_v[idx_re] = r_v[idx_re] - (alr * vv[idx_re] - ali * vv[idx_im]);
+    s_v[idx_im] = r_v[idx_im] - (alr * vv[idx_im] + ali * vv[idx_re]);
+}
+
+__global__ void bicg_xr_upd_k(
+    int half_vol, int R, int is_soa1,
+    const float *__restrict__ p, const float *__restrict__ s_v, const float *__restrict__ t_v,
+    float *__restrict__ dx, float *__restrict__ r_v,
+    const double *__restrict__ al_ri, const double *__restrict__ om_ri, const uint8_t *__restrict__ act
+) {
+    size_t tid = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+    size_t tot = (size_t)half_vol * 12 * R;
+    if (tid >= tot) return;
+    int r = is_soa1 ? 0 : (int)(tid % R);
+    if (!act[r]) return;
+    size_t idx_re, idx_im;
+    if (is_soa1) {
+        int s = (int)(tid % half_vol), kc = (int)(tid / half_vol);
+        idx_re = (size_t)(kc * 2) * half_vol + s; idx_im = (size_t)(kc * 2 + 1) * half_vol + s;
+    } else {
+        size_t q = tid / R; int kc = (int)(q % 12), s = (int)(q / 12);
+        idx_re = ((size_t)s * 24 + kc * 2) * R + r; idx_im = idx_re + R;
+    }
+    float alr = (float)al_ri[r*2], ali = (float)al_ri[r*2+1];
+    float omr = (float)om_ri[r*2], omi = (float)om_ri[r*2+1];
+    dx[idx_re] += (alr * p[idx_re] - ali * p[idx_im]) + (omr * s_v[idx_re] - omi * s_v[idx_im]);
+    dx[idx_im] += (alr * p[idx_im] + ali * p[idx_re]) + (omr * s_v[idx_im] + omi * s_v[idx_re]);
+    r_v[idx_re] = s_v[idx_re] - (omr * t_v[idx_re] - omi * t_v[idx_im]);
+    r_v[idx_im] = s_v[idx_im] - (omr * t_v[idx_im] + omi * t_v[idx_re]);
+}
+
+extern "C" {
+
+// Solve one inner BiCGStab cycle on device (up to `max_inner` matvecs to `inner_tol`), returning dx in `h_dx`.
+// `prec_mode`: 0=FP32 mRHS, 1=Scaled-FP16 mRHS (FP32 Krylov + FP16 Dslash), 2=Fair R=1 SoA FP32.
+int dirac_gpu_bicgstab_inner(
+    DiracGpuCtx *ctx, int R, int prec_mode, int max_inner, double inner_tol,
+    const float *h_r0, float *h_dx, int *out_matvecs, double *out_ms
+) {
+    if (!ctx || R <= 0 || R > 32) return -1;
+    int is_soa1 = (prec_mode == 2) ? 1 : 0;
+    size_t nf = (size_t)ctx->half_vol * 24 * R;
+    float *d_r, *d_r0, *d_p, *d_v, *d_s, *d_t, *d_dx, *d_to;
+    CK_INT(cudaMalloc(&d_r, nf*4)); CK_INT(cudaMalloc(&d_r0, nf*4)); CK_INT(cudaMalloc(&d_p, nf*4));
+    CK_INT(cudaMalloc(&d_v, nf*4)); CK_INT(cudaMalloc(&d_s, nf*4)); CK_INT(cudaMalloc(&d_t, nf*4));
+    CK_INT(cudaMalloc(&d_dx, nf*4)); CK_INT(cudaMalloc(&d_to, nf*4));
+    __half *d_hx = nullptr, *d_ht = nullptr; float *d_sx = nullptr, *d_st = nullptr;
+    if (prec_mode == 1) {
+        size_t nsc = (size_t)ctx->half_vol * R;
+        CK_INT(cudaMalloc(&d_hx, nf*2)); CK_INT(cudaMalloc(&d_ht, nf*2));
+        CK_INT(cudaMalloc(&d_sx, nsc*4)); CK_INT(cudaMalloc(&d_st, nsc*4));
+    }
+    double *d_red, *d_al, *d_om, *d_bt; uint8_t *d_act;
+    CK_INT(cudaMalloc(&d_red, 64*8)); CK_INT(cudaMalloc(&d_al, 64*8));
+    CK_INT(cudaMalloc(&d_om, 64*8)); CK_INT(cudaMalloc(&d_bt, 64*8)); CK_INT(cudaMalloc(&d_act, 32));
+
+    CK_INT(cudaMemcpyAsync(d_r, h_r0, nf*4, cudaMemcpyHostToDevice, ctx->stream));
+    CK_INT(cudaMemcpyAsync(d_r0, d_r, nf*4, cudaMemcpyDeviceToDevice, ctx->stream));
+    CK_INT(cudaMemsetAsync(d_p, 0, nf*4, ctx->stream));
+    CK_INT(cudaMemsetAsync(d_v, 0, nf*4, ctx->stream));
+    CK_INT(cudaMemsetAsync(d_dx, 0, nf*4, ctx->stream));
+
+    double rho[64], al[64], om[64], bt[64], h_red[64], h_red2[64];
+    uint8_t act[32];
+    for (int r = 0; r < R; ++r) {
+        rho[r*2]=1; rho[r*2+1]=0; al[r*2]=1; al[r*2+1]=0; om[r*2]=1; om[r*2+1]=0;
+        act[r] = 1;
+    }
+    auto cdiv_d = [](double ar, double ai, double br, double bi, double &or_, double &oi) {
+        double d = br*br + bi*bi;
+        if (d < 1e-60) { or_ = 0; oi = 0; } else { or_ = (ar*br + ai*bi)/d; oi = (ai*br - ar*bi)/d; }
+    };
+    auto cmul_d = [](double ar, double ai, double br, double bi, double &or_, double &oi) {
+        or_ = ar*br - ai*bi; oi = ar*bi + ai*br;
+    };
+
+    int rtile = (R <= 8) ? 8 : (R <= 16 ? 16 : 32);
+    int blk = 128;
+    int grd_op = is_soa1 ? ((ctx->half_vol + blk - 1)/blk) : (int)(((size_t)ctx->half_vol * rtile + blk - 1)/blk);
+    int grd_vec = (int)(((size_t)ctx->half_vol * 12 * R + 255) / 256);
+    dim3 grd_red((ctx->half_vol + 255) / 256, R);
+
+    auto apply_op = [&](const float *xin, float *yout) {
+        if (is_soa1) {
+            hop_fused_single_soa_f32_k<<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, 1, 0, ctx->d_links12, ctx->d_cl_inv, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, xin, nullptr, d_to);
+            hop_fused_single_soa_f32_k<<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, 0, 1, ctx->d_links12, ctx->d_cl, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, d_to, xin, yout);
+        } else if (prec_mode == 0) {
+            if (rtile == 8) {
+                hop_fused_mrhs_f32_k<8><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, 1, 0, ctx->d_links12, ctx->d_cl_inv, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, xin, nullptr, d_to, R);
+                hop_fused_mrhs_f32_k<8><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, 0, 1, ctx->d_links12, ctx->d_cl, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, d_to, xin, yout, R);
+            } else if (rtile == 16) {
+                hop_fused_mrhs_f32_k<16><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, 1, 0, ctx->d_links12, ctx->d_cl_inv, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, xin, nullptr, d_to, R);
+                hop_fused_mrhs_f32_k<16><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, 0, 1, ctx->d_links12, ctx->d_cl, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, d_to, xin, yout, R);
+            } else {
+                hop_fused_mrhs_f32_k<32><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, 1, 0, ctx->d_links12, ctx->d_cl_inv, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, xin, nullptr, d_to, R);
+                hop_fused_mrhs_f32_k<32><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, 0, 1, ctx->d_links12, ctx->d_cl, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, d_to, xin, yout, R);
+            }
+        } else {
+            if (rtile == 8) {
+                pack_scaled_fp16_k<8><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, R, xin, d_hx, d_sx);
+                hop_fused_mrhs_fp16_k<8><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, 1, 0, ctx->d_links12_h, ctx->d_cl_inv, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, d_hx, d_sx, nullptr, nullptr, d_ht, d_st, R);
+                hop_fused_mrhs_fp16_to_f32_k<8><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, ctx->d_links12_h, ctx->d_cl, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, d_ht, d_st, xin, yout, R);
+            } else if (rtile == 16) {
+                pack_scaled_fp16_k<16><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, R, xin, d_hx, d_sx);
+                hop_fused_mrhs_fp16_k<16><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, 1, 0, ctx->d_links12_h, ctx->d_cl_inv, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, d_hx, d_sx, nullptr, nullptr, d_ht, d_st, R);
+                hop_fused_mrhs_fp16_to_f32_k<16><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, ctx->d_links12_h, ctx->d_cl, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, d_ht, d_st, xin, yout, R);
+            } else {
+                pack_scaled_fp16_k<32><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, R, xin, d_hx, d_sx);
+                hop_fused_mrhs_fp16_k<32><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, 1, 0, ctx->d_links12_h, ctx->d_cl_inv, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, d_hx, d_sx, nullptr, nullptr, d_ht, d_st, R);
+                hop_fused_mrhs_fp16_to_f32_k<32><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, ctx->d_links12_h, ctx->d_cl, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, d_ht, d_st, xin, yout, R);
+            }
+        }
+    };
+    auto dot_dev = [&](const float *a, const float *b, double *out_h) {
+        cudaMemsetAsync(d_red, 0, R * 16, ctx->stream);
+        dot_norm_mrhs_k<<<grd_red, 256, 0, ctx->stream>>>(ctx->half_vol, R, is_soa1, a, b, d_red);
+        cudaMemcpyAsync(out_h, d_red, R * 16, cudaMemcpyDeviceToHost, ctx->stream);
+        cudaStreamSynchronize(ctx->stream);
+    };
+
+    cudaEvent_t ev0, ev1; cudaEventCreate(&ev0); cudaEventCreate(&ev1);
+    cudaEventRecord(ev0, ctx->stream);
+    int matvecs = 0;
+    while (matvecs < max_inner) {
+        dot_dev(d_r0, d_r, h_red);
+        int any_act = 0;
+        for (int r = 0; r < R; ++r) {
+            if (!act[r]) { bt[r*2]=0; bt[r*2+1]=0; continue; }
+            if (hypot(h_red[r*2], h_red[r*2+1]) < 1e-30) { act[r]=0; bt[r*2]=0; bt[r*2+1]=0; continue; }
+            double q1r, q1i, q2r, q2i;
+            cdiv_d(h_red[r*2], h_red[r*2+1], rho[r*2], rho[r*2+1], q1r, q1i);
+            cdiv_d(al[r*2], al[r*2+1], om[r*2], om[r*2+1], q2r, q2i);
+            cmul_d(q1r, q1i, q2r, q2i, bt[r*2], bt[r*2+1]);
+            any_act = 1;
+        }
+        if (!any_act) break;
+        cudaMemcpyAsync(d_om, om, R*16, cudaMemcpyHostToDevice, ctx->stream);
+        cudaMemcpyAsync(d_bt, bt, R*16, cudaMemcpyHostToDevice, ctx->stream);
+        cudaMemcpyAsync(d_act, act, R, cudaMemcpyHostToDevice, ctx->stream);
+        bicg_p_upd_k<<<grd_vec, 256, 0, ctx->stream>>>(ctx->half_vol, R, is_soa1, d_r, d_v, d_p, d_om, d_bt, d_act);
+        apply_op(d_p, d_v); matvecs++;
+        dot_dev(d_r0, d_v, h_red2);
+        for (int r = 0; r < R; ++r) {
+            if (!act[r] || hypot(h_red2[r*2], h_red2[r*2+1]) < 1e-30) { act[r]=0; al[r*2]=0; al[r*2+1]=0; }
+            else cdiv_d(h_red[r*2], h_red[r*2+1], h_red2[r*2], h_red2[r*2+1], al[r*2], al[r*2+1]);
+        }
+        cudaMemcpyAsync(d_al, al, R*16, cudaMemcpyHostToDevice, ctx->stream);
+        bicg_s_upd_k<<<grd_vec, 256, 0, ctx->stream>>>(ctx->half_vol, R, is_soa1, d_r, d_v, d_s, d_al);
+        apply_op(d_s, d_t); matvecs++;
+        dot_dev(d_t, d_s, h_red2);
+        double h_tt[64]; dot_dev(d_t, nullptr, h_tt);
+        for (int r = 0; r < R; ++r) {
+            if (!act[r] || h_tt[r*2] < 1e-30) { om[r*2]=0; om[r*2+1]=0; }
+            else { om[r*2] = h_red2[r*2]/h_tt[r*2]; om[r*2+1] = h_red2[r*2+1]/h_tt[r*2]; }
+        }
+        cudaMemcpyAsync(d_om, om, R*16, cudaMemcpyHostToDevice, ctx->stream);
+        cudaMemcpyAsync(d_act, act, R, cudaMemcpyHostToDevice, ctx->stream);
+        bicg_xr_upd_k<<<grd_vec, 256, 0, ctx->stream>>>(ctx->half_vol, R, is_soa1, d_p, d_s, d_t, d_dx, d_r, d_al, d_om, d_act);
+        double h_rn[64]; dot_dev(d_r, nullptr, h_rn);
+        int rem = 0;
+        for (int r = 0; r < R; ++r) {
+            if (!act[r]) continue;
+            rho[r*2] = h_red[r*2]; rho[r*2+1] = h_red[r*2+1];
+            if (sqrt(h_rn[r*2]) <= inner_tol || hypot(om[r*2], om[r*2+1]) < 1e-30) act[r] = 0;
+            else rem = 1;
+        }
+        if (!rem) break;
+    }
+    cudaEventRecord(ev1, ctx->stream);
+    cudaEventSynchronize(ev1);
+    float ms = 0.0f; cudaEventElapsedTime(&ms, ev0, ev1);
+    if (out_matvecs) *out_matvecs = matvecs;
+    if (out_ms) *out_ms = (double)ms;
+    CK_INT(cudaMemcpyAsync(h_dx, d_dx, nf*4, cudaMemcpyDeviceToHost, ctx->stream));
+    CK_INT(cudaStreamSynchronize(ctx->stream));
+    cudaEventDestroy(ev0); cudaEventDestroy(ev1);
+    cudaFree(d_r); cudaFree(d_r0); cudaFree(d_p); cudaFree(d_v); cudaFree(d_s); cudaFree(d_t); cudaFree(d_dx); cudaFree(d_to);
+    if (d_hx) { cudaFree(d_hx); cudaFree(d_ht); cudaFree(d_sx); cudaFree(d_st); }
+    cudaFree(d_red); cudaFree(d_al); cudaFree(d_om); cudaFree(d_bt); cudaFree(d_act);
+    return 0;
+}
+
+} // extern "C"
