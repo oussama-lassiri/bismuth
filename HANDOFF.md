@@ -5,6 +5,14 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-13 · Smaller meson workspace and an independent input check
+
+Latest library commit `cc8c533` on `astra-interim`. Rows 191–193 cover MC7, MC8 and MC6. Each passed the frozen gate and three-run wrapper. Final checks covered 89 tests and 17 spill-free kernel checks. The regular 24-core calculation fell from 78.468 to 70.511 ms per table and from 411.2 to 274.5 MiB of caller workspace with a fresh vector. No API changes. The compact path still retries the full route on unsupported values.
+
+The measured CPU six-table total was 416.264 ms with every direction evaluated and 208.593 ms when verified reverse reuse applies. The regular CPU and RTX 5080 example took 75.507 ms after warmup. The GPU driver and the 62.402 ms spin shortcut are external research examples. Keep the spin formula out of general calls because of its cancellation counterexample.
+
+Evidence and runnable examples are in `persistent/stream/bismuth-stream.zip` and `bismuth-stream.zip.sha256`. From the extracted root, run `python3 verify-data.py`, `bash demo/replay cpu`, `python3 verify-replay.py` and `python3 client/selftest.py`. The client accepts independent forward and reverse matrices. For a production decision, use the group's own matrices, reference output, hardware and existing optimized code. Record conversion and transfer costs and compare the downstream observables. The demonstration uses a reconstructed public test field.
+
 ## 2026-12-13 · Faster verified CPU meson contractions
 
 The latest library code on `astra-interim` is `b47b7a1`. MC4, MC5 and MC3 passed the frozen gate individually, ending with 88 tests and 17 spill-free kernel symbols. See BENCHLOG rows 188–190 and the supplement. Repeated time for a 21 × 21 table with 800-dimensional inputs fell from 112.592 to 78.447 ms on 24 physical CPU cores. Six tables on three new pairs took 235.372 ms, with the original library results preserved byte for byte. The CPU controls use the same outer scheduler. The prototype is faster on these matrices but unsafe to generalize because it can lose a term in cancellation.

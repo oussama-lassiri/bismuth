@@ -3571,6 +3571,22 @@ On the 24-core row 190 workload, warm times were 69.199, 70.511 and 71.285 ms, w
 
 With suitable operator ordering the trace generates the leading diagonal terms directly. All other layouts retain the full-storage path. Allocation is shared with MC7. An unsupported range during the compact calculation can trigger a full retry. Older, larger workspaces keep their allocation. Tests covered minimum-size and uneven panels, 27 additional ordered cases, cancellation, exceptional values, spare capacity and reuse. At n=800 the fresh workspace recorded 17,989,237 complex entries. The measurements for acceptance use the exact gated source under `persistent/stream/finish`. The separate `streaming` pilot used a larger integration draft and does not determine acceptance. See `qa/Compact.boundary*` and `receipt/P-Compact.*`.
 
+## Supplemental measurements after row 193 · Six connected tables
+
+On 2026-12-13 at `cc8c533`, the regular CPU library returned the same complex values as `22b92e0` for every time pair in each comparison mode. The table shows wall time in ms for one set of six tables. Each cell is the median of three fresh process medians, with three repeated calls in each process after recording its first call. These are isolated `bench_openblas` exports on one i9-14900KF with 24 physical CPU cores. The regular reference implementations share the outer scheduler with one thread per vendor multiplication.
+
+| Calculation | Bismuth | Earlier Bismuth | Intel oneMKL 2025.3 | OpenBLAS 0.3.34 |
+| --- | ---: | ---: | ---: | ---: |
+| Six independently computed directions | 416.264 | 475.079 | 559.023 | 599.999 |
+| Three pairs with verified reverse reuse | 208.593 | 236.456 | 279.999 | 301.322 |
+| One pair on CPU and two on RTX 5080 with reverse reuse | 75.507 | — | 94.312 | 101.750 |
+
+The matched GPU-only control took 90.595 ms. From a cold start the CPU took 256.160 ms with reuse, versus 334.624 ms for the regular CPU and GPU example. Timers include required device transfers. Preparing the matrices and validating the exchange identities occurred outside timing. Only the CPU library is in this branch. The example uses a fixed operator basis and an external cuBLAS 13.4.3 adapter.
+
+In a separate experiment the host used a three-product spin identity. With the common GPU calculation, the prototype took 62.402 ms against 80.825 and 88.588 ms for Intel and OpenBLAS with the same identity. Streaming the diagonal terms in that prototype measured 62.415 ms. The difference is too small to establish an improvement. The identity can lose an exact unit through cancellation, so it remains experimental.
+
+For these 800-dimensional inputs, all 2,646 complex values were checked against independent dense references. The public 8⁴ sample and simplified input preparation support a comparison of the connected contraction only. No production calculation or team implementation was timed. The three-run general gate on this tree led in 24/26 throughput rows. At 1,024 and 2,048 on eight performance cores, f32 reached 99.7% and 99.4% of OpenBLAS. The original host logs, including variation and thermal readings, are in `persistent/stream` under `finish`, `independent`, `sixfinish`, `regular-final`, `fusion`, `logs` and `receipt`.
+
 ## Killed hypotheses
 
 - Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.
