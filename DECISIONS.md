@@ -25,3 +25,11 @@ Every self-chosen optimization, pivot, or architectural change is pre-registered
 - Scope & Risk: `src/blis.rs` only, <= 95 changed LOC; zero API/numerical changes (bit-identical packing layout).
 - Kill criterion: Any test/gate failure or < +3% gain on target 1T transposed/short-k unseen GEMMs forces immediate revert.
 - Outcome: KEPT (gate PASS loc=895/910, commit 105 LOC; 24T unseen GEMMs 28/32 both ways / 30/32 ref-first, 1T transposed/short-k f32 +8.8% to +24.2%, 16x4096x64 f32 167 GFLOP/s)
+
+### D04: Spill-Free Half-Tile Packed Tail Kernels (`4x6`/`8x6`, `8x3`/`16x3`) in `src/ukr.rs` + `src/blis.rs`
+- Trigger: Remaining 1T unseen GEMM losses (`53x176x202` f32 0.84x, `194x213x76` f32 0.91x, `183x183x183` f32 0.94x, `393x137x339` f32 0.91x, `804x519x30` f32 0.93x) waste 5-24% FLOPs running full 16x6 / 8x6 micro-kernels on `mr <= MR/2` or `nr <= 3` edge panels plus stack-tile copies.
+- Choice: Add 4 compact, 0-spill half-tile kernels (`bismuth_ukr_f64_4x6`, `bismuth_ukr_f32_8x6`, `bismuth_ukr_f64_8x3`, `bismuth_ukr_f32_16x3`) that read the existing packed A/B panels directly (zero packing format changes) and write directly to C when `mr == MR/2` or `nr == 3`. Rejected adding a separate packing layout for tails.
+- Roofline math: Halves FMA count on `mr <= MR/2` (50% of arbitrary `m`) and `nr <= 3` (50% of arbitrary `n`); cuts `53x176x202` f32 compute by ~12% and `183^3`/`194x213x76`/`804x519x30` by ~5-10% with <= 11 ymm live (0 spills).
+- Scope & Risk: `src/ukr.rs` (~45 LOC) + `src/blis.rs` (~30 LOC), <= 85 changed LOC total; exact fused epilogue matches `8x6`/`16x6` bit-for-bit.
+- Kill criterion: Any register spill in gate step 6, correctness failure, or < +3% gain on target 1T edge-heavy unseen GEMMs forces immediate revert.
+- Outcome: KEPT (gate PASS loc=987/1015, commit 112 LOC, 21/21 kernels 0 spills; 1T unseen GEMMs 20/32 -> 23/32 [f64 14/16], 24T 28/32 both ways; 24c 2048^3 f32 1814 GFLOP/s)

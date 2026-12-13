@@ -235,6 +235,50 @@ direct6!(/// Same for f32 with a 16x6 tile.
     fn bismuth_ukr_f32_16x6_direct, f32, 8, _mm256_setzero_ps, _mm256_set1_ps, _mm256_loadu_ps, _mm256_storeu_ps,
     _mm256_broadcast_ss, _mm256_fmadd_ps, _mm256_mul_ps);
 
+// Half-height (MR/2 x 6) and half-width (MR x 3) packed tail kernels: read the existing MR/NR packed panels
+// (zero packing changes), <= 11 ymm live (0 spills), exact fused epilogue matching the full 8x6/16x6 kernels.
+macro_rules! packed_tail {
+    (fn $fn_m:ident, fn $fn_n:ident, $t:ty, $mr:expr, $h:expr, $zero:ident, $set1:ident, $loadu:ident, $storeu:ident, $bcast:ident, $fmadd:ident, $mul:ident) => {
+        /// # Safety: AVX2+FMA; `a` has `MR*k`, `b` has `6*k`, `c` has `H` rows x 6 cols at stride `ldc` (`beta==0`: C not read).
+        #[inline(never)] #[target_feature(enable = "avx2,fma")]
+        pub unsafe fn $fn_m(k: usize, a: *const $t, b: *const $t, c: *mut $t, ldc: usize, alpha: $t, beta: $t) {
+            let (mut acc, mut ap, mut bp) = ([$zero(); 6], a, b);
+            for _ in 0..k { unsafe { // SAFETY: caller guarantees MR*k at a and 6*k at b.
+                let a0 = $loadu(ap);
+                for (j, col) in acc.iter_mut().enumerate() { *col = $fmadd(a0, $bcast(&*bp.add(j)), *col); }
+                (ap, bp) = (ap.add($mr), bp.add(NR));
+            } }
+            let (va, vb) = ($set1(alpha), $set1(beta));
+            for j in 0..6 { unsafe { // SAFETY: c + j*ldc .. +H is valid per # Safety.
+                let cj = c.add(j * ldc);
+                let out = if beta == 0.0 { $mul(va, acc[j]) } else { $fmadd(va, acc[j], if beta == 1.0 { $loadu(cj) } else { $mul(vb, $loadu(cj)) }) };
+                $storeu(cj, out);
+            } }
+        }
+        /// # Safety: AVX2+FMA; `a` has `MR*k`, `b` has `6*k`, `c` has `MR` rows x 3 cols at stride `ldc` (`beta==0`: C not read).
+        #[inline(never)] #[target_feature(enable = "avx2,fma")]
+        pub unsafe fn $fn_n(k: usize, a: *const $t, b: *const $t, c: *mut $t, ldc: usize, alpha: $t, beta: $t) {
+            let (mut acc, mut ap, mut bp) = ([[$zero(); 2]; 3], a, b);
+            for _ in 0..k { unsafe { // SAFETY: caller guarantees MR*k at a and 6*k at b.
+                let (a0, a1) = ($loadu(ap), $loadu(ap.add($h)));
+                for (j, col) in acc.iter_mut().enumerate() {
+                    let bj = $bcast(&*bp.add(j));
+                    col[0] = $fmadd(a0, bj, col[0]); col[1] = $fmadd(a1, bj, col[1]);
+                }
+                (ap, bp) = (ap.add($mr), bp.add(NR));
+            } }
+            let (va, vb) = ($set1(alpha), $set1(beta));
+            for j in 0..6 { unsafe { // SAFETY: c + (j/2)*ldc + (j%2)*H .. +H is valid per # Safety (j/2 < 3).
+                let cj = c.add((j / 2) * ldc + (j % 2) * $h);
+                let out = if beta == 0.0 { $mul(va, acc[j / 2][j % 2]) } else { $fmadd(va, acc[j / 2][j % 2], if beta == 1.0 { $loadu(cj) } else { $mul(vb, $loadu(cj)) }) };
+                $storeu(cj, out);
+            } }
+        }
+    };
+}
+packed_tail!(fn bismuth_ukr_f64_4x6, fn bismuth_ukr_f64_8x3, f64, MR, 4, _mm256_setzero_pd, _mm256_set1_pd, _mm256_loadu_pd, _mm256_storeu_pd, _mm256_broadcast_sd, _mm256_fmadd_pd, _mm256_mul_pd);
+packed_tail!(fn bismuth_ukr_f32_8x6, fn bismuth_ukr_f32_16x3, f32, MR32, 8, _mm256_setzero_ps, _mm256_set1_ps, _mm256_loadu_ps, _mm256_storeu_ps, _mm256_broadcast_ss, _mm256_fmadd_ps, _mm256_mul_ps);
+
 /// Interleaved complex rank-one update, two rows per register. Keep
 /// multiplication, addition and subtraction separate, as in scalar LU.
 /// # Safety
