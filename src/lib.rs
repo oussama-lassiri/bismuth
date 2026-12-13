@@ -28,6 +28,7 @@ pub mod pivot;
 pub use pivot::{getrf_full_piv};
 pub mod zlu;
 pub use zlu::{zgetrf, zgetri, zgetrs};
+pub mod dirac;
 mod blis;
 mod pool;
 mod ukr;
