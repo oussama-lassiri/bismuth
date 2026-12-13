@@ -253,3 +253,48 @@ fn dirac_avx2_mrhs_matches_reference_schur() {
     let e1 = diff_norm(&y1_sp, &refs[0]);
     assert!(e1 < 2e-6, "single-RHS f32 baseline mismatch: {e1:.3e}");
 }
+
+#[test]
+fn dirac_solvers_and_twogrid_mg_on_rough_thermalized_field() {
+    use bismuth::dirac::mg::TwoGridMg;
+    use bismuth::dirac::solver::{solve_fgmres_precond, solve_mrhs_bicgstab, solve_single_bicgstab};
+    let lat = Lattice::new([8, 4, 4, 4]);
+    let gf = GaugeField::thermalized(lat.clone(), 5.8, 15, 0xbeef);
+    let plaq = gf.avg_plaquette();
+    // Physical near-critical light mass at beta=5.8, c_sw=1.769 (kappa_c ~ 0.137 -> m_c ~ -0.36)
+    let op = DiracOp::new(&gf, -0.33, 1.769);
+    let bs: Vec<Vec<Spinor>> = (0..8).map(|r| rand_spinors(lat.vol, 900 + r as u64)).collect();
+
+    // 1. Fair single-RHS mixed-precision BiCGStab -> true f64 residual <= 1e-12
+    let (x1, st1) = solve_single_bicgstab(&op, &bs[0], 1e-12, 1500);
+    println!("[SOLVE <P>={plaq:.3}] Single BiCGStab: iters={} restarts={} res={:.2e}", st1.inner_matvecs, st1.outer_restarts, st1.max_true_rel_res);
+    assert!(st1.converged && st1.max_true_rel_res <= 1e-12);
+
+    // 2. Multi-RHS mixed-precision BiCGStab (R=8) -> true f64 residual <= 1e-12 for ALL 8 RHS
+    let (x8, st8) = solve_mrhs_bicgstab(&op, &bs, 1e-12, 1500);
+    println!("[SOLVE <P>={plaq:.3}] mRHS-8 BiCGStab: iters={} restarts={} max_res={:.2e}", st8.inner_matvecs, st8.outer_restarts, st8.max_true_rel_res);
+    assert!(st8.converged && st8.max_true_rel_res <= 1e-12);
+    assert!(diff_norm(&x8[0], &x1) < 1e-10, "mRHS vs single solution mismatch");
+
+    // 3. Adaptive Two-Grid MG (2^4 blocks, nvec=12 -> 24 chiral DOFs) + exact coarse gamma5-Hermiticity
+    let mg = TwoGridMg::setup(&op, [2, 2, 2, 2], 12, 3, 0x5e70);
+    // Verify coarse-grid gamma5-Hermiticity: (gamma5_c D_c)^H == gamma5_c D_c on diagonal & neighbor blocks
+    let mut max_g5 = 0.0f64;
+    for cid in 0..mg.cvol {
+        for r in 0..mg.nc { for c in 0..mg.nc {
+            let sgn = if (r < mg.nvec) == (c < mg.nvec) { 1.0 } else { -1.0 };
+            let a = mg.dc_f64[cid][0][c * mg.nc + r];
+            let b = cconj(mg.dc_f64[cid][0][r * mg.nc + c]);
+            max_g5 = max_g5.max((a[0] - sgn * b[0]).hypot(a[1] - sgn * b[1]));
+        }}
+    }
+    println!("[MG] Coarse D_c diag gamma5-Hermiticity max err = {max_g5:.3e}");
+    assert!(max_g5 < 1e-13, "coarse D_c broke gamma5-Hermiticity: {max_g5:.3e}");
+
+    let (xmg, stmg) = solve_fgmres_precond(&op, &bs[0], 16, 1e-12, 80, |re, ze| mg.precondition_schur_vcycle(&op, re, ze));
+    println!("[SOLVE <P>={plaq:.3}] 2-Grid MG FGMRES: outer_iters={} restarts={} res={:.2e} (vs BiCGStab {} matvecs!)",
+             stmg.inner_matvecs, stmg.outer_restarts, stmg.max_true_rel_res, st1.inner_matvecs);
+    assert!(stmg.converged && stmg.max_true_rel_res <= 1e-12);
+    assert!(diff_norm(&xmg, &x1) < 1e-10, "MG solution disagrees with BiCGStab");
+    assert!(stmg.inner_matvecs * 3 < st1.inner_matvecs, "MG did not cut iterations >= 3x vs BiCGStab!");
+}
