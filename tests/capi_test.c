@@ -55,7 +55,15 @@ int main(void) {
     double zA[8] = {2, 1, 0, 0, 1, 0, 3, -1}, zW[8];
     zgetrf_(&n, &n, zA, &lda, ipiv, &info); assert(info == 0);
     zgetri_(&n, zA, &lda, ipiv, zW, &lwork, &info); assert(info == 0 && fabs(zA[0] - 0.4) < 1e-12 && fabs(zA[1] + 0.2) < 1e-12);
-    // 4. Nested pthread concurrency safety
+    // 4. Sol audit repros: alpha==0 scaling, malloc uninit beta==0, WORK(1), bad ipiv, dpotrf bad lda
+    double z7 = 7.0; cblas_dgemm(CblasColMajor, CblasNoTrans, CblasNoTrans, 1, 1, 1, 0.0, NULL, 1, NULL, 1, 2.0, &z7, 1); assert(fabs(z7 - 14.0) < 1e-12);
+    z7 = 7.0; cblas_dsyrk(CblasColMajor, CblasLower, CblasNoTrans, 1, 1, 0.0, NULL, 1, 2.0, &z7, 1); assert(fabs(z7 - 14.0) < 1e-12);
+    z7 = 7.0; cblas_dtrsm(CblasColMajor, CblasLeft, CblasLower, CblasNoTrans, CblasNonUnit, 1, 1, 0.0, NULL, 1, &z7, 1); assert(z7 == 0.0);
+    double *uninit = malloc(sizeof(double)); cblas_dgemm(CblasColMajor, CblasNoTrans, CblasNoTrans, 1, 1, 1, 1.0, a, 1, b, 1, 0.0, uninit, 1); assert(fabs(*uninit - 5.0) < 1e-12); free(uninit);
+    int badpiv[2] = {1, 1}, bad_lda = 1; info = -99; dgetri_(&n, gA, &lda, badpiv, work, &lwork, &info); assert(info == -4);
+    info = -99; dpotrf_(&lo, &n, spd, &bad_lda, &info); assert(info == -4);
+    double w1 = -5.0, a1 = 2.0; int n1 = 1, p1 = 1, lw1 = 1; dgetri_(&n1, &a1, &n1, &p1, &w1, &lw1, &info); assert(info == 0 && fabs(a1 - 0.5) < 1e-12 && w1 >= 1.0);
+    // 5. Nested pthread concurrency safety
     pthread_t th[4]; int ids[4] = {0, 1, 2, 3};
     for (int i = 0; i < 4; i++) pthread_create(&th[i], NULL, nested_worker, &ids[i]);
     for (int i = 0; i < 4; i++) pthread_join(th[i], NULL);

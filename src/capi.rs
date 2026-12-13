@@ -18,11 +18,29 @@ fn overlaps<T>(p1: *const T, n1: usize, p2: *const T, n2: usize) -> bool {
     let (a0, b0) = (p1 as usize, p2 as usize);
     a0 < b0.saturating_add(n2 * std::mem::size_of::<T>()) && b0 < a0.saturating_add(n1 * std::mem::size_of::<T>())
 }
-unsafe fn safe_in<'a, T: Copy>(src: *const T, len: usize, dst: *const T, dlen: usize, buf: &'a mut Vec<T>) -> &'a [T] {
+unsafe fn safe_in<'a, T: Copy + Default>(src: *const T, l: Layout, r: usize, c: usize, ld: usize, dst: *const T, dlen: usize, buf: &'a mut Vec<T>) -> &'a [T] {
+    let len = dims(l, r, c, ld);
     if len == 0 || src.is_null() { return &[] }
-    // SAFETY: caller guarantees `src` is valid for `len` elements of `T` per CBLAS/LAPACK ABI.
-    let s = unsafe { std::slice::from_raw_parts(src, len) };
-    if overlaps(src, len, dst, dlen) { buf.clear(); buf.extend_from_slice(s); buf } else { s }
+    if overlaps(src, len, dst, dlen) {
+        let (a, b) = match l { Layout::ColMajor => (r, c), Layout::RowMajor => (c, r) };
+        buf.clear(); buf.resize(len, T::default());
+        // SAFETY: copy only live `a x b` elements so uninitialized stride gaps are never read.
+        for j in 0..b { unsafe { std::ptr::copy_nonoverlapping(src.add(j * ld), buf.as_mut_ptr().add(j * ld), a); } }
+        return buf;
+    }
+    // SAFETY: caller guarantees `src` covers live matrix elements per CBLAS/LAPACK ABI; no overlap with `dst`.
+    unsafe { std::slice::from_raw_parts(src, len) }
+}
+unsafe fn scale_rect<T: Copy>(l: Layout, r: usize, c: usize, ld: usize, dst: *mut T, zero: T, is_zero: bool, mul: impl Fn(T) -> T) {
+    let (a, b) = match l { Layout::ColMajor => (r, c), Layout::RowMajor => (c, r) };
+    // SAFETY: caller guarantees `dst` is writable for `a` elements per each of `b` lines at stride `ld`.
+    for j in 0..b { for i in 0..a { unsafe { let p = dst.add(j * ld + i); if is_zero { p.write(zero) } else { *p = mul(*p) } } } }
+}
+unsafe fn scale_tri<T: Copy>(l: Layout, u: Uplo, n: usize, ld: usize, dst: *mut T, zero: T, is_zero: bool, mul: impl Fn(T) -> T) {
+    let upper = matches!((l, u), (Layout::ColMajor, Uplo::Upper) | (Layout::RowMajor, Uplo::Lower));
+    // SAFETY: caller guarantees active triangle of `n x n` `dst` at stride `ld` is writable.
+    for j in 0..n { let rng = if upper { 0..j + 1 } else { j..n };
+        for i in rng { unsafe { let p = dst.add(j * ld + i); if is_zero { p.write(zero) } else { *p = mul(*p) } } } }
 }
 unsafe fn safe_mut<'a, T>(dst: *mut T, len: usize) -> &'a mut [T] {
     // SAFETY: caller guarantees `dst` is valid and writable for `len` elements of `T`, and `safe_in` copied any alias.
@@ -32,7 +50,7 @@ fn ffi(f: impl FnOnce()) { let _ = catch_unwind(AssertUnwindSafe(f)); }
 // SAFETY: caller passes valid non-null complex scalar pointer per CBLAS ABI.
 unsafe fn read_c<T: Copy + Default>(p: *const T) -> T { if p.is_null() { T::default() } else { unsafe { *p } } }
 macro_rules! cblas_gemm_impl {
-    ($name:ident, $ty:ty, $func:ident, $tr:ident, $zero:expr, $alpha_arg:ty, $beta_arg:ty, $get_a:expr, $get_b:expr) => {
+    ($name:ident, $ty:ty, $func:ident, $tr:ident, $zero:expr, $alpha_arg:ty, $beta_arg:ty, $get_a:expr, $get_b:expr, $mul:expr) => {
         #[no_mangle] pub unsafe extern "C" fn $name(
             order: c_int, ta: c_int, tb: c_int, m: c_int, n: c_int, k: c_int,
             alpha: $alpha_arg, a: *const $ty, lda: c_int, b: *const $ty, ldb: c_int, beta: $beta_arg, c: *mut $ty, ldc: c_int,
@@ -42,22 +60,24 @@ macro_rules! cblas_gemm_impl {
                 if m <= 0 || n <= 0 || k < 0 || lda <= 0 || ldb <= 0 || ldc <= 0 || c.is_null() { return }
                 let (m, n, k, lda, ldb, ldc) = (m as usize, n as usize, k as usize, lda as usize, ldb as usize, ldc as usize);
                 let (al, be): ($ty, $ty) = (($get_a)(alpha), ($get_b)(beta));
+                if k == 0 || al == $zero { unsafe { scale_rect(lay, m, n, ldc, c, $zero, be == $zero, |x| ($mul)(be, x)) }; return }
                 let (ar, ac) = if ta == $tr(111).unwrap() { (m, k) } else { (k, m) };
                 let (br, bc) = if tb == $tr(111).unwrap() { (k, n) } else { (n, k) };
                 let clen = dims(lay, m, n, ldc);
-                let (alen, blen) = if k == 0 || al == $zero { (0, 0) } else { (dims(lay, ar, ac, lda), dims(lay, br, bc, ldb)) };
                 let (mut ba, mut bb) = (Vec::new(), Vec::new());
-                // SAFETY: validated non-negative dimensions; `safe_in` resolves any overlap with `c` before `safe_mut`.
-                let (sa, sb, sc) = unsafe { (safe_in(a, alen, c, clen, &mut ba), safe_in(b, blen, c, clen, &mut bb), safe_mut(c, clen)) };
+                // SAFETY: validated non-negative dimensions; `safe_in` copies any alias of `c` before `beta == 0` zeros `c` or `safe_mut`.
+                let (sa, sb) = unsafe { (safe_in(a, lay, ar, ac, lda, c, clen, &mut ba), safe_in(b, lay, br, bc, ldb, c, clen, &mut bb)) };
+                if be == $zero { unsafe { scale_rect(lay, m, n, ldc, c, $zero, true, |x| x) } }
+                let sc = unsafe { safe_mut(c, clen) };
                 $func(lay, ta, tb, m, n, k, al, sa, lda, sb, ldb, be, sc, ldc);
             });
         }
     };
 }
-cblas_gemm_impl!(cblas_dgemm, f64, gemm_f64, trans, 0.0, f64, f64, |x| x, |x| x);
-cblas_gemm_impl!(cblas_sgemm, f32, gemm_f32, trans, 0.0, f32, f32, |x| x, |x| x);
-cblas_gemm_impl!(cblas_zgemm, [f64; 2], zgemm, ctrans, [0.0; 2], *const [f64; 2], *const [f64; 2], |p| unsafe { read_c(p) }, |p| unsafe { read_c(p) });
-cblas_gemm_impl!(cblas_cgemm, [f32; 2], cgemm, ctrans, [0.0; 2], *const [f32; 2], *const [f32; 2], |p| unsafe { read_c(p) }, |p| unsafe { read_c(p) });
+cblas_gemm_impl!(cblas_dgemm, f64, gemm_f64, trans, 0.0, f64, f64, |x| x, |x| x, |b, x| b * x);
+cblas_gemm_impl!(cblas_sgemm, f32, gemm_f32, trans, 0.0, f32, f32, |x| x, |x| x, |b, x| b * x);
+cblas_gemm_impl!(cblas_zgemm, [f64; 2], zgemm, ctrans, [0.0; 2], *const [f64; 2], *const [f64; 2], |p| unsafe { read_c(p) }, |p| unsafe { read_c(p) }, |b: [f64; 2], x: [f64; 2]| [b[0]*x[0] - b[1]*x[1], b[0]*x[1] + b[1]*x[0]]);
+cblas_gemm_impl!(cblas_cgemm, [f32; 2], cgemm, ctrans, [0.0; 2], *const [f32; 2], *const [f32; 2], |p| unsafe { read_c(p) }, |p| unsafe { read_c(p) }, |b: [f32; 2], x: [f32; 2]| [b[0]*x[0] - b[1]*x[1], b[0]*x[1] + b[1]*x[0]]);
 macro_rules! cblas_trsm_impl {
     ($name:ident, $ty:ty, $func:ident) => {
         #[no_mangle] pub unsafe extern "C" fn $name(
@@ -68,11 +88,10 @@ macro_rules! cblas_trsm_impl {
                 let (Some(lay), Some(sd), Some(up), Some(ta), Some(dg)) = (layout(order), side(sd), uplo(up), trans(ta), diag(dg)) else { return };
                 if m <= 0 || n <= 0 || lda <= 0 || ldb <= 0 || b.is_null() { return }
                 let (m, n, lda, ldb) = (m as usize, n as usize, lda as usize, ldb as usize);
-                let na = if sd == Side::Left { m } else { n };
-                let (alen, blen) = (if alpha == 0.0 { 0 } else { dims(lay, na, na, lda) }, dims(lay, m, n, ldb));
-                let mut ba = Vec::new();
+                if alpha == 0.0 { unsafe { scale_rect(lay, m, n, ldb, b, 0.0, true, |x| x) }; return }
+                let (na, blen, mut ba) = (if sd == Side::Left { m } else { n }, dims(lay, m, n, ldb), Vec::new());
                 // SAFETY: validated dimensions; `safe_in` copies `a` if it aliases `b`.
-                let (sa, sb) = unsafe { (safe_in(a, alen, b, blen, &mut ba), safe_mut(b, blen)) };
+                let (sa, sb) = unsafe { (safe_in(a, lay, na, na, lda, b, blen, &mut ba), safe_mut(b, blen)) };
                 $func(lay, sd, up, ta, dg, m, n, alpha, sa, lda, sb, ldb);
             });
         }
@@ -90,11 +109,13 @@ macro_rules! cblas_syrk_impl {
                 let (Some(lay), Some(up), Some(tr)) = (layout(order), uplo(up), trans(tr)) else { return };
                 if n <= 0 || k < 0 || lda <= 0 || ldc <= 0 || c.is_null() { return }
                 let (n, k, lda, ldc) = (n as usize, k as usize, lda as usize, ldc as usize);
+                if k == 0 || alpha == 0.0 { unsafe { scale_tri(lay, up, n, ldc, c, 0.0, beta == 0.0, |x| beta * x) }; return }
                 let (ar, ac) = if tr == Transpose::NoTrans { (n, k) } else { (k, n) };
-                let (alen, clen) = (if k == 0 || alpha == 0.0 { 0 } else { dims(lay, ar, ac, lda) }, dims(lay, n, n, ldc));
-                let mut ba = Vec::new();
-                // SAFETY: validated dimensions; `safe_in` copies `a` if it aliases `c`.
-                let (sa, sc) = unsafe { (safe_in(a, alen, c, clen, &mut ba), safe_mut(c, clen)) };
+                let (clen, mut ba) = (dims(lay, n, n, ldc), Vec::new());
+                // SAFETY: validated dimensions; `safe_in` copies `a` if it aliases `c` before `beta == 0` zeros `c`.
+                let sa = unsafe { safe_in(a, lay, ar, ac, lda, c, clen, &mut ba) };
+                if beta == 0.0 { unsafe { scale_tri(lay, up, n, ldc, c, 0.0, true, |x| x) } }
+                let sc = unsafe { safe_mut(c, clen) };
                 $func(lay, up, tr, n, k, alpha, sa, lda, beta, sc, ldc);
             });
         }
@@ -108,9 +129,9 @@ fn f_up(c: u8) -> Option<Uplo> { match c { b'U' => Some(Uplo::Upper), b'L' => So
 unsafe fn set_info(p: *mut c_int, v: c_int) { if !p.is_null() { unsafe { *p = v } } } // SAFETY: caller passes valid `info` out-ptr
 unsafe fn rd_piv(p: *const c_int, n: usize) -> Option<Vec<usize>> {
     if p.is_null() { return None }
-    // SAFETY: caller passes `ipiv` with `n` 1-based Fortran pivot indices.
+    // SAFETY: caller passes `ipiv` with `n` 1-based Fortran pivot indices (`i+1..=n`).
     let s = unsafe { std::slice::from_raw_parts(p, n) };
-    s.iter().map(|&v| (v >= 1 && (v as usize) <= n).then(|| (v - 1) as usize)).collect()
+    s.iter().enumerate().map(|(i, &v)| (v >= (i as c_int) + 1 && (v as usize) <= n).then(|| (v - 1) as usize)).collect()
 }
 macro_rules! fortran_gemm { ($name:ident, $cblas:ident, $ty:ty, $d:tt) => {
     #[no_mangle] pub unsafe extern "C" fn $name(ta: *const c_char, tb: *const c_char, m: *const c_int, n: *const c_int, k: *const c_int,
@@ -152,8 +173,8 @@ macro_rules! fortran_getrs { ($name:ident, $ty:ty, $func:ident, $tr:ident) => {
             if n == 0 || nrhs == 0 { set_info(info, 0); return }
             let Some(piv) = rd_piv(ipiv, n) else { set_info(info, -6); return };
             if a.is_null() || b.is_null() { set_info(info, -4); return }
-            let (alen, blen, mut ba) = (dims(Layout::ColMajor, n, n, lda), dims(Layout::ColMajor, n, nrhs, ldb), Vec::new());
-            $func(tr, n, nrhs, safe_in(a, alen, b, blen, &mut ba), lda, &piv, safe_mut(b, blen), ldb);
+            let (blen, mut ba) = (dims(Layout::ColMajor, n, nrhs, ldb), Vec::new());
+            $func(tr, n, nrhs, safe_in(a, Layout::ColMajor, n, n, lda, b, blen, &mut ba), lda, &piv, safe_mut(b, blen), ldb);
             set_info(info, 0);
         });
     }
@@ -170,7 +191,9 @@ macro_rules! fortran_getri { ($name:ident, $ty:ty, $func:ident, $wset:expr) => {
             if n == 0 { set_info(info, 0); return }
             let Some(piv) = rd_piv(ipiv, n) else { set_info(info, -4); return };
             if a.is_null() { set_info(info, -2); return }
-            set_info(info, match $func(n, safe_mut(a, dims(Layout::ColMajor, n, n, lda)), lda, &piv) { Ok(()) => 0, Err(j) => (j + 1) as c_int });
+            let r = $func(n, safe_mut(a, dims(Layout::ColMajor, n, n, lda)), lda, &piv);
+            if r.is_ok() && !work.is_null() { *work = ($wset)(n.max(1) as f64) }
+            set_info(info, match r { Ok(()) => 0, Err(j) => (j + 1) as c_int });
         });
     }
 }; }
@@ -194,8 +217,10 @@ macro_rules! fortran_pot { ($name:ident, $func:ident) => {
     #[no_mangle] pub unsafe extern "C" fn $name(up: *const c_char, n: *const c_int, a: *mut f64, lda: *const c_int, info: *mut c_int) {
         ffi(|| unsafe { // SAFETY: null-checked LAPACK args.
             let Some(u) = f_up(rd_ch(up)) else { set_info(info, -1); return };
-            if n.is_null() || lda.is_null() || *n < 0 || *lda < (*n).max(1) { set_info(info, -2); return }
-            let (n, lda) = (*n as usize, *lda as usize);
+            if n.is_null() || lda.is_null() { set_info(info, -2); return }
+            let (n, lda) = (*n, *lda);
+            if n < 0 || lda < n.max(1) { set_info(info, if n < 0 { -2 } else { -4 }); return }
+            let (n, lda) = (n as usize, lda as usize);
             if n == 0 { set_info(info, 0); return }
             if a.is_null() { set_info(info, -3); return }
             set_info(info, match $func(u, n, safe_mut(a, dims(Layout::ColMajor, n, n, lda)), lda) { Ok(()) => 0, Err(j) => (j + 1) as c_int });
@@ -206,12 +231,14 @@ fortran_pot!(dpotrf_, potrf_f64); fortran_pot!(dpotri_, potri_f64);
 #[no_mangle] pub unsafe extern "C" fn dpotrs_(up: *const c_char, n: *const c_int, nrhs: *const c_int, a: *const f64, lda: *const c_int, b: *mut f64, ldb: *const c_int, info: *mut c_int) {
     ffi(|| unsafe { // SAFETY: null-checked LAPACK args; `safe_in` resolves any `a`/`b` aliasing.
         let Some(u) = f_up(rd_ch(up)) else { set_info(info, -1); return };
-        if [n, nrhs, lda, ldb].iter().any(|p| p.is_null()) || *n < 0 || *nrhs < 0 || *lda < (*n).max(1) || *ldb < (*n).max(1) { set_info(info, -2); return }
-        let (n, nrhs, lda, ldb) = (*n as usize, *nrhs as usize, *lda as usize, *ldb as usize);
+        if [n, nrhs, lda, ldb].iter().any(|p| p.is_null()) { set_info(info, -2); return }
+        let (n, nrhs, lda, ldb) = (*n, *nrhs, *lda, *ldb);
+        if n < 0 || nrhs < 0 || lda < n.max(1) || ldb < n.max(1) { set_info(info, if n < 0 { -2 } else if nrhs < 0 { -3 } else if lda < n.max(1) { -5 } else { -7 }); return }
+        let (n, nrhs, lda, ldb) = (n as usize, nrhs as usize, lda as usize, ldb as usize);
         if n == 0 || nrhs == 0 { set_info(info, 0); return }
-        if a.is_null() || b.is_null() { set_info(info, -4); return }
-        let (alen, blen, mut ba) = (dims(Layout::ColMajor, n, n, lda), dims(Layout::ColMajor, n, nrhs, ldb), Vec::new());
-        potrs_f64(u, n, nrhs, safe_in(a, alen, b, blen, &mut ba), lda, safe_mut(b, blen), ldb);
+        if a.is_null() || b.is_null() { set_info(info, if a.is_null() { -4 } else { -6 }); return }
+        let (blen, mut ba) = (dims(Layout::ColMajor, n, nrhs, ldb), Vec::new());
+        potrs_f64(u, n, nrhs, safe_in(a, Layout::ColMajor, n, n, lda, b, blen, &mut ba), lda, safe_mut(b, blen), ldb);
         set_info(info, 0);
     });
 }
