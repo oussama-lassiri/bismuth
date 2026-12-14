@@ -1032,7 +1032,9 @@ fn verify_cancelled(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forw
             [w * x[0], w * x[1]]
         } else { ops[(base + idx - lead) * nn + k] }
     };
-    for (x, o) in out.iter_mut().enumerate() {
+    // A suspect component still consumes all 2*nn products in original order.
+    // Parallelize across independent destinations only, respecting nested pool calls.
+    each(nn >= CHUNK && out.len() > 1 && crate::pool::threads() > 1, out.iter_mut(), |x, o| {
         let (i, j) = (x % s, x / s);
         let ([url, urm, uil, uim], [wrl, wrm, wil, wim]) = (norms[i], norms[s + j]);
         let bre = (url * wrm).min(urm * wrl) + (uil * wim).min(uim * wil);
@@ -1046,7 +1048,7 @@ fn verify_cancelled(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forw
             let im = crate::cholesky::inverse_dot((0..nn).flat_map(|k| { let (u, w) = (get(true, i, k), get(false, j, k)); [(u[0], w[1]), (u[1], w[0])] }), 1.0);
             if im.is_finite() && (im != 0. || o[1] != 0.) { o[1] = im }
         }
-    }
+    });
 }
 fn grow_meson(work: &mut Vec<[f64; 2]>, need: usize) {
     if work.capacity() < need { // MC7: free the old scratch, then a zeroed vec (calloc) leaves first touch to the parallel jobs
