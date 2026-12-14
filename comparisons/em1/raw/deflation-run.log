@@ -1,0 +1,5 @@
+hwloc/linux: failed to find sysfs cpu topology directory, aborting linux discovery.
+[1797278123.100830] [e0f8d5618109:25   :f]        vfs_fuse.c:413  UCX  ERROR failed to create VFS socket: Operation not permitted
+[1797278123.100859] [e0f8d5618109:24   :f]        vfs_fuse.c:413  UCX  ERROR failed to create VFS socket: Operation not permitted
+[1797278123.100897] [e0f8d5618109:23   :f]        vfs_fuse.c:413  UCX  ERROR failed to create VFS socket: Operation not permitted
+[1797278123.101359] [e0f8d5618109:22   :f]        vfs_fuse.c:413  UCX  ERROR failed to create VFS socket: Operation not permitted

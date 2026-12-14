@@ -27,6 +27,8 @@ reproducible controls. They are not a genuine Em1 ensemble.
   application. Temperatures and sustained clocks are unavailable on this VM.
   Load averages were not retained, so the two fresh process orders remain
   controls rather than a hardware-gate result.
+- [Raw process captures](raw) and their [SHA-256 manifest](raw.sha256) retain
+  every reported timing, residual and sampled memory value.
 - The first deflation verification command was launched outside its data
   directory and stopped before reading `rhs.bin`. The recorded verification is
   the corrected rerun from the data directory; it checked all four exports.

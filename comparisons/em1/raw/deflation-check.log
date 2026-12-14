@@ -1,0 +1,7 @@
+RESULT what=gauge file=/workspace/scratch/0d241c477862/verify/cnfg/Em1Opn_n1 dims=[48, 24, 24, 24] load_ms=3040 plaq_file=1.646448992801989 plaq_bismuth=1.646448992801989 plaq_diff=0.000e0 plaq_per_colour=0.548816
+RESULT what=cpu_setup bc=opn quark=charm m0=0.15 nrhs=4 threads=4
+RESULT setup_ms=11598.2 hwm_mib=1981.3
+RESULT openQCD rhs=0 true_rel_res=3.728678292301e-11
+RESULT openQCD rhs=1 true_rel_res=3.596190033329e-11
+RESULT openQCD rhs=2 true_rel_res=3.632243848433e-11
+RESULT openQCD rhs=3 true_rel_res=3.629218369405e-11

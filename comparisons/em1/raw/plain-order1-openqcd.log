@@ -1,0 +1,8 @@
+Configuration Em1Opn_n1 read from disk in 4.59e-01 sec
+Dirac equation solved in 4.90e+00 sec per source field (average 4.90e+00 sec)
+Solution saved in 2.58e-01 sec (average 2.58e-01 sec)
+Configuration no 1 fully processed in 2.06e+01 sec (average = 2.06e+01 sec)
+RESULT openQCD rhs=0 true_rel_res=6.218094070762e-11
+RESULT openQCD rhs=1 true_rel_res=5.945233411158e-11
+RESULT openQCD rhs=2 true_rel_res=6.149267218814e-11
+RESULT openQCD rhs=3 true_rel_res=6.155795676570e-11
