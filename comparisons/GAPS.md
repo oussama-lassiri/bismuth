@@ -1,6 +1,8 @@
 # Which competitors still beat Bismuth?
 
-14 December 2026 · Shared Intel Xeon Platinum 8573C VM · Experimental. The project still needs its separate i9 acceptance run.
+[Latest experiments and competitor inventory](PROGRESS.md) · [Updated one-worker SYRK measurements](syrk/README.md)
+
+14 December 2026 · Baseline at 70c5539 · Shared Intel Xeon Platinum 8573C VM · Experimental. The project still needs its separate i9 acceptance run.
 
 **Bismuth trails on all 19 standard products on one CPU and on 14 of 19 on four CPUs.** The other five four-CPU results are unresolved. A fast batch or a fast solver on a diagonally dominant system cannot offset those losses. [Inspect all 80 rows](evidence/gaps.csv) or [recompute them](gaps.py).
 
