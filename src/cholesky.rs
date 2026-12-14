@@ -560,32 +560,34 @@ where T: Copy + PartialOrd + Add<Output = T> + Sub<Output = T> + Mul<Output = T>
 }
 
 /// For extreme scales, accumulate the dot exactly before dividing. Write |x| = m * 2^(e-1074),
-/// with a 53-bit integer m even for subnormals (no hidden bit then). A product spans at most
-/// three radix-2^64 digits. Even a rectangular f32/f64 dot plus its seed has at most 2^61 terms.
-/// Each contributes <2^65 to a digit, so i128 and 67 digits cover 4196 product bits plus carries.
-#[cold]
+/// with a 53-bit integer m even for subnormals (no hidden bit then). Split the signed
+/// product at bit 64 and shift both halves by at most 31. This gives two overlapping
+/// contributions of magnitude < 2^95. Propagate carries every 2^30 terms to stay
+/// within i128. The 134 radix-2^32 digits cover 4196 product bits, a guard bit and
+/// carries for up to 2^61 terms. Normalize into the division radix only at the end.
 pub(crate) fn inverse_dot<T: Into<f64>>(terms: impl Iterator<Item = (T, T)>, diagonal: T) -> f64 {
     let parts = |x: f64| {
         let (b, h) = (x.abs().to_bits(), 1u64 << 52);
         (((b % h) + if b >= h { h } else { 0 }) as u128, (b >> 52).saturating_sub(1) as usize)
     };
-    let (mut a, mut special) = ([0i128; 67], 0.);
-    for (x, y) in terms {
+    let (mut bins, mut special) = ([0i128; 134], 0.);
+    let normalize = |b: &mut [i128; 134]| {
+        for k in 0..133 { b[k+1] += b[k] >> 32; b[k] = b[k] as u32 as i128; }
+    };
+    terms.enumerate().for_each(|(count, (x, y))| {
+        if count & ((1 << 30) - 1) == (1 << 30) - 1 { normalize(&mut bins); }
         let (x, y) = (x.into(), y.into());
-        if !x.is_finite() || !y.is_finite() { special -= x*y; continue }
-        if x == 0. || y == 0. { continue }
+        if !x.is_finite() || !y.is_finite() { special -= x*y; return }
+        if x == 0. || y == 0. { return }
         let ((u, i), (v, j)) = (parts(x), parts(y));
-        let (p, k, shift) = (u*v, (i+j+1)/64, (i+j+1)%64);
-        let (lo, hi) = (((p as u64) as u128) << shift, (p >> 64) << shift);
-        let sign = if (x < 0.) == (y < 0.) { 1 } else { -1 };
-        a[k] += sign * (lo as u64 as i128);
-        a[k+1] += sign * ((lo >> 64) as i128 + hi as u64 as i128);
-        a[k+2] += sign * (hi >> 64) as i128;
-    }
+        let signed = if (x.to_bits() ^ y.to_bits()) >> 63 == 0 { u as i64 } else { -(u as i64) };
+        let (p, k, shift) = (signed as i128 * v as i128, (i+j+1)/32, (i+j+1)%32);
+        bins[k] += (p as u64 as i128) << shift;
+        bins[k+2] += (p >> 64) << shift;
+    });
     if special != 0. { return special }
-    // The accumulator holds twice the numerator (one guard bit). Normalize the magnitude,
-    // divide all digits, and keep the remainder in the sticky bit for nearest-even rounding.
-    for k in 0..66 { a[k+1] += a[k] >> 64; a[k] = a[k] as u64 as i128; }
+    normalize(&mut bins);
+    let mut a: [i128; 67] = std::array::from_fn(|k| bins[2*k] | (bins[2*k+1] << 32));
     let negative = a[66] < 0;
     if negative {
         let mut carry = 0;
@@ -608,6 +610,25 @@ pub(crate) fn inverse_dot<T: Into<f64>>(terms: impl Iterator<Item = (T, T)>, dia
     let exp = (s-e) as i32 - 1074;
     let y = rounded as f64 * power(exp.clamp(-1022, 1024)) * power((exp+1022).min(0));
     if negative { y } else { -y }
+}
+
+#[test]
+fn signed_products_span_all_bin_offsets() {
+    // All large terms cancel after crossing many bin boundaries. The remaining
+    // subnormal product tests the sticky bit of a half-way case near one.
+    for sign in [-1., 1.] {
+        let tiny = f64::from_bits(1);
+        let mut terms = vec![(sign, 1.), (sign, 2f64.powi(-53))];
+        for i in 0..64 {
+            let x = f64::from_bits(f64::MAX.to_bits() - (i << 52));
+            terms.push((x, -f64::MAX));
+            terms.push((x, f64::MAX));
+        }
+        terms.sort_by(|x, y| x.1.total_cmp(&y.1));
+        assert_eq!(inverse_dot(terms.iter().copied(), 1.), -sign);
+        terms.push((sign * tiny, tiny));
+        assert_eq!(inverse_dot(terms.into_iter(), 1.), -sign * (1. + f64::EPSILON));
+    }
 }
 
 #[test]
