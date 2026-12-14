@@ -79,3 +79,16 @@ taskset -c 1-4 python3 "$m/run.py" "$out/narrow" repeat --repeat
 python3 "$m/score.py" "$out/narrow/final/raw.csv"
 python3 "$m/score.py" "$out/narrow/repeat/raw.csv"
 ```
+
+## Third series with other local jobs stopped
+
+[Rerun](quiet-scores.csv) and [raw calls](quiet.csv). Same --repeat command with
+destination quiet, after local compilation and reference jobs had finished. The VM
+is still shared. All 192 processes passed. At four columns the new path beat proof
+in another 16/16 paired processes. On four threads, seed 624179 lost all four pairs
+to oneMKL (8.82 vs 8.13 ms), while 913057 split 2/4 (7.71 vs 8.24 ms).
+At 64 columns OpenBLAS won both four-thread cells in every pair.
+For 913057 with 64 columns and one thread the candidate again had a higher
+median than proof, 127.15 vs 120.08 ms, with 2/4 wins. That branch bypasses
+the new kernel. Check binary layout and repeat on the original gate host
+before accepting the change.
