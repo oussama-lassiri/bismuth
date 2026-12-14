@@ -112,7 +112,7 @@ pub(crate) fn update_rows(copy: &mut Vec<[f64;2]>, ta: CTranspose, m: usize, n: 
 /// (m%8 == 0, n%4 == 0, n <= m), else one block. Returns false, C untouched, to decline.
 #[allow(clippy::too_many_arguments)]
 fn packed3m(m: usize, n: usize, k: usize, a: &[[f64;2]], lda: usize, c: &mut [[f64;2]], ld: usize, bounded: bool) -> bool {
-    if !(40..=256).contains(&k) || k%8 != 0 || m.min(n) < 48 || !(k..k+16).contains(&m.min(n)) || m.max(n) > TILE
+    if !(40..=256).contains(&k) || k%8 != 0 || m.min(n) < 48 || m.max(n) > 4096
         || crate::pool::threads() < 2 || !(is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma"))
         || lda < m || ld < k+m
         || (k-1).checked_mul(lda).and_then(|x| x.checked_add(m)).is_none_or(|x| x > a.len())

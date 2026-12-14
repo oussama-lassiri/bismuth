@@ -39,7 +39,7 @@ fn columns(x: &mut [C], ld: usize, n: usize, width: usize, f: impl Fn(usize, &mu
 /// Swaps row `k0 + i` with row `piv[i]` in the first `cols` columns, `i` ascending (`rev`: descending).
 fn laswp(a: &mut [C], lda: usize, cols: usize, piv: &[usize], k0: usize, rev: bool) {
     let order = |k: usize| if rev { piv.len() - 1 - k } else { k };
-    let width = if piv.len() >= 128 && cols >= 128 { 16 } else { cols };
+    let width = if piv.len() >= 64 && cols >= 64 { 8 } else { cols };
     columns(a, lda, cols, width, |n, x| for col in x.chunks_mut(lda).take(n) {
         for i in (0..piv.len()).map(order) { col.swap(k0 + i, piv[i]) }
     });
@@ -188,11 +188,20 @@ fn rec(s: &mut Vec<C>, m: usize, n: usize, a: &mut [C], lda: usize, ipiv: &mut [
         return info;
     }
     let n1 = (k / 2 / 8 * 8).max(8); // split on min(m, n), so n1 < m and n1 < n
+    let n1 = if crate::pool::threads() > 1 { n1.min(if k <= 512 { 64 } else { 128 }) } else { n1 };
     let n2 = n - n1; // A = [A11 A12; A21 A22] with A11 n1 x n1
     let (l, r) = a.split_at_mut(n1 * lda);
     let e1 = rec(s, m, n1, l, lda, &mut ipiv[..n1], bounded);
-    laswp(r, lda, n2, &ipiv[..n1], 0, false);
-    trs(s, true, true, NoTrans, n1, n2, l, lda, r, lda);
+    if n1 <= 64 && n2 >= 64 && crate::pool::threads() > 1 {
+        let piv = &ipiv[..n1];
+        columns(r, lda, n2, 8, |cols, x| {
+            for col in x.chunks_mut(lda).take(cols) { for (i, &p) in piv.iter().enumerate() { col.swap(i, p) } }
+            short_left(true, true, n1, cols, l, lda, x, lda);
+        });
+    } else {
+        laswp(r, lda, n2, &ipiv[..n1], 0, false);
+        trs(s, true, true, NoTrans, n1, n2, l, lda, r, lda);
+    }
     crate::complex::update_rows(s, NoTrans, m-n1, n2, n1, &l[n1..], lda, 0, n1, r, lda, *bounded);
     let e2 = rec(s, m - n1, n2, &mut r[n1..], lda, &mut ipiv[n1..], bounded).map_err(|j| j + n1);
     for p in &mut ipiv[n1..] { *p += n1 }
