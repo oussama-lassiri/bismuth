@@ -1,5 +1,14 @@
 # Performance work and open comparisons
 
+## 14 December 2026 · Direct conjugate projections and complete synthetic table checks
+
+[Builds, input hashes, raw projection timings and controls](projection/narrow/README.md).
+Production 08a01c12170148bcbc3406f2dc625fd22306b61d vs c8affa09 (unchanged at PR 1fd54773) and interim 0267ec7. Rust 1.100.1, EPYC 9V74, CPUs 1–4 or CPU 1. Draft only. No original i9 gate or accepted binary.
+
+- **Kept for review.** Stream left columns without materializing the full three-plane copy for long conjugate projections with 1–4 columns. Four-thread four-column medians fell from 39.75–53.14 to 7.75–9.85 ms over the first two series. A third run after other local jobs finished gave 7.71 and 8.82 ms vs oneMKL 8.24 and 8.13 ms. Bitwise identical to previous production. All 112 release tests, 78 core tests and three target checks passed. Reject per-depth range checks. Keep width 64, one-column BLIS and neighboring width five losses open.
+- **New evidence.** [All 441 and 2646 entry checks, 1300 control and memory](meson/whole/README.md). The 800 holdout passed. The six-table batch still fails strict relative checks at 376 on the first table and 288 on the fifth. The second miss escaped disagreement-based sampling. Reprojection with interleaved compensated pairs helped all three diagnostic entries and beat the earlier diagnostic in 12/12 pairs. Reject separate component lanes and automatic use. Preserve exact cancellation. Monitor the 1300 control, slower median with 2/4 paired wins.
+- **Next.** Check partial-sum cancellation estimates on unseen asymmetric operators and reuse corrected panels. Try packing one right panel for several four-column groups. [Solver controls and basis traffic model](projection/solver-controls.md). The connected history still lacks 4c86b70, e7d156f, D07b 2934ee7 and bismuth-knechtli-em1. Need actual propagators, original and ensemble inputs, openQCD deflation, matched QUDA, thermal logs, native Arm/Hopper and distributed end-to-end results. Earlier workload gaps remain open.
+
 ## 14 December 2026 · Projection gap before the table step
 
 [Projection experiment and workload sources](projection/README.md) at PR ed6ef4446fd0a55f97e807bd0570f8307d084004 using unchanged production c8affa0. Both seeds lost at both thread counts and both batch widths. All outputs passed 1e-12. Four-thread single-solution projection took 4.2–4.6 times the fastest tested alternative. Profile conjugate transpose with long reductions and few columns. Keep actual local MPI shapes, matched deflated openQCD solves and reanalysis from disk separate. The 2026 work reused previously computed data.
@@ -39,7 +48,7 @@ The review branch is based on `astra-interim` at `0267ec7`. [Original 80 compari
 - **Next.** Profile one-worker f64 general and transposed products with separate packing, arithmetic and writeback costs. Compare both exact and non-integer inputs and a fresh hidden cohort. Keep neighboring shapes, short f32 reductions and nonzero β as controls. For solves, instrument correction count and time in factorization versus residual evaluation on rotation and multiple-RHS systems. Reuse starts from different inputs and must remain separate.
 - **Unmeasured.** The original i9-14900KF, native Arm, GPU, sustained parallel callers, full preparation and memory costs, non-synthetic end-to-end tables, and many shapes, layouts and precisions remain open. Triangular solves, Cholesky, pivoting, inversion and refinement need direct external coverage beyond existing correctness tests. The larger draft still requires ticket-level review and the original acceptance process.
 
-## Competitor inventory · revision 5, 14 December 2026
+## Competitor inventory · revision 6, 14 December 2026
 
 The [triangular comparison](tri/inputs.sha256) adds in-place faer and OxiBLAS, five native matrix builds and four vector builds. Record exact versions with every experiment. Historical binaries are identified in [the original manifest](evidence/separate.sha256) and [the SYRK manifest](syrk/inputs.sha256). [Vector builds](vector/inputs.sha256) include Eigen and two dynamic OpenBLAS targets. A source revision listed below is a research reference, not evidence that the implementation ran.
 
@@ -47,7 +56,7 @@ The [triangular comparison](tri/inputs.sha256) adds in-place faer and OxiBLAS, f
 |---|---|---|
 | Intel oneMKL | 2026.2.2 GNU LP64 | Measured for products, solves, batches, synthetic table, f32/f64 SYRK and row products. Test another CPU family. |
 | OpenBLAS | 0.3.34 Haswell CBLAS, 0.3.29 LAPACK, 0.3.29 Cooperlake and 0.3.34.481.6 SkylakeX | Both dynamic targets measured separately on row products. Test matched LAPACK builds. |
-| BLIS | 1.1 and 2.1 pthread | Product, symmetric and row controls. Keep application-level batches separate. |
+| BLIS | 1.1 and 2.1 pthread | Product, symmetric, row and 2.1 narrow projection controls. Keep application-level batches separate. |
 | faer | 0.24.4 | Sequential Rust controls. Strided triangular views measured. Add explicit parallel budgets. |
 | OxiBLAS | 0.2.4 | Sequential Rust controls. Strided triangular solves measured in both precisions. |
 | [BLASFEO](https://github.com/giaf/blasfeo/tree/1fe2654d7a1c645b8c0bca4c20c4cc32267c2212) | `1fe2654` | Also measured bundled 0.1.4.2 generic column-major BLAS. Add a native tuned build. Charge conversion costs for panel-major input and measure reuse separately. |
@@ -56,6 +65,7 @@ The [triangular comparison](tri/inputs.sha256) adds in-place faer and OxiBLAS, f
 | [faer-fast](https://docs.rs/faer-fast/0.24.401/faer/linalg/triangular_solve/fn.solve_unit_lower_triangular_in_place.html) | 0.24.401 | Separate candidate with in-place triangular APIs. Check provenance and measure independently of faer. |
 | [nalgebra](https://docs.rs/nalgebra/0.35.0/nalgebra/base/struct.Matrix.html) | 0.35.0 | Pending strided solve tests. Verify implicit-diagonal and singular behavior before timing. |
 | [openQCD](https://luscher.web.cern.ch/luscher/openQCD/index.html) | 2.4.3 | Match boundary conditions, field, RHS, residual definition, threads and projection. Keep deflation setup and reuse separate. |
+| [DD-αAMG multiple RHS](https://arxiv.org/abs/2601.05816) | arXiv 2601.05816 | CPU and Arm candidate. Compare Wilson-Dirac evaluation and whole solves with matched even-odd preconditioning and budget. |
 | [QUDA](https://github.com/lattice/quda/tree/8a9f5ead73763dcb37e95d2d44422c79d84efd8b) | source 8a9f5ea | Native GPU control still missing. Measure solve and projection separately, including transfers and initialization. |
 | [EasyDistillation](https://github.com/IHEP-LQCD/EasyDistillation/tree/f74bf7de5ebb3ae94107c147339f66c5552cf240) | source f74bf7d | Candidate end-to-end control. Verify operator convention, basis, normalization and CPU/GPU backend before timing. |
 | Platform libraries | Versions pending native hardware | Check Accelerate on Apple, Arm Performance Libraries on Arm, AOCL on AMD, cuBLAS and cuSOLVER on NVIDIA, rocBLAS and rocSOLVER on AMD GPUs. Include transfers and resident workloads separately. |
