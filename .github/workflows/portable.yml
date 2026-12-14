@@ -26,4 +26,5 @@ jobs:
           python3 -I comparisons/check_evidence.py
           python3 -I comparisons/syrk/report.py | diff -u comparisons/syrk/scores.csv -
           python3 -I comparisons/vector/report.py | diff -u comparisons/vector/scores.csv -
+          python3 -I comparisons/tri/report.py | diff -u comparisons/tri/scores.csv -
           python3 -B -m unittest discover -s comparisons -p test_gaps.py
