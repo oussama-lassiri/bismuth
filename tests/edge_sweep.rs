@@ -51,3 +51,46 @@ macro_rules! sweep {
 }
 sweep!(edge_products_f64, f64, gemm_f64);
 sweep!(edge_products_f32, f32, gemm_f32);
+
+// Exercise the one-worker SYRK path even on a many-core CI host. With
+// A(i,p) = u(i) + v(p), AAᵀ has a closed form independent of GEMM.
+macro_rules! triangle {
+    ($name:ident, $ty:ty, $syrk:ident) => {
+        #[test]
+        fn $name() {
+            use bismuth::Uplo::{Lower, Upper};
+            bismuth::with_max_threads(1, || {
+                for (n,k) in [(96,114),(127,65),(128,64),(129,64),(177,192),(255,384),(255,385)] {
+                    let u = |i: usize| (i % 23) as i32 - 11;
+                    let v = |p: usize| ((p*7) % 17) as i32 - 8;
+                    let s: i32 = (0..k).map(v).sum();
+                    let q: i32 = (0..k).map(|p| v(p)*v(p)).sum();
+                    for flag in 0..8 {
+                        let (row, up, tr) = (flag&1!=0, flag&2!=0, flag&4!=0);
+                        let (minor, major) = if row^tr {(k,n)} else {(n,k)};
+                        let (lda,ldc) = (minor+5,n+3);
+                        let mut a = vec![<$ty>::NAN; lda*(major-1)+minor];
+                        for i in 0..n { for p in 0..k {
+                            a[if row^tr {i*lda+p} else {p*lda+i}] = (u(i)+v(p)) as $ty;
+                        }}
+                        let mut c = vec![137.; ldc*(n-1)+n];
+                        let mut want = c.clone();
+                        for i in 0..n { for j in 0..n {
+                            if (up && i<=j) || (!up && i>=j) {
+                                let idx = if row {i*ldc+j} else {j*ldc+i};
+                                c[idx] = <$ty>::NAN;
+                                let dot = k as i32*u(i)*u(j) + s*(u(i)+u(j)) + q;
+                                want[idx] = -1.25 * dot as $ty;
+                            }
+                        }}
+                        bismuth::$syrk(if row {RowMajor} else {ColMajor}, if up {Upper} else {Lower},
+                            if tr {Trans} else {NoTrans}, n,k,-1.25,&a,lda,0.,&mut c,ldc);
+                        assert_eq!(c, want, "n={n} k={k} flags={flag}");
+                    }
+                }
+            });
+        }
+    };
+}
+triangle!(symmetric_edges_f64, f64, syrk_f64);
+triangle!(symmetric_edges_f32, f32, syrk_f32);
