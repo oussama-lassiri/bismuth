@@ -66,3 +66,29 @@ residual before and after the change. Check the original convergence and worst
 perambulator errors for both masses and boundaries. Match QUDA Wilson-clover,
 mixed precision and multigrid at the same tolerance and with identical setup
 accounting. The RTX 5080, Hopper and multi-device paths are still open.
+
+## Widths 1–8 follow-up on draft #3
+
+[Per-cell summary](width-summary.csv), [all 320 fresh processes](widths.csv),
+[executable hashes](widths.sha256). The first one through four columns are the
+corresponding spin components. Wider calls add seeded random columns. Same
+41,472 rows by 200 columns, two CPUs, three warm calls after one cold call,
+four forward and reversed orders per engine, same gauge input and two sinks.
+The original comparison harness only accepted widths 1–5 and 64. Keep the
+[interrupted first partial run](early-widths.csv) separate. The complete run
+rebuilds every engine with the same widened input check.
+
+All per-entry errors were below 3e-13 against extended precision. Every draft
+output matched original bits. The draft reduced the median for all 16 cells
+relative to the old Bismuth binary. It trailed the fastest passing vendor in
+14 cells. BLIS had the best vendor median for the first spin at t=16.
+OpenBLAS had the best vendor median in the other 15 cells. At t=16 the draft
+was within 2% of OpenBLAS for widths two and three. Relative order at width
+four changed between studies. These are shared-host observations. Repeat on
+a quiet host, especially where positions change or timing differences are small.
+
+[AVX2 precheck trial](scan.py) kept the same value limits. [128 runs](scans.csv)
+and [summary](scan-summary.csv) show mixed results including 21.49 vs 13.55 ms
+at t=16 width seven. Reject the substitution. A single-column kernel still
+needs to avoid calculating three unused lanes. Width five pays for a second
+four-lane tile. Preserve exact reduction order while testing alternatives.

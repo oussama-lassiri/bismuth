@@ -183,3 +183,10 @@ orders above. The exact oracle is restricted to the flagged moderate inputs.
 For the combined release test use a disposable clean ffa60e1 checkout, apply
 the source diffs of #2 at a2abe38, #3 at 54fbd45 and #4 at c840aaa relative
 to that base, verify latest.sha and run cargo test --release --locked --offline.
+
+For widths 1 through 8, run bash widthbuild and taskset -c 5-6 python3 -B widths.py
+in verify after the earlier projection builds. Use python3 widthscore.py widths.csv
+to summarize. The interrupted run used the narrower original driver. For the
+rejected range scan run bash scanbuild, taskset -c 5-6 python3 -B scanrun.py
+redirected to scans.csv, then python3 scanscore.py. Use a disposable project
+directory at 54fbd45. Frame and solution hashes are in the raw rows.

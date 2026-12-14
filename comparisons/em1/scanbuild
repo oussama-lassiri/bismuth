@@ -1,0 +1,6 @@
+set -eu
+python3 scan.py
+mkdir scan/width
+opts=(--edition 2021 -O -C codegen-units=1 -C llvm-args=-align-all-functions=6)
+taskset -c 7 rustc "${opts[@]}" --crate-type rlib --crate-name bismuth scan/src/lib.rs -o scan/libbismuth.rlib
+taskset -c 7 rustc "${opts[@]}" --extern bismuth=scan/libbismuth.rlib widened/bench_openblas.rs -o scan/width/bench_openblas
