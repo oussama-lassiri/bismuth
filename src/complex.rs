@@ -36,7 +36,80 @@ type Real<T> = fn(Layout, Transpose, Transpose, usize, usize, usize, T, &[T], us
 #[allow(clippy::too_many_arguments)]
 pub fn zgemm(layout: Layout, transa: CTranspose, transb: CTranspose, m: usize, n: usize, k: usize, alpha: [f64; 2],
              a: &[[f64; 2]], lda: usize, b: &[[f64; 2]], ldb: usize, beta: [f64; 2], c: &mut [[f64; 2]], ldc: usize) {
+    #[cfg(target_arch="x86_64")]
+    if layout == Layout::ColMajor && transa == CTranspose::ConjTrans && transb == CTranspose::NoTrans
+        && (32..=TILE).contains(&m) && (1..=8).contains(&n) && k > TILE && alpha == [1.,0.] && beta == [0.;2] && is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") {
+        crate::check(layout, Transpose::Trans, Transpose::NoTrans, m,n,k,a.len(),lda,b.len(),ldb,c.len(),ldc);
+        if project(m,n,k,a,lda,b,ldb,c,ldc) { return }
+    }
     gemm3m(crate::gemm_f64, &S64, [f64::MAX / 8.0, k as f64], 0, None, layout, transa, transb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
+}
+/// Stream tall left columns from the caller. Only the narrow operand is packed.
+/// Scratch is private until all range checks pass, including the last tile.
+#[cfg(target_arch="x86_64")]
+#[allow(clippy::too_many_arguments)]
+fn project(m: usize, n: usize, k: usize, a: &[[f64;2]], lda: usize, b: &[[f64;2]], ldb: usize,
+           c: &mut [[f64;2]], ldc: usize) -> bool {
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+    let mut rows = vec![[0.;2];m*n];
+    let groups = n.div_ceil(4);
+    let mut pack = vec![[[0.;4];3];TILE*groups];
+    let bad = AtomicBool::new(false);
+    for start in (0..k).step_by(TILE) {
+        let len = TILE.min(k-start);
+        let kb = len.div_ceil(len.div_ceil(384));
+        for j in 0..n { for (entry, &[r,d]) in pack[j/4*len..][..len].iter_mut().zip(&b[j*ldb+start..]) {
+            if !(r.abs() <= 1e135 && d.abs() <= 1e135) { return false }
+            [entry[0][j%4],entry[1][j%4],entry[2][j%4]] = [r,d,r+d];
+        }}
+        each(crate::pool::threads() > 1, rows.chunks_mut(3*n), |q, dst| {
+            let base = (3*q).min(m-3);
+            let col = &a[base*lda+start..];
+            let mut ok = true;
+            for i in 0..3 { for &x in col[i*lda..][..len].as_flattened() { ok &= x.abs() <= 1e135; } }
+            if !ok { bad.store(true,Relaxed); return }
+            for (g,tile) in pack[..len*groups].chunks_exact(len).enumerate() {
+                let mut sums = [[[0.;4];3];3];
+                for (p,depth) in tile.chunks(kb).enumerate() {
+                    // SAFETY: CPU features, three columns and all depth entries are checked above.
+                    unsafe { bismuth_ukr_c64_3x4_projection(&col[p*kb..],lda,depth,&mut sums); }
+                }
+                for (row,[x,y,z]) in dst.chunks_exact_mut(n).zip(&sums[3*q-base..]) {
+                    for (j,a) in row[4*g..].iter_mut().take(4).enumerate() {
+                        a[0] += x[j]-y[j]; a[1] += z[j]-x[j]-y[j];
+                    }
+                }
+            }
+        });
+        if bad.load(Relaxed) { return false }
+    }
+    for j in 0..n { for i in 0..m { c[j*ldc+i] = rows[i*n+j]; } }
+    true
+}
+/// Three columns of A against four lanes of packed B. Match the packed f64
+/// driver's balanced 384-deep blocks, including the final short block.
+#[cfg(target_arch="x86_64")]
+#[inline(never)]
+#[target_feature(enable="avx2,fma")]
+unsafe fn bismuth_ukr_c64_3x4_projection(a: &[[f64;2]], ld: usize, b: &[[[f64;4];3]], sums: &mut [[[f64;4];3];3]) {
+    use core::arch::x86_64::*;
+    let mut acc = [[_mm256_setzero_pd();3];3];
+    for (p, z) in b.iter().enumerate() {
+        // SAFETY: z contains three complete vectors. Caller validated three A columns.
+        unsafe {
+            let [u,v,w] = z.each_ref().map(|x| _mm256_loadu_pd(x.as_ptr()));
+            for i in 0..3 {
+                let [r,d] = *a.get_unchecked(i*ld+p);
+                acc[i][0] = _mm256_fmadd_pd(_mm256_set1_pd(r),u,acc[i][0]);
+                acc[i][1] = _mm256_fmadd_pd(_mm256_set1_pd(-d),v,acc[i][1]);
+                acc[i][2] = _mm256_fmadd_pd(_mm256_set1_pd(r-d),w,acc[i][2]);
+            }
+        }
+    }
+    for (row, dst) in acc.into_iter().zip(sums) { for (x,y) in row.into_iter().zip(dst) {
+        // SAFETY: every y contains four live doubles, possibly unaligned.
+        unsafe { _mm256_storeu_pd(y.as_mut_ptr(),_mm256_add_pd(_mm256_loadu_pd(y.as_ptr()),x)); }
+    }}
 }
 /// Single-complex GEMM, drop-in for `cblas_cgemm`. Same contract as [`zgemm`].
 #[allow(clippy::too_many_arguments)]
@@ -1543,5 +1616,43 @@ fn cancelled_imag_is_restored_for_diagonal_pairs() {
         let mut out = vec![[f64::NAN; 2]; 6];
         meson_correlators(n, &sink, &source, &f, &r, &mut vec![], &mut out); // Diagonal + Paired pairs
         assert_eq!(out.iter().map(|o| o[1]).collect::<Vec<_>>(), [-4., -8., -4., 0., 0., 0.], "reverse = {reverse}");
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn narrow_projection_order_and_late_fallback() {
+    if !(is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")) { return }
+    use CTranspose::{ConjTrans, NoTrans};
+    let mut state = 0x7d7a9286u64;
+    let mut draw = || {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+        (state as i64 as f64) / (1u64<<63) as f64
+    };
+    for (m,n,k) in [(32,1,2049),(33,2,2431),(34,3,4096),(47,4,4481),(129,4,8219),(33,5,2053),(40,6,4489),(128,7,2469),(131,8,5638)] {
+        let (lda,ldb,ldc) = (k+3,k+7,m+1);
+        let mut input = |cols: usize, ld: usize| {
+            let mut x = vec![[f64::NAN;2];(cols-1)*ld+k];
+            for col in x.chunks_mut(ld) { for v in &mut col[..k] { *v = [draw(),draw()]; } }
+            x
+        };
+        let (mut a, mut b) = (input(m,lda),input(n,ldb));
+        let blank = vec![[f64::NAN;2];(n-1)*ldc+m];
+        let mut old = blank.clone();
+        let mut got = blank.clone();
+        gemm3m(crate::gemm_f64,&S64,[f64::MAX/8.,k as f64],0,None,Layout::ColMajor,ConjTrans,NoTrans,
+            m,n,k,[1.,0.],&a,lda,&b,ldb,[0.;2],&mut old,ldc);
+        zgemm(Layout::ColMajor,ConjTrans,NoTrans,m,n,k,[1.,0.],&a,lda,&b,ldb,[0.;2],&mut got,ldc);
+        for (i,(x,y)) in got.iter().zip(&old).enumerate() {
+            assert_eq!(x.map(f64::to_bits),y.map(f64::to_bits));
+            assert_eq!(x.iter().all(|v| v.is_finite()), i%ldc < m);
+        }
+        let last = *a.last().unwrap();
+        a.last_mut().unwrap()[1] = 1e200;
+        assert!(!project(m,n,k,&a,lda,&b,ldb,&mut got,ldc));
+        *a.last_mut().unwrap() = last;
+        b.last_mut().unwrap()[0] = f64::NAN;
+        assert!(!project(m,n,k,&a,lda,&b,ldb,&mut got,ldc));
+        for (x,y) in got.iter().zip(old) { assert_eq!(x.map(f64::to_bits),y.map(f64::to_bits)); }
     }
 }
