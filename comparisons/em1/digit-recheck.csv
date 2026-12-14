@@ -1,0 +1,9 @@
+case,pass,previous_ms,proposal_ms,misses,best_passing_vendor,vendor_ms,proposal_over_vendor
+706033,0,90.551,82.407,0,mkl-outer,88.794,0.928
+706033,1,73.805,82.727,0,blis-outer,70.863,1.167
+706033,2,81.670,67.754,0,ob-outer,76.642,0.884
+706033,3,80.043,79.769,0,mkl-outer,90.127,0.885
+706033,4,78.919,91.456,0,blis-outer,69.230,1.321
+706033,5,80.859,81.078,0,blis-outer,88.515,0.916
+control,2,2109.938,2087.454,0,blis-outer,2511.804,0.831
+control,3,2124.754,2175.205,0,ob-outer,2475.907,0.879

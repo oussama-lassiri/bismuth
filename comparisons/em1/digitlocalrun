@@ -1,0 +1,7 @@
+set -eu
+python3 -B digitlocal.py
+(cd hot; sed "s@d=../verify;@d=..;@" ../tablebuild |bash -s hot 6)
+objdump -C -d -M intel --no-show-raw-insn hot/table/bench_openblas |awk '/^[a-f0-9]+ <.*::bismuth_ukr_f64_8x6_local>:$/{v=1} v{print} /^$/{v=0}' >hot/kernel
+test -s hot/kernel
+if grep -E '(xmm|ymm|zmm).*\[(rsp|rbp)|\[(rsp|rbp).*([xyz]mm)' hot/kernel; then echo 'Spill'; exit 1; fi
+sed "s/'combined'/'dig6'/g" digistrun |taskset -c 0 python3 -B - hot-runs hot 584117/256/4/5/pair 706033/416/4/5/pair 2468977/532/4/3/pair perturbed/800/4/2/pair control/1300/2/1/pair 751388/800/2/1/pair >digit-local.csv

@@ -40,3 +40,29 @@ All unmatched f32/f64 and complex layouts, transposes, strides and scalars,
 shape boundaries, batching, symmetric/triangular operations, factorizations,
 pivoting, solves, inverses, refinements, memory, latency, throughput, concurrency,
 scaling and full application workloads remain open. There is no overall score.
+
+## Controls from the Wuppertal workflow
+
+The [Wuppertal dissertation, sections 2.3 and 3.4](https://elekpub.bib.uni-wuppertal.de/ubwhs/content/titleinfo/7244501/full.pdf)
+identifies a deflated openQCD GCR solver with SAP and even–odd
+preconditioning. It describes reusing each solution at every sink time,
+forming local inner products in batches and overlapping a nonblocking MPI
+reduction with work on the next source. Benchmark that complete schedule
+against any distributed alternative. For Nt=48 and Nv=200 this means
+4 × 48 × 200 = 38,400 source solves per configuration before any algorithmic
+reduction. Record setup and communication separately as well as end-to-end.
+Do not infer the specific version or runtime parameters from the thesis.
+The 2.4.3 comparison remains a distinct requirement.
+
+The same account exploits spin sparsity and discusses gamma-five Hermiticity
+for triangular storage. A run reconstructed from one direction can suppress
+reverse-solve mismatch and change cancellation. Keep it separate from
+independently solved forward and reverse inputs. Cover disconnected traces,
+temporal averaging and the larger operator basis separately from the 21×21
+connected table. The checked paper and thesis did not supply the missing
+report inputs or a verified matching ensemble download.
+
+[BUW hardware documentation](https://pleiadesbuw.github.io/PleiadesUserDocumentation/hardware.html)
+lists EPYC 7452 compute nodes and EPYC 7763 with A100 on GPU nodes.
+Verify model, allocation, NUMA placement and software versions in each result.
+An A100 run leaves Hopper open. A different BUW machine needs its own record.

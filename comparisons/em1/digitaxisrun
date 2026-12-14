@@ -1,0 +1,8 @@
+set -eu
+python3 -B digitaxis.py
+for path in axis both; do
+  flags=()
+  if [ "$path" = both ]; then flags+=(--cfg both_axes); fi
+  taskset -c 4 rustc --edition 2021 -O -C codegen-units=1 -C llvm-args=-align-all-functions=6 -C target-feature=+avx2,+fma --cfg interleaved "${flags[@]}" --extern bismuth=paths/libbismuth.rlib paths/$path/bench_openblas.rs -o paths/$path/bench_openblas
+  taskset -c 0 python3 -B digitmany.py "$path" >digit-many-"$path".csv
+done

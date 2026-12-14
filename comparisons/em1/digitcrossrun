@@ -1,0 +1,4 @@
+set -eu
+for path in norm axis both; do
+  taskset -c 0 python3 -B digitcross.py "$path" >digit-cross-"$path".csv
+done

@@ -1,0 +1,12 @@
+set -eu
+unset BLIS_NUM_THREADS
+date -u
+cat /proc/loadavg
+taskset -c 0 python3 -B digistrun digit-repeat dig6 706033/416/6/7/all >digit-repeat.csv
+date -u
+cat /proc/loadavg
+# Two more orders for 1300. Start 3 places later than the previous pair.
+sed 's/for r in range(int(rounds)):/for r in range(2,2+int(rounds)):/' digistrun |taskset -c 0 python3 -B - digit-recontrol dig6 control/1300/2/1/all >digit-recontrol.csv
+date -u
+cat /proc/loadavg
+python3 -B digitreport.py digit-repeat.csv digit-recontrol.csv >digit-recheck.csv

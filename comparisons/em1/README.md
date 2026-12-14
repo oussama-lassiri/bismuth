@@ -4,7 +4,7 @@
 
 [New measurements, proofs, limitations and BUW pilot](DIGITS.md) for
 [draft #2](https://github.com/oussama-lassiri/bismuth/pull/2) at
-9dcb75b0bbc9c9061cbc7ed542be4ccc2bc49c14 supersede the timing sections
+9dcb75b0bbc9c9061cbc7ed542be4ccc2bc49c14 (docs updated at d95e006) supersede the timing sections
 below. The perturbed synthetic 800 case passed all 441 checks and still
 took 1.30–1.56 times as long as the fastest qualifying rival per order.
 The six-table run retains two strict misses. Estimates from compensated

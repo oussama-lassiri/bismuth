@@ -10,12 +10,24 @@ the perturbed synthetic 800 took 665–857 ms vs 2,036–2,208 ms at a2abe38.
 All 441 passed. BLIS or oneMKL still led each order. Six tables took
 3.09–3.64 s and still fail 2/2646. Size 340 has another proven error floor.
 The partial trace test misses cancellation inside the operator product.
-Row norms helped on [new adversarial inputs](em1/digit-unseen.csv). Keep
-the alternate estimates separate as they can change protected components.
+[108 release tests](em1/digit-stack.log) passed with #2 d95e006
+(docs only since 9dcb75b), #3 54fbd45 and #4 8306d74 in a disposable copy.
 
-Next isolate operator application and trace costs at e4fd7cb, test dense
-multi-path cancellation, and repeat ambiguous 416 and 1300 results on quiet
-physical cores. The CPU v3 pilot passed only a local one-core smoke test.
+[Phase measurements and rejected work](em1/DIGITS.md) put operator products
+at 460–479 ms, exact checks at 111–115 ms on the perturbed 800. Reject the
+unrolled local kernel. It improved all four singles but cost 14% on both
+batches and regressed both controls. Six more orders at 416 split 3–3 vs
+the prior draft. The 1300 rating remains mixed across all orders. Row norms
+caught the first single-path holdouts but missed simultaneous losses on many
+paths. Even the two-axis screen missed 56 errors. A separate compensated
+reprojection of all pairs recovered all 84 constructed errors while keeping
+the original output. No selective screen certifies accuracy.
+
+Next measure packing, kernel and writeback costs independently. Try reusing
+packed operands without changing the order of arithmetic or imbalance tests.
+Check operand residuals against independent references, include dense multi-path
+cases and keep the original cancellation behavior. Repeat on quiet physical
+cores. The CPU v3 pilot passed only a local one-core smoke test.
 Obtain the native GPU files and repeat with the original build, temperature
 records, complexity and hardware gates. The 4525.449 vs 95.638 ms report
 remains unreproduced. [Solver, deflation](em1/SOLVERS.md), [GPU, QUDA](em1/GPU.md),

@@ -191,3 +191,96 @@ baseline and a separate vendor adapter. Optional BLIS needs LP64 CBLAS and
 sibling topology. A fresh extraction built successfully and [18 size-160
 smoke processes](digit-kit.csv) passed on one CPU. No BUW job was submitted.
 The four-CPU comparison above uses the separate research controller.
+
+## Control repeats and cost breakdown
+
+[Six more orders at 416](digit-repeat.csv) ran seven warm calls per process.
+[Two new orders at 1300](digit-recontrol.csv) used one warm call each as in
+the first trial. Each order included both Bismuth versions and all six vendor
+schedules. [Per-order results](digit-recheck.csv) and [host load](digitrepeat.log).
+All 64 new processes passed. At 416 the new draft was faster than the previous
+draft three times and slower three times. It beat the fastest vendor in four of
+six orders and lost twice to BLIS. At 1300 the draft took 2087 and 2175 ms vs
+2512 for BLIS and 2476 for OpenBLAS. The original two orders are still part of
+the record, including the loss to OpenBLAS. A stable lead over the prior draft
+or rivals is unproven for both controls.
+
+[Separate phase measurements](digit-phase.csv) used a [temporary copy](digitphase.py)
+of 9dcb75b, with captures compared byte for byte to the timed run. Each row
+below excludes warmup. These six processes are for attribution only. The
+first operator application can include first-touch page faults. A rustdoc
+build ran briefly on a separate CPU during the diagnostic work.
+
+| Job | Operator application ms | Partial traces and fold ms | Exact checks ms |
+|---|---:|---:|---:|
+| Perturbed 800, forward order | 459.5 | 26.0 | 110.6 |
+| Perturbed 800, reverse order | 479.4 | 31.5 | 115.4 |
+| Six 800 tables, forward order | 2487.6 | 221.2 | 786.6 |
+| Six 800 tables, reverse order | 2547.1 | 228.4 | 792.3 |
+| Control 1300, forward order | 1707.9 | 109.3 | 0.007 |
+| Control 1300, reverse order | 1601.0 | 84.3 | 0.007 |
+
+Operator application now accounts for about three quarters of warm time
+in the perturbed 800 case. Target that work next while preserving product
+order and the existing imbalance dispatch. Do not remove exact checks.
+[Updated API documentation](https://github.com/oussama-lassiri/bismuth/commit/d95e006820c4d4cc5be609cae363d3814c0a342e)
+explains the numerical limits and extra private memory. This commit changes
+comments only. Building the documentation succeeded with an existing
+invalid HTML tag warning in src/dirac/gauge.rs.
+
+## Rejected operator experiment
+
+[Local tile experiment](digitlocal.py) at d95e006 attempts to keep the 8×6
+output in registers, skip redundant output prefetches, unroll depth by two
+and specialize the unit-scale epilogue for the three-product operator path.
+The first version used an iterator over pairs of vectors in the epilogue.
+Its disassembly contained 60 vector stack references. It was never timed.
+Explicit indexing removed these references in this non-LTO comparison build.
+
+[All 40 isolated processes](digit-local.csv) and [20 comparisons](digit-local-summary.csv)
+used the same four CPU IDs, alternated versions and matched output bytes.
+The new kernel took 7–20% less time in all four orders at perturbed 800.
+It made the synthetic six-table batch 14.3% and 14.5% slower and lost both
+1300 controls (+14.2%, +1.4%). Sizes 256, 416 and 532 were mixed. Reject
+this variant. Do not select by table count, data or benchmark dimension.
+
+## Shared errors can escape the screen
+
+After the 12 holdouts, [a new construction](digitmany.py) transmits the same
+operator rounding loss along several paths. At size 256, activate the first K
+columns of the forward input and K matching rows of the reverse. The exact
+entry is −K × (2^-10 + 2^-49). The ordinary result drops the second term.
+[The row heuristic](digit-many.csv) caught the 14 wrong entries for K = 1,
+16 and 32. It missed all of them at K = 64, 96 and 128. Relative error was
+1.819e-12 throughout. The partial trace ratio remained 1.
+
+[Two variants](digitaxis.py) aggregate squared weights over compatible rows
+on [one side](digit-many-axis.csv) or [both sides](digit-many-both.csv).
+Each detected all six constructed cases. On the earlier 22 tables these
+would raise [selection counts](digit-energy.csv) from 65 to 154 or 642.
+Counts were evaluated offline against captured outputs. No speed claim.
+
+[Replicating along both axes](digitcross.py) defeats both variants. Each of p
+rows contains p ones, 32 copies of p × 2^-54, p negative ones and p × 2^-10.
+The active 128 columns lead to 128p contributions. All six tests still have
+14 ordinary errors. The [peak](digit-cross-norm.csv) test missed every one.
+The [one-axis](digit-cross-axis.csv) and [two-axis](digit-cross-both.csv)
+variants missed all 14 for each p = 4, 8, 16, 32. The reference is exact
+dyadic arithmetic. The captures matched the earlier and current numerical
+drafts. **None of these screens certifies accuracy.** Keep separate
+reference calculations and investigate operand residuals directly.
+
+[Recomputing every entry](digit-force.csv) separately on those six
+two-axis inputs recovered the 84 wrong entries, including the 56 missed by
+the stronger screens. All 2,646 diagnostic estimates agreed with the exact
+values. The ordinary captures still contained all 84 errors. There is no
+claim that this extra work is cheap, universally accurate or compatible with
+replacing the protected components.
+
+## Combined correctness
+
+A disposable combination of #2 d95e006820c4d4cc5be609cae363d3814c0a342e,
+#3 54fbd4528fcec3031f43ef49d1504ea54a563485 and
+#4 8306d744297cf8fff48e3a74d5a68a17845deb43 passed
+[108 release tests](digit-stack.log). [Combined file hashes](digit-stack.sha256).
+No branch was merged. The timing runs above use #2 in isolation.

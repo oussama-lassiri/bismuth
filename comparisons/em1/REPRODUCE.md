@@ -286,3 +286,32 @@ bash digitadaptiverun
 bash digitnormrun
 taskset -c 0 python3 -B digitunseen.py >digit-unseen.csv
 ```
+
+Use #2 at 9dcb75b for phase attribution. After the other comparisons finish,
+run `taskset -c 0 python3 -B digitphase.py >digit-phase.csv`. The table
+adapter logs one warmup, one measured call and the times of each stage.
+The phase run checks the exact capture against the previously ranked run.
+
+For the rejected local tile experiment update the sibling digit to d95e006.
+Use `bash digitlocalrun` and then `python3 -B digitlocalcheck.py` in verify.
+For the multiple-path diagnostics keep the paths/norm build and the path-norm
+captures from the numerical snapshot. Run in this order.
+
+```sh
+taskset -c 0 python3 -B digitmany.py norm >digit-many.csv
+taskset -c 0 python3 -B digitenergy.py >digit-energy.csv
+bash digitaxisrun
+bash digitcrossrun
+```
+
+These last checks overlapped a separate correctness build and only test accuracy.
+The second and third scripts use the first script's inputs and original captures.
+
+After digitcrossrun run `bash digitforcerun` for the diagnostic that recomputes
+every pair. No measured reference enters the selection or computation.
+
+To reproduce the combined correctness run, start with a clean copy of d95e006.
+Apply only the diff of src/complex.rs from ffa60e1 to 54fbd45, then the diff
+of src/dirac/solver.rs from ffa60e1 to 8306d74. Check digit-stack.sha256 from
+the root of that copy. Run `cargo test --release --locked --offline` with
+three build jobs, three test threads and single-threaded OpenBLAS.

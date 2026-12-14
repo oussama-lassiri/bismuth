@@ -1,0 +1,6 @@
+set -eu
+mkdir paths/full
+sed 's/if kappa > a.f("limit") || extra {/if true {/' paths/norm/bench_openblas.rs >paths/full/bench_openblas.rs
+grep -q 'if true {' paths/full/bench_openblas.rs
+taskset -c 4 rustc --edition 2021 -O -C codegen-units=1 -C llvm-args=-align-all-functions=6 -C target-feature=+avx2,+fma --cfg interleaved --extern bismuth=paths/libbismuth.rlib paths/full/bench_openblas.rs -o paths/full/bench_openblas
+taskset -c 0 python3 -B digitforce.py full >digit-force.csv
