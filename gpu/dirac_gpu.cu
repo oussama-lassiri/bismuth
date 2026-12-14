@@ -517,6 +517,11 @@ __global__ void f64_norm2_acc_k(int half_vol, int R, const double *__restrict__ 
     if (R_TILE == 1 ? tid == 0 : tid < R) atomicAdd(&out_n2[tid], sh[tid]);
 }
 
+__global__ void f64_sub_inplace_k(size_t n, double *__restrict__ a, const double *__restrict__ b) {
+    size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < n) a[i] -= b[i];
+}
+
 __global__ void f64_to_f32_scaled_k(int half_vol, int R, int is_soa1, const double *__restrict__ r64, const double *__restrict__ inv_sc, float *__restrict__ r32, float *__restrict__ r0_32) {
     size_t tid = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
     size_t tot = (size_t)half_vol * 24 * R;
@@ -994,7 +999,7 @@ static int solve_schur_dev_locked(DiracGpuCtx *ctx, int R, int prec_mode, double
                 hop_fused_mrhs_k<float, Clover32, 32><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, 0, 1, ctx->d_links12, ctx->d_cl, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, d_to, xin, yout, R);
             }
         } else if (cur_prec == 3 || cur_prec == 4) {
-            int steps = (cur_prec == 4) ? 4 : 2;
+            int steps = (cur_prec == 4) ? 8 : 2;
             auto run_poly = [&](auto tag) {
                 constexpr int RT = decltype(tag)::value;
                 pack_scaled_fp16_k<RT><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, R, xin, d_hx, d_sx);
@@ -1073,7 +1078,7 @@ static int solve_schur_dev_locked(DiracGpuCtx *ctx, int R, int prec_mode, double
         CK_CLEAN(cudaMemsetAsync(d_dx, 0, nf*4, ctx->stream));
         for (int r = 0; r < R; ++r) { rho[r*2]=1; rho[r*2+1]=0; al[r*2]=1; al[r*2+1]=0; om[r*2]=1; om[r*2+1]=0; }
 
-        double inner_tol = fmax(tol * 0.25 / max_rel, (cur_prec == 1 || cur_prec == 3 || cur_prec == 4) ? 4e-3 : 3e-6);
+        double inner_tol = fmax(tol * 0.25 / max_rel, (cur_prec == 1 || cur_prec == 3 || cur_prec == 4) ? 5e-4 : 3e-6);
         int lim_mv = matvecs + ((max_iters - matvecs < 260) ? (max_iters - matvecs) : 260);
         if (cur_prec == 3 || cur_prec == 4) {
             CK_CLEAN(dot_coal(d_r0, d_r, h_red, h_n2));
@@ -1139,7 +1144,7 @@ static int solve_schur_dev_locked(DiracGpuCtx *ctx, int R, int prec_mode, double
             if (!rem) break;
         }
         if (cur_prec == 3 || cur_prec == 4) {
-            int deg = (cur_prec == 4) ? 3 : 1;
+            int deg = (cur_prec == 4) ? 7 : 1;
             auto post_poly = [&](auto tag) {
                 constexpr int RT = decltype(tag)::value;
                 cudaMemcpyAsync(d_to, d_dx, nf*4, cudaMemcpyDeviceToDevice, ctx->stream);
@@ -1193,9 +1198,9 @@ static int solve_full_dev_locked(DiracGpuCtx *ctx, int R, int prec_mode, double 
     auto by_rt = [&](auto f) { if (rt == 1) f(std::integral_constant<int, 1>{}); else if (rt == 8) f(std::integral_constant<int, 8>{}); else if (rt == 16) f(std::integral_constant<int, 16>{}); else f(std::integral_constant<int, 32>{}); };
     by_rt([&](auto tag) { constexpr int RT = decltype(tag)::value;
         auto hop = [&](int par, int mode, const Clover64 *cl, const double *xin, const double *xd, double *y) { hop_fused_mrhs_k<double, Clover64, RT><<<grd, 128, 0, st>>>(hv, par, mode, ctx->d_links12_64, cl, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, xin, xd, y, R); };
-        apply_cl_inv_t_k<double, Clover64, RT><<<grd, 128, 0, st>>>(hv, R, ctx->d_cl64_inv + hv, ctx->ws_bo64, to64); hop(0, 2, ctx->d_cl64, to64, ctx->ws_be64, ctx->ws_bt64); // bt_e = b_e - D_eo A_oo^{-1} b_o
-        if ((rc = solve_schur_dev_locked(ctx, R, prec_mode, tol, max_iters, out_matvecs, out_restarts, out_gpu_ms)) == -1 || rc == -2) return;
-        hop(1, 3, ctx->d_cl64_inv, ctx->ws_xe64, ctx->ws_bo64, ctx->ws_xo64); // eo_reconstruct_x: x_o = A_oo^{-1}(b_o - D_oe x_e)
+        apply_cl_inv_t_k<double, Clover64, RT><<<grd, 128, 0, st>>>(hv, R, ctx->d_cl64_inv + hv, ctx->ws_bo64, ctx->ws_xo64); hop(0, 2, ctx->d_cl64, ctx->ws_xo64, ctx->ws_be64, ctx->ws_bt64); // ws_xo64 = A_oo^{-1} b_o; bt_e = b_e - D_eo ws_xo64
+        int lm = 0; if ((rc = solve_schur_dev_locked(ctx, R, prec_mode, tol, max_iters, &lm, out_restarts, out_gpu_ms)) == -1 || rc == -2) return;
+        if (out_matvecs) *out_matvecs = lm; if (lm > 0) f64_sub_inplace_k<<<((size_t)hv * 24 * R + 255) / 256, 256, 0, st>>>((size_t)hv * 24 * R, ctx->ws_xo64, to64); // x_o = A_oo^{-1} b_o - A_oo^{-1} D_oe x_e (exact reuse of launch_f64's to64!)
         hop(0, 4, ctx->d_cl64, ctx->ws_xo64, ctx->ws_xe64, ctx->ws_r64); hop(1, 4, ctx->d_cl64, ctx->ws_xe64, ctx->ws_xo64, to64); // D x, both parities
         cudaMemsetAsync(ctx->ws_n2, 0, R * 8, st); cudaMemsetAsync(ctx->ws_red, 0, R * 8, st); // errors surface via cudaGetLastError below
         const double *a[4] = {ctx->ws_be64, ctx->ws_bo64, ctx->ws_be64, ctx->ws_bo64}, *b[4] = {ctx->ws_r64, to64, nullptr, nullptr}; // ||b - D x||^2, ||b||^2
