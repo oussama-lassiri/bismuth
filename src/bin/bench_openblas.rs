@@ -229,8 +229,11 @@ fn run_suite(suite: &Suite) {
     }
 }
 
+#[path = "bench/meson.rs"]
+mod meson_probe;
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("--meson") { return meson_probe::run(&args[2..]); }
     let all = suites();
     if args.len() == 3 && args[1] == "--suite" {
         let suite = all.iter().find(|s| s.name == args[2]).expect("unknown suite");

@@ -663,13 +663,14 @@ const NC: usize = 204; const GP: usize = 2; const NB: usize = 16; // JC slab col
 /// scatter pass runs over cold memory: bit for bit what two serial [`zgemm`] calls give. Returns false, `ops` unspecified, if any
 /// entry read is NaN or above 1e100 (the caller reruns MC1; only uncommitted workspace is touched early, `dst` is rewritten there).
 /// Batches never mix sides (sinks, then sources, original order kept), so each packs only its own bank into two sets of `bp`. With
-/// dense operators on one side only it returns false (general path). Caller: AVX2/FMA, h in 256..=512, h % 8 == 0, so every size here
-/// is small. The shared `bp` (at most about 5.1 MB, excluding views) is freed on return. Each job uses at most 192 KiB of A planes and
+/// dense operators on one side only it returns false (general path). Caller: AVX2/FMA, h in 256..=768.
+/// Missing rows in a final panel are zero in all three packed planes. Stores use only live rows.
+/// At h=768 the B panels use under 7.2 MiB excluding views, A uses 288 KiB per worker, plus
 /// a 2.3 KB tile array. The shared thread-local S64 buffer can retain more.
 fn meson_fast(h: usize, n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forward: &[[f64; 2]], reverse: &[[f64; 2]],
               ops: &mut [[f64; 2]]) -> bool {
     use {std::sync::atomic::{AtomicBool, Ordering::Relaxed}, MesonOp::{Cross, Paired}};
-    let (s, kg, ng, bad) = (sink.len(), h.div_ceil(h.div_ceil(384)), (h / 8).div_ceil(GP), AtomicBool::new(false));
+    let (s, kg, ng, bad) = (sink.len(), h.div_ceil(h.div_ceil(384)), h.div_ceil(8 * GP), AtomicBool::new(false));
     let (mut meta, mut dsts) = (vec![], vec![]);
     for (q, d) in ops.chunks_mut(n * n).enumerate() { // sinks first, then sources
         let op = if q < s { sink[q] } else { source[q - s] };
@@ -685,7 +686,7 @@ fn meson_fast(h: usize, n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], 
             let (w, spn) = (NC.min(n - j0), NC.min(n - j0).div_ceil(6));
             // Per IC job, its exclusive part of this slab of dst: sink [2 * column + block] = its rows, source [8 * rows * block + row] = the slab columns.
             let mut views: Vec<Vec<&mut [[f64; 2]]>> = (0..meta.len() * ng)
-                .map(|q| Vec::with_capacity(if meta[q / ng].0 { 2 * w } else { 16 * GP.min(h / 8 - q % ng * GP) })).collect();
+                .map(|q| Vec::with_capacity(if meta[q / ng].0 { 2 * w } else { 2 * (8 * GP).min(h - q % ng * (8 * GP)) })).collect();
             for (o, d) in dsts.iter_mut().enumerate() {
                 if meta[o].0 { for col in d[j0 * n..][..w * n].chunks_mut(n) { for blk in col.chunks_mut(h) {
                     for (g, band) in blk.chunks_mut(8 * GP).enumerate() { views[o * ng + g].push(band) }
@@ -702,15 +703,29 @@ fn meson_fast(h: usize, n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], 
             if bad.load(Relaxed) { return false } // a miss: stop before any dst store
             let bp = &bp[..2 * spn * 18 * h];
             each(true, views.iter_mut(), |q, vw| { // IC job: operator q / ng, rows g * 16.. of H
-                let ((sunk, cross, hm), g, rows) = (meta[q / ng], q % ng, GP.min(h / 8 - q % ng * GP));
+                let ((sunk, cross, hm), g) = (meta[q / ng], q % ng);
+                let live = (h - g * GP * 8).min(GP * 8);
+                let rows = live.div_ceil(8);
                 S64.with(|cell| {
                     let (mut ap, mut ok) = (cell.borrow_mut(), true); // A planes: panel x, plane p, (l, i) at (x * 3 + p) * 8h + 8l + i
                     if ap.len() < 24 * GP * h { ap.resize(24 * GP * h, 0.) }
-                    for x in 0..rows { for l in 0..h { for (i, &[re, im]) in hm[l * h + (g * GP + x) * 8..][..8].iter().enumerate() {
-                        ok &= re.abs() <= 1e100 && im.abs() <= 1e100;
-                        let o = x * 24 * h + 8 * l + i;
-                        (ap[o], ap[o + 8 * h], ap[o + 16 * h]) = (re, im, re + im);
-                    } } }
+                    for x in 0..rows {
+                        let width = (live - 8 * x).min(8);
+                        let start = (g * GP + x) * 8;
+                        for l in 0..h {
+                            let pan = &hm[l * h + start..][..width];
+                            let mut padded = [[0.; 2]; 8];
+                            let lane: &[[f64; 2]; 8] = if let Ok(full) = pan.try_into() { full } else {
+                                padded[..width].copy_from_slice(pan);
+                                &padded
+                            };
+                            for (i, &[re, im]) in lane.iter().enumerate() {
+                                ok &= re.abs() <= 1e100 && im.abs() <= 1e100;
+                                let o = x * 24 * h + 8 * l + i;
+                                (ap[o], ap[o + 8 * h], ap[o + 16 * h]) = (re, im, re + im);
+                            }
+                        }
+                    }
                     bad.fetch_or(!ok, Relaxed);
                     if !ok { return } // nothing of this job is stored
                     let mut tile = [0.; GP * 144]; // panel jp: x, plane p, 8 x 6 tile at (x * 3 + p) * 48; every tile is written (beta 0) before it is read
@@ -718,7 +733,7 @@ fn meson_fast(h: usize, n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], 
                         let (src, a) = if cross { (1 - blk, if blk == 0 { 1. } else { -1. }) } else { (blk, 1.) };
                         let b = &bp[src * spn * 18 * h..];
                         for jp in 0..spn {
-                            for p in 0..3 { for x in 0..rows { for k0 in (0..h).step_by(kg) {
+                            for p in 0..3 { for k0 in (0..h).step_by(kg) { for x in 0..rows {
                                 let kk = kg.min(h - k0);
                                 let (pa, pb) = (&ap[(x * 3 + p) * 8 * h + 8 * k0..][..8 * kk], &b[(jp * 3 + p) * 6 * h + 6 * k0..][..6 * kk]);
                                 let t = &mut tile[(x * 3 + p) * 48..][..48];
@@ -732,8 +747,22 @@ fn meson_fast(h: usize, n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], 
                                     let (re, im) = (v[e] - v[48 + e], v[96 + e] - v[e] - v[48 + e]);
                                     [0. + (a * re - 0. * im), 0. + (a * im + 0. * re)]
                                 };
-                                if sunk { for jj in 0..cw { for (i, d) in vw[(6 * jp + jj) * 2 + blk][8 * x..][..8].iter_mut().enumerate() { *d = z(8 * jj + i) } } }
-                                else { for i in 0..8 { for (jj, d) in vw[(blk * rows + x) * 8 + i][6 * jp..][..cw].iter_mut().enumerate() { *d = z(8 * jj + i) } } }
+                                let width = (live - 8 * x).min(8);
+                                if width == 8 {
+                                    if sunk { for jj in 0..cw { for (i, d) in vw[(6 * jp + jj) * 2 + blk][8 * x..][..8].iter_mut().enumerate() { *d = z(8 * jj + i) } } }
+                                    else { for i in 0..8 { for (jj, d) in vw[blk * live + 8 * x + i][6 * jp..][..cw].iter_mut().enumerate() { *d = z(8 * jj + i) } } }
+                                } else if sunk {
+                                    for jj in 0..cw {
+                                        let band = &mut vw[(6 * jp + jj) * 2 + blk][8 * x..][..width];
+                                        for (i, d) in band.iter_mut().enumerate() { *d = z(8 * jj + i) }
+                                    }
+                                } else {
+                                    // The second block starts after live, not 8*rows, columns.
+                                    for i in 0..width {
+                                        let band = &mut vw[blk * live + 8 * x + i][6 * jp..][..cw];
+                                        for (jj, d) in band.iter_mut().enumerate() { *d = z(8 * jj + i) }
+                                    }
+                                }
                             }
                         }
                     }
@@ -772,7 +801,7 @@ fn diag_lanes(sunk: bool, ops: &[MesonOp<'_>], m: &[[f64; 2]], n: usize, xs: usi
 #[allow(clippy::too_many_arguments)]
 fn trace_with(s: usize, t: usize, len: usize, u: &[[f64; 2]], w: &[[f64; 2]], ld: usize, p: &mut [[f64; 2]], lead: Option<&Lead>) -> bool {
     static Z: [[f64; 2]; 384] = [[0.; 2]; 384]; // what the lanes past the last operator read
-    if !((8..=32).contains(&s) && (8..=32).contains(&t) && (256..=CHUNK).contains(&len)
+    if !((8..=32).contains(&s) && (8..=32).contains(&t) && (1..=CHUNK).contains(&len) && (lead.is_some() || len >= 256)
         && is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")) { return false }
     let (sp, tp, (ds, dt)) = (s.div_ceil(8), t.div_ceil(6), lead.map_or((0, 0), |e| (e.sink.len(), e.source.len())));
     S64.with_borrow_mut(|sc| {
@@ -844,9 +873,9 @@ fn trace_with(s: usize, t: usize, len: usize, u: &[[f64; 2]], w: &[[f64; 2]], ld
 /// source `Diagonal` operators during the trace instead of storing them, `ds + dt` fewer blocks of `n^2` can suffice. Its contents
 /// on entry and return are unspecified. Empty banks still require valid inputs and leave the output untouched.
 ///
-/// The packed path requires AVX2/FMA, `n` in 512..=1024 divisible by 16 and at least eight operators per bank.
+/// The packed path requires AVX2/FMA, `n` in 512..=1536 and at least eight operators per bank.
 /// It can run with 4+ threads for compact diagonal banks and 16+ threads otherwise. Shared packed panels
-/// use at most 5.1 MB excluding output views. Each worker uses up to 192 KiB of packed operator planes and
+/// use at most 7.2 MiB excluding output views. Each worker uses up to 288 KiB of packed operator planes and
 /// a 2.25 KiB tile buffer. Reusable worker scratch can retain more capacity.
 ///
 /// # Panics
@@ -870,13 +899,13 @@ pub fn meson_correlators(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>],
     const COMPACT_THREADS: usize = 4;
     const FAST_THREADS: usize = 16;
     let (threads, avx) = (crate::pool::threads(), is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma"));
-    let guard = (256..=512).contains(&h) && h % 8 == 0 && avx; // shared by both thresholds
+    let guard = (256..=768).contains(&h) && avx; // shared by both thresholds
     let wide = threads >= FAST_THREADS && guard;
     if threads >= COMPACT_THREADS && guard && meson_compact(n, sink, source, forward, reverse, work, out) { return } // MC6; on a decline nothing was written to out
     grow_meson(work, need);
     let (ops, parts) = work[..need].split_at_mut(ops);
     let big = s.saturating_add(t).saturating_mul(nn) >= 1 << 14; // below this the pool costs more than it saves
-    // MC2b: 16+ threads, both banks >= 8 operators, h in 256..=512 divisible by 8: one packed schedule, any range miss reruns MC1.
+    // MC2b: 16+ threads, both banks >= 8 operators, h in 256..=768: one packed schedule, any range miss reruns MC1.
     let fast = wide && s >= 8 && t >= 8 && meson_fast(h, n, sink, source, forward, reverse, ops);
     each(big, ops.chunks_mut(nn), |q, dst| { // sink blocks U_i = A F, then source blocks W_j = (B R)^T, in place
         let (op, sunk) = if q < s { (sink[q], true) } else { (source[q - s], false) };
@@ -957,7 +986,7 @@ fn meson_compact(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forward
     let lead = |b: &[MesonOp<'_>]| b.iter().position(|op| !matches!(op, Diagonal(_))).unwrap_or(b.len());
     let (nn, s, t, ds, dt) = (n * n, sink.len(), source.len(), lead(sink), lead(source));
     if !((8..=32).contains(&s) && (8..=32).contains(&t) && (1..=8).contains(&ds) && (1..=8).contains(&dt) && ds < s && dt < t
-        && !(1..256).contains(&(nn % CHUNK)) && !sink[ds..].iter().chain(&source[dt..]).any(|op| matches!(op, Diagonal(_)))) { return false }
+        && !sink[ds..].iter().chain(&source[dt..]).any(|op| matches!(op, Diagonal(_)))) { return false }
     let (ops, pairs, declined) = ((s - ds + t - dt) * nn, s * t, AtomicBool::new(false));
     let need = ops + nn.div_ceil(CHUNK) * pairs; // below the checked dense size
     grow_meson(work, need);
@@ -1315,7 +1344,10 @@ fn meson_table_matches_dense_traces() {
 fn meson_fast_stage_matches_zgemm_bitwise() {
     use MesonOp::{Cross, Diagonal, Paired};
     if !(is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")) { return }
-    let (h, n, nn) = (400, 800, 640000); // two k groups, 25 full 16-row IC groups, a 188-column last slab ending in a 2-column panel
+    // Cover all partial 8-row panels, both halves of a 16-row group,
+    // a final short column slab, the original 800 and a two-group ragged depth.
+    for h in [257, 258, 259, 260, 261, 262, 263, 265, 270, 271, 400, 514] {
+    let (n, nn) = (2 * h, 4 * h * h);
     let fill = |len: usize, s: usize| -> Vec<[f64; 2]> { (0..len).map(|i| if i % h % 7 == s { [0., -0.] } // exact zero rows
         else { [((i * 7 + s * 13) % 29) as f64 / 14. - 1., ((i * 11 + s * 5) % 31) as f64 / 15. - 1.] }).collect() };
     let (f, r, d, m) = (fill(nn, 1), fill(nn, 2), vec![2.; n], [3, 4, 5, 6].map(|s| fill(h * h, s)));
@@ -1339,6 +1371,7 @@ fn meson_fast_stage_matches_zgemm_bitwise() {
     let (mut big, mut nan) = (f.clone(), m[0].clone()); (big[7][0], nan[5][1]) = (2e100, f64::NAN);
     assert!(!meson_fast(h, n, &sink, &source, &big, &r, &mut got)); // bank out of range
     assert!(!meson_fast(h, n, &[Paired(&nan), Diagonal(&d), Cross(&m[1])], &source, &f, &r, &mut got)); // operator out of range
+    }
 }
 #[test]
 fn meson_trace_matches_zgemm_bitwise() {
