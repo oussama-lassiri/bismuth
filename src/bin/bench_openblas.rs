@@ -229,6 +229,29 @@ fn run_suite(suite: &Suite) {
     }
 }
 
+// Exercise the exact trace in the untimed parent so release LTO retains
+// both AVX2 kernels for the existing spill scan. Every pair after the
+// first cancels. Its tiny remainder must survive in both components.
+fn check_trace_cancellation() {
+    use bismuth::complex::{meson_correlators, MesonOp::Diagonal};
+    let n = black_box(64usize);
+    let (a,b) = (vec![1.;n],vec![2.;n]);
+    let ops = [Diagonal(&a),Diagonal(&b)];
+    let mut f: Vec<_> = (0..n*n).map(|i| if i%2==0 { [1.,1.] } else { [-1.,-1.] }).collect();
+    let t = 2f64.powi(-65);
+    f[0] = [t,t/2.];
+    f[1] = [0.;2];
+    let r = vec![[1.,1.]; n*n];
+    let mut out = [[0.;2];4];
+    meson_correlators(n,&ops,&ops,black_box(&f),&r,&mut Vec::new(),&mut out);
+    for (v,w) in out.into_iter().zip([1.,2.,2.,4.]) {
+        assert_eq!(v,[-w*t/2.,-3.*w*t/2.]);
+    }
+}
+
+#[test]
+fn parent_trace_check() { check_trace_cancellation(); }
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let all = suites();
@@ -243,6 +266,7 @@ fn main() {
     }
 
     check_host();
+    check_trace_cancellation();
     // Untimed parent check. The second diagonal panel depends on the first.
     // Keep the single-worker Cholesky kernel reachable in this executable.
     {
