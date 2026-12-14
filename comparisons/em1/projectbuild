@@ -1,0 +1,15 @@
+set -eu
+d=../verify; mkdir -p "$d/project"
+opts=(--edition 2021 -O -C codegen-units=1 -C llvm-args=-align-all-functions=6)
+taskset -c 5 rustc "${opts[@]}" --crate-type rlib --crate-name bismuth src/lib.rs -o "$d/project/libbismuth.rlib"
+cd ../verify
+for tag in original project mkl ob blis; do
+    mkdir -p "$tag/proj"
+    case $tag in
+        ob) link=(--cfg vendor -L "$OPENBLAS_LIB_DIR" -l openblas);;
+        mkl) link=(--cfg vendor -L "$MKL_DIR" -l mkl_rt);;
+        blis) link=(--cfg vendor -L "$BLIS_DIR" -l blis);;
+        *) link=(--extern bismuth="$tag/libbismuth.rlib");;
+    esac
+    taskset -c 5 rustc "${opts[@]}" "${link[@]}" ../work/comparisons/projection/bench_openblas.rs -o "$tag/proj/bench_openblas"
+done

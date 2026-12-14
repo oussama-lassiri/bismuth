@@ -1,0 +1,7 @@
+validated=89440
+slots=1 copies=2400 bytes=318504960000
+slots=4 copies=2204 bytes=292493721600
+slots=8 copies=2008 bytes=266482483200
+slots=16 copies=1616 bytes=214460006400
+slots=24 copies=1224 bytes=162437529600
+slots=48 copies=48 bytes=6370099200

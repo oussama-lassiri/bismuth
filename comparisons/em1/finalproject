@@ -1,0 +1,5 @@
+set -eu
+mkdir -p final/proj
+opts=(--edition 2021 -O -C codegen-units=1 -C llvm-args=-align-all-functions=6)
+taskset -c 5 rustc "${opts[@]}" --crate-type rlib --crate-name bismuth ../project/src/lib.rs -o final/libbismuth.rlib
+taskset -c 5 rustc "${opts[@]}" --extern bismuth=final/libbismuth.rlib ../work/comparisons/projection/bench_openblas.rs -o final/proj/bench_openblas
