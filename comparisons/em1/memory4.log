@@ -1,0 +1,24 @@
+--- 0.dual
+RESULT what=gauge file=../fields/Em1Opn_n1 dims=[48, 24, 24, 24] load_ms=1963 plaq_file=1.646448992801989 plaq_bismuth=1.646448992801989 plaq_diff=0.000e0 plaq_per_colour=0.548816
+RESULT what=cpu_setup bc=opn quark=charm m0=0.15 nrhs=4 threads=4
+RESULT setup_ms=10293.4 hwm_mib=1981.3
+RESULT what=cpu_solve bc=opn quark=charm nrhs=4 solve_ms=27281.5 ms_per_rhs=6820.37 iters=52 restarts=3 solver_res=1.700e-11 independent_res=1.700e-11
+RESULT hwm_mib=6489.6
+--- 0.reuse
+RESULT what=gauge file=../fields/Em1Opn_n1 dims=[48, 24, 24, 24] load_ms=1885 plaq_file=1.646448992801989 plaq_bismuth=1.646448992801989 plaq_diff=0.000e0 plaq_per_colour=0.548816
+RESULT what=cpu_setup bc=opn quark=charm m0=0.15 nrhs=4 threads=4
+RESULT setup_ms=9526.4 hwm_mib=1981.2
+RESULT what=cpu_solve bc=opn quark=charm nrhs=4 solve_ms=25034.0 ms_per_rhs=6258.51 iters=52 restarts=3 solver_res=1.608e-11 independent_res=1.608e-11
+RESULT hwm_mib=6003.5
+--- 1.reuse
+RESULT what=gauge file=../fields/Em1Opn_n1 dims=[48, 24, 24, 24] load_ms=1257 plaq_file=1.646448992801989 plaq_bismuth=1.646448992801989 plaq_diff=0.000e0 plaq_per_colour=0.548816
+RESULT what=cpu_setup bc=opn quark=charm m0=0.15 nrhs=4 threads=4
+RESULT setup_ms=7558.3 hwm_mib=1981.2
+RESULT what=cpu_solve bc=opn quark=charm nrhs=4 solve_ms=24963.9 ms_per_rhs=6240.98 iters=52 restarts=3 solver_res=1.698e-11 independent_res=1.698e-11
+RESULT hwm_mib=6003.5
+--- 1.dual
+RESULT what=gauge file=../fields/Em1Opn_n1 dims=[48, 24, 24, 24] load_ms=1666 plaq_file=1.646448992801989 plaq_bismuth=1.646448992801989 plaq_diff=0.000e0 plaq_per_colour=0.548816
+RESULT what=cpu_setup bc=opn quark=charm m0=0.15 nrhs=4 threads=4
+RESULT setup_ms=8182.0 hwm_mib=1981.3
+RESULT what=cpu_solve bc=opn quark=charm nrhs=4 solve_ms=27725.3 ms_per_rhs=6931.33 iters=52 restarts=3 solver_res=1.686e-11 independent_res=1.686e-11
+RESULT hwm_mib=6489.6

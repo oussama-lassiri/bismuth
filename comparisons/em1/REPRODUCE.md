@@ -132,3 +132,11 @@ For the comparison-only GPU plan, run python3 gpu_trial.py ../em/gpu/dirac_gpu.c
 from verify. It writes the trial file and header only. On CPU compile simulate.cpp
 with g++ -std=c++14 -O2 -Wall -Wextra -pedantic -o bench_openblas. Running that binary
 checks the indexing model. Native CUDA build and execution are outstanding.
+
+For the separate reconstruction change, start from the clean solver checkout
+at c840aaaa57e06c9e5993bf85fe5c4dbae03ba94c. In solve run bash ../verify/reusebuild
+and cargo test --release --lib --locked --offline. From verify run
+taskset -c 7 python3 checkreuse.py, bash memory and then bash open4.
+Use a fresh memory4 directory name or remove your old test directory first.
+The last step uses the same four exported columns for openQCD. Do not mix
+these results with the one-column periodic files.

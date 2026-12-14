@@ -1,0 +1,6 @@
+set -eu
+mkdir -p ../verify/reuse
+taskset -c 6 rustc --edition 2021 -O -C codegen-units=1 -C llvm-args=-align-all-functions=6 --crate-type rlib --crate-name bismuth src/lib.rs -o ../verify/reuse/libbismuth.rlib
+bash ../verify/solbuild reuse 6
+taskset -c 6 rustc --edition 2021 -O --test --extern bismuth=../verify/reuse/libbismuth.rlib tests/dirac_correctness.rs -o ../verify/reuse/test
+taskset -c 6 ../verify/reuse/test

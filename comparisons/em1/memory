@@ -1,0 +1,9 @@
+set -eu
+mkdir memory4
+cd memory4
+taskset -c 1-4 ../dual/solve/bench_openblas matched --bc opn --quark charm --nrhs 4 --mode export
+sha256sum rhs.bin >rhs.sha
+for spec in '0 dual' '0 reuse' '1 reuse' '1 dual'; do
+ set -- $spec
+ taskset -c 1-4 ../"$2"/solve/bench_openblas matched --bc opn --quark charm --nrhs 4 --mode solve --cnfg ../fields >"$1.$2.log" 2>&1
+done

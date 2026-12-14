@@ -1,0 +1,4 @@
+set -eu
+RHS=../memory4/rhs.bin python3 guard.py sapopen opn_charm_sap 4
+cd memory4
+taskset -c 1-4 ../dual/solve/bench_openblas matched --mode check --prop ../sapopen/prop/Em1Opn_n1 --nrhs 4 --bc opn --quark charm --cnfg ../fields >../sapopen/check.log 2>&1

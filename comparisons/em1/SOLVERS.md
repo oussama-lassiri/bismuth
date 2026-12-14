@@ -81,3 +81,33 @@ and [QUDA](https://github.com/lattice/quda) using the same full residual, bounda
 phases and input hashes. Record rank-local memory, thread mapping, CPU/GPU clocks,
 throttling, solver iterations, reordering and transfer costs. This host had no
 GPU or thermal sensors. Native Arm, Hopper and multi-node results remain absent.
+
+## Reduce the working set without changing the Krylov method
+
+[Draft #4](https://github.com/oussama-lassiri/bismuth/pull/4) at
+c840aaaa57e06c9e5993bf85fe5c4dbae03ba94c keeps the original algorithms including
+the first operator application. It saves the required odd input sites in the dead
+residual buffer and reconstructs in the normalized input allocation. The initial
+extra output allocation is gone. Input arrays supplied by the caller are unchanged.
+Invalid inputs still return zero arrays. [59 library and 7 physics tests](reuse-tests.log).
+[One-thread comparison](reuse.csv) of ten manufactured cases including a zero RHS
+in every multi-column batch produced identical solution bytes between versions.
+The additional checks exercise invalid tolerance and a late NaN input.
+
+[Open charm runs](memory4.log) used the first four basis columns at time 16 and
+the hash-matched Em1Opn_n1 field. Fresh processes in forward and reverse order,
+four EPYC CPUs. Same tolerance, 52 matvecs, three restarts and true relative
+residual at most 1.70e-11 on each run. Parallel reduction order can change low bits.
+The previous binary (dual in the log) took 27.28 and 27.73 seconds and peaked at
+6489.6 MiB both times. Draft #4 took 25.03 and 24.96 seconds and peaked at
+6003.5 MiB both times. The 486 MiB saving matches four fields of 48 × 24³ sites
+and 12 complex doubles per site. This excludes generating the full all-slice basis.
+The timing excludes gauge setup and source construction. A library test build ran
+on a separate CPU during the first pair. Treat the two timing differences as provisional.
+
+[openQCD SAP+GCR on the identical four columns](open4.log) averaged 3.18 s
+per source, with all four externally recomputed relative residuals at or below
+6.22e-11. The memory draft averaged 6.24–6.26 s per source. OpenQCD remains
+well ahead in this observation. It ran after the two Bismuth pairs. Do not treat
+it as a repeated alternating-order head-to-head result. Next time interleave
+the vendor with both Bismuth builds and capture aggregate MPI memory.
