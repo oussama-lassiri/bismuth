@@ -30,6 +30,7 @@ pub mod zlu;
 pub use zlu::{zgetrf, zgetri, zgetrs};
 mod blis;
 mod pool;
+pub use pool::with_max_threads;
 mod ukr;
 
 #[cfg(any(test, feature = "bench"))]

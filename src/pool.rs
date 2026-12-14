@@ -31,8 +31,28 @@ fn cpus() -> usize {
     static N: OnceLock<usize> = OnceLock::new();
     *N.get_or_init(|| std::thread::available_parallelism().map_or(1, |t| t.get()))
 }
-/// Threads to use for parallel work: 1 inside a job (nested calls run serially on their thread), else `cpus()`.
-pub(crate) fn threads() -> usize { if IN_JOB.get() { 1 } else { cpus() } }
+thread_local!(static LIMIT: Cell<usize> = const { Cell::new(usize::MAX) });
+
+/// Bound the number of threads participating in Bismuth calls on this thread,
+/// including the caller. A nested scope may only lower the bound. Newly spawned
+/// application threads have their own scopes. The pool may already have idle
+/// workers, and a competing call may run serially. Restored even on unwind.
+///
+/// # Panics
+/// A zero budget is invalid.
+pub fn with_max_threads<R>(max: usize, work: impl FnOnce() -> R) -> R {
+    assert_ne!(max, 0, "Bismuth requires at least one thread");
+    struct Restore(usize);
+    impl Drop for Restore {
+        fn drop(&mut self) { LIMIT.set(self.0); }
+    }
+    let old = LIMIT.get();
+    let _reset = Restore(old);
+    LIMIT.set(old.min(max));
+    work()
+}
+
+pub(crate) fn threads() -> usize { if IN_JOB.get() { 1 } else { cpus().min(LIMIT.get()) } }
 /// Worker `i` runs every job whose participant count exceeds `i + 1`, spinning ~100 us between jobs, then parking.
 fn worker(i: usize) {
     let (mut seen, mut last) = (0, Instant::now()); // 0: the epoch before the first publish (spawns precede it)
@@ -65,6 +85,7 @@ fn worker(i: usize) {
 /// returned. `f` pulls its work from shared atomics, so correctness never depends on how many participants run.
 pub(crate) fn run(threads: usize, f: &(dyn Fn() + Sync)) {
     if IN_JOB.get() { return f() }
+    let threads = threads.min(LIMIT.get());
     let spawn = || (0..(cpus()-1).min(65534)).take_while(|&i| std::thread::Builder::new().spawn(move || worker(i)).is_ok()).count();
     let p = if threads > 1 { threads.min(*WORKERS.get_or_init(spawn) + 1) } else { 1 };
     let busy = if p > 1 { POOL.busy.try_lock().ok() } else { None };
@@ -122,4 +143,20 @@ fn nested_and_panicking_jobs() {
     assert_eq!(calls.swap(0, Relaxed), count);
     run(4, &|| { calls.fetch_add(1, Relaxed); });
     assert_eq!(calls.load(Relaxed), count);
+}
+
+#[test]
+fn scoped_thread_limit() {
+    let n = threads();
+    with_max_threads(1, || {
+        assert_eq!(threads(), 1);
+        with_max_threads(8, || assert_eq!(threads(), 1));
+        assert_eq!(std::thread::spawn(threads).join().unwrap(), n);
+        let calls = AtomicUsize::new(0);
+        run(8, &|| { calls.fetch_add(1, Relaxed); });
+        assert_eq!(calls.load(Relaxed), 1);
+    });
+    assert!(catch_unwind(|| with_max_threads(1, || panic!("test unwind"))).is_err());
+    assert_eq!(threads(), n);
+    assert!(catch_unwind(|| with_max_threads(0, || ())).is_err());
 }
