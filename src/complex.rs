@@ -727,7 +727,10 @@ fn meson_fast(h: usize, n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], 
     use {std::sync::atomic::{AtomicBool, Ordering::Relaxed}, MesonOp::{Cross, Paired}};
     let (s, np, bad) = (sink.len(), h.div_ceil(8), AtomicBool::new(false));
     let (ng, ks_max) = (np.div_ceil(GP), h.min(KS));
-    let nc = n.div_ceil(n.div_ceil(((11 << 20) / (48 * ks_max)).clamp(120, 408) / 6 * 6)).div_ceil(6) * 6;
+    // Avoid repacking A across column slabs when both packed propagator halves stay within a bounded shared footprint.
+    let nc = if n.saturating_mul(h) <= (16 << 20) / 48 { n.div_ceil(6) * 6 } else {
+        n.div_ceil(n.div_ceil(((11 << 20) / (48 * ks_max)).clamp(120, 408) / 6 * 6)).div_ceil(6) * 6
+    };
     let (mut meta, mut dsts) = (vec![], vec![]);
     for (q, d) in ops.chunks_mut(n * n).enumerate() { // sinks first, then sources
         let op = if q < s { sink[q] } else { source[q - s] };
