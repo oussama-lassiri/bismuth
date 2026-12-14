@@ -47,7 +47,8 @@ def report(path):
             return "slower" if min(r) > 1.05 else "faster" if max(r) < 1/1.05 else "unclear"
 
         n, k = map(int, key[2:4])
-        eligible = 96 <= n < 256 and k <= 384 and n*n*k >= 1 << 20
+        ty_is_double = key[1] == "f64"
+        eligible = 96 <= n < 256 and (ty_is_double or k >= 128) and k <= 384 and n*n*k >= 1 << 20
         peer = max(peers, key=lambda x: min(ratios(x)))
         versus = "slower" if min(ratios(peer)) > 1.05 else (
             "faster" if all(state(ratios(x)) == "faster" for x in peers) else "unclear")
