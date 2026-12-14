@@ -1017,6 +1017,43 @@ pub fn meson_correlators(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>],
     })).collect();
     verify_cancelled(n, sink, source, forward, reverse, ops, 0, 0, &norms, out);
 }
+#[test]
+fn mixed_trace_tiles_match_original_products() {
+    // Uneven final tile, both compact diagonals, both components, subnormal,
+    // a range miss, and a narrow/wide transition. Force both checks with
+    // deliberately loose norm bounds. Compare to the original scalar path.
+    let n = 70;
+    let nn = n*n;
+    let d: Vec<_> = (0..n).map(|k| (k as f64 - 28.)/31.).collect();
+    let m = vec![[0.;2]; nn/4];
+    let bank = [MesonOp::Diagonal(&d), MesonOp::Cross(&m), MesonOp::Paired(&m)];
+    let mut state = 1309165u64;
+    let mut value = || {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+        (state as i64 as f64)*2f64.powi(-63)
+    };
+    let mut ops: Vec<_> = (0..4*nn).map(|_| [value(), value()]).collect();
+    for (q,v) in [f64::from_bits(1),2f64.powi(-300),2f64.powi(-56),0.,2f64.powi(200)].into_iter().enumerate() {
+        ops[q*768][0] = v;
+    }
+    let f = &ops[nn..2*nn];
+    let r = &ops[3*nn..];
+    let mut out = [[-0.,0.];9];
+    verify_cancelled(n,&bank,&bank,f,r,&ops,1,1,&[[1e12;4];6],&mut out);
+    for (x,o) in out.iter().enumerate() {
+        let (i,j) = (x%3,x/3);
+        for k in 0..2 {
+            let ideal = crate::cholesky::inverse_dot((0..nn).flat_map(|p| {
+                let (row,col) = (p%n,p/n);
+                let a = if i==0 { f[p].map(|v| d[row]*v) } else { ops[(i-1)*nn+p] };
+                let b = if j==0 { r[row*n+col].map(|v| d[col]*v) } else { ops[(1+j)*nn+p] };
+                [(a[0],b[k]),(if k==0 { -a[1] } else { a[1] },b[1-k])]
+            }),1.);
+            assert_eq!(o[k].to_bits(),ideal.to_bits(),"{x} {k}");
+        }
+    }
+}
+
 /// Structural cancellation verifier: checks every (sink, source) pair against overflow-free (L1, max) bounds for Re, Im,
 /// and 3M cross-talk. Any entry whose Re or Im cancelled below 1e-11 of its bound is recomputed via exact Kulisch `inverse_dot`
 /// over the 4M-safe `U_i, W_j` (on-the-fly for leading compact `Diagonal` ops, stored in `ops` for all others).
@@ -1033,22 +1070,29 @@ fn verify_cancelled(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forw
             [w * x[0], w * x[1]]
         } else { ops[(base + idx - lead) * nn + k] }
     };
-    // A suspect component still consumes all 2*nn products in original order.
-    // Parallelize across independent destinations only, respecting nested pool calls.
-    each(nn >= CHUNK && out.len() > 1 && crate::pool::threads() > 1, out.iter_mut(), |x, o| {
+    // Decide from the unmodified table. Number only components that need an
+    // exact result. Small, sparse or unusually large banks can still stream.
+    let suspect = |x: usize, o: [f64; 2]| {
         let (i, j) = (x % s, x / s);
         let ([url, urm, uil, uim], [wrl, wrm, wil, wim]) = (norms[i], norms[s + j]);
         let bre = (url * wrm).min(urm * wrl) + (uil * wim).min(uim * wil);
         let bim = (url * wim).min(urm * wil) + (uil * wrm).min(uim * wrl);
-        let entries = (0..n).flat_map(|col| (0..n).map(move |row| (col, row)));
         let b3 = fmax(bre, bim);
-        if o[0].is_finite() && bre > 0. && o[0].abs() <= 1e-11 * bre {
-            let re = crate::cholesky::table_dot(nn, entries.clone().flat_map(|(c, r)| { let (u, w) = (get(true, i, c, r), get(false, j, c, r)); [(u[0], w[0]), (-u[1], w[1])] }));
-            if re.is_finite() && (re != 0. || o[0] != 0.) { o[0] = re }
-        }
-        if o[1].is_finite() && bim > 0. && (o[1].abs() <= 1e-11 * bim || o[1].abs() <= 1e-11 * b3) {
-            let im = crate::cholesky::table_dot(nn, entries.clone().flat_map(|(c, r)| { let (u, w) = (get(true, i, c, r), get(false, j, c, r)); [(u[0], w[1]), (u[1], w[0])] }));
-            if im.is_finite() && (im != 0. || o[1] != 0.) { o[1] = im }
+        [o[0].is_finite() && bre > 0. && o[0].abs() <= 1e-11 * bre,
+         o[1].is_finite() && bim > 0. && (o[1].abs() <= 1e-11 * bim || o[1].abs() <= 1e-11 * b3)]
+    };
+    each(nn >= CHUNK && out.len() > 1 && crate::pool::threads() > 1, out.iter_mut(), |x, o| {
+        let (i,j) = (x%s,x/s);
+        let checks = suspect(x,*o);
+        for (k, yes) in checks.into_iter().enumerate() {
+            if !yes { continue }
+            let products = |c,r| {
+                let (u,w) = (get(true,i,c,r), get(false,j,c,r));
+                [(u[0],w[k]), (if k==0 { -u[1] } else { u[1] },w[1-k])]
+            };
+            let terms = (0..n).flat_map(|c| (0..n).flat_map(move |r| products(c,r)));
+            let value = crate::cholesky::table_dot(nn, terms);
+            if value.is_finite() && (value != 0. || o[k] != 0.) { o[k] = value }
         }
     });
 }
