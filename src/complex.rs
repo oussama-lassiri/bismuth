@@ -20,6 +20,12 @@ pub enum CTranspose {
 }
 thread_local!(static S64: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) }; // grow-only plane scratch
               static S32: RefCell<Vec<f32>> = const { RefCell::new(Vec::new()) });
+pub(crate) fn trim_local() -> usize {
+    let mut b = 0;
+    S64.with(|c| if let Ok(mut g) = c.try_borrow_mut() { b += g.capacity() * 8; *g = Vec::new(); });
+    S32.with(|c| if let Ok(mut g) = c.try_borrow_mut() { b += g.capacity() * 4; *g = Vec::new(); });
+    b
+}
 type Real<T> = fn(Layout, Transpose, Transpose, usize, usize, usize, T, &[T], usize, &[T], usize, T, &mut [T], usize);
 /// Double-complex GEMM, drop-in for `cblas_zgemm`: `C <- alpha * op(A) * op(B) + beta * C` on interleaved `[re, im]`
 /// pairs. `C` is `m x n`, `op(A)` is `m x k`, `op(B)` is `k x n`; leading dimensions count complex elements.

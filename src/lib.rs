@@ -144,3 +144,13 @@ fn check(
         assert!(!used || len >= need, "bismuth::gemm: {name} has {len} elements, needs {need}");
     }
 }
+/// Drops grow-only thread-local and shared scratch buffers across caller and all pool workers; returns bytes released.
+pub fn trim_scratch() -> usize {
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    let freed = AtomicUsize::new(0);
+    pool::for_each_worker(&|| {
+        let b = blis::trim_local() + lu::trim_local() + level3::trim_local() + complex::trim_local() + cholesky::trim_local();
+        freed.fetch_add(b, Relaxed);
+    });
+    freed.load(Relaxed) + blis::trim_shared() + cholesky::trim_shared()
+}

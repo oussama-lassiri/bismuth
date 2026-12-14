@@ -9,6 +9,12 @@ static O64: Ops<f64> = (crate::gemm_f64, crate::level3::trsm_width_f64, f64::abs
 static O32: Ops<f32> = (crate::gemm_f32, crate::level3::trsm_width_f32, f32::abs, 1.0, &S32);
 thread_local! { static S64: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) }; }
 thread_local! { static S32: RefCell<Vec<f32>> = const { RefCell::new(Vec::new()) }; }
+pub(crate) fn trim_local() -> usize {
+    let mut b = 0;
+    S64.with(|c| if let Ok(mut g) = c.try_borrow_mut() { b += g.capacity() * 8; *g = Vec::new(); });
+    S32.with(|c| if let Ok(mut g) = c.try_borrow_mut() { b += g.capacity() * 4; *g = Vec::new(); });
+    b
+}
 /// Double-precision LU with partial pivoting of the column-major `m x n` matrix `A`: `A = P L U` in place (`L` unit
 /// lower, diagonal not stored; `U` upper). Step `i < min(m, n)` swapped row `i` with row `ipiv[i] >= i` (0-based).
 /// `Err(j)`: `U[j][j]` is exactly zero (the first such `j`); the factorization still completes.

@@ -104,6 +104,15 @@ int main(void) {
     assert(drc == 0 && isfinite(dmax_res) && dmax_res <= 1e-12 && fabs(dx_nan[0]) > 0.0);
     free(dr_nan); free(dx_nan);
     free(dr); free(dx); bismuth_dirac_destroy(dop);
+    // 7. D24b: bismuth_trim_scratch releases CPU scratch cleanly and allows lazy re-allocation
+    int tn = 512; double *ta = calloc((size_t)tn * tn, sizeof(double));
+    for (int i = 0; i < tn; i++) ta[i + (size_t)i * tn] = 600.0;
+    dpotrf_(&lo, &tn, ta, &tn, &info); assert(info == 0);
+    size_t freed = bismuth_trim_scratch(); assert(freed >= (size_t)tn * tn * sizeof(double));
+    assert(bismuth_trim_scratch() == 0);
+    for (int i = 0; i < tn; i++) ta[i + (size_t)i * tn] = 600.0;
+    dpotrf_(&lo, &tn, ta, &tn, &info); assert(info == 0);
+    free(ta);
     printf("CABI_CONFORMANCE_PASS\n");
     return 0;
 }

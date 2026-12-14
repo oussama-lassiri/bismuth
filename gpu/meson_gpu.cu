@@ -107,24 +107,40 @@ struct GpuCtx {
     cublasHandle_t h = nullptr; cudaStream_t st = nullptr; int cap_n = 0;
     Z *x = nullptr, *a = nullptr, *bank = nullptr, *part = nullptr, *out = nullptr;
     double *d = nullptr, *pa = nullptr, *px = nullptr, *pr = nullptr;
-    void release() {
-        for (void *p : {(void*)x,(void*)d,(void*)a,(void*)bank,(void*)out,(void*)part,(void*)pa,(void*)px,(void*)pr}) if (p) cudaFree(p);
-        x = a = bank = part = out = nullptr; d = pa = px = pr = nullptr; cap_n = 0;
+    int release() {
+        int rc = 0;
+        if (st) { cudaError_t e = cudaStreamSynchronize(st); if (e != cudaSuccess && !rc) rc = (int)e; }
+        auto fre = [&](auto *&p) { if (p) { cudaError_t e = cudaFree(p); if (e == cudaSuccess) p = nullptr; else if (!rc) rc = (int)e; } };
+        fre(x); fre(d); fre(a); fre(bank); fre(out); fre(part); fre(pa); fre(px); fre(pr);
+        if (!rc) cap_n = 0;
+        return rc;
     }
     void ensure(int N) {
         if (!h) { OK(cublasCreate(&h)); OK(cudaStreamCreate(&st)); OK(cublasSetStream(h, st)); }
         if (N <= cap_n) return;
-        release();
+        OK(release());
         int H = N / 2, S = 14 * H; size_t L = (size_t)N * N, AL = (size_t)S * H, P = 14 * L;
         dalloc(x, 2 * L); dalloc(d, 14 * (size_t)N); dalloc(a, 2 * AL); dalloc(bank, 2 * M * L);
         dalloc(out, M * M); dalloc(part, 256 * M * M); dalloc(pa, 6 * AL); dalloc(px, 6 * L); dalloc(pr, 6 * P); cap_n = N;
     }
-    ~GpuCtx() { release(); if (st) cudaStreamDestroy(st); if (h) cublasDestroy(h); }
+    int destroy() {
+        int rc = release();
+        if (st) { cudaError_t e = cudaStreamDestroy(st); if (e == cudaSuccess) st = nullptr; else if (!rc) rc = (int)e; }
+        if (h) { cublasStatus_t s = cublasDestroy(h); if (s == CUBLAS_STATUS_SUCCESS) h = nullptr; else if (!rc) rc = (int)s; }
+        return rc;
+    }
+    ~GpuCtx() { destroy(); }
 };
+static std::mutex g_meson_mu;
+static GpuCtx g_meson_ctx;
+extern "C" int meson_gpu_release(void) {
+    std::lock_guard<std::mutex> lk(g_meson_mu);
+    return g_meson_ctx.destroy();
+}
 extern "C" void bismuth_gpu_meson(int N, const Z *f, const Z *r, const double *const *ds, const Z *const *hs, Z *out) {
     if (N <= 0 || (N & 1) != 0 || !f || !r || !ds || !hs || !out) return;
-    static std::mutex g_mu; std::lock_guard<std::mutex> lk(g_mu);
-    static GpuCtx g; g.ensure(N);
+    std::lock_guard<std::mutex> lk(g_meson_mu);
+    GpuCtx &g = g_meson_ctx; g.ensure(N);
     int H = N / 2, S = 14 * H; size_t L = (size_t)N * N, AL = (size_t)S * H, P = 14 * L;
     int B = (int)((L + 4095) / 4096); B = B < 1 ? 1 : (B > 256 ? 256 : B); size_t K = (L + B - 1) / B;
     double pf = 0, pr_ = 0, ph = 0;

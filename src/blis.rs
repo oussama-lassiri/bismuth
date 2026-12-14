@@ -27,6 +27,18 @@ thread_local!(static BUF64: RefCell<(Vec<f64>, Vec<f64>)> = const { RefCell::new
               static BUF32: RefCell<(Vec<f32>, Vec<f32>)> = const { RefCell::new((Vec::new(), Vec::new())) });
 static SHB64: Mutex<(Vec<f64>, Vec<f64>)> = Mutex::new((Vec::new(), Vec::new())); // shared packed (A, B), parallel path, grow-only
 static SHB32: Mutex<(Vec<f32>, Vec<f32>)> = Mutex::new((Vec::new(), Vec::new()));
+pub(crate) fn trim_local() -> usize {
+    let mut b = 0;
+    BUF64.with(|c| if let Ok(mut g) = c.try_borrow_mut() { b += (g.0.capacity() + g.1.capacity()) * 8; *g = (Vec::new(), Vec::new()); });
+    BUF32.with(|c| if let Ok(mut g) = c.try_borrow_mut() { b += (g.0.capacity() + g.1.capacity()) * 4; *g = (Vec::new(), Vec::new()); });
+    b
+}
+pub(crate) fn trim_shared() -> usize {
+    let mut b = 0;
+    { let mut g = SHB64.lock().unwrap_or_else(|e| e.into_inner()); b += (g.0.capacity() + g.1.capacity()) * 8; *g = (Vec::new(), Vec::new()); }
+    { let mut g = SHB32.lock().unwrap_or_else(|e| e.into_inner()); b += (g.0.capacity() + g.1.capacity()) * 4; *g = (Vec::new(), Vec::new()); }
+    b
+}
 /// C shared by the parallel workers as a raw pointer: they write disjoint tiles, so no `&mut` slices may overlap.
 struct CPtr<T>(*mut T);
 // SAFETY: workers only write disjoint C tiles through the pointer, and the scope ends before `c` is used again.

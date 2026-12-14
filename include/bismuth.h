@@ -1,5 +1,6 @@
 #ifndef BISMUTH_H
 #define BISMUTH_H
+#include <stddef.h>
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -44,6 +45,9 @@ typedef struct BismuthDirac BismuthDirac;
 BismuthDirac *bismuth_dirac_setup(int lt, int lx, int ly, int lz, double m0, double c_sw, const double *links18_lex);
 int bismuth_dirac_solve_mrhs(const BismuthDirac *op, int nrhs, const double *rhs_lex, double *sol_lex, double tol, int max_iters, int *out_iters, double *out_max_res);
 void bismuth_dirac_destroy(BismuthDirac *op);
+size_t bismuth_trim_scratch(void);
+int meson_gpu_release(void);
+void dirac_gpu_release_workspace(void *ctx);
 #ifdef __cplusplus
 }
 #endif

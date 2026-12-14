@@ -151,6 +151,13 @@ fn potrf_tiled_f64(uplo: Uplo, n: usize, a: &mut [f64], lda: usize) -> Option<Re
     Some(if e == usize::MAX { Ok(()) } else { Err(e) })
 }
 thread_local!(static HIST: std::cell::RefCell<(Vec<f64>, (usize, usize, usize, usize))> = const { std::cell::RefCell::new((Vec::new(), (0, 0, 0, 0))) });
+pub(crate) fn trim_local() -> usize {
+    HIST.try_with(|c| c.try_borrow_mut().map_or(0, |mut g| { let b = g.0.capacity() * 8; *g = (Vec::new(), (0, 0, 0, 0)); b })).unwrap_or(0)
+}
+pub(crate) fn trim_shared() -> usize {
+    let mut g = TILE_F64.lock().unwrap_or_else(|e| e.into_inner());
+    let b = g.capacity() * 8; *g = Vec::new(); b
+}
 // F64 with the panel products (slots 2 and 5) read from one packed copy of the solved prefix, which the 192-column
 // right solve (slot 0) writes as it goes. Diagonal children (< 384) never use slots 2 and 5 and never solve 192
 // columns; any other call falls through to F64 unchanged.

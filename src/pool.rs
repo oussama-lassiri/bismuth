@@ -92,6 +92,22 @@ pub(crate) fn run(threads: usize, f: &(dyn Fn() + Sync)) {
         resume_unwind(first)
     }
 }
+/// Runs `f` on the caller and every already-spawned pool worker (blocking until active work finishes).
+pub(crate) fn for_each_worker(f: &(dyn Fn() + Sync)) {
+    if IN_JOB.get() { return f() }
+    let busy = POOL.busy.lock().unwrap_or_else(|e| e.into_inner());
+    let p = WORKERS.get().copied().unwrap_or(0) + 1;
+    if p <= 1 { let _j = InJob::enter(); f(); return }
+    // SAFETY: `busy` is held exclusively; `job` stays alive until `POOL.done` reaches `p - 1`.
+    unsafe { *POOL.job.get() = Some(std::mem::transmute::<&(dyn Fn() + Sync), &'static (dyn Fn() + Sync)>(f) as Job) };
+    POOL.done.store(0, Relaxed);
+    POOL.epoch.store(((POOL.epoch.load(Relaxed) >> 16) + 1) << 16 | p as u64, SeqCst);
+    if POOL.sleepers.load(SeqCst) > 0 { let _g = POOL.park.lock().unwrap(); POOL.cv.notify_all(); }
+    let _ = { let _j = InJob::enter(); catch_unwind(AssertUnwindSafe(f)) };
+    while POOL.done.load(Acquire) < p - 1 { std::thread::yield_now() }
+    POOL.panics.lock().unwrap().clear();
+    drop(busy);
+}
 
 #[test]
 fn nested_and_panicking_jobs() {

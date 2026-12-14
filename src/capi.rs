@@ -290,6 +290,12 @@ pub unsafe extern "C" fn bismuth_dirac_destroy(op: *mut BismuthDirac) {
     // SAFETY: pointer was created by Box::into_raw in bismuth_dirac_setup.
     ffi(|| unsafe { drop(Box::from_raw(op)); });
 }
+#[no_mangle]
+pub extern "C" fn bismuth_trim_scratch() -> usize {
+    let mut b = 0;
+    ffi(|| { b = crate::trim_scratch(); });
+    b
+}
 
 #[no_mangle]
 pub unsafe extern "C" fn bismuth_dirac_solve_mrhs(
