@@ -7,7 +7,7 @@ import numpy as np
 from input import write
 
 
-def reference(file, n, indices):
+def reference(file, n, indices, multiply=np.matmul):
     h = n // 2
     z = np.clongdouble
     assert np.finfo(np.longdouble).nmant > 52
@@ -29,7 +29,7 @@ def reference(file, n, indices):
             top, bottom = a[:h].copy(order='F'), a[h:].copy(order='F')
             if i >= 14:
                 top, bottom = bottom, -top
-            return np.vstack((block @ top, block @ bottom))
+            return np.vstack((multiply(block,top), multiply(block,bottom)))
         op = np.kron(np.eye(2) if i < 14 else [[0, 1], [-1, 0]], block)
         return op @ a
 
