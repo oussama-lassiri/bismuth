@@ -1,5 +1,9 @@
 # Performance work and open comparisons
 
+## 14 December 2026 · Projection gap before the table step
+
+[Projection experiment and workload sources](projection/README.md) at PR ed6ef4446fd0a55f97e807bd0570f8307d084004 using unchanged production c8affa0. Both seeds lost at both thread counts and both batch widths. All outputs passed 1e-12. Four-thread single-solution projection took 4.2–4.6 times the fastest tested alternative. Profile conjugate transpose with long reductions and few columns. Keep actual local MPI shapes, matched deflated openQCD solves and reanalysis from disk separate. The 2026 work reused previously computed data.
+
 ## 14 December 2026 · Meson cancellation and the Knechtli workload
 
 [Methods, raw times, errors, checksums and commands](meson/README.md). Production c8affa09f0931c59bbf283390f4b3eb8439d6b02 versus d5eb150 and 0267ec7. Rust 1.100.1, EPYC 9V74, at most four logical CPUs. Synthetic 21 by 21 tables. No original Em1 replay or hardware gate.
