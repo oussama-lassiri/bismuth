@@ -17,6 +17,8 @@ use oxiblas_matrix::{MatMut as OM, MatRef as OR};
 use std::{hint::black_box, time::Instant};
 
 mod native;
+#[path = "../../src/bin/bench/meson.rs"]
+mod replay;
 mod solves;
 use native::Vendor;
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -333,6 +335,21 @@ fn run(case: &Case, vendors: &[Vendor], threads: usize, outer: bool) {
 fn main() {
     let threads = std::thread::available_parallelism().unwrap().get();
     let mode = std::env::args().nth(1);
+    if matches!(mode.as_deref(), Some("--meson" | "--vendor-meson")) {
+        let args: Vec<_> = std::env::args().skip(2).collect();
+        if mode.as_deref() == Some("--meson") {
+            return replay::run(&args);
+        }
+        let vendors = Vendor::load(threads, false);
+        assert_eq!(
+            vendors.len(),
+            1,
+            "set exactly one of MKL_LIB, OB_LIB and BLIS_LIB"
+        );
+        return replay::run_with(&args, |n, s, t, f, r, work, out| {
+            vendors[0].table(n, s, t, f, r, work, out)
+        });
+    }
     assert!(std::env::args().len() <= 2);
     let outer = match mode.as_deref() {
         Some("--sweep") => return solves::suite(threads, &[], true),

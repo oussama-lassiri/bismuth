@@ -4,6 +4,14 @@ use std::io::{BufReader, Read, Write};
 use std::time::Instant;
 
 pub(super) fn run(args: &[String]) {
+    run_with(args, meson_correlators)
+}
+
+type Z = [f64; 2];
+pub(super) fn run_with(
+    args: &[String],
+    mut compute: impl FnMut(usize, &[MesonOp<'_>], &[MesonOp<'_>], &[Z], &[Z], &mut Vec<Z>, &mut [Z]),
+) {
     assert!(
         (3..=4).contains(&args.len()),
         "--meson N REPEATS RESULT [INPUT]"
@@ -65,7 +73,7 @@ pub(super) fn run(args: &[String]) {
     for i in 0..=reps {
         out.fill([f64::NAN; 2]);
         let start = Instant::now();
-        meson_correlators(n, &sink, &source, &forward, &reverse, &mut work, &mut out);
+        compute(n, &sink, &source, &forward, &reverse, &mut work, &mut out);
         let ms = start.elapsed().as_secs_f64() * 1000.;
         assert!(out.as_flattened().iter().all(|v| v.is_finite()));
         if i == 0 {
