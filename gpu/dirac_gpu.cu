@@ -1294,3 +1294,4 @@ cleanup: if (cudaStreamSynchronize(st) != cudaSuccess) rc = -2; // no copy or GE
     if (out_max_res) *out_max_res = worst; if (out_total_ms) *out_total_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); return rc;
 }
 } // extern "C"
+#include "dirac_mg.cuh"
