@@ -151,6 +151,9 @@ pub(crate) fn syrk_f32(lower: bool, tr: bool, n: usize, k: usize, alpha: f32, a:
 /// SYRK uses the packed path in both drivers because ta != tb.
 fn syrk_ok(n: usize, k: usize, alpha_zero: bool, update: bool) -> bool {
     !alpha_zero && k > 0 && ((n >= 256 && n.saturating_mul(n).saturating_mul(k) >= 1 << 24)
+        // A single K panel can cover the triangle without repeated packing
+        // in recursive subproducts. Keep parallel and accumulating calls unchanged.
+        || (!update && (96..256).contains(&n) && k <= 384 && n*n*k >= 1 << 20 && crate::pool::threads() == 1)
         || (update && n >= 192 && crate::pool::threads() == 1))
         && std::ptr::eq(ops(), &AVX2_FMA)
 }
@@ -600,6 +603,20 @@ fn drive<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T
     } else if let Some(Cut::Lower(left)) = cut {
         serial::<T, MR, NR, false, true>(ukr, buf, m, n, k, kb, mb, (rsa, csa, rsb, csb), alpha, a, b, beta, c, ldc, left);
     } else if let Some(lower) = tri {
+        // Keep two half-width packing buffers for modest single-panel triangles.
+        // Visit the crossing rectangle once. Only diagonal blocks need masking.
+        if (96..256).contains(&n) && k == kb && beta == zero {
+            // Size the larger half first so the final block cannot grow either buffer.
+            let d = n.div_ceil(2).next_multiple_of(MR);
+            let strides = (rsa, csa, rsb, csb);
+            let (left, right) = c.split_at_mut(d * ldc);
+            let (a2, b2) = (&a[d * rsa..], &b[d * csb..]);
+            serial::<T, MR, NR, true, false>(ukr, buf, d, d, k, kb, mb, strides, alpha, a, b, beta, left, ldc, lower);
+            let (h, w, x, y, z) = if lower { (n-d, d, a2, b, &mut left[d..]) }
+                else { (d, n-d, a, b2, &mut *right) };
+            serial::<T, MR, NR, false, false>(ukr, buf, h, w, k, kb, mb, strides, alpha, x, y, beta, z, ldc, false);
+            return serial::<T, MR, NR, true, false>(ukr, buf, n-d, n-d, k, kb, mb, strides, alpha, a2, b2, beta, &mut right[d..], ldc, lower);
+        }
         serial::<T, MR, NR, true, false>(ukr, buf, m, n, k, kb, mb, (rsa, csa, rsb, csb), alpha, a, b, beta, c, ldc, lower);
     } else {
         serial::<T, MR, NR, false, false>(ukr, buf, m, n, k, kb, mb, (rsa, csa, rsb, csb), alpha, a, b, beta, c, ldc, false);
