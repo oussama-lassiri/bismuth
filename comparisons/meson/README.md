@@ -44,6 +44,14 @@ The vendor adapter streams three source columns. Measure tuned alternative sched
   16-column strips plus the zero skip (tile) gave 1903–2019 and 3264–3415 ms respectively at one thread.
   Reject that combination. The selected implementation preserves column order. No hardware gate or merge approval here.
 
+## Random side 1300 control
+
+In the [first two passes](large-scores.csv) the candidate lost twice to the prior PR, 2005 vs 1793 ms warm.
+A [fresh four-pass repeat](repeat-scores.csv) split the wins two each, 1900 vs 1917 ms. Keep this unresolved.
+Both builds produced identical results in every pass. The largest relative discrepancy from OpenBLAS was 7.27e-14
+or less. Retained scratch was 543,714,128 bytes in both PR builds, 1,138,594,128 in interim and
+648,960,000 in each vendor adapter. Raw times and errors use the large- and repeat- prefixes.
+
 ## Reproduction
 
 AMD EPYC 9V74 x86-64 VM, Rust 1.100.1 (20ddd0171, LLVM 23.1.5), NumPy 2.3.5. [SHA-256](binaries.sha256).
@@ -73,7 +81,10 @@ python3 -B "$m/run.py" "$out" final base,proof,interim,mkl,ob \
   random/46/47912/4/8/15 random/800/85181/4/4/1 profile/36/3451/4/2/1 near/38/6128/4/2/1 \
   exact/42/55584/4/2/1 random/46/73912/4/2/1
 python3 -B "$m/run.py" "$out/batch" final base,proof,interim,mkl,ob batch/800/751388/4/2/1
+python3 -B "$m/run.py" "$out" large base,proof,interim,mkl,ob random/1300/93771/4/2/1
+python3 -B "$m/run.py" "$out" large-extra proof,base random/1300/93771/4/4/2
 python3 "$m/scores.py" "$out/final/raw.csv"
+python3 -I "$m/verify.py"  # check all saved trial groups, order, errors and scores
 python3 -B "$m/reference.py" "$out/final/profile-800-451283-4"
 python3 -B "$m/batch_reference.py" "$out/batch/final/batch-800-751388-4"
 ```
