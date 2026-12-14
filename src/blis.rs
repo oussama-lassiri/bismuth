@@ -200,6 +200,38 @@ fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T,
         buf: &'static std::thread::LocalKey<RefCell<(Vec<T>, Vec<T>)>>, shb: &'static Mutex<(Vec<T>, Vec<T>)>, tri: Option<bool>, cut: Option<bool>, ta: bool, tb: bool, m: usize, n: usize, k: usize,
         alpha: T, a: &[T], lda: usize, b: &[T], ldb: usize, beta: T, c: &mut [T], ldc: usize)
     where T: Copy + PartialEq + From<i8> + core::ops::Add<Output = T> + core::ops::Mul<Output = T> + Send + Sync {
+    // Aᵀ x and xᵀ B reduce contiguous matrix columns against one shared
+    // vector. Preserve the packed path's K blocks and order within each dot.
+    if ((ta && n == 1 && m >= 4) || (!tb && m == 1 && n >= 4))
+        && tri.is_none() && cut.is_none() && k != 0 && alpha != T::from(0)
+        && (m.max(n).saturating_mul(k) < 1 << 24 || crate::pool::threads() == 1) {
+        let (zero, one) = (T::from(0), T::from(1));
+        let (len, mat, ld, x, inc, out) = if n == 1 {
+            (m, a, lda, b, if tb { ldb } else { 1 }, 1)
+        } else {
+            (n, b, ldb, a, if ta { 1 } else { lda }, ldc)
+        };
+        let kb = k.div_ceil(k.div_ceil(KC));
+        for p in (0..k).step_by(kb) {
+            let count = kb.min(k-p);
+            let bt = if p == 0 { beta } else { one };
+            for i in (0..len).step_by(4) {
+                // Overlap only reads on the last group. Write each output once.
+                let start = i.min(len-4);
+                let mut sums = [zero; 4];
+                // SAFETY: gemm requires AVX2/FMA. Four live columns, count
+                // reduction entries and the vector stride are validated above.
+                unsafe { bismuth_ukr_dots(fma, &mat[start*ld+p..], ld, &x[p*inc..], inc, count, &mut sums) }
+                for j in i..len.min(i+4) {
+                    let (y, v) = (&mut c[j*out], sums[j-start]);
+                    *y = if bt == zero { alpha*v } else if alpha == one || alpha == T::from(-1) {
+                        alpha*v + bt* *y
+                    } else { fma(alpha, v, bt* *y) };
+                }
+            }
+        }
+        return;
+    }
     // Tall dense NN products whose two packed A panels (all rows) far exceed cache: hand drive successive
     // row groups of 4 * 48 rows per worker, so the active packed storage stays bounded. Each C element keeps
     // its k-blocks (kb depends only on k) and kernel order; B, alpha and beta are unchanged.
@@ -809,6 +841,23 @@ fn direct_aligned<T, const MR: usize>(dir: unsafe fn(usize, *const T, usize, *co
         }
     }
 }
+/// Four independent dot products. No horizontal reduction or reassociation.
+/// # Safety
+/// Caller detected AVX2 and FMA. All memory access is slice checked.
+#[inline(never)]
+#[target_feature(enable = "avx2,fma")]
+unsafe fn bismuth_ukr_dots<T: Copy>(fma: impl Fn(T,T,T)->T, a: &[T], ld: usize,
+                                    x: &[T], inc: usize, k: usize, s: &mut [T; 4]) {
+    let col = |i: usize| &a[i*ld..][..k];
+    let (a0,a1,a2,a3) = (col(0),col(1),col(2),col(3));
+    for (p,&v) in x.iter().step_by(inc).take(k).enumerate() {
+        s[0] = fma(a0[p],v,s[0]);
+        s[1] = fma(a1[p],v,s[1]);
+        s[2] = fma(a2[p],v,s[2]);
+        s[3] = fma(a3[p],v,s[3]);
+    }
+}
+
 /// s[i] += sum over p < kk of a[i + p*lda] * x[p*incx], i < s.len(), accumulated in p order with one fused multiply-add
 /// per term (no intermediate rounding or overflow of a product), like the packed micro-kernels.
 /// # Safety
