@@ -1017,6 +1017,99 @@ pub fn meson_correlators(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>],
     })).collect();
     verify_cancelled(n, sink, source, forward, reverse, ops, 0, 0, &norms, out);
 }
+const TRACE_TILE: usize = 768; // 1536 products, each digit contribution <= 2^52 in magnitude
+fn trace_bounds(a: &[[f64; 2]]) -> (i32,i32) {
+    let (mut lo, mut hi) = (2047,0);
+    for &v in a.as_flattened() {
+        let r = v.abs().to_bits();
+        let e = (r >> 52) as i32;
+        if r != 0 { lo = lo.min(e); }
+        hi = hi.max(e);
+    }
+    if lo == 0 || hi == 2047 { (-4096,4096) } // nonfinite or subnormal, use original products
+    else if hi == 0 { (0,0) }
+    else { (lo-1023,hi-1023) }
+}
+
+/// A tile's exact product sum is sum(d[k] * 2^(e-52*(k+1))).
+/// Each signed word splits into two exactly representable binary64 terms.
+#[derive(Clone, Copy, Default)]
+struct TraceDigits { e: i32, d: [i64; 4] }
+impl TraceDigits {
+    fn terms(&self) -> impl Iterator<Item=(f64,f64)> + '_ {
+        self.d.iter().enumerate().flat_map(|(k, &v)| {
+            let p = self.e - 52 * (k as i32 + 1);
+            let pow = |b: i32| f64::from_bits(((b + 1023) as u64) << 52);
+            [(v as u32 as f64, pow(p)), ((v >> 32) as f64, pow(p + 32))]
+        })
+    }
+}
+
+/// Subtract the center bits modulo 2^64. Each of at most 1536 real
+/// products contributes at most 2^52 units to a grid (two half-grid
+/// remainders), so the unbiased signed total fits in i64.
+///
+/// # Safety
+/// AVX2/FMA, nearest rounding. Equal even lengths <=768. With e four
+/// above the sum of maximum unbiased exponents, the combined spread must
+/// be <=48 (<=100 with WIDE). All inputs are normal or zero and -800 <= e <= 900.
+#[inline(never)]
+#[target_feature(enable = "avx2,fma")]
+unsafe fn bismuth_ukr_f64_4x1_trace<const WIDE:bool>(a: &[[f64;2]], b: &[[f64;2]], e: i32, imag: bool) -> TraceDigits {
+    use core::arch::x86_64::*;
+    let center = |p: i32| (((p + 1023) as i64) << 52) + (1 << 51);
+    let bias = |p: i32| _mm256_set1_pd(f64::from_bits(center(p) as u64));
+    let (h,m,l) = (bias(e), bias(e-52), bias(e-104));
+    let (mut x,mut y,mut z) = (_mm256_setzero_si256(),_mm256_setzero_si256(),_mm256_setzero_si256());
+    let mut bottom = _mm256_setzero_si256();
+    let last = bias(e-156);
+    for (u,w) in a.chunks_exact(2).zip(b.chunks_exact(2)) {
+        // SAFETY: two adjacent complex entries hold four doubles each load.
+        let (s,t) = unsafe { (_mm256_loadu_pd(u.as_ptr().cast()), _mm256_loadu_pd(w.as_ptr().cast())) };
+        let t = if imag { _mm256_permute_pd::<5>(t) } else { _mm256_xor_pd(t,_mm256_set_pd(-0.,0.,-0.,0.)) };
+        // Exact xy = p+q. Adding a center rounds to its grid. Subtracting
+        // it and the resulting high part is exact (Sterbenz). The tails
+        // of p and q lie on the middle and low grids respectively for
+        // spread <=48. WIDE adds one grid to each (52 extra bits).
+        let p = _mm256_mul_pd(s,t);
+        let q = _mm256_fmsub_pd(s,t,p);
+        let hi = _mm256_add_pd(h,p);
+        let r = _mm256_sub_pd(p,_mm256_sub_pd(hi,h));
+        let a1 = _mm256_add_pd(m,r);
+        let a2 = _mm256_add_pd(m,q);
+        let rem = _mm256_sub_pd(q,_mm256_sub_pd(a2,m));
+        let lo = _mm256_add_pd(l,rem);
+        if WIDE {
+            let lo1 = _mm256_add_pd(l,_mm256_sub_pd(r,_mm256_sub_pd(a1,m)));
+            let tail = _mm256_add_pd(last,_mm256_sub_pd(rem,_mm256_sub_pd(lo,l)));
+            z = _mm256_add_epi64(z,_mm256_castpd_si256(lo1));
+            bottom = _mm256_add_epi64(bottom,_mm256_castpd_si256(tail));
+        }
+        x = _mm256_add_epi64(x,_mm256_castpd_si256(hi));
+        y = _mm256_add_epi64(y,_mm256_add_epi64(_mm256_castpd_si256(a1),_mm256_castpd_si256(a2)));
+        z = _mm256_add_epi64(z,_mm256_castpd_si256(lo));
+    }
+    let sum = |v: __m256i, c: i64| {
+        // SAFETY: four integer lanes, no alignment needed for a value cast.
+        let lanes = unsafe { core::mem::transmute::<__m256i,[i64;4]>(v) };
+        let total = lanes.into_iter().fold(0i64,i64::wrapping_add);
+        total.wrapping_sub(c.wrapping_mul(2*a.len() as i64))
+    };
+    let y = sum(y,center(e-52).wrapping_mul(2));
+    let z = sum(z,center(e-104).wrapping_mul(if WIDE {2} else {1}));
+    let t = if WIDE { sum(bottom,center(e-156)) } else { 0 };
+    TraceDigits { e, d: [sum(x,center(e)),y,z,t] }
+}
+
+#[test]
+fn trace_bounds_distinguish_zero_and_subnormal() {
+    assert_eq!(trace_bounds(&[[-0., 0.]]), (0,0));
+    assert_eq!(trace_bounds(&[[1., 0.],[-8., 0.25]]), (-2,3));
+    for v in [f64::from_bits(1), f64::NAN, f64::INFINITY] {
+        assert_eq!(trace_bounds(&[[0., -v]]), (-4096,4096));
+    }
+}
+
 #[test]
 fn mixed_trace_tiles_match_original_products() {
     // Uneven final tile, both compact diagonals, both components, subnormal,
@@ -1034,7 +1127,7 @@ fn mixed_trace_tiles_match_original_products() {
     };
     let mut ops: Vec<_> = (0..4*nn).map(|_| [value(), value()]).collect();
     for (q,v) in [f64::from_bits(1),2f64.powi(-300),2f64.powi(-56),0.,2f64.powi(200)].into_iter().enumerate() {
-        ops[q*768][0] = v;
+        ops[q*TRACE_TILE][0] = v;
     }
     let f = &ops[nn..2*nn];
     let r = &ops[3*nn..];
@@ -1081,6 +1174,24 @@ fn verify_cancelled(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forw
         [o[0].is_finite() && bre > 0. && o[0].abs() <= 1e-11 * bre,
          o[1].is_finite() && bim > 0. && (o[1].abs() <= 1e-11 * bim || o[1].abs() <= 1e-11 * b3)]
     };
+    let stored = |i: usize, j: usize, k| -> Option<f64> {
+        if i < ds || j < dt || nn < CHUNK || !is_x86_feature_detected!("avx2") || !is_x86_feature_detected!("fma") { return None }
+        #[allow(deprecated)]
+        // SAFETY: always available on x86-64.
+        if unsafe { core::arch::x86_64::_mm_getcsr() } & 0x6000 != 0 { return None }
+        let u = &ops[(i-ds)*nn..][..nn];
+        let w = &ops[(s-ds+j-dt)*nn..][..nn];
+        let mut v = Vec::new();
+        for (x,y) in u.chunks(TRACE_TILE).zip(w.chunks(TRACE_TILE)) {
+            let ((a,b),(c,d)) = (trace_bounds(x),trace_bounds(y));
+            let e = b+d+4;
+            if !(-800..=900).contains(&e) || e-a-c>104 { return None }
+            // SAFETY: AVX2/FMA, even blocks, nearest mode and exponents checked above.
+            v.push(unsafe { if e-a-c <= 52 { bismuth_ukr_f64_4x1_trace::<false>(x,y,e,k==1) }
+                            else { bismuth_ukr_f64_4x1_trace::<true>(x,y,e,k==1) } });
+        }
+        Some(crate::cholesky::table_dot(nn,v.iter().flat_map(TraceDigits::terms)))
+    };
     each(nn >= CHUNK && out.len() > 1 && crate::pool::threads() > 1, out.iter_mut(), |x, o| {
         let (i,j) = (x%s,x/s);
         let checks = suspect(x,*o);
@@ -1091,7 +1202,7 @@ fn verify_cancelled(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forw
                 [(u[0],w[k]), (if k==0 { -u[1] } else { u[1] },w[1-k])]
             };
             let terms = (0..n).flat_map(|c| (0..n).flat_map(move |r| products(c,r)));
-            let value = crate::cholesky::table_dot(nn, terms);
+            let value = stored(i,j,k).unwrap_or_else(|| crate::cholesky::table_dot(nn, terms));
             if value.is_finite() && (value != 0. || o[k] != 0.) { o[k] = value }
         }
     });
