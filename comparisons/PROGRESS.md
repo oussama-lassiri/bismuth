@@ -266,3 +266,26 @@ Exact parent: PR #2 `d95e006` (numerical source `e4fd7cb`). Stacked draft [#9](h
 - **Rejected.** A retained packed-operator cache added about 52 MiB at n=800 and slowed the table. An unbounded full slab created about 25 MiB of panels at n=1024 and was unstable/regressive. Grouping three instead of two 8-row panels per operator job had a sub-1% n=800 signal, but lost the six-table aggregate and regressed both n=1300 paired processes. Do not retry these schedules without a different cache mechanism.
 - **Limits.** These are synthetic controls, not genuine Em1 inputs. No approved vendor runtime or thermal counters were present. The original n=800 propagators, ensemble provenance, all-entry independent reference package, accepted binary, 24-core hardware gate and fresh oneMKL/BLIS/OpenBLAS runs remain open.
 - **Next.** Run #9 through the original 24-core gate with the authorized n=800 single and six-table data. Interleave each correct vendor mode in fresh processes, retain all 441/2,646 errors and memory, then test the same 16 MiB policy on a second x86 cache topology. Do not make an Em1 or competitor-win claim before those gates.
+
+## 15 December 2026 · Report source verified and cancellation cliff reproduced
+
+[Exact versions, commands, timings, hashes and limits](em1/REPORT_RECOVERY_20261214.md).
+The tracked CPU source matches `4c86b70`, campaign documents match `e7d156f`,
+D07b is `2934ee7`, and `a62b6a0` contains the exact Knechtli harness and raw
+records. The original Stage-3 forward/reverse matrices remain missing.
+
+Instrumenting the report verifier showed the n=800 cliff directly: it recomputed
+the imaginary component of 441/441 cells and spent 9.0–9.4 s in verification on
+nine workers; the generated n=1300 control triggered 0/441 checks. PR #9 preserved
+the exact capture bytes while the same substituted single fell from 9.695 s to
+0.391 s and the six-table batch from 63.776 s to 2.286 s. Independent extended-
+precision references passed all 441 and 2646 entries below 1e-12. These inputs
+reuse recovered operators but substitute propagators, so this is not an Em1 fix.
+
+Three alternating n=1300 pairs were neutral and byte-identical with unchanged
+memory. Reject the separate PR #1 numerical path for this task: it added about
+775 MiB at n=1300 and changed the accepted n=800 cancellation bytes. Also reject
+transplanting its projection kernel into PR #9; 61 tests passed and bytes stayed
+identical, but the control regressed from 390.514 to 407.786 ms. Next run PR #9,
+the accepted binary and every correct vendor mode on the original 24-core gate
+with the authorized propagators, direct repair counts and thermal evidence.
