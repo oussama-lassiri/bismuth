@@ -1,0 +1,6 @@
+set -eu
+name=$1
+bc=$2
+quark=$3
+nrhs=$4
+taskset -c 1-4 original/solve/bench_openblas matched --mode check --prop "$(find "$name"/prop -name '*.s0'|sed 's/.s0$//')" --nrhs "$nrhs" --bc "$bc" --quark "$quark" --cnfg fields >"$name"/check.log 2>&1

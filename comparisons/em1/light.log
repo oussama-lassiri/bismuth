@@ -1,0 +1,138 @@
+
+Computation of quark propagators
+--------------------------------
+
+Program version openQCD-2.4.3
+The machine is little endian
+48x24x24x24 lattice, 12x24x24x24 local lattice, 12x24x24x24 thread-local lattice
+4x1x1x1 MPI process grid, 1x1x1x1 process block size
+1 OpenMP thread
+
+Random number generator:
+level = 0, seed = 73099
+
+Dirac operator:
+kappa = 0.1362397820163488
+mu = 0.0
+isw = 0, csw = 1.769
+
+Periodic boundary conditions
+theta = 0.0,0.0,0.0
+
+Source fields:
+x0 = 16
+nsrc = 1
+
+Solver 0:
+SAP_GCR solver
+nkv = 16
+isolv = 1
+nmr = 4
+ncy = 5
+nmx = 256
+istop = 0
+res = 1.0e-10
+
+SAP block size:
+bs = 4 4 4 4
+
+Input configuration storage type = exported
+
+Output configuration storage types = exported
+
+Configurations no 1 -> 1 in steps of 1
+
+Configuration no 1
+Configuration Em1Per_n1 read from disk in 8.66e-01 sec
+Computation of propagator completed
+status = 26
+Dirac equation solved in 1.87e+01 sec per source field (average 1.87e+01 sec)
+Solution saved in 1.47e-01 sec (average 1.47e-01 sec)
+Configuration no 1 fully processed in 1.88e+01 sec (average = 1.88e+01 sec)
+
+RESULT what=gauge file=fields/Em1Per_n1 dims=[48, 24, 24, 24] load_ms=1669 plaq_file=1.663766024112415 plaq_bismuth=1.663766024112415 plaq_diff=0.000e0 plaq_per_colour=0.554589
+RESULT what=cpu_setup bc=per quark=light m0=-0.33 nrhs=1 threads=4
+RESULT setup_ms=7821.1 hwm_mib=1977.3
+RESULT openQCD rhs=0 true_rel_res=8.136596294350e-11
+RESULT what=gauge file=fields/Em1Per_n1 dims=[48, 24, 24, 24] load_ms=1501 plaq_file=1.663766024112415 plaq_bismuth=1.663766024112415 plaq_diff=0.000e0 plaq_per_colour=0.554589
+RESULT what=cpu_setup bc=per quark=light m0=-0.33 nrhs=1 threads=4
+RESULT setup_ms=7899.0 hwm_mib=1977.6
+RESULT what=cpu_solve bc=per quark=light nrhs=1 solve_ms=66008.2 ms_per_rhs=66008.22 iters=340 restarts=3 solver_res=1.844e-11 independent_res=1.844e-11
+RESULT hwm_mib=2476.2
+
+Computation of quark propagators
+--------------------------------
+
+Program version openQCD-2.4.3
+The machine is little endian
+48x24x24x24 lattice, 12x24x24x24 local lattice, 12x24x24x24 thread-local lattice
+4x1x1x1 MPI process grid, 1x1x1x1 process block size
+1 OpenMP thread
+
+Random number generator:
+level = 0, seed = 73099
+
+Dirac operator:
+kappa = 0.1362397820163488
+mu = 0.0
+isw = 0, csw = 1.769
+
+Periodic boundary conditions
+theta = 0.0,0.0,0.0
+
+Source fields:
+x0 = 16
+nsrc = 1
+
+Solver 0:
+DFL_SAP_GCR solver
+nkv = 16
+isolv = 1
+nmr = 4
+ncy = 5
+nmx = 128
+istop = 0
+res = 1.0e-10
+
+SAP block size:
+bs = 4 4 4 4
+
+Deflation subspace:
+bs = 4 4 4 4
+Ns = 12
+
+Deflation projection:
+nkv = 16
+nmx = 64
+res = 1.0e-02
+nmx_gcr = 24
+res_gcr = 1.0e-02
+
+Deflation subspace generation:
+kappa = 0.1362397820163488
+mu = 0.005
+ninv = 10
+nmr = 4
+ncy = 4
+
+Input configuration storage type = exported
+
+Output configuration storage types = exported
+
+Configurations no 1 -> 1 in steps of 1
+
+Configuration no 1
+Configuration Em1Per_n1 read from disk in 4.82e-01 sec
+Space generation sec = 80.681370811
+Generation of the deflation subspace
+ifail=0, status(fgcr4vd)=1, status(gcr4v)=6
+Computation of propagator completed
+status = 17[1|9]
+Dirac equation solved in 1.57e+01 sec per source field (average 1.57e+01 sec)
+Solution saved in 5.45e-01 sec (average 5.45e-01 sec)
+Configuration no 1 fully processed in 1.62e+01 sec (average = 1.62e+01 sec)
+
+RESULT what=gauge file=fields/Em1Per_n1 dims=[48, 24, 24, 24] load_ms=2185 plaq_file=1.663766024112415 plaq_bismuth=1.663766024112415 plaq_diff=0.000e0 plaq_per_colour=0.554589
+RESULT what=cpu_setup bc=per quark=light m0=-0.33 nrhs=1 threads=4
+RESULT setup_ms=11142.2 hwm_mib=1977.4
+RESULT openQCD rhs=0 true_rel_res=3.585665549730e-11

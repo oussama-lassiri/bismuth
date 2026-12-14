@@ -1,0 +1,134 @@
+# Reproduction guide
+
+Use a private working directory on an allocated compute node. The scripts use literal CPU
+IDs for the local record. Adapt process affinity to your allocation first. Run timings
+serially in fresh directories. Never change host settings. Allow extra time for the
+extended-precision references. These commands are comparison work and cannot replace
+the original hardware gate.
+
+## Versions
+
+- Original production 4c86b70c92ce08159545c24aeec1f1d946e952dd. The same numerical
+  sources were checked on e7d156fb1db2216328df3bae1c398fda2a09baa4 and
+  ffa60e196a9d2efe38c03b2bb4c71bb7b79269dd. Verifier introduced by
+  2934ee75e57a826ca81c13738778ff6cd2f94c19. The local base build uses ffa60e1.
+- Runner and logs from bench/knechtli-em1 at a62b6a01031b18a9c609d12f0bdd1cf24fcd830a.
+  [adapter.py](adapter.py) checks its SHA-256 against the report, extracts the original
+  control generator and captures the last output after timing. No stored vendor answers
+  enter the computation. The unmodified production baseline and the older PR 1 have
+  different implementations. Avoid testing the latter as the report baseline.
+- Debian Linux x86-64, EPYC 9V74, rustc 1.100.1 (20ddd01716a87c0fcf06ae4752d85a4abc15bcdf),
+  NumPy 2.3.5. Local Rust comparisons use edition 2021, -O, codegen-units=1 and
+  llvm-args=-align-all-functions=6, without cargo features or LTO. Cargo correctness
+  checks use release settings with fat LTO. Native FMA only enabled explicitly for
+  the additional diagnostic adapter. The report's hardware, binaries and quiet-host
+  controls could not be reproduced. No thermal sensor was visible here.
+- Use LP64 OpenBLAS pthread 0.3.29 and Intel oneMKL 2026.2.2 GNU runtime for this
+  comparison. Export KB_OPENBLAS and KB_MKL as absolute paths to their shared objects.
+  Set MKL_INTERFACE_LAYER=LP64, MKL_THREADING_LAYER=GNU, MKL_DYNAMIC=FALSE and
+  OMP_NUM_THREADS, OPENBLAS_NUM_THREADS and MKL_NUM_THREADS to 1 before the table
+  driver configures either library. Use a matching loader path. Projection builds
+  need OPENBLAS_LIB_DIR, MKL_DIR and BLIS_DIR for linking. See [hashes](binaries.sha256).
+- Native BUW handoff package Bismuth-BUW-Em1-CPU-v2.zip has SHA-256
+  e5a60ec19f767f6c7b77b4459eeb9ece3756ececbb41d5a0d08a488c537b477d.
+  The private offline package uses draft #2. It builds both libraries plus an
+  instrumented baseline and supports an independent reference on supplied Stage 3
+  files. One local one-CPU size 160 smoke test used 12 comparison processes plus
+  the instrumented check. All passed. It has never run under BUW Slurm here.
+
+## Directories and tables
+
+Use full git checkouts with the relevant remote branches fetched. The scripts expect
+sibling directories named work (the PR 1 comparison checkout), em (a disposable
+a62b6a0 checkout containing the runner), verify (a copy of work/comparisons/em1),
+solve (clean ffa60e1) and project (another clean ffa60e1).
+The scripts assume Bash and GNU/Linux. To regenerate from scratch keep only the
+scripts and Rust sources in verify or move generated logs out first. Start in em.
+
+```bash
+python3 ../verify/adapter.py
+bash ../verify/build original 6
+bash ../verify/tablebuild original 6
+python3 ../verify/solver.py
+bash ../verify/solbuild original 6
+mkdir -p ../verify/dual
+cp ../verify/original/libbismuth.rlib ../verify/dual/
+bash ../verify/solbuild dual 6
+# In the disposable checkout only, bring in the two draft #2 source files.
+git restore --source=257660161d59b6b33ad1a90b181727f0c29507a7 -- src/cholesky.rs src/complex.rs
+bash ../verify/tablebuild bins 6
+python3 -B ../work/comparisons/meson/check_dot.py
+python3 -B ../verify/checklong.py
+cargo test --release --offline --locked
+cd ../verify
+export PYTHONPATH=../work/comparisons/meson
+python3 -B fixtures.py .
+original/table/bench_openblas gen --data control
+bash series 378751 607321 control
+bash batch
+mkdir refs
+python3 -B ../work/comparisons/meson/full_reference.py refs generate \
+  378751/378751 607321/607321 751388/751388 751389/751388 751390/751388 \
+  751391/751388 751392/751388 751393/751388
+python3 -B controlref.py
+python3 scores.py refs
+```
+
+For instrumentation run python3 instrument.py ../solve profile from verify. Build
+profile/src/lib.rs as bismuth and bench_openblas.rs linked to that rlib using
+the same two rustc commands as tablebuild. Use profile/table/bench_openblas,
+then bash attribute-run. The alternate radix trial applies radix.py to the draft #2
+checkout, followed by bash ../verify/tablebuild radix 6. Use job for a single call.
+For the compensation diagnostic run probe.py in verify, then fastprobe and more
+through bash after python3 -B holdout.py. Run python3 trialscore.py refs. The
+first diagnostic used fastprobe without -C target-feature=+avx2,+fma and wrote
+probe/bench_openblas for demo. Its per-table time labels are unused. Rely on
+the actual per-flag costs and independent errors.
+
+## Solvers and projections
+
+Work from verify. Obtain [openQCD 2.4.3](https://luscher.web.cern.ch/luscher/openQCD/openQCD-2.4.3.tar.gz)
+from the authors. Use the SHA-256 in solver.sha256. configure.py writes only in
+that disposable source tree. makeoq-local uses GCC, Open MPI 5.0.7 headers
+and libmpi.so.40. Change the build CPU and local header path as needed. Keep
+the upstream recommended AVX, FMA3 and OpenMP flags. Pin one rank per core.
+The source input is little-endian complex double and requires one MPI rank
+per spatial domain, time decomposition only, as configured here.
+
+```bash
+mkdir fields
+(cd fields && ../original/bench_openblas && sha256sum Em1*)
+dual/solve/bench_openblas matched --mode export --nrhs 1 --bc per --quark charm
+tar xzf openQCD-2.4.3.tar.gz
+python3 configure.py
+bash makeoq-local
+bash oqrun sap0 per_charm_sap 1
+bash oqcheck sap0 per charm 1
+bash bsolve single per_charm 1
+bash schedule
+python3 dflconfig.py
+bash makeoq-local
+bash light
+```
+
+The timing-only deflation edit is applied after the charm runs. guard.py monitors
+available memory on this host. It stops only the process group it starts, reserving
+about 1.4 GiB. It cannot determine a scheduler's cgroup limit. Verify allocation
+memory independently before trying any deflation case. The unmodified Ns=28 setup
+is selected by names other than dfl12. Use ample RAM for it. Never treat a lower
+Ns result as a substitute.
+
+Run bank.py in verify and compile bank.rs against original/libbismuth.rlib with
+the same rustc flags as solbuild into bank/bench_openblas. Run its prep subcommand
+with --cnfg fields --data operators --banks-only 1. This regenerates only the
+operators and two basis files. The original Stage 1 propagators are absent.
+In project apply python3 ../verify/panel.py for the rejected wide trial and run
+bash ../verify/projectbuild. Use python3 project.py from verify. Restore project
+to draft #3, then run bash finalproject and python3 repeatproject.py from verify.
+The small manufactured solver trial applies solver-trial.patch to a disposable
+solve checkout, compiles into solver/libbismuth.rlib and uses bash checksolve.
+
+For the comparison-only GPU plan, run python3 gpu_trial.py ../em/gpu/dirac_gpu.cu trial_gpu
+from verify. It writes the trial file and header only. On CPU compile simulate.cpp
+with g++ -std=c++14 -O2 -Wall -Wextra -pedantic -o bench_openblas. Running that binary
+checks the indexing model. Native CUDA build and execution are outstanding.

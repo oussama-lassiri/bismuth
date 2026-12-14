@@ -1,0 +1,4 @@
+set -eu
+inc=${OPENMPI_INCLUDE:-$PWD/mpidev/usr/lib/x86_64-linux-gnu/openmpi/include}
+cd openQCD-2.4.3/main
+taskset -c 8 make -j1 MAIN=bench_openblas CC="gcc -isystem $inc" CLINKER=gcc MPI_HOME=/usr LIBS=":libmpi.so.40 m" bench_openblas

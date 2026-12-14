@@ -1,0 +1,6 @@
+set -eu
+mode=$1
+case=$2
+nrhs=$3
+bc=${case%_*}; q=${case#*_}
+taskset -c 1-4 dual/solve/bench_openblas matched --mode "$mode" --nrhs "$nrhs" --bc "$bc" --quark "$q" --cnfg fields

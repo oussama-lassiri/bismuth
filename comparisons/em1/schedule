@@ -1,0 +1,6 @@
+set -eu
+bash bsolve solve per_charm 1 >mrhs0.log 2>&1
+bash oqrun sap1 per_charm_sap 1
+bash oqcheck sap1 per charm 1
+bash bsolve solve per_charm 1 >mrhs1.log 2>&1
+bash bsolve single per_charm 1 >single1.log 2>&1

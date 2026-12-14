@@ -1,0 +1,4 @@
+set -eu
+d=../verify; tag=$1; cpu=$2
+mkdir -p "$d/$tag/solve"
+taskset -c "$cpu" rustc --edition 2021 -O -C codegen-units=1 -C llvm-args=-align-all-functions=6 --extern bismuth="$d/$tag/libbismuth.rlib" "$d/matched.rs" -o "$d/$tag/solve/bench_openblas"

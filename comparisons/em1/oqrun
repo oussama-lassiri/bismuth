@@ -1,0 +1,12 @@
+set -eu
+name=$1
+case=$2
+nrhs=$3
+mkdir "$name"
+cd "$name"
+mkdir log prop
+ln -s "${RHS:-../rhs.bin}" rhs.bin
+sed -E "s|/home/.*/log$|$PWD/log|; s|/home/.*/cnfg$|$PWD/../fields|; s|/home/.*/ms4prop/.*$|$PWD/prop|; s/^nsrc .*/nsrc         $nrhs/" "../../em/bench/knechtli_em1/results/ms4/$case/ms4.in" >ms4.in
+if [ "$name" = dfl12 ]; then sed -i -E "s/^Ns .*/Ns           12/" ms4.in; fi
+export OMP_NUM_THREADS=1
+mpirun --bind-to none -np 4 sh -c 'exec taskset -c $((OMPI_COMM_WORLD_LOCAL_RANK+1)) ../openQCD-2.4.3/main/bench_openblas -i ms4.in' >run.log 2>&1

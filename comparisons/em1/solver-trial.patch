@@ -1,0 +1,63 @@
+diff --git a/src/dirac/solver.rs b/src/dirac/solver.rs
+index 7aa508c..0f785f9 100644
+--- a/src/dirac/solver.rs
++++ b/src/dirac/solver.rs
+@@ -278,9 +278,15 @@ pub fn solve_mrhs_bicgstab(op: &DiracOp, bs: &[Vec<Spinor>], tol: f64, max_iters
+     if nrhs == 0 {
+         return (Vec::new(), SolveStats { outer_restarts: 0, inner_matvecs: 0, max_true_rel_res: 0.0, converged: true });
+     }
+-    let mut xs = vec![vec![[[[0.0; 2]; 3]; 4]; v]; nrhs];
++    // One active column cannot amortize a full eight-lane Krylov workspace.
++    if nrhs == 1 {
++        let (x, stats) = solve_single_bicgstab(op, &bs[0], tol, max_iters);
++        return (vec![x], stats);
++    }
++    // Output storage is first needed after the last Krylov application.
++    let zeros = || vec![vec![[[[0.0; 2]; 3]; 4]; v]; nrhs];
+     if !tol.is_finite() || tol < 0.0 {
+-        return (xs, SolveStats { outer_restarts: 0, inner_matvecs: 0, max_true_rel_res: f64::NAN, converged: false });
++        return (zeros(), SolveStats { outer_restarts: 0, inner_matvecs: 0, max_true_rel_res: f64::NAN, converged: false });
+     }
+     let mut bmaxs = vec![0.0f64; nrhs];
+     let mut b_sc = vec![vec![[[[0.0; 2]; 3]; 4]; v]; nrhs];
+@@ -288,7 +294,7 @@ pub fn solve_mrhs_bicgstab(op: &DiracOp, bs: &[Vec<Spinor>], tol: f64, max_iters
+         assert_eq!(bs[r].len(), v, "solve_mrhs_bicgstab: bs[{r}].len() != vol");
+         let bm = spinor_max_abs(&bs[r]);
+         if !bm.is_finite() {
+-            return (xs, SolveStats { outer_restarts: 0, inner_matvecs: 0, max_true_rel_res: f64::NAN, converged: false });
++            return (zeros(), SolveStats { outer_restarts: 0, inner_matvecs: 0, max_true_rel_res: f64::NAN, converged: false });
+         }
+         bmaxs[r] = bm;
+         if bm > 0.0 {
+@@ -309,7 +315,7 @@ pub fn solve_mrhs_bicgstab(op: &DiracOp, bs: &[Vec<Spinor>], tol: f64, max_iters
+         op.eo_prepare_rhs(&b_sc[r], &mut bts[r], &mut tmp_o);
+         let bn = scaled_norm(&bts[r]);
+         if !bn.is_finite() {
+-            return (xs, SolveStats { outer_restarts: 0, inner_matvecs: 0, max_true_rel_res: f64::NAN, converged: false });
++            return (zeros(), SolveStats { outer_restarts: 0, inner_matvecs: 0, max_true_rel_res: f64::NAN, converged: false });
+         }
+         bns[r] = bn.max(1e-300);
+     }
+@@ -324,10 +330,11 @@ pub fn solve_mrhs_bicgstab(op: &DiracOp, bs: &[Vec<Spinor>], tol: f64, max_iters
+         restarts += 1;
+         let mut scales = vec![1.0; nrhs];
+         let mut max_rel = 0.0f64;
+-        // 24-core AVX2 f64 W=4 outer Schur residual!
++        // The initial guess is zero and re64 already contains its zero image.
++        // On every subsequent restart evaluate the actual Schur residual.
+         for b0 in (0..nrhs).step_by(4) {
+             let lim = (nrhs - b0).min(4);
+-            if (0..lim).all(|k| !active[b0 + k]) { continue; }
++            if restarts == 1 || (0..lim).all(|k| !active[b0 + k]) { continue; }
+             let xrefs: Vec<&[Spinor]> = (0..lim).map(|k| xes[b0 + k].as_slice()).collect();
+             x64.pack_from(&xrefs);
+             op.apply_schur_f64_w4(&x64, &mut y64, &mut o64);
+@@ -529,6 +536,8 @@ pub fn solve_mrhs_bicgstab(op: &DiracOp, bs: &[Vec<Spinor>], tol: f64, max_iters
+         }
+     }
+
++    drop((r_v, r0_v, p_v, vv_v, s_v, t_v, dx_v, to_v, x64, y64, o64, re64, bts));
++    let mut xs = zeros();
+     let mut max_true = 0.0f64;
+     for r in 0..nrhs {
+         if bmaxs[r] > 0.0 {

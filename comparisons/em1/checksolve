@@ -1,0 +1,16 @@
+set -eu
+for t in original solver; do
+ mkdir -p "$t/manufactured"
+ taskset -c 6 rustc -O --edition 2021 -C codegen-units=1 -C llvm-args=-align-all-functions=6 --extern "bismuth=$t/libbismuth.rlib" manufactured.rs -o "$t/manufactured/bench_openblas"
+done
+echo pass,tag,nrhs,open,mass,ms,matvecs,restarts,true_res,solution_err >manufactured.csv
+for n in 1 2 7 9 16; do
+ for rep in 0 1; do
+  tags="original solver"
+  if [ "$rep" = 1 ]; then tags="solver original"; fi
+  for t in $tags; do
+   taskset -c 6 "$t/manufactured/bench_openblas" "$n" >manufactured.tmp
+   sed "s/^/$rep,$t,/" manufactured.tmp >>manufactured.csv
+  done
+ done
+done
