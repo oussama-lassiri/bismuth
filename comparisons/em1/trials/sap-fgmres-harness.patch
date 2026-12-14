@@ -1,0 +1,39 @@
+--- /workspace/scratch/bffbe9bee78b/audit-physics/verify/matched.rs	2026-12-14 19:53:11.707435147 +0100
++++ /workspace/scratch/b7abcae5d25e/matched-sap.rs	2026-12-14 20:48:03.453219732 +0100
+@@ -14,7 +14,8 @@
+ use bismuth::dirac::distill::perambulator_g5_error;
+ use bismuth::dirac::gauge::Rng;
+ use bismuth::dirac::op::{DiracOp, Spinor};
+-use bismuth::dirac::solver::{solve_mrhs_bicgstab, true_rel_residual};
++use bismuth::dirac::mg::TwoGridMg;
++use bismuth::dirac::solver::{solve_fgmres_precond, solve_mrhs_bicgstab, true_rel_residual, SolveStats};
+ use bismuth::dirac::{BoundaryCond, GaugeField, Lattice};
+ use bismuth::Layout;
+ use std::collections::HashMap;
+@@ -965,10 +966,25 @@
+         return;
+     }
+     let t0 = Instant::now();
+-    let (xs, st) = if a.get("mode","solve") == "single" {
++    let mode = a.get("mode","solve");
++    let (xs, st) = if mode == "single" {
+         assert_eq!(nrhs,1);
+         let (x,s)=bismuth::dirac::solver::solve_single_bicgstab(&op,&bs[0],TOL,MAX_ITERS as usize);
+         (vec![x],s)
++    } else if mode == "sap" {
++        let mg = TwoGridMg::setup(&op, [4, 4, 4, 4], 0, 0, 0x5a9);
++        let mut xs = Vec::with_capacity(nrhs);
++        let mut all = SolveStats { outer_restarts: 0, inner_matvecs: 0, max_true_rel_res: 0.0, converged: true };
++        for b in &bs {
++            let (x, s) = solve_fgmres_precond(&op, b, 16, TOL, MAX_ITERS as usize,
++                |r, z| mg.precondition_schur_vcycle(&op, r, z));
++            xs.push(x);
++            all.outer_restarts = all.outer_restarts.max(s.outer_restarts);
++            all.inner_matvecs = all.inner_matvecs.max(s.inner_matvecs);
++            all.max_true_rel_res = all.max_true_rel_res.max(s.max_true_rel_res);
++            all.converged &= s.converged;
++        }
++        (xs, all)
+     } else {solve_mrhs_bicgstab(&op,&bs,TOL,MAX_ITERS as usize)};
+     let solve_ms = ms(t0);
+     assert!(st.converged, "CPU mRHS did not converge: {st:?}");

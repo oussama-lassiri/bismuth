@@ -1,0 +1,74 @@
+--- /workspace/scratch/bffbe9bee78b/audit-combined/src/dirac/op.rs	2026-12-14 19:46:18.106145648 +0100
++++ /workspace/scratch/b7abcae5d25e/link-cache-trial/src/dirac/op.rs	2026-12-14 20:51:26.247774145 +0100
+@@ -12,6 +12,8 @@
+     pub c_sw: f64,
+     pub links12_f64: Vec<[f64; 12]>,
+     pub links12_f32: Vec<[f32; 12]>,
++    /// Full f32 links scaled by -1/2 for repeated mixed-precision hopping.
++    pub links18_f32: Vec<[f32; 18]>,
+     pub clover_f64: Vec<CloverF64>,
+     pub clover_inv_f64: Vec<CloverF64>,
+     pub clover_f32: Vec<CloverF32>,
+@@ -38,9 +40,20 @@
+                 BoundaryCond::Open => (((t == 0 || t == lt - 1) as u8) << 2) | (((t == lt - 2) as u8) << 3) | (((t == 1) as u8) << 4),
+             }
+         }).collect();
++        let links12_f64 = gf.pack12_f64();
++        let links12_f32 = gf.pack12_f32();
++        let links18_f32 = links12_f64.iter().map(|p| {
++            let u = su3_unpack12(p);
++            let mut out = [0.0f32; 18];
++            for r in 0..3 { for c in 0..3 {
++                out[(r * 3 + c) * 2] = (-0.5 * u[r][c][0]) as f32;
++                out[(r * 3 + c) * 2 + 1] = (-0.5 * u[r][c][1]) as f32;
++            }}
++            out
++        }).collect();
+         Self {
+             lat: gf.lat.clone(), m0, c_sw,
+-            links12_f64: gf.pack12_f64(), links12_f32: gf.pack12_f32(),
++            links12_f64, links12_f32, links18_f32,
+             clover_f64, clover_inv_f64, clover_f32, clover_inv_f32, t_wrap,
+         }
+     }
+--- /workspace/scratch/bffbe9bee78b/audit-combined/src/dirac/mrhs.rs	2026-12-14 19:46:17.234149538 +0100
++++ /workspace/scratch/b7abcae5d25e/link-cache-trial/src/dirac/mrhs.rs	2026-12-14 20:51:26.719771165 +0100
+@@ -230,7 +230,7 @@
+     let (v, h) = (op.lat.vol, op.lat.half);
+     assert_eq!(v, h * 2);
+     assert!(op.lat.fwd.len() == v && op.lat.bwd.len() == v && op.t_wrap.len() == v);
+-    assert!(op.links12_f32.len() == v * 4 && op.links12_f64.len() == v * 4);
++    assert!(op.links12_f32.len() == v * 4 && op.links12_f64.len() == v * 4 && op.links18_f32.len() == v * 4);
+     assert!(op.clover_f32.len() == v && op.clover_inv_f32.len() == v && op.clover_f64.len() == v && op.clover_inv_f64.len() == v);
+     for id in 0..v {
+         for mu in 0..4 {
+@@ -259,6 +259,17 @@
+ }
+ 
+ #[inline(always)]
++fn prep_cached_f32(p: &[f32; 18], dag: bool, relative_scale: f32) -> [f32; 18] {
++    let mut o = [0.0f32; 18];
++    for r in 0..3 { for c in 0..3 {
++        let (row, col) = if dag { (c, r) } else { (r, c) };
++        o[(r*3+c)*2] = p[(row*3+col)*2] * relative_scale;
++        o[(r*3+c)*2+1] = p[(row*3+col)*2+1] * if dag { -relative_scale } else { relative_scale };
++    }}
++    o
++}
++
++#[inline(always)]
+ fn prep_u_f64(p: &[f64; 12], dag: bool, s: f64) -> [f64; 18] {
+     let u = unpack12_f64(p);
+     let mut o = [0.0f64; 18];
+@@ -311,8 +322,9 @@
+                         let nb = self.lat.bwd[id][mu];
+                         let sf = if (wrap & 4) != 0 || (mu == 0 && (wrap & 8) != 0) { 0.0f32 } else if mu == 0 && (wrap & 1) != 0 { 0.5f32 } else { -0.5f32 };
+                         let sb = if (wrap & 4) != 0 || (mu == 0 && (wrap & 16) != 0) { 0.0f32 } else if mu == 0 && (wrap & 2) != 0 { 0.5f32 } else { -0.5f32 };
+-                        let uf = prep_u_f32(&self.links12_f32[id * 4 + mu], false, sf);
+-                        let ub = prep_u_f32(&self.links12_f32[(base_in + nb) * 4 + mu], true, sb);
++                        let uf_alt = (sf != -0.5).then(|| prep_cached_f32(&self.links18_f32[id * 4 + mu], false, -2.0 * sf));
++                        let uf = uf_alt.as_ref().unwrap_or(&self.links18_f32[id * 4 + mu]);
++                        let ub = prep_cached_f32(&self.links18_f32[(base_in + nb) * 4 + mu], true, -2.0 * sb);
+                         let (cf, cb) = (HOP_CFG[mu][0], HOP_CFG[mu][1]);
+                         // SAFETY: AVX2+FMA verified at runtime; pointers are strictly in bounds.
+                         unsafe {

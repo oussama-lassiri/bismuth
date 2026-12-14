@@ -1,0 +1,40 @@
+--- /workspace/scratch/bffbe9bee78b/audit-combined/src/dirac/solver.rs	2026-12-14 19:48:20.289657120 +0100
++++ /workspace/scratch/b7abcae5d25e/dirac-trial/src/dirac/solver.rs	2026-12-14 20:37:18.310417602 +0100
+@@ -301,7 +301,6 @@
+         return (zeros(), SolveStats { outer_restarts: 0, inner_matvecs: 0, max_true_rel_res: f64::NAN, converged: false });
+     }
+     let mut bmaxs = vec![0.0f64; nrhs];
+-    let mut b_sc = zeros();
+     for r in 0..nrhs {
+         assert_eq!(bs[r].len(), v, "solve_mrhs_bicgstab: bs[{r}].len() != vol");
+         let bm = spinor_scale(&bs[r]);
+@@ -309,6 +308,29 @@
+             return (zeros(), SolveStats { outer_restarts: 0, inner_matvecs: 0, max_true_rel_res: f64::NAN, converged: false });
+         }
+         bmaxs[r] = bm;
++    }
++    // A partially occupied W=8 tile still computes and stores all eight lanes.
++    // On large lattices, solve up to four independent sources with the compact
++    // single-source kernel and retain the same per-source residual contract.
++    if nrhs <= 4 && h >= 32768 {
++        let mut xs = Vec::with_capacity(nrhs);
++        let mut stats = SolveStats {
++            outer_restarts: 0, inner_matvecs: 0,
++            max_true_rel_res: 0.0, converged: true,
++        };
++        for b in bs {
++            let (x, st) = solve_single_bicgstab(op, b, tol, max_iters);
++            xs.push(x);
++            stats.outer_restarts = stats.outer_restarts.max(st.outer_restarts);
++            stats.inner_matvecs = stats.inner_matvecs.max(st.inner_matvecs);
++            stats.max_true_rel_res = fmax_nan(stats.max_true_rel_res, st.max_true_rel_res);
++            stats.converged &= st.converged;
++        }
++        return (xs, stats);
++    }
++    let mut b_sc = zeros();
++    for r in 0..nrhs {
++        let bm = bmaxs[r];
+         if bm > 0.0 {
+             let inv = 1.0 / bm;
+             for i in 0..v { for sp in 0..4 { for co in 0..3 {

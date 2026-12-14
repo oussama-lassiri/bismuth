@@ -1,5 +1,28 @@
 # Performance work and open comparisons
 
+## 14 December 2026 · Matched Dirac replay and rejected CPU paths
+
+[Full report, raw timings and exact trial patches](em1/DIRAC_REPLAY_20261214.md).
+On the generated open-boundary four-source control, openQCD 2.4.3 SAP+GCR
+remained 1.25–1.35× faster in both fresh-process orders: 18.56–19.60 seconds
+against 24.55–25.09 seconds for the combined Bismuth drafts. Every exported
+solution passed an independent full Wilson–clover residual check.
+
+Matched openQCD deflation reduced the solve timer to 4.23 seconds per source,
+but the fresh process took about 113 seconds including construction and its
+sampled aggregate rank high-water memory reached 6,365,608 KiB. At the observed
+0.41–0.67 second saving per reused source, setup amortizes only after roughly
+140–232 sources on the same operator.
+
+Reject three Bismuth experiments: sequential compact solves halved memory but
+lost decisively at two and four sources; the existing scalar SAP FGMRES took
+62.95 seconds for one source; and eager full-link caching added about 182 MiB
+without a repeatable 3% win. Production is unchanged. Next profile and vectorize
+the hot f32 W=8 Schur operator around a full four-source lane layout, then
+repeat 2/4/8/16 sources and the original i9 gate. This is generated-field
+evidence, not a genuine Em1 result. Real configurations, thermal counters,
+native Arm/Hopper, QUDA and distributed runs remain open.
+
 ## 14 December 2026 · Main integration and acceptance replay
 
 PR #5 merged into main at `ebfb993`. Standalone Cargo and C ABI builds
