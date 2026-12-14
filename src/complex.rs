@@ -685,7 +685,8 @@ const NB: usize = 16; // JC slab columns (multiple of 6), 8-row panels per IC jo
 /// scatter pass runs over cold memory: bit for bit what two serial [`zgemm`] calls give. Returns false, `ops` unspecified, if any
 /// entry read is NaN or above 1e100 (the caller reruns MC1; only uncommitted workspace is touched early, `dst` is rewritten there).
 /// Batches never mix sides (sinks, then sources, original order kept), so each packs only its own bank into two sets of `bp`. With
-/// dense operators on one side only it returns false (general path). Caller: AVX2/FMA, h in 256..=768.
+/// a nonempty sink, both banks must contain dense operators. A later source-only batch can
+/// reuse an already validated sink. Caller: AVX2/FMA, h in 256..=768.
 /// Missing rows in a final panel are zero in all three packed planes. Stores use only live rows.
 /// At h=768 the B panels use under 7.2 MiB excluding views, A uses 288 KiB per worker, plus
 /// a 2.3 KB tile array. The shared thread-local S64 buffer can retain more.
@@ -700,7 +701,7 @@ fn meson_fast(h: usize, n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], 
         if let Paired(m) | Cross(m) = op { meta.push((q < s, matches!(op, Cross(_)), m)); dsts.push(d) }
     }
     let split = meta.partition_point(|m| m.0); // sinks first: batches never mix sides, so each packs one bank
-    if split == 0 || split == meta.len() { return false } // one side only: the general path checks both propagators
+    if (split == 0 && !sink.is_empty()) || split == meta.len() { return false }
     let mut bp = vec![0.; 2 * (NC / 6) * 18 * h]; // set half of the batch's side, panel jp, plane, (l, jj) at 6l + jj
     let (dl, dr) = dsts.split_at_mut(split);
     for (meta, dsts) in meta[..split].chunks(NB).zip(dl.chunks_mut(NB)).chain(meta[split..].chunks(NB).zip(dr.chunks_mut(NB))) {
@@ -828,7 +829,8 @@ fn diag_lanes(sunk: bool, ops: &[MesonOp<'_>], m: &[[f64; 2]], n: usize, xs: usi
 #[cfg(target_arch = "x86_64")]
 fn trace_with(s: usize, t: usize, len: usize, u: &[[f64; 2]], w: &[[f64; 2]], ld: usize, p: &mut [[f64; 2]], lead: Option<&Lead>) -> bool {
     static Z: [[f64; 2]; 384] = [[0.; 2]; 384]; // what the lanes past the last operator read
-    if !((8..=32).contains(&s) && (8..=32).contains(&t) && (1..=CHUNK).contains(&len) && (lead.is_some() || len >= 256)
+    let min_sources = if lead.is_some() { 1 } else { 8 };
+    if !((8..=32).contains(&s) && (min_sources..=32).contains(&t) && (1..=CHUNK).contains(&len) && (lead.is_some() || len >= 256)
         && crate::has_avx2_fma()) { return false }
     let (sp, tp, (ds, dt)) = (s.div_ceil(8), t.div_ceil(6), lead.map_or((0, 0), |e| (e.sink.len(), e.source.len())));
     S64.with_borrow_mut(|sc| {
@@ -898,7 +900,9 @@ fn trace_with(s: usize, t: usize, len: usize, u: &[[f64; 2]], w: &[[f64; 2]], ld
 /// `work` is caller-owned scratch, grown only (never shrunk) to at most `(sink.len() + source.len()) * n^2 + ceil(n^2 / 4096) *
 /// sink.len() * source.len()` elements (16 bytes each); when the fast path below generates `ds` leading sink and `dt` leading
 /// source `Diagonal` operators during the trace instead of storing them, `ds + dt` fewer blocks of `n^2` can suffice. Its contents
-/// on entry and return are unspecified. Empty banks still require valid inputs and leave the output untouched.
+/// on entry and return are unspecified. Above side 1024 the compact path stores at most six dense
+/// source projections at once. All sink projections are reused across source batches.
+/// Empty banks still require valid inputs and leave the output untouched.
 ///
 /// The packed path requires AVX2/FMA, `n` in 512..=1536 and at least eight operators per bank.
 /// It can run with 4+ threads for compact diagonal banks and 16+ threads otherwise. Shared packed panels
@@ -936,7 +940,7 @@ pub fn meson_correlators(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>],
     #[cfg(target_arch = "x86_64")]
     let wide = threads >= FAST_THREADS && guard;
     #[cfg(target_arch = "x86_64")]
-    if threads >= COMPACT_THREADS && guard && meson_compact(n, sink, source, forward, reverse, work, out) { return } // MC6; on a decline nothing was written to out
+    if threads >= COMPACT_THREADS && guard && meson_compact(n, sink, source, forward, reverse, work, out, n > 1024) { return } // MC6; on a decline nothing was written to out
     grow_meson(work, need);
     #[cfg(feature = "meson-profile")]
     profile::checkpoint("allocation");
@@ -1029,30 +1033,50 @@ fn fold(parts: &[[f64; 2]], out: &mut [[f64; 2]]) {
 /// On an unsupported layout or range, leave `out` untouched and let the caller retry with full storage.
 #[cfg(target_arch = "x86_64")]
 fn meson_compact(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forward: &[[f64; 2]], reverse: &[[f64; 2]],
-                 work: &mut Vec<[f64; 2]>, out: &mut [[f64; 2]]) -> bool {
+                 work: &mut Vec<[f64; 2]>, out: &mut [[f64; 2]], stream: bool) -> bool {
     use {std::sync::atomic::{AtomicBool, Ordering::Relaxed}, MesonOp::Diagonal};
     let lead = |b: &[MesonOp<'_>]| b.iter().position(|op| !matches!(op, Diagonal(_))).unwrap_or(b.len());
     let (nn, s, t, ds, dt) = (n * n, sink.len(), source.len(), lead(sink), lead(source));
     if !((8..=32).contains(&s) && (8..=32).contains(&t) && (1..=8).contains(&ds) && (1..=8).contains(&dt) && ds < s && dt < t
         && !sink[ds..].iter().chain(&source[dt..]).any(|op| matches!(op, Diagonal(_)))) { return false }
-    let (ops, pairs, declined) = ((s - ds + t - dt) * nn, s * t, AtomicBool::new(false));
-    let need = ops + nn.div_ceil(CHUNK) * pairs; // below the checked dense size
+    // Keep dense sinks resident. After the first batch, recycle the source
+    // storage at six-column trace boundaries. No projection is computed twice.
+    let width = if stream { 6.min(t - dt) } else { t - dt };
+    let (resident, pairs) = ((s - ds) * nn, s * t);
+    let ops = resident + width * nn;
+    let need = ops + nn.div_ceil(CHUNK) * pairs;
     grow_meson(work, need);
     #[cfg(feature = "meson-profile")]
     profile::checkpoint("allocation");
     let (ops, parts) = work[..need].split_at_mut(ops);
-    if !meson_fast(n / 2, n, &sink[ds..], &source[dt..], forward, reverse, ops) { return false }
-    #[cfg(feature = "meson-profile")]
-    profile::checkpoint("compact projection");
-    let (u, w) = (&*ops).split_at((s - ds) * nn);
-    each(true, parts.chunks_mut(pairs), |q, p| {
-        let c0 = q * CHUNK;
-        let e = Lead { n, c0, sink: &sink[..ds], source: &source[..dt], forward, reverse };
-        if !trace_with(s, t, CHUNK.min(nn - c0), &u[c0..], &w[c0..], nn, p, Some(&e)) { declined.store(true, Relaxed) }
-    });
-    if declined.into_inner() { return false } // joined above: the caller reruns the stored path
-    #[cfg(feature = "meson-profile")]
-    profile::checkpoint("trace");
+    let mut start = 0;
+    while start < t {
+        let diag = if start == 0 { dt } else { 0 };
+        let mut end = t.min(start + diag + width);
+        if end < t { end -= end % 6; }
+        let live = (end - start - diag) * nn;
+        let (left, dst) = if start == 0 {
+            (&sink[ds..], &mut ops[..resident + live])
+        } else {
+            (&sink[s..], &mut ops[resident..][..live])
+        };
+        if !meson_fast(n / 2, n, left, &source[start + diag..end], forward, reverse, dst) { return false }
+        #[cfg(feature = "meson-profile")]
+        profile::checkpoint("compact projection");
+        let (u, w) = (&*ops).split_at(resident);
+        let declined = AtomicBool::new(false);
+        each(true, parts.chunks_mut(pairs), |q, p| {
+            let c0 = q * CHUNK;
+            let e = Lead { n, c0, sink: &sink[..ds], source: &source[start..start + diag], forward, reverse };
+            if !trace_with(s, end - start, CHUNK.min(nn - c0), &u[c0..], &w[c0..], nn,
+                           &mut p[start * s..end * s], Some(&e)) { declined.store(true, Relaxed) }
+        });
+        if declined.into_inner() { return false }
+        #[cfg(feature = "meson-profile")]
+        profile::checkpoint("trace");
+        start = end;
+    }
+    // A decline even in the final batch leaves the output untouched.
     fold(parts, out);
     repair_diagonal(n, sink, source, forward, reverse, out);
     #[cfg(feature = "meson-profile")]
@@ -1487,9 +1511,9 @@ fn meson_compact_matches_stored_path_bitwise() {
     let want = Mutex::new((vec![], vec![[0.; 2]; 90]));
     crate::pool::run(1, &|| { let (w, o) = &mut *want.lock().unwrap(); meson_correlators(n, &sink, &source, &f, &r, w, o) }); // stored path
     let ((mut dirty, want), mut fresh, mut got) = (want.into_inner().unwrap(), vec![], vec![[f64::NAN; 2]; 90]);
-    assert!(meson_compact(n, &sink, &source, &f, &r, &mut fresh, &mut got) && same(&got, &want) && fresh.len() == 4 * nn + 69 * 90);
+    assert!(meson_compact(n, &sink, &source, &f, &r, &mut fresh, &mut got, false) && same(&got, &want) && fresh.len() == 4 * nn + 69 * 90);
     (dirty.fill([f64::NAN; 2]), got.fill([f64::NAN; 2]));
-    assert!(meson_compact(n, &sink, &source, &f, &r, &mut dirty, &mut got) && same(&got, &want)); // dirty, larger scratch reused
+    assert!(meson_compact(n, &sink, &source, &f, &r, &mut dirty, &mut got, false) && same(&got, &want)); // dirty, larger scratch reused
     let untouched = |g: &[[f64; 2]]| g.iter().all(|v| v[0].is_nan() && v[1].is_nan());
     let (mut big, mut fb) = (d[0].clone(), f.clone());
     (big[n - 1], fb[nn - 1]) = (1e100, [0., 1e50]); // the last entry: a generated U entry of 1e150, F itself in range
@@ -1497,7 +1521,7 @@ fn meson_compact_matches_stored_path_bitwise() {
     let (late, long) = ([&source[..], &[Diagonal(&d[0])]].concat(), [&sink[..8], &[Diagonal(&d[8])], &sink[8..]].concat());
     for (a, b, f) in [(&wide[..], &source[..], &fb), (&sink[..8], &source[..], &f), (&sink[..], &late[..], &f), (&long[..], &source[..], &f)] {
         got.fill([f64::NAN; 2]); // declines: trace range, no later sink, a Diagonal after the run, a run of 9
-        assert!(!meson_compact(n, a, b, f, &r, &mut fresh, &mut got) && untouched(&got));
+        assert!(!meson_compact(n, a, b, f, &r, &mut fresh, &mut got, false) && untouched(&got));
     }
 }
 #[test]
@@ -1517,4 +1541,38 @@ fn cancelled_imag_is_restored_for_diagonal_pairs() {
         repair_diagonal(n, &sink, &source[..1], &f, &r, &mut dg);
         assert_eq!((dg[0][1], dg[1][1].to_bits(), dg[2][1]), (-4., 0, 0.));
     }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn streamed_sources_reuse_storage_and_commit_only_after_last_batch() {
+    use MesonOp::{Cross, Diagonal, Paired};
+    if !crate::has_avx2_fma() { return }
+    let n = 514;
+    let nn = n * n;
+    let data = |len, seed| (0..len).map(|i: usize| [
+        ((i * 13 + seed) % 17) as f64 / 11.,
+        ((i * 7 + seed) % 23) as f64 / 17. - 0.5,
+    ]).collect::<Vec<_>>();
+    let (f, r, a, b) = (data(nn, 3), data(nn, 7), data(nn / 4, 17), data(nn / 4, 19));
+    let diagonal = vec![1.; n];
+    let mut sink = vec![Diagonal(&diagonal); 7];
+    sink.push(Paired(&a));
+    let mut src = vec![Diagonal(&diagonal); 7];
+    src.extend((0..12).map(|i| if i % 2 == 0 { Cross(&b) } else { Paired(&a) }));
+    // Source batches contain 7+5, 6, 1 entries. Last trace chunk has 2052 values.
+    let mut expected = vec![[0.; 2]; sink.len() * src.len()];
+    let mut got = expected.clone();
+    let mut work = vec![];
+    assert!(meson_compact(n, &sink, &src, &f, &r, &mut vec![], &mut expected, false));
+    assert!(meson_compact(n, &sink, &src, &f, &r, &mut work, &mut got, true));
+    assert_eq!(work.len(), 7 * nn + nn.div_ceil(CHUNK) * got.len());
+    assert!(expected.as_flattened().iter().zip(got.as_flattened())
+        .all(|(x, y)| x.to_bits() == y.to_bits()));
+    let mut bad = a.clone();
+    bad[nn / 4 - 1][0] = f64::NAN;
+    *src.last_mut().unwrap() = Paired(&bad);
+    got.fill([42., -23.]);
+    assert!(!meson_compact(n, &sink, &src, &f, &r, &mut work, &mut got, true));
+    assert!(got.iter().all(|&z| z == [42., -23.]));
 }
