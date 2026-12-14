@@ -1,0 +1,10 @@
+--- a/src/blis.rs
++++ b/src/blis.rs
+@@ -249 +249,3 @@
+-            let mut part = [zero; R]; // caller-owned accumulators: the kernel streams them, no heap
++            #[repr(align(64))]
++            struct Aligned<U>([U; R]);
++            let mut part = Aligned([zero; R]); // caller-owned accumulators: the kernel streams them, no heap
+@@ -251 +253 @@
+-                let s = &mut part[..cc.len()];
++                let s = &mut part.0[..cc.len()];
