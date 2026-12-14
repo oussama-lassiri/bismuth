@@ -4,6 +4,8 @@ Bismuth is a dense linear algebra library for Rust. It implements real and compl
 
 Speed depends on the calculation, matrix dimensions, number format and CPU. The [standard comparison with OpenBLAS](DOMINANCE.md) includes times, accuracy and thread counts. The [broader comparison](BREADTH.md) shows how the results changed on new matrix sizes and layouts, including what happened when each library ran first. The [experiment log](BENCHLOG.md) records accepted changes and unsuccessful attempts.
 
+The [December Knechtli-scale report](KNECHTLI_BENCH.md) records the generated test run. The [integration audit](comparisons/MAIN_AUDIT.md) records which draft changes were verified and the evidence still needed for the Knechtli comparisons.
+
 ## Multiply two matrices
 
 This example multiplies a 2 × 3 matrix by a 3 × 2 matrix, both stored by row. With β = 0 the result overwrites the NaNs in the destination.
@@ -89,22 +91,25 @@ The function uses f64 throughout. It computes the full residual `R = I − AX` a
 | Adaptive single-RHS solve | `solve_f64_auto` |
 | Mixed precision with f64 verification | `solve_f64_ir`, `invert_f64_ir` |
 
-Pivots and failure indices are zero-based. Complex values use interleaved `[real, imaginary]` pairs. Floating-point reduction order can vary with shape and thread count. The crate provides a Rust API for the listed operations. Software expecting CBLAS or Fortran symbols needs an adapter.
+Pivots and failure indices are zero-based. Complex values use interleaved `[real, imaginary]` pairs. Floating-point reduction order can vary with shape and thread count. The optional `capi` feature exports the CBLAS, Fortran and Dirac entry points declared in [bismuth.h](include/bismuth.h).
 
 ## Build and verify
 
-The tested environment is Linux x86-64. Cargo discovers `libopenblas.so` at build time, including with default features disabled. OpenBLAS supplies the test and benchmark reference. The library itself uses only Rust. To use it from another local project, point a path dependency at this checkout and set `default-features = false`.
+Use the unpublished `bismuth-core` manifest for a local consumer on Linux x86-64. It builds the same production source as the root package and requires no vendor libraries at build time or runtime. Keep the import name `bismuth`.
 
-```sh
-cargo build --release --lib --no-default-features
-cargo doc --no-deps --no-default-features
+```toml
+[dependencies]
+bismuth = { package = "bismuth-core", path = "../bismuth/core" }
 ```
 
-To compile just the library independently of the Cargo reference harness, run this from the checkout.
+From the repository, build and run the independent tests offline. Enable `capi` when building the shared library for C or Fortran callers.
 
 ```sh
-rustc --edition 2021 --crate-name bismuth --crate-type rlib -O src/lib.rs -o libbismuth.rlib
+cargo test --release --locked --offline --manifest-path core/Cargo.toml
+cargo build --release --locked --offline --manifest-path core/Cargo.toml --features capi
 ```
+
+The root Cargo manifest discovers `libopenblas.so` at build time, including with default features disabled. It runs the OpenBLAS validation and benchmark suites on the audited host.
 
 For the complete test and performance suites, use the two separate LP64 OpenBLAS builds described in [the reproduction notes](DOMINANCE.md#reproduction-on-the-audited-host). Set `OPENBLAS_LIB_DIR` to the BLAS directory and `BISMUTH_LAPACK_LIB` to the LAPACK-enabled shared object. The benchmark CPU masks follow the audited host topology.
 
@@ -122,6 +127,8 @@ chmod 555 scripts/gate.sh
 ```
 
 The wrapper runs the frozen gate once, then repeats the complete throughput suite twice. Look for `MULTIRUN PASS` after the table of 26 medians. The three raw logs stay in the directory printed under `target/gate/`. This checks completeness and correctness. A pass alone says nothing about which library was faster.
+
+Use `python3 -I scripts/targets.py --require-targets LOG_DIRECTORY` to score the three logs against the original i9 targets. Use the specified 5.7 GHz P-core for the 1-thread peak check.
 
 ### Compare repeated runs
 
