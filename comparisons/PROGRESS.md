@@ -1,5 +1,14 @@
 # Performance work and open comparisons
 
+## 14 December 2026 · Triangular solves and shared vector products
+
+[Raw measurements, exact builds and per-input scores](tri/README.md) at `3280e7073153eb1f6e7cd74b791f8c064aaf2f94` versus PR head `e712324` and interim `0267ec7`. One Xeon 8573C logical CPU. Draft only. Original i9 binary and gate still unavailable.
+
+- **Kept for review.** Four ordered dots avoid packing for transposed vector products. Borrow disjoint solve slices and normalize compact right vectors. 207/608 solve inputs improved over the prior PR in eight passes. No slower input persisted through both four-pass groups. Keep the f64 d=63 two-RHS and f32 d=481 single-RHS warnings open. All 48 candidate allocation probes showed zero extra Rust heap.
+- **Rejected.** Inner-driver dispatch hurt a neighboring vector case. Slicing alone left a reproducible d=263 f32 regression. See [trial data](tri/checks.zip). Do not revive explicit diagonal block inversion from T41.
+- **Still losing.** 602/608 inputs lost to an external solver, six unclear. Include TRSV with scaling for single RHS. Matrix-only comparison missed 13 apparent wins that disappeared under the wider test.
+- **Next.** Compare direct substitution against recursive updates for single RHS with componentwise error and difficult scaling controls. Rotate to Cholesky factorization plus solve with factor reuse separate. Revisit skinny GEMM, realistic inputs, memory, parallel callers, native Arm and GPU. Keep the earlier product and SYRK gaps open.
+
 ## 14 December 2026 · Single-row real matrix products
 
 [Experiment and raw timings](vector/README.md) at `d9452216a3c09e874ab3e70adcce89052954007a` against PR head `5c2705d` and interim `0267ec7`. One logical CPU of a Xeon 8573C, Rust 1.100.1, four alternating passes per seed. The original hardware gate and per-ticket review still apply.
@@ -18,20 +27,22 @@ The review branch is based on `astra-interim` at `0267ec7`. [Original 80 compari
 - **Next.** Profile one-worker f64 general and transposed products with separate packing, arithmetic and writeback costs. Compare both exact and non-integer inputs and a fresh hidden cohort. Keep neighboring shapes, short f32 reductions and nonzero β as controls. For solves, instrument correction count and time in factorization versus residual evaluation on rotation and multiple-RHS systems. Reuse starts from different inputs and must remain separate.
 - **Unmeasured.** The original i9-14900KF, native Arm, GPU, sustained parallel callers, full preparation and memory costs, non-synthetic end-to-end tables, and many shapes, layouts and precisions remain open. Triangular solves, Cholesky, pivoting, inversion and refinement need direct external coverage beyond existing correctness tests. The larger draft still requires ticket-level review and the original acceptance process.
 
-## Competitor inventory · revision 3, 14 December 2026
+## Competitor inventory · revision 4, 14 December 2026
 
-Record exact versions with every experiment. Historical binaries are identified in [the original manifest](evidence/separate.sha256) and [the SYRK manifest](syrk/inputs.sha256). [Vector builds](vector/inputs.sha256) include Eigen and two dynamic OpenBLAS targets. A source revision listed below is a research reference, not evidence that the implementation ran.
+The [triangular comparison](tri/inputs.sha256) adds in-place faer and OxiBLAS, five native matrix builds and four vector builds. Record exact versions with every experiment. Historical binaries are identified in [the original manifest](evidence/separate.sha256) and [the SYRK manifest](syrk/inputs.sha256). [Vector builds](vector/inputs.sha256) include Eigen and two dynamic OpenBLAS targets. A source revision listed below is a research reference, not evidence that the implementation ran.
 
 | Implementation | Version or pinned source | Status and next comparison |
 |---|---|---|
 | Intel oneMKL | 2026.2.2 GNU LP64 | Measured for products, solves, batches, synthetic table, f32/f64 SYRK and row products. Test another CPU family. |
 | OpenBLAS | 0.3.34 Haswell CBLAS, 0.3.29 LAPACK, 0.3.29 Cooperlake and 0.3.34.481.6 SkylakeX | Both dynamic targets measured separately on row products. Test matched LAPACK builds. |
 | BLIS | 1.1 and 2.1 pthread | Product, symmetric and row controls. Keep application-level batches separate. |
-| faer | 0.24.4 | Sequential Rust controls. Add strided triangular views and explicit parallel budgets. |
-| OxiBLAS | 0.2.4 | Sequential Rust controls. Test its strided matrix views in both precisions. |
+| faer | 0.24.4 | Sequential Rust controls. Strided triangular views measured. Add explicit parallel budgets. |
+| OxiBLAS | 0.2.4 | Sequential Rust controls. Strided triangular solves measured in both precisions. |
 | [BLASFEO](https://github.com/giaf/blasfeo/tree/1fe2654d7a1c645b8c0bca4c20c4cc32267c2212) | `1fe2654` | Also measured bundled 0.1.4.2 generic column-major BLAS. Add a native tuned build. Charge conversion costs for panel-major input and measure reuse separately. |
 | [Eigen](https://libeigen.gitlab.io/news/eigen_5.0.1_released/) | 5.0.1 | Native one-thread vector views measured. Add dynamic matrix and triangular solve controls. |
 | [LIBXSMM](https://github.com/libxsmm/libxsmm/tree/e8e5655aef993e4f160ed6917411b6969cdfaf07) | `e8e5655` | New candidate for small fixed-shape and batch-reduce products. Report initialization, first dispatch and steady state separately. |
+| [faer-fast](https://docs.rs/faer-fast/0.24.401/faer/linalg/triangular_solve/fn.solve_unit_lower_triangular_in_place.html) | 0.24.401 | Separate candidate with in-place triangular APIs. Check provenance and measure independently of faer. |
+| [nalgebra](https://docs.rs/nalgebra/0.35.0/nalgebra/base/struct.Matrix.html) | 0.35.0 | Pending strided solve tests. Verify implicit-diagonal and singular behavior before timing. |
 | Platform libraries | Versions pending native hardware | Check Accelerate on Apple, Arm Performance Libraries on Arm, AOCL on AMD, cuBLAS and cuSOLVER on NVIDIA, rocBLAS and rocSOLVER on AMD GPUs. Include transfers and resident workloads separately. |
 
 No competitor is counted as beaten because an adapter, library version, device or reference dataset was missing.
