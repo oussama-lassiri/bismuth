@@ -2,7 +2,7 @@
 # Reuse the exact rlibs built for single tables.
 set -eu
 out=$1
-for tag in base fold par interim mkl ob; do
+for tag in base fold par proof interim mkl ob; do
     mkdir -p "$out/batch/$tag"
     lib=$tag
     case $tag in
