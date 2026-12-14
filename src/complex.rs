@@ -1018,9 +1018,11 @@ fn repair_diagonal(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forwa
     let ([fr, fi], [rr, ri]) = (peak(forward), peak(reverse));
     let magnitude = |d: &[f64]| d.iter().fold(0f64, |m, v| m.max(v.abs()));
     let allowance = 8. * f64::EPSILON * (CHUNK + forward.len().div_ceil(CHUNK)) as f64 * forward.len() as f64;
-    for (x, o) in out.iter_mut().enumerate() {
-        let (Diagonal(d), Diagonal(e)) = (sink[x % sink.len()], source[x / sink.len()]) else { continue };
-        if !o[0].is_finite() || !o[1].is_finite() { continue }
+    // Each flagged component can require two exact products per matrix entry.
+    // Share independent cells within the caller's budget, keeping dot order fixed.
+    each(out.len() > 1 && forward.len() >= CHUNK, out.iter_mut(), |x, o| {
+        let (Diagonal(d), Diagonal(e)) = (sink[x % sink.len()], source[x / sink.len()]) else { return };
+        if !o[0].is_finite() || !o[1].is_finite() { return }
         let limit = (fr.max(fi) * magnitude(d)) * (rr.max(ri) * magnitude(e)) * allowance;
         for (part, value) in o.iter_mut().enumerate() {
             if value.abs() > limit { continue }
@@ -1034,7 +1036,7 @@ fn repair_diagonal(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forwa
             let corrected = crate::cholesky::inverse_dot(terms, 1.);
             if corrected.is_finite() && corrected != *value { *value = corrected; }
         }
-    }
+    });
 }
 fn grow_meson(work: &mut Vec<[f64; 2]>, need: usize) {
     if work.capacity() < need { // MC7: free the old scratch, then a zeroed vec (calloc) leaves first touch to the parallel jobs
