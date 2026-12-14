@@ -1,7 +1,7 @@
 //! Reference FP64 4D Wilson-Clover operator and even-odd Schur complement (openQCD 2.4.3 basis).
 
-use super::clover::{build_clover, CloverF32, CloverF64};
-use super::{cadd, cconj, cmul, csub, su3_unpack12, C64, GaugeField, Lattice, Su3};
+use super::clover::{build_clover_with_bc, CloverF32, CloverF64};
+use super::{cadd, cconj, cmul, csub, su3_unpack12, BoundaryCond, C64, GaugeField, Lattice, Su3};
 
 /// One 4-spinor (4 spins x 3 colors = 12 complex numbers).
 pub type Spinor = [[C64; 3]; 4];
@@ -22,13 +22,21 @@ pub struct DiracOp {
 
 impl DiracOp {
     pub fn new(gf: &GaugeField, m0: f64, c_sw: f64) -> Self {
-        let (clover_f64, clover_inv_f64) = build_clover(gf, m0, c_sw);
+        Self::new_with_bc(gf, m0, c_sw, BoundaryCond::AntiPeriodic)
+    }
+
+    pub fn new_with_bc(gf: &GaugeField, m0: f64, c_sw: f64, bc: BoundaryCond) -> Self {
+        let lt = gf.lat.dims[0];
+        if bc == BoundaryCond::Open { assert!(lt >= 4, "Open BC requires Lt >= 4"); }
+        let (clover_f64, clover_inv_f64) = build_clover_with_bc(gf, m0, c_sw, bc, 1.0);
         let clover_f32 = clover_f64.iter().map(CloverF64::to_f32).collect();
         let clover_inv_f32 = clover_inv_f64.iter().map(CloverF64::to_f32).collect();
-        let lt = gf.lat.dims[0];
         let t_wrap = (0..gf.lat.vol).map(|id| {
             let t = gf.lat.t_of(id);
-            ((t == lt - 1) as u8) | (((t == 0) as u8) << 1)
+            match bc {
+                BoundaryCond::AntiPeriodic => ((t == lt - 1) as u8) | (((t == 0) as u8) << 1),
+                BoundaryCond::Open => (((t == 0 || t == lt - 1) as u8) << 2) | (((t == lt - 2) as u8) << 3) | (((t == 1) as u8) << 4),
+            }
         }).collect();
         Self {
             lat: gf.lat.clone(), m0, c_sw,
@@ -57,7 +65,7 @@ impl DiracOp {
                 // Forward neighbor: -1/2 * bc * U_mu(x) * (1 - gamma_mu) * psi(x + mu)
                 let nf = self.lat.fwd[id][mu];
                 let u_fwd = su3_unpack12(&self.links12_f64[id * 4 + mu]);
-                let bc_f = if mu == 0 && (wrap & 1) != 0 { -1.0 } else { 1.0 };
+                let bc_f = if (wrap & 4) != 0 || (mu == 0 && (wrap & 8) != 0) { 0.0 } else if mu == 0 && (wrap & 1) != 0 { -1.0 } else { 1.0 };
                 let (h0, h1) = proj(&x_in[nf], mu, false);
                 let (u0, u1) = (su3_vec(&u_fwd, &h0, bc_f), su3_vec(&u_fwd, &h1, bc_f));
                 recon_add(&mut acc, &u0, &u1, mu, false);
@@ -65,7 +73,7 @@ impl DiracOp {
                 // Backward neighbor: -1/2 * bc * U_mu^\dagger(x - mu) * (1 + gamma_mu) * psi(x - mu)
                 let nb = self.lat.bwd[id][mu];
                 let u_bwd = su3_unpack12(&self.links12_f64[(base_in + nb) * 4 + mu]);
-                let bc_b = if mu == 0 && (wrap & 2) != 0 { -1.0 } else { 1.0 };
+                let bc_b = if (wrap & 4) != 0 || (mu == 0 && (wrap & 16) != 0) { 0.0 } else if mu == 0 && (wrap & 2) != 0 { -1.0 } else { 1.0 };
                 let (h0, h1) = proj(&x_in[nb], mu, true);
                 let (u0, u1) = (su3_dag_vec(&u_bwd, &h0, bc_b), su3_dag_vec(&u_bwd, &h1, bc_b));
                 recon_add(&mut acc, &u0, &u1, mu, true);

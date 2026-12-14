@@ -12,6 +12,10 @@ pub mod distill;
 pub type C64 = [f64; 2];
 pub type Su3 = [[C64; 3]; 3];
 
+/// Temporal boundary condition matching openQCD 2.4.3 (`AntiPeriodic` = bc 3 w/ anti-periodic t; `Open` = bc 0).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BoundaryCond { AntiPeriodic, Open }
+
 #[inline(always)]
 pub fn cmul(a: C64, b: C64) -> C64 { [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]] }
 #[inline(always)]

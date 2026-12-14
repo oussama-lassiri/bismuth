@@ -383,3 +383,47 @@ fn dirac_sol_audit_repros_nan_tiny_odd_sap_and_offdiag_mg() {
     assert!(st_tiny.converged && st_tiny.max_true_rel_res <= 1e-12);
     assert!(x_tiny[0][0][0][0].abs() + x_tiny[0][0][0][1].abs() > 0.0);
 }
+
+#[test]
+fn open_bc_g5_hermiticity_mrhs_and_openqcd_io_roundtrip() {
+    use bismuth::dirac::{mrhs::MrhsHalf, BoundaryCond};
+    let lat = Lattice::new([6, 4, 4, 4]);
+    let gf = GaugeField::thermalized(lat.clone(), 5.8, 6, 0x0bc0);
+    let op = DiracOp::new_with_bc(&gf, -0.25, 1.769, BoundaryCond::Open);
+    let (psi, phi) = (rand_spinors(lat.vol, 11), rand_spinors(lat.vol, 22));
+    let (mut dpsi, mut dphi) = (vec![[[[0.0; 2]; 3]; 4]; lat.vol], vec![[[[0.0; 2]; 3]; 4]; lat.vol]);
+    op.apply_full(&psi, &mut dpsi); op.apply_full(&phi, &mut dphi);
+    let (mut lhs, mut rhs) = ([0.0; 2], [0.0; 2]);
+    for id in 0..lat.vol {
+        let t = lat.t_of(id);
+        if t == 0 || t == 5 { // openQCD bc=0: boundary slices decouple with identity clover
+            for sp in 0..4 { for c in 0..3 { assert!((dpsi[id][sp][c][0] - psi[id][sp][c][0]).hypot(dpsi[id][sp][c][1] - psi[id][sp][c][1]) < 1e-14); } }
+        }
+        for sp in 0..4 { let sg = if sp < 2 { 1.0 } else { -1.0 }; for c in 0..3 {
+            let (a, b) = (cconj(phi[id][sp][c]), [sg * dpsi[id][sp][c][0], sg * dpsi[id][sp][c][1]]);
+            lhs[0] += a[0]*b[0] - a[1]*b[1]; lhs[1] += a[0]*b[1] + a[1]*b[0];
+            let (c1, d1) = (cconj([sg * dphi[id][sp][c][0], sg * dphi[id][sp][c][1]]), psi[id][sp][c]);
+            rhs[0] += c1[0]*d1[0] - c1[1]*d1[1]; rhs[1] += c1[0]*d1[1] + c1[1]*d1[0];
+        }}
+    }
+    assert!((lhs[0] - rhs[0]).hypot(lhs[1] - rhs[1]) / lhs[0].hypot(lhs[1]) < 1e-14, "Open BC g5-Hermiticity failed");
+    // mRHS f64 W=4 vs scalar reference under Open BC
+    let h = lat.half;
+    let xs: Vec<Vec<Spinor>> = (0..4).map(|r| rand_spinors(h, 50 + r as u64)).collect();
+    let (mut x64, mut y64, mut o64) = (MrhsHalf::<f64, 4>::zeros(h), MrhsHalf::<f64, 4>::zeros(h), MrhsHalf::<f64, 4>::zeros(h));
+    x64.pack_from(&xs.iter().map(|v| v.as_slice()).collect::<Vec<_>>());
+    op.apply_schur_f64_w4(&x64, &mut y64, &mut o64);
+    let mut out64 = vec![vec![[[[0.0; 2]; 3]; 4]; h]; 4];
+    y64.unpack_to(&mut out64.iter_mut().map(|v| v.as_mut_slice()).collect::<Vec<_>>());
+    let (mut ry, mut t1, mut t2) = (vec![[[[0.0; 2]; 3]; 4]; h], vec![[[[0.0; 2]; 3]; 4]; h], vec![[[[0.0; 2]; 3]; 4]; h]);
+    op.apply_schur_ee(&xs[0], &mut ry, &mut t1, &mut t2);
+    assert!(diff_norm(&out64[0], &ry) < 1e-14, "Open BC mRHS f64 mismatch");
+    // openQCD Type-2 binary I/O round-trip for both bc=3 and bc=0
+    for open_bc in [false, true] {
+        let p = std::env::temp_dir().join(format!("bismuth_openqcd_rt_{}.cnfg", open_bc as u8));
+        gf.to_openqcd_file(&p, open_bc).unwrap();
+        let gf2 = GaugeField::from_openqcd_file(&p, open_bc).unwrap();
+        let _ = std::fs::remove_file(&p);
+        assert!((gf2.openqcd_plaq(open_bc) - gf.openqcd_plaq(open_bc)).abs() < 1e-14);
+    }
+}

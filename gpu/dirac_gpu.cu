@@ -191,8 +191,8 @@ __global__ void hop_fused_mrhs_k(
     #pragma unroll
     for (int mu = 0; mu < 4; ++mu) {
         int nf = __ldg(fwd + id * 4 + mu), nb = __ldg(bwd + id * 4 + mu);
-        T sf = (mu == 0 && (wrap & 1)) ? (T)0.5 : (T)-0.5;
-        T sb = (mu == 0 && (wrap & 2)) ? (T)0.5 : (T)-0.5;
+        T sf = ((wrap & 4) || (mu == 0 && (wrap & 8))) ? (T)0.0 : ((mu == 0 && (wrap & 1)) ? (T)0.5 : (T)-0.5);
+        T sb = ((wrap & 4) || (mu == 0 && (wrap & 16))) ? (T)0.0 : ((mu == 0 && (wrap & 2)) ? (T)0.5 : (T)-0.5);
         T u[18], sp[24];
         unpack12_t(links12 + ((size_t)id * 4 + mu) * 12, false, sf, u);
         if (R_TILE == 1) {
@@ -298,8 +298,8 @@ __global__ void hop_fused_mrhs_fp16_k(
     #pragma unroll
     for (int mu = 0; mu < 4; ++mu) {
         int nf = __ldg(fwd + id * 4 + mu), nb = __ldg(bwd + id * 4 + mu);
-        float sf = ((mu == 0 && (wrap & 1)) ? 0.5f : -0.5f) * __ldg(x_sc + (size_t)nf * R + r);
-        float sb = ((mu == 0 && (wrap & 2)) ? 0.5f : -0.5f) * __ldg(x_sc + (size_t)nb * R + r);
+        float sf = (((wrap & 4) || (mu == 0 && (wrap & 8))) ? 0.f : ((mu == 0 && (wrap & 1)) ? 0.5f : -0.5f)) * __ldg(x_sc + (size_t)nf * R + r);
+        float sb = (((wrap & 4) || (mu == 0 && (wrap & 16))) ? 0.f : ((mu == 0 && (wrap & 2)) ? 0.5f : -0.5f)) * __ldg(x_sc + (size_t)nb * R + r);
         float u[18], sp[24];
         unpack12_h(links12_h + ((size_t)id * 4 + mu) * 12, false, sf, u);
         const __half *pf = x_in + (size_t)nf * 24 * R + r;

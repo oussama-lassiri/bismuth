@@ -1,6 +1,6 @@
 //! Exact openQCD 2.4.3 clover field strength, 72-float chiral 6x6 (+) 6x6 blocks, and 6x6 inverse.
 
-use super::{cadd, cconj, cmul, csub, su3_dag, su3_mul, C64, GaugeField, Su3};
+use super::{cadd, cconj, cmul, csub, su3_dag, su3_mul, BoundaryCond, C64, GaugeField, Su3};
 
 /// Compact 72-float Hermitian chiral clover site: two 6x6 Hermitian blocks (spins 0..2 and 2..4).
 /// Each half stores 6 real diagonals followed by 15 upper-triangle (r < c) complex pairs (re, im).
@@ -103,10 +103,22 @@ fn pack_and_inv6(m: &[[C64; 6]; 6]) -> (([f64; 6], [C64; 15]), ([f64; 6], [C64; 
 
 /// Build clover blocks A(x) and A(x)^{-1} for all lattice sites (openQCD 2.4.3 convention).
 pub fn build_clover(gf: &GaugeField, m0: f64, c_sw: f64) -> (Vec<CloverF64>, Vec<CloverF64>) {
+    build_clover_with_bc(gf, m0, c_sw, BoundaryCond::AntiPeriodic, 1.0)
+}
+
+/// Build clover blocks with temporal boundary condition (`Open` = openQCD bc=0: identity at t=0,Lt-1; +c_F-1 at t=1,Lt-2).
+pub fn build_clover_with_bc(gf: &GaugeField, m0: f64, c_sw: f64, bc: BoundaryCond, c_f: f64) -> (Vec<CloverF64>, Vec<CloverF64>) {
+    let lt = gf.lat.dims[0];
     let diag0 = 4.0 + m0;
     let coeff = 0.5 * c_sw;
     let (mut cl, mut cl_inv) = (Vec::with_capacity(gf.lat.vol), Vec::with_capacity(gf.lat.vol));
     for id in 0..gf.lat.vol {
+        let t = gf.lat.t_of(id);
+        if bc == BoundaryCond::Open && (t == 0 || t == lt - 1) {
+            let ident = CloverF64 { d: [[1.0; 6]; 2], u: [[[0.0; 2]; 15]; 2] };
+            cl.push(ident); cl_inv.push(ident); continue;
+        }
+        let diag_site = diag0 + if bc == BoundaryCond::Open && (t == 1 || t == lt - 2) { c_f - 1.0 } else { 0.0 };
         let f01 = field_strength(gf, id, 0, 1);
         let f02 = field_strength(gf, id, 0, 2);
         let f03 = field_strength(gf, id, 0, 3);
@@ -120,7 +132,7 @@ pub fn build_clover(gf: &GaugeField, m0: f64, c_sw: f64) -> (Vec<CloverF64>, Vec
             // h=1 (lower chiral): -i*coeff*(sigma_1(F01+F23) + sigma_2(F02-F13) + sigma_3(F03+F12))
             let (s_out, s_b) = if h == 0 { (coeff, -1.0) } else { (-coeff, 1.0) };
             let mut blk = [[[0.0; 2]; 6]; 6];
-            for i in 0..3 { blk[i][i][0] = diag0; blk[i + 3][i + 3][0] = diag0; }
+            for i in 0..3 { blk[i][i][0] = diag_site; blk[i + 3][i + 3][0] = diag_site; }
             for i in 0..3 { for j in 0..3 {
                 let x1 = cadd(f01[i][j], [s_b * f23[i][j][0], s_b * f23[i][j][1]]);
                 let x2 = csub(f02[i][j], [s_b * f13[i][j][0], s_b * f13[i][j][1]]);

@@ -309,8 +309,8 @@ impl DiracOp {
                     for mu in 0..4 {
                         let nf = self.lat.fwd[id][mu];
                         let nb = self.lat.bwd[id][mu];
-                        let sf = if mu == 0 && (wrap & 1) != 0 { 0.5f32 } else { -0.5f32 };
-                        let sb = if mu == 0 && (wrap & 2) != 0 { 0.5f32 } else { -0.5f32 };
+                        let sf = if (wrap & 4) != 0 || (mu == 0 && (wrap & 8) != 0) { 0.0f32 } else if mu == 0 && (wrap & 1) != 0 { 0.5f32 } else { -0.5f32 };
+                        let sb = if (wrap & 4) != 0 || (mu == 0 && (wrap & 16) != 0) { 0.0f32 } else if mu == 0 && (wrap & 2) != 0 { 0.5f32 } else { -0.5f32 };
                         let uf = prep_u_f32(&self.links12_f32[id * 4 + mu], false, sf);
                         let ub = prep_u_f32(&self.links12_f32[(base_in + nb) * 4 + mu], true, sb);
                         let (cf, cb) = (HOP_CFG[mu][0], HOP_CFG[mu][1]);
@@ -377,8 +377,8 @@ impl DiracOp {
                     for mu in 0..4 {
                         let nf = self.lat.fwd[id][mu];
                         let nb = self.lat.bwd[id][mu];
-                        let sf = if mu == 0 && (wrap & 1) != 0 { 0.5f64 } else { -0.5f64 };
-                        let sb = if mu == 0 && (wrap & 2) != 0 { 0.5f64 } else { -0.5f64 };
+                        let sf = if (wrap & 4) != 0 || (mu == 0 && (wrap & 8) != 0) { 0.0f64 } else if mu == 0 && (wrap & 1) != 0 { 0.5f64 } else { -0.5f64 };
+                        let sb = if (wrap & 4) != 0 || (mu == 0 && (wrap & 16) != 0) { 0.0f64 } else if mu == 0 && (wrap & 2) != 0 { 0.5f64 } else { -0.5f64 };
                         let uf = prep_u_f64(&self.links12_f64[id * 4 + mu], false, sf);
                         let ub = prep_u_f64(&self.links12_f64[(base_in + nb) * 4 + mu], true, sb);
                         let (cf, cb) = (HOP_CFG[mu][0], HOP_CFG[mu][1]);
@@ -453,8 +453,8 @@ impl DiracOp {
                     let wrap = self.t_wrap[id];
                     let (fwd_s, bwd_s) = (self.lat.fwd[id], self.lat.bwd[id]);
                     for mu in 0..4 {
-                        let sf = if mu == 0 && (wrap & 1) != 0 { 0.5f32 } else { -0.5f32 };
-                        let sb = if mu == 0 && (wrap & 2) != 0 { 0.5f32 } else { -0.5f32 };
+                        let sf = if (wrap & 4) != 0 || (mu == 0 && (wrap & 8) != 0) { 0.0f32 } else if mu == 0 && (wrap & 1) != 0 { 0.5f32 } else { -0.5f32 };
+                        let sb = if (wrap & 4) != 0 || (mu == 0 && (wrap & 16) != 0) { 0.0f32 } else if mu == 0 && (wrap & 2) != 0 { 0.5f32 } else { -0.5f32 };
                         ufs[mu] = prep_u_f32(&self.links12_f32[id * 4 + mu], false, sf);
                         ubs[mu] = prep_u_f32(&self.links12_f32[(base_in + bwd_s[mu]) * 4 + mu], true, sb);
                     }
@@ -521,8 +521,8 @@ impl DiracOp {
                     for mu in 0..4 {
                         let nf = self.lat.fwd[id][mu];
                         let nb = self.lat.bwd[id][mu];
-                        let sf = if mu == 0 && (wrap & 1) != 0 { 0.5f32 } else { -0.5f32 };
-                        let sb = if mu == 0 && (wrap & 2) != 0 { 0.5f32 } else { -0.5f32 };
+                        let sf = if (wrap & 4) != 0 || (mu == 0 && (wrap & 8) != 0) { 0.0f32 } else if mu == 0 && (wrap & 1) != 0 { 0.5f32 } else { -0.5f32 };
+                        let sb = if (wrap & 4) != 0 || (mu == 0 && (wrap & 16) != 0) { 0.0f32 } else if mu == 0 && (wrap & 2) != 0 { 0.5f32 } else { -0.5f32 };
                         let uf = prep_u_f32(&self.links12_f32[id * 4 + mu], false, sf);
                         let ub = prep_u_f32(&self.links12_f32[(base_in + nb) * 4 + mu], true, sb);
                         single_hop_f32(&x_in[nf], &mut acc, &uf, HOP_CFG[mu][0]);
