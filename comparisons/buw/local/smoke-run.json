@@ -1,0 +1,98 @@
+{
+  "topology": "logical only",
+  "mode": "smoke",
+  "slurm": false,
+  "cpu": "AMD EPYC 9V74 80-Core Processor",
+  "arch": "x86_64",
+  "kernel": "6.18.64",
+  "cpus": [
+    1,
+    2,
+    3,
+    4
+  ],
+  "threads": [
+    1,
+    4
+  ],
+  "suites": [
+    "projection",
+    "table",
+    "batch"
+  ],
+  "passes": 4,
+  "seed": null,
+  "python": "3.12.16",
+  "numpy": "2.3.5",
+  "flags": [
+    "--edition=2021",
+    "-O",
+    "-C",
+    "codegen-units=1",
+    "-C",
+    "llvm-args=-align-all-functions=6"
+  ],
+  "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)\nbinary: rustc\ncommit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf\ncommit-date: 2026-11-25\nhost: x86_64-unknown-linux-gnu\nrelease: 1.100.1\nLLVM version: 23.1.5\n",
+  "source_manifest": "2f68900afe869a3ff788ee9e14f2dd4cb244057254f1a3ae428308c6b1781de0",
+  "start_load": [
+    0.28662109375,
+    1.58251953125,
+    1.95068359375
+  ],
+  "precision": 63,
+  "builds": {
+    "openblas": {
+      "version": "OpenBLAS 0.3.29 NO_LAPACKE DYNAMIC_ARCH NO_AFFINITY Cooperlake MAX_THREADS=128",
+      "library_sha256": "10d1c640ecccd21063a7d80f90e949b1d48202830b6ec0b52b2796c5d0fbce63",
+      "executables": {
+        "batch": "a6123602b4cd7be46c92af8b38875ab23aaaa8e860105a6e963321b8bdc42822",
+        "projection": "59e70fd29cc711ecb0fa4e5c5fa7dfdf10ee558362d9c01c71db684793794fc2",
+        "table": "3fe981d65a64f45e37d6788e86a1d353d81a3901870c35e3b9b5348f244b555c"
+      }
+    },
+    "mkl": {
+      "version": "Intel(R) oneAPI Math Kernel Library Version 2026.2-Product Build 20260915 for Intel(R) 64 architecture applications",
+      "library_sha256": "d64d2da6303fb79f3332903ad37148c13f1c64b1f118010cdbaac06e8e680151",
+      "executables": {
+        "batch": "e219f95cbd242da4d485addb26f9607f2ea5f66821780c01c2b199812d95fbd0",
+        "projection": "e4f866dd46f8e484a4bd10fa7f7f573b98772adc4a4bdcd3ea555da943cf2434",
+        "table": "a739bdf30836d8c015830f8bc524343bb324e08becdaccbb1d3a1ec3dbcd9476"
+      }
+    },
+    "blis": {
+      "version": "2.1",
+      "library_sha256": "a36ed7b3f191c4bd65f79f51c22c7305686a67c51e9441a146e8bae5bdda00df",
+      "executables": {
+        "batch": "8f2b4d442a399376e0f8473103ee1d2e5ccb9f7648ccbd8db8afcaa4ba76baf5",
+        "projection": "a22655dbf081d59cc9ea017aa77556fc717a32254b5e2bd93091574233ccf69d",
+        "table": "8b6170c19b290b11ded645a4a59a98732f4093e904290b9c7f8f89245946821d"
+      }
+    },
+    "candidate": {
+      "version": "340a851466654345917eb2fe226116782e788060",
+      "executables": {
+        "batch": "a5319ad8a7d1f1c4684b143e0feb6cf01932006f95db72102cf050964303ef39",
+        "projection": "4cc9a51c5bc02add3bd06be216ec32c1c74b4f4fe5bc15dbda30385f90751f93",
+        "table": "1320ba86e2baaff5e4859f6b1c84cdc1c1f090b2a60138a56bb1431d7d5da6b3"
+      }
+    },
+    "previous": {
+      "version": "1fd54773ae809c29e33506412ab1e962dd5cf73d",
+      "executables": {
+        "batch": "63b6fc1d83f76896cfae2d10ace5034b6d81618a7764366047e4c3af13b1298c",
+        "projection": "c112193d750cbbf2050fc5c7af0f112dedbb3c1d77cfbc181c4d090c7523fc5d",
+        "table": "253ca5cbf678682f953d78a3a2a4bd4a42b566085f5772138256be671e66f523"
+      }
+    }
+  },
+  "seeds": {
+    "projection": 624179,
+    "table": 607321,
+    "batch": 751388
+  },
+  "end_load": [
+    0.90478515625,
+    1.54931640625,
+    1.91943359375
+  ]
+}
