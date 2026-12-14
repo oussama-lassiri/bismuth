@@ -10,7 +10,8 @@ root = Path(sys.argv[1]).resolve()
 folder = root / sys.argv[2]
 folder.mkdir()
 assert np.finfo(np.longdouble).nmant > 52
-engines = ['candidate','ob','proof','mkl','interim','blis']
+repeat = sys.argv[3:] == ['--repeat']
+engines = ['mkl','proof','blis','candidate','interim','ob'] if repeat else ['candidate','ob','proof','mkl','interim','blis']
 
 
 def run(seed, m, k, widths, log):
@@ -55,7 +56,10 @@ def run(seed, m, k, widths, log):
 
 with (folder/'raw.csv').open('x', buffering=1) as log:
     print('seed,m,n,k,threads,pass,slot,engine,cold_ms,w1,w2,w3,cold_kib,k1,k2,k3,max_abs,max_rel,over_1e-12,sha256',file=log)
-    run(624179,200,41472,[4,64],log)
-    run(913057,200,41472,[4,64],log)
+    widths = [64,4] if repeat else [4,64]
+    run(624179,200,41472,widths,log)
+    run(913057,200,41472,widths,log)
+    if repeat:
+        sys.exit(0)
     run(731967,137,12347,[1,2,3,4,5],log)
     run(240683,32,2049,[1,4],log)
