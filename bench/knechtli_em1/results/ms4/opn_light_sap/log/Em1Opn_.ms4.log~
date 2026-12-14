@@ -1,0 +1,53 @@
+
+Computation of quark propagators
+--------------------------------
+
+Program version openQCD-2.4.3
+The machine is little endian
+48x24x24x24 lattice, 8x12x12x24 local lattice, 8x12x12x24 thread-local lattice
+6x2x2x1 MPI process grid, 1x1x1x1 process block size
+1 OpenMP thread
+
+Random number generator:
+level = 0, seed = 73099
+
+Dirac operator:
+kappa = 0.1362397820163488
+mu = 0.0
+isw = 0, csw = 1.769
+
+Open boundary conditions
+cF = 1.0
+theta = 0.0,0.0,0.0
+
+Source fields:
+x0 = 16
+nsrc = 16
+
+Solver 0:
+SAP_GCR solver
+nkv = 16
+isolv = 1
+nmr = 4
+ncy = 5
+nmx = 256
+istop = 0
+res = 1.0e-10
+
+SAP block size:
+bs = 4 4 4 4
+
+Input configuration storage type = exported
+
+Output configuration storage types = exported
+
+Configurations no 1 -> 1 in steps of 1
+
+Configuration no 1
+Configuration Em1Opn_n1 read from disk in 1.96e-01 sec
+Computation of propagator completed
+status = 22
+Dirac equation solved in 3.91e+00 sec per source field (average 3.91e+00 sec)
+Solution saved in 1.09e-01 sec (average 1.09e-01 sec)
+Configuration no 1 fully processed in 6.43e+01 sec (average = 6.43e+01 sec)
+

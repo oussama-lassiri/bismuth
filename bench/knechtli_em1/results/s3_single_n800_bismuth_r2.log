@@ -1,0 +1,2 @@
+RESULT what=tables engine=bismuth kind=single n=800 round=2 tables=1 reps=5 median_ms=4600.820 per_table_ms=4600.820 min_ms=4462.942 samples=[4768.306,4651.453,4526.247,4600.820,4462.942] vmhwm_mib=408.3 vmhwm_before_compute_mib=124.9 entries=441 fails_vs_mkl=0 rel_gt_1e-12_no_floor=0 nonfinite=0 max_rel_vs_mkl=6.542e-14 max_abs_vs_mkl=3.176e-22 table_scale=1.333e-7 pool_threads=24
+RESULT what=host_load unit=s3_single_n800_bismuth_r2 attempt=1 wall_s=27.7 own_cpu_s=38.2 host_busy_cpu_s=46.9 foreign_cores=0.31

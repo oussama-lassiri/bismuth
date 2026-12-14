@@ -1,0 +1,9 @@
+RESULT what=gauge file=/home/oussama/bismuth-knechtli-em1/cnfg/Em1Opn_n1 dims=[48, 24, 24, 24] load_ms=705 plaq_file=1.646448992801989 plaq_bismuth=1.646448992801989 plaq_diff=0.000e0 plaq_per_colour=0.548816
+RESULT what=cpu_setup bc=opn quark=light m0=-0.33 nrhs=16 threads=24
+RESULT what=cpu_solve bc=opn quark=light nrhs=16 solve_ms=86522.2 ms_per_rhs=5407.64 iters=324 restarts=3 solver_res=2.147e-11 independent_res=2.147e-11
+RESULT what=cpu_projection bc=opn quark=light nrhs=16 sinks=48 proj_ms=23414.2 ms_per_rhs=1463.39
+RESULT what=tau_gpu_vs_cpu bc=opn quark=light columns=16 entries=614400 max_abs_diff=1.736e-13 max_abs_tau=2.720e-1 rel_to_max=6.383e-13 worst_column_rel_frob=2.677e-11
+RESULT what=gpu_solve_only bc=opn quark=light pass=cold nrhs=16 wall_ms=2813.6 device_ms=1815.0 ms_per_rhs_wall=175.85 ms_per_rhs_device=113.44 iters=62 restarts=5 max_true_f64_res=1.343e-11
+RESULT what=gpu_solve_only bc=opn quark=light pass=warm nrhs=16 wall_ms=2323.7 device_ms=1817.8 ms_per_rhs_wall=145.23 ms_per_rhs_device=113.61 iters=62 restarts=5 max_true_f64_res=1.399e-11
+RESULT what=solution_gpu_vs_cpu bc=opn quark=light vectors=16 entries_per_vector=7962624 max_abs_diff=8.318e-13 max_abs_x=4.450e-3 rel_to_max=1.869e-10 worst_vector_rel_norm=2.885e-10
+RESULT what=cpu_resources bc=opn quark=light vmhwm_mib=21065 peak_vram_proc_mib=12164 peak_vram_dev_mib=12176 gpu_temp_max_c=57 gpu_power_max_w=341.4 gpu_sm_clock_mhz=202..2887 cpu_temp_start_c=45 cpu_temp_max_c=100

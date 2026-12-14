@@ -1,0 +1,2 @@
+RESULT what=tables engine=gpu kind=batch6 n=800 round=3 tables=6 reps=5 median_ms=552.173 per_table_ms=92.029 min_ms=552.037 samples=[552.101,552.602,552.311,552.037,552.173] vmhwm_mib=818.4 vmhwm_before_compute_mib=566.9 entries=2646 fails_vs_mkl=0 rel_gt_1e-12_no_floor=2 nonfinite=0 max_rel_vs_mkl=4.136e-12 max_abs_vs_mkl=8.132e-19 table_scale=3.981e-4 release_rc=0
+RESULT what=host_load unit=s3_batch6_n800_gpu_r3 attempt=1 wall_s=4.2 own_cpu_s=4.2 host_busy_cpu_s=4.8 foreign_cores=0.17

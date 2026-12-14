@@ -1,0 +1,78 @@
+== 2026-12-14T11:48:54+01:00 idle check: 4.11 10.09 14.91
+== 2026-12-14T11:49:17+01:00 START s2_bismuth_cpu_per_charm_nev200 attempt=1 load=3.82 9.64 14.66 cpuC=50 gpu[T,MiB,W,%]=34,2,20.49,0 pkg_throttle=1557661
+== 2026-12-14T11:50:28+01:00 END   s2_bismuth_cpu_per_charm_nev200 rc=0 wall_s=71.1 own_cpu_s=883.3 host_busy_cpu_s=1021.1 foreign_cores=1.94 load=10.63 10.71 14.68 cpuC=39 gpu[T,MiB,W,%]=37,2,55.74,1 pkg_throttle=1558070
+RESULT what=gauge file=/home/oussama/bismuth-knechtli-em1/cnfg/Em1Per_n1 dims=[48, 24, 24, 24] load_ms=646 plaq_file=1.663766024112415 plaq_bismuth=1.663766024112415 plaq_diff=0.000e0 plaq_per_colour=0.554589
+RESULT what=cpu_setup bc=per quark=charm m0=0.15 nrhs=16 threads=24
+RESULT what=cpu_solve bc=per quark=charm nrhs=16 solve_ms=23429.3 ms_per_rhs=1464.33 iters=56 restarts=3 solver_res=1.838e-11 independent_res=1.838e-11
+RESULT what=cpu_projection bc=per quark=charm nrhs=16 sinks=48 proj_ms=7924.4 ms_per_rhs=495.27
+RESULT what=tau_gpu_vs_cpu bc=per quark=charm columns=16 entries=614400 max_abs_diff=6.054e-14 max_abs_tau=2.462e-1 rel_to_max=2.459e-13 worst_column_rel_frob=8.698e-12
+RESULT what=gpu_solve_only bc=per quark=charm pass=cold nrhs=16 wall_ms=1342.6 device_ms=444.7 ms_per_rhs_wall=83.91 ms_per_rhs_device=27.79 iters=8 restarts=4 max_true_f64_res=2.812e-11
+RESULT what=gpu_solve_only bc=per quark=charm pass=warm nrhs=16 wall_ms=775.0 device_ms=444.6 ms_per_rhs_wall=48.44 ms_per_rhs_device=27.79 iters=8 restarts=4 max_true_f64_res=2.812e-11
+RESULT what=solution_gpu_vs_cpu bc=per quark=charm vectors=16 entries_per_vector=7962624 max_abs_diff=4.516e-13 max_abs_x=3.497e-3 rel_to_max=1.291e-10 worst_vector_rel_norm=9.984e-11
+RESULT what=cpu_resources bc=per quark=charm vmhwm_mib=21064 peak_vram_proc_mib=12164 peak_vram_dev_mib=12176 gpu_temp_max_c=48 gpu_power_max_w=170.9 gpu_sm_clock_mhz=202..2887 cpu_temp_start_c=50 cpu_temp_max_c=100
+RESULT what=host_load unit=s2_bismuth_cpu_per_charm_nev200 attempt=1 wall_s=71.1 own_cpu_s=883.3 host_busy_cpu_s=1021.1 foreign_cores=1.94
+== contaminated: s2_bismuth_cpu_per_charm_nev200 attempt 1 saw 1.94 cores of outside load; retrying
+== 2026-12-14T11:50:30+01:00 START s2_bismuth_cpu_per_charm_nev200 attempt=2 load=9.94 10.57 14.61 cpuC=34 gpu[T,MiB,W,%]=36,2,35.91,0 pkg_throttle=1558070
+== 2026-12-14T11:51:35+01:00 END   s2_bismuth_cpu_per_charm_nev200 rc=0 wall_s=64.6 own_cpu_s=770.3 host_busy_cpu_s=807.7 foreign_cores=0.58 load=10.19 10.88 14.46 cpuC=45 gpu[T,MiB,W,%]=38,2,55.70,1 pkg_throttle=1558424
+RESULT what=gauge file=/home/oussama/bismuth-knechtli-em1/cnfg/Em1Per_n1 dims=[48, 24, 24, 24] load_ms=629 plaq_file=1.663766024112415 plaq_bismuth=1.663766024112415 plaq_diff=0.000e0 plaq_per_colour=0.554589
+RESULT what=cpu_setup bc=per quark=charm m0=0.15 nrhs=16 threads=24
+RESULT what=cpu_solve bc=per quark=charm nrhs=16 solve_ms=22270.8 ms_per_rhs=1391.93 iters=56 restarts=3 solver_res=1.840e-11 independent_res=1.840e-11
+RESULT what=cpu_projection bc=per quark=charm nrhs=16 sinks=48 proj_ms=5470.7 ms_per_rhs=341.92
+RESULT what=tau_gpu_vs_cpu bc=per quark=charm columns=16 entries=614400 max_abs_diff=6.078e-14 max_abs_tau=2.462e-1 rel_to_max=2.469e-13 worst_column_rel_frob=8.705e-12
+RESULT what=gpu_solve_only bc=per quark=charm pass=cold nrhs=16 wall_ms=1334.0 device_ms=445.0 ms_per_rhs_wall=83.38 ms_per_rhs_device=27.81 iters=8 restarts=4 max_true_f64_res=2.812e-11
+RESULT what=gpu_solve_only bc=per quark=charm pass=warm nrhs=16 wall_ms=777.0 device_ms=445.5 ms_per_rhs_wall=48.56 ms_per_rhs_device=27.84 iters=8 restarts=4 max_true_f64_res=2.811e-11
+RESULT what=solution_gpu_vs_cpu bc=per quark=charm vectors=16 entries_per_vector=7962624 max_abs_diff=4.427e-13 max_abs_x=3.497e-3 rel_to_max=1.266e-10 worst_vector_rel_norm=9.993e-11
+RESULT what=cpu_resources bc=per quark=charm vmhwm_mib=21065 peak_vram_proc_mib=12164 peak_vram_dev_mib=12176 gpu_temp_max_c=53 gpu_power_max_w=170.8 gpu_sm_clock_mhz=202..2880 cpu_temp_start_c=34 cpu_temp_max_c=100
+RESULT what=host_load unit=s2_bismuth_cpu_per_charm_nev200 attempt=2 wall_s=64.6 own_cpu_s=770.3 host_busy_cpu_s=807.7 foreign_cores=0.58
+== 2026-12-14T11:51:37+01:00 START s2_bismuth_cpu_per_light_nev200 attempt=1 load=10.19 10.88 14.46 cpuC=36 gpu[T,MiB,W,%]=37,2,41.04,0 pkg_throttle=1558424
+== 2026-12-14T11:53:38+01:00 END   s2_bismuth_cpu_per_light_nev200 rc=0 wall_s=120.7 own_cpu_s=1998.4 host_busy_cpu_s=2039.5 foreign_cores=0.34 load=12.07 12.25 14.58 cpuC=36 gpu[T,MiB,W,%]=40,2,56.96,1 pkg_throttle=1559347
+RESULT what=gauge file=/home/oussama/bismuth-knechtli-em1/cnfg/Em1Per_n1 dims=[48, 24, 24, 24] load_ms=638 plaq_file=1.663766024112415 plaq_bismuth=1.663766024112415 plaq_diff=0.000e0 plaq_per_colour=0.554589
+RESULT what=cpu_setup bc=per quark=light m0=-0.33 nrhs=16 threads=24
+RESULT what=cpu_solve bc=per quark=light nrhs=16 solve_ms=75016.2 ms_per_rhs=4688.51 iters=374 restarts=3 solver_res=2.336e-11 independent_res=2.336e-11
+RESULT what=cpu_projection bc=per quark=light nrhs=16 sinks=48 proj_ms=5438.5 ms_per_rhs=339.91
+RESULT what=tau_gpu_vs_cpu bc=per quark=light columns=16 entries=614400 max_abs_diff=5.373e-13 max_abs_tau=2.720e-1 rel_to_max=1.975e-12 worst_column_rel_frob=6.315e-11
+RESULT what=gpu_solve_only bc=per quark=light pass=cold nrhs=16 wall_ms=3227.7 device_ms=2342.4 ms_per_rhs_wall=201.73 ms_per_rhs_device=146.40 iters=84 restarts=5 max_true_f64_res=1.254e-11
+RESULT what=gpu_solve_only bc=per quark=light pass=warm nrhs=16 wall_ms=2627.9 device_ms=2297.5 ms_per_rhs_wall=164.24 ms_per_rhs_device=143.59 iters=82 restarts=5 max_true_f64_res=1.845e-11
+RESULT what=solution_gpu_vs_cpu bc=per quark=light vectors=16 entries_per_vector=7962624 max_abs_diff=1.759e-12 max_abs_x=4.450e-3 rel_to_max=3.954e-10 worst_vector_rel_norm=5.872e-10
+RESULT what=cpu_resources bc=per quark=light vmhwm_mib=21064 peak_vram_proc_mib=12164 peak_vram_dev_mib=12176 gpu_temp_max_c=58 gpu_power_max_w=350.6 gpu_sm_clock_mhz=202..2887 cpu_temp_start_c=36 cpu_temp_max_c=100
+RESULT what=host_load unit=s2_bismuth_cpu_per_light_nev200 attempt=1 wall_s=120.7 own_cpu_s=1998.4 host_busy_cpu_s=2039.5 foreign_cores=0.34
+== 2026-12-14T11:53:40+01:00 START s2_bismuth_cpu_opn_charm_nev200 attempt=1 load=11.10 12.05 14.50 cpuC=35 gpu[T,MiB,W,%]=39,2,47.57,0 pkg_throttle=1559347
+== 2026-12-14T11:54:43+01:00 END   s2_bismuth_cpu_opn_charm_nev200 rc=0 wall_s=63.5 own_cpu_s=763.5 host_busy_cpu_s=780.6 foreign_cores=0.27 load=11.01 12.17 14.41 cpuC=41 gpu[T,MiB,W,%]=36,2,54.79,0 pkg_throttle=1559697
+RESULT what=gauge file=/home/oussama/bismuth-knechtli-em1/cnfg/Em1Opn_n1 dims=[48, 24, 24, 24] load_ms=620 plaq_file=1.646448992801989 plaq_bismuth=1.646448992801989 plaq_diff=0.000e0 plaq_per_colour=0.548816
+RESULT what=cpu_setup bc=opn quark=charm m0=0.15 nrhs=16 threads=24
+RESULT what=cpu_solve bc=opn quark=charm nrhs=16 solve_ms=22116.0 ms_per_rhs=1382.25 iters=56 restarts=3 solver_res=1.784e-11 independent_res=1.784e-11
+RESULT what=cpu_projection bc=opn quark=charm nrhs=16 sinks=48 proj_ms=5234.0 ms_per_rhs=327.13
+RESULT what=tau_gpu_vs_cpu bc=opn quark=charm columns=16 entries=614400 max_abs_diff=5.837e-14 max_abs_tau=2.462e-1 rel_to_max=2.371e-13 worst_column_rel_frob=8.526e-12
+RESULT what=gpu_solve_only bc=opn quark=charm pass=cold nrhs=16 wall_ms=1333.5 device_ms=444.2 ms_per_rhs_wall=83.34 ms_per_rhs_device=27.76 iters=8 restarts=4 max_true_f64_res=2.800e-11
+RESULT what=gpu_solve_only bc=opn quark=charm pass=warm nrhs=16 wall_ms=772.0 device_ms=444.0 ms_per_rhs_wall=48.25 ms_per_rhs_device=27.75 iters=8 restarts=4 max_true_f64_res=2.795e-11
+RESULT what=solution_gpu_vs_cpu bc=opn quark=charm vectors=16 entries_per_vector=7962624 max_abs_diff=4.474e-13 max_abs_x=3.497e-3 rel_to_max=1.280e-10 worst_vector_rel_norm=9.771e-11
+RESULT what=cpu_resources bc=opn quark=charm vmhwm_mib=21064 peak_vram_proc_mib=12164 peak_vram_dev_mib=12176 gpu_temp_max_c=50 gpu_power_max_w=170.5 gpu_sm_clock_mhz=202..2887 cpu_temp_start_c=35 cpu_temp_max_c=100
+RESULT what=host_load unit=s2_bismuth_cpu_opn_charm_nev200 attempt=1 wall_s=63.5 own_cpu_s=763.5 host_busy_cpu_s=780.6 foreign_cores=0.27
+== 2026-12-14T11:54:45+01:00 START s2_bismuth_cpu_opn_light_nev200 attempt=1 load=10.21 11.99 14.34 cpuC=34 gpu[T,MiB,W,%]=36,2,50.51,0 pkg_throttle=1559697
+== 2026-12-14T11:56:34+01:00 END   s2_bismuth_cpu_opn_light_nev200 rc=0 wall_s=109.0 own_cpu_s=1762.1 host_busy_cpu_s=1796.1 foreign_cores=0.31 load=13.57 13.52 14.68 cpuC=64 gpu[T,MiB,W,%]=39,2,56.16,1 pkg_throttle=1560355
+RESULT what=gauge file=/home/oussama/bismuth-knechtli-em1/cnfg/Em1Opn_n1 dims=[48, 24, 24, 24] load_ms=610 plaq_file=1.646448992801989 plaq_bismuth=1.646448992801989 plaq_diff=0.000e0 plaq_per_colour=0.548816
+RESULT what=cpu_setup bc=opn quark=light m0=-0.33 nrhs=16 threads=24
+RESULT what=cpu_solve bc=opn quark=light nrhs=16 solve_ms=64814.3 ms_per_rhs=4050.89 iters=313 restarts=3 solver_res=2.142e-11 independent_res=2.142e-11
+RESULT what=cpu_projection bc=opn quark=light nrhs=16 sinks=48 proj_ms=5274.1 ms_per_rhs=329.63
+RESULT what=tau_gpu_vs_cpu bc=opn quark=light columns=16 entries=614400 max_abs_diff=1.853e-13 max_abs_tau=2.720e-1 rel_to_max=6.811e-13 worst_column_rel_frob=3.085e-11
+RESULT what=gpu_solve_only bc=opn quark=light pass=cold nrhs=16 wall_ms=2744.7 device_ms=1860.6 ms_per_rhs_wall=171.55 ms_per_rhs_device=116.29 iters=64 restarts=5 max_true_f64_res=1.626e-11
+RESULT what=gpu_solve_only bc=opn quark=light pass=warm nrhs=16 wall_ms=2197.0 device_ms=1863.9 ms_per_rhs_wall=137.31 ms_per_rhs_device=116.50 iters=64 restarts=5 max_true_f64_res=1.677e-11
+RESULT what=solution_gpu_vs_cpu bc=opn quark=light vectors=16 entries_per_vector=7962624 max_abs_diff=7.990e-13 max_abs_x=4.450e-3 rel_to_max=1.795e-10 worst_vector_rel_norm=3.024e-10
+RESULT what=cpu_resources bc=opn quark=light vmhwm_mib=21065 peak_vram_proc_mib=12164 peak_vram_dev_mib=12176 gpu_temp_max_c=56 gpu_power_max_w=340.0 gpu_sm_clock_mhz=202..2887 cpu_temp_start_c=34 cpu_temp_max_c=100
+RESULT what=host_load unit=s2_bismuth_cpu_opn_light_nev200 attempt=1 wall_s=109.0 own_cpu_s=1762.1 host_busy_cpu_s=1796.1 foreign_cores=0.31
+== 2026-12-14T11:56:37+01:00 START s2_openqcd_per_charm_sap attempt=1 load=13.57 13.52 14.68 cpuC=41 gpu[T,MiB,W,%]=38,2,47.23,0 pkg_throttle=1560355
+== 2026-12-14T11:56:50+01:00 END   s2_openqcd_per_charm_sap rc=0 wall_s=13.8 own_cpu_s=320.0 host_busy_cpu_s=323.1 foreign_cores=0.22 load=16.03 14.06 14.84 cpuC=56 gpu[T,MiB,W,%]=35,2,22.03,0 pkg_throttle=1561113
+RESULT what=host_load unit=s2_openqcd_per_charm_sap attempt=1 wall_s=13.8 own_cpu_s=320.0 host_busy_cpu_s=323.1 foreign_cores=0.22
+== 2026-12-14T11:56:53+01:00 START s2_openqcd_per_light_sap attempt=1 load=16.03 14.06 14.84 cpuC=31 gpu[T,MiB,W,%]=34,2,21.90,0 pkg_throttle=1561113
+== 2026-12-14T11:58:12+01:00 END   s2_openqcd_per_light_sap rc=0 wall_s=79.2 own_cpu_s=1884.3 host_busy_cpu_s=1909.8 foreign_cores=0.32 load=22.06 16.45 15.61 cpuC=57 gpu[T,MiB,W,%]=32,2,20.48,0 pkg_throttle=1565253
+RESULT what=host_load unit=s2_openqcd_per_light_sap attempt=1 wall_s=79.2 own_cpu_s=1884.3 host_busy_cpu_s=1909.8 foreign_cores=0.32
+== 2026-12-14T11:58:14+01:00 START s2_openqcd_opn_charm_sap attempt=1 load=20.29 16.17 15.53 cpuC=32 gpu[T,MiB,W,%]=32,2,20.16,0 pkg_throttle=1565253
+== 2026-12-14T11:58:29+01:00 END   s2_openqcd_opn_charm_sap rc=0 wall_s=15.0 own_cpu_s=342.9 host_busy_cpu_s=345.5 foreign_cores=0.18 load=21.12 16.56 15.66 cpuC=91 gpu[T,MiB,W,%]=33,2,20.40,0 pkg_throttle=1566096
+RESULT what=host_load unit=s2_openqcd_opn_charm_sap attempt=1 wall_s=15.0 own_cpu_s=342.9 host_busy_cpu_s=345.5 foreign_cores=0.18
+== 2026-12-14T11:58:32+01:00 START s2_openqcd_opn_light_sap attempt=1 load=21.12 16.56 15.66 cpuC=32 gpu[T,MiB,W,%]=32,2,20.21,0 pkg_throttle=1566096
+== 2026-12-14T11:59:38+01:00 END   s2_openqcd_opn_light_sap rc=0 wall_s=65.7 own_cpu_s=1558.4 host_busy_cpu_s=1579.5 foreign_cores=0.32 load=23.40 18.12 16.27 cpuC=49 gpu[T,MiB,W,%]=33,2,20.71,0 pkg_throttle=1569597
+RESULT what=host_load unit=s2_openqcd_opn_light_sap attempt=1 wall_s=65.7 own_cpu_s=1558.4 host_busy_cpu_s=1579.5 foreign_cores=0.32
+== 2026-12-14T11:59:40+01:00 START s2_openqcd_per_light_dfl attempt=1 load=21.61 17.84 16.19 cpuC=31 gpu[T,MiB,W,%]=33,2,20.40,0 pkg_throttle=1569597
+== 2026-12-14T12:01:43+01:00 END   s2_openqcd_per_light_dfl rc=0 wall_s=123.6 own_cpu_s=2948.9 host_busy_cpu_s=2994.1 foreign_cores=0.37 load=22.36 19.71 17.10 cpuC=54 gpu[T,MiB,W,%]=33,2,20.69,0 pkg_throttle=1574735
+RESULT what=host_load unit=s2_openqcd_per_light_dfl attempt=1 wall_s=123.6 own_cpu_s=2948.9 host_busy_cpu_s=2994.1 foreign_cores=0.37
+exit=0

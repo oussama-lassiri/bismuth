@@ -1,0 +1,1 @@
+RESULT what=tables engine=dynamic kind=batch6 n=64 round=3 tables=6 reps=2 median_ms=7.070 per_table_ms=1.178 min_ms=7.039 samples=[7.100,7.039] vmhwm_mib=292.8 vmhwm_before_compute_mib=6.4 entries=2646 fails_vs_mkl=0 nonfinite=0 max_rel_vs_mkl=1.719e-12 max_abs_vs_mkl=4.235e-22 table_scale=2.467e-6 est_gpu_ms=1.2 est_cpu_ms=28.2 splits=6g+0c,6g+0c release_rc=0

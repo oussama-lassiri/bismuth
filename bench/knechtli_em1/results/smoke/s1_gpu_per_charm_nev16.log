@@ -1,0 +1,11 @@
+RESULT what=gauge file=/home/oussama/bismuth-knechtli-em1/cnfg/Em1Per_n1 dims=[48, 24, 24, 24] load_ms=601 plaq_file=1.663766024112415 plaq_bismuth=1.663766024112415 plaq_diff=0.000e0 plaq_per_colour=0.554589
+RESULT what=gpu_setup bc=per quark=charm m0=0.15 nev=16 rhs_per_slice=64 op_build_ms=1841 basis_ms=439 basis_gib=0.47 pinned=true orth_err=1.80e-14 threads=24
+RESULT what=gpu_ctx bc=per quark=charm ctx_setup_ms=3252.1
+RESULT what=gpu_slice bc=per quark=charm nev=16 slice_index=0 state=cold t_src=16 rhs=64 wall_ms=2489.4 lib_ms=2489.4 ms_per_rhs=38.896 max_true_f64_res=2.812e-11 tau_max_abs=2.464e-1 sinks_projected=48
+RESULT what=gpu_write t_src=16 write_ms=1 bytes=3145728
+RESULT what=gpu_slice bc=per quark=charm nev=16 slice_index=1 state=warm t_src=24 rhs=64 wall_ms=2300.8 lib_ms=2300.8 ms_per_rhs=35.950 max_true_f64_res=2.811e-11 tau_max_abs=2.467e-1 sinks_projected=48
+RESULT what=gpu_write t_src=24 write_ms=1 bytes=3145728
+RESULT what=g5 bc=per quark=charm pair=16<-16 g5_err=3.048e-13
+RESULT what=g5 bc=per quark=charm pair=24<-24 g5_err=2.978e-13
+RESULT what=g5 bc=per quark=charm pair=24<-16_vs_16<-24 g5_err=1.057e-8
+RESULT what=gpu_resources bc=per quark=charm vmhwm_mib=3481 peak_vram_proc_mib=12906 peak_vram_dev_mib=12918 gpu_temp_max_c=57 gpu_power_max_w=274.1 gpu_sm_clock_mhz=210..2865 cpu_temp_start_c=29 cpu_temp_max_c=88

@@ -1,0 +1,1668 @@
+{
+ "stage1": {
+  "opn_charm_nev200": {
+   "gauge": [
+    {
+     "unit": "s1_gpu_opn_charm_nev200",
+     "what": "gauge",
+     "file": "/home/oussama/bismuth-knechtli-em1/cnfg/Em1Opn_n1",
+     "dims": "[48, 24, 24, 24]",
+     "load_ms": 623.0,
+     "plaq_file": 1.646448992801989,
+     "plaq_bismuth": 1.646448992801989,
+     "plaq_diff": 0.0,
+     "plaq_per_colour": 0.548816
+    }
+   ],
+   "gpu_setup": [
+    {
+     "unit": "s1_gpu_opn_charm_nev200",
+     "what": "gpu_setup",
+     "bc": "opn",
+     "quark": "charm",
+     "m0": 0.15,
+     "nev": 200.0,
+     "rhs_per_slice": 800.0,
+     "op_build_ms": 1889.0,
+     "basis_ms": 22710.0,
+     "basis_gib": 5.93,
+     "pinned": "true",
+     "orth_err": 1.8e-14,
+     "threads": 24.0
+    }
+   ],
+   "gpu_ctx": [
+    {
+     "unit": "s1_gpu_opn_charm_nev200",
+     "what": "gpu_ctx",
+     "bc": "opn",
+     "quark": "charm",
+     "ctx_setup_ms": 274.2
+    }
+   ],
+   "gpu_slice": [
+    {
+     "unit": "s1_gpu_opn_charm_nev200",
+     "what": "gpu_slice",
+     "bc": "opn",
+     "quark": "charm",
+     "nev": 200.0,
+     "slice_index": 0.0,
+     "state": "cold",
+     "t_src": 16.0,
+     "rhs": 800.0,
+     "wall_ms": 44933.7,
+     "lib_ms": 44933.7,
+     "ms_per_rhs": 56.167,
+     "max_true_f64_res": 2.904e-11,
+     "tau_max_abs": 0.2468,
+     "sinks_projected": 48.0
+    }
+   ],
+   "gpu_write": [
+    {
+     "unit": "s1_gpu_opn_charm_nev200",
+     "what": "gpu_write",
+     "t_src": 16.0,
+     "write_ms": 128.0,
+     "bytes": 491520000.0
+    }
+   ],
+   "g5": [
+    {
+     "unit": "s1_gpu_opn_charm_nev200",
+     "what": "g5",
+     "bc": "opn",
+     "quark": "charm",
+     "pair": "16<-16",
+     "g5_err": 1.08e-12,
+     "block_frob": 6.948
+    }
+   ],
+   "gpu_resources": [
+    {
+     "unit": "s1_gpu_opn_charm_nev200",
+     "what": "gpu_resources",
+     "bc": "opn",
+     "quark": "charm",
+     "vmhwm_mib": 9406.0,
+     "peak_vram_proc_mib": 12548.0,
+     "peak_vram_dev_mib": 12572.0,
+     "gpu_temp_max_c": 60.0,
+     "gpu_power_max_w": 236.8,
+     "gpu_sm_clock_mhz": "210..2865",
+     "cpu_temp_start_c": 32.0,
+     "cpu_temp_max_c": 97.0
+    }
+   ]
+  },
+  "opn_light_nev200": {
+   "gauge": [
+    {
+     "unit": "s1_gpu_opn_light_nev200",
+     "what": "gauge",
+     "file": "/home/oussama/bismuth-knechtli-em1/cnfg/Em1Opn_n1",
+     "dims": "[48, 24, 24, 24]",
+     "load_ms": 619.0,
+     "plaq_file": 1.646448992801989,
+     "plaq_bismuth": 1.646448992801989,
+     "plaq_diff": 0.0,
+     "plaq_per_colour": 0.548816
+    }
+   ],
+   "gpu_setup": [
+    {
+     "unit": "s1_gpu_opn_light_nev200",
+     "what": "gpu_setup",
+     "bc": "opn",
+     "quark": "light",
+     "m0": -0.33,
+     "nev": 200.0,
+     "rhs_per_slice": 800.0,
+     "op_build_ms": 1821.0,
+     "basis_ms": 23033.0,
+     "basis_gib": 5.93,
+     "pinned": "true",
+     "orth_err": 1.8e-14,
+     "threads": 24.0
+    }
+   ],
+   "gpu_ctx": [
+    {
+     "unit": "s1_gpu_opn_light_nev200",
+     "what": "gpu_ctx",
+     "bc": "opn",
+     "quark": "light",
+     "ctx_setup_ms": 244.8
+    }
+   ],
+   "gpu_slice": [
+    {
+     "unit": "s1_gpu_opn_light_nev200",
+     "what": "gpu_slice",
+     "bc": "opn",
+     "quark": "light",
+     "nev": 200.0,
+     "slice_index": 0.0,
+     "state": "cold",
+     "t_src": 16.0,
+     "rhs": 800.0,
+     "wall_ms": 115509.6,
+     "lib_ms": 115509.6,
+     "ms_per_rhs": 144.387,
+     "max_true_f64_res": 1.899e-11,
+     "tau_max_abs": 0.2729,
+     "sinks_projected": 48.0
+    }
+   ],
+   "gpu_write": [
+    {
+     "unit": "s1_gpu_opn_light_nev200",
+     "what": "gpu_write",
+     "t_src": 16.0,
+     "write_ms": 128.0,
+     "bytes": 491520000.0
+    }
+   ],
+   "g5": [
+    {
+     "unit": "s1_gpu_opn_light_nev200",
+     "what": "g5",
+     "bc": "opn",
+     "quark": "light",
+     "pair": "16<-16",
+     "g5_err": 2.078e-12,
+     "block_frob": 7.684
+    }
+   ],
+   "gpu_resources": [
+    {
+     "unit": "s1_gpu_opn_light_nev200",
+     "what": "gpu_resources",
+     "bc": "opn",
+     "quark": "light",
+     "vmhwm_mib": 9407.0,
+     "peak_vram_proc_mib": 12548.0,
+     "peak_vram_dev_mib": 12585.0,
+     "gpu_temp_max_c": 69.0,
+     "gpu_power_max_w": 353.5,
+     "gpu_sm_clock_mhz": "210..2865",
+     "cpu_temp_start_c": 32.0,
+     "cpu_temp_max_c": 98.0
+    }
+   ]
+  },
+  "per_charm_nev200": {
+   "gauge": [
+    {
+     "unit": "s1_gpu_per_charm_nev200",
+     "what": "gauge",
+     "file": "/home/oussama/bismuth-knechtli-em1/cnfg/Em1Per_n1",
+     "dims": "[48, 24, 24, 24]",
+     "load_ms": 624.0,
+     "plaq_file": 1.663766024112415,
+     "plaq_bismuth": 1.663766024112415,
+     "plaq_diff": 0.0,
+     "plaq_per_colour": 0.554589
+    }
+   ],
+   "gpu_setup": [
+    {
+     "unit": "s1_gpu_per_charm_nev200",
+     "what": "gpu_setup",
+     "bc": "per",
+     "quark": "charm",
+     "m0": 0.15,
+     "nev": 200.0,
+     "rhs_per_slice": 800.0,
+     "op_build_ms": 1914.0,
+     "basis_ms": 22833.0,
+     "basis_gib": 5.93,
+     "pinned": "true",
+     "orth_err": 1.8e-14,
+     "threads": 24.0
+    }
+   ],
+   "gpu_ctx": [
+    {
+     "unit": "s1_gpu_per_charm_nev200",
+     "what": "gpu_ctx",
+     "bc": "per",
+     "quark": "charm",
+     "ctx_setup_ms": 238.4
+    }
+   ],
+   "gpu_slice": [
+    {
+     "unit": "s1_gpu_per_charm_nev200",
+     "what": "gpu_slice",
+     "bc": "per",
+     "quark": "charm",
+     "nev": 200.0,
+     "slice_index": 0.0,
+     "state": "cold",
+     "t_src": 16.0,
+     "rhs": 800.0,
+     "wall_ms": 44915.3,
+     "lib_ms": 44915.3,
+     "ms_per_rhs": 56.144,
+     "max_true_f64_res": 2.928e-11,
+     "tau_max_abs": 0.2468,
+     "sinks_projected": 48.0
+    },
+    {
+     "unit": "s1_gpu_per_charm_nev200",
+     "what": "gpu_slice",
+     "bc": "per",
+     "quark": "charm",
+     "nev": 200.0,
+     "slice_index": 1.0,
+     "state": "warm",
+     "t_src": 24.0,
+     "rhs": 800.0,
+     "wall_ms": 44782.4,
+     "lib_ms": 44782.4,
+     "ms_per_rhs": 55.978,
+     "max_true_f64_res": 2.919e-11,
+     "tau_max_abs": 0.2467,
+     "sinks_projected": 48.0
+    }
+   ],
+   "gpu_write": [
+    {
+     "unit": "s1_gpu_per_charm_nev200",
+     "what": "gpu_write",
+     "t_src": 16.0,
+     "write_ms": 128.0,
+     "bytes": 491520000.0
+    },
+    {
+     "unit": "s1_gpu_per_charm_nev200",
+     "what": "gpu_write",
+     "t_src": 24.0,
+     "write_ms": 129.0,
+     "bytes": 491520000.0
+    }
+   ],
+   "g5": [
+    {
+     "unit": "s1_gpu_per_charm_nev200",
+     "what": "g5",
+     "bc": "per",
+     "quark": "charm",
+     "pair": "16<-16",
+     "g5_err": 1.08e-12,
+     "block_frob": 6.948
+    },
+    {
+     "unit": "s1_gpu_per_charm_nev200",
+     "what": "g5",
+     "bc": "per",
+     "quark": "charm",
+     "pair": "24<-24",
+     "g5_err": 1.07e-12,
+     "block_frob": 6.95
+    },
+    {
+     "unit": "s1_gpu_per_charm_nev200",
+     "what": "g5",
+     "bc": "per",
+     "quark": "charm",
+     "pair": "24<-16_vs_16<-24",
+     "g5_err": 1.045e-08,
+     "block_frob": 0.0003651,
+     "abs_err_frob": 3.817e-12,
+     "block_over_source_block": 5.255e-05,
+     "err_over_source_block": 5.494e-13
+    }
+   ],
+   "gpu_resources": [
+    {
+     "unit": "s1_gpu_per_charm_nev200",
+     "what": "gpu_resources",
+     "bc": "per",
+     "quark": "charm",
+     "vmhwm_mib": 9885.0,
+     "peak_vram_proc_mib": 12548.0,
+     "peak_vram_dev_mib": 12585.0,
+     "gpu_temp_max_c": 62.0,
+     "gpu_power_max_w": 238.7,
+     "gpu_sm_clock_mhz": "202..2865",
+     "cpu_temp_start_c": 29.0,
+     "cpu_temp_max_c": 100.0
+    }
+   ]
+  },
+  "per_light_nev200": {
+   "gauge": [
+    {
+     "unit": "s1_gpu_per_light_nev200",
+     "what": "gauge",
+     "file": "/home/oussama/bismuth-knechtli-em1/cnfg/Em1Per_n1",
+     "dims": "[48, 24, 24, 24]",
+     "load_ms": 632.0,
+     "plaq_file": 1.663766024112415,
+     "plaq_bismuth": 1.663766024112415,
+     "plaq_diff": 0.0,
+     "plaq_per_colour": 0.554589
+    }
+   ],
+   "gpu_setup": [
+    {
+     "unit": "s1_gpu_per_light_nev200",
+     "what": "gpu_setup",
+     "bc": "per",
+     "quark": "light",
+     "m0": -0.33,
+     "nev": 200.0,
+     "rhs_per_slice": 800.0,
+     "op_build_ms": 1867.0,
+     "basis_ms": 22840.0,
+     "basis_gib": 5.93,
+     "pinned": "true",
+     "orth_err": 1.8e-14,
+     "threads": 24.0
+    }
+   ],
+   "gpu_ctx": [
+    {
+     "unit": "s1_gpu_per_light_nev200",
+     "what": "gpu_ctx",
+     "bc": "per",
+     "quark": "light",
+     "ctx_setup_ms": 242.1
+    }
+   ],
+   "gpu_slice": [
+    {
+     "unit": "s1_gpu_per_light_nev200",
+     "what": "gpu_slice",
+     "bc": "per",
+     "quark": "light",
+     "nev": 200.0,
+     "slice_index": 0.0,
+     "state": "cold",
+     "t_src": 16.0,
+     "rhs": 800.0,
+     "wall_ms": 138477.2,
+     "lib_ms": 138477.2,
+     "ms_per_rhs": 173.096,
+     "max_true_f64_res": 1.956e-11,
+     "tau_max_abs": 0.2729,
+     "sinks_projected": 48.0
+    },
+    {
+     "unit": "s1_gpu_per_light_nev200",
+     "what": "gpu_slice",
+     "bc": "per",
+     "quark": "light",
+     "nev": 200.0,
+     "slice_index": 1.0,
+     "state": "warm",
+     "t_src": 24.0,
+     "rhs": 800.0,
+     "wall_ms": 138792.5,
+     "lib_ms": 138792.5,
+     "ms_per_rhs": 173.491,
+     "max_true_f64_res": 1.983e-11,
+     "tau_max_abs": 0.2728,
+     "sinks_projected": 48.0
+    }
+   ],
+   "gpu_write": [
+    {
+     "unit": "s1_gpu_per_light_nev200",
+     "what": "gpu_write",
+     "t_src": 16.0,
+     "write_ms": 128.0,
+     "bytes": 491520000.0
+    },
+    {
+     "unit": "s1_gpu_per_light_nev200",
+     "what": "gpu_write",
+     "t_src": 24.0,
+     "write_ms": 126.0,
+     "bytes": 491520000.0
+    }
+   ],
+   "g5": [
+    {
+     "unit": "s1_gpu_per_light_nev200",
+     "what": "g5",
+     "bc": "per",
+     "quark": "light",
+     "pair": "16<-16",
+     "g5_err": 4.506e-12,
+     "block_frob": 7.684
+    },
+    {
+     "unit": "s1_gpu_per_light_nev200",
+     "what": "g5",
+     "bc": "per",
+     "quark": "light",
+     "pair": "24<-24",
+     "g5_err": 4.614e-12,
+     "block_frob": 7.686
+    },
+    {
+     "unit": "s1_gpu_per_light_nev200",
+     "what": "g5",
+     "bc": "per",
+     "quark": "light",
+     "pair": "24<-16_vs_16<-24",
+     "g5_err": 2.335e-09,
+     "block_frob": 0.01497,
+     "abs_err_frob": 3.496e-11,
+     "block_over_source_block": 0.001948,
+     "err_over_source_block": 4.549e-12
+    }
+   ],
+   "gpu_resources": [
+    {
+     "unit": "s1_gpu_per_light_nev200",
+     "what": "gpu_resources",
+     "bc": "per",
+     "quark": "light",
+     "vmhwm_mib": 9885.0,
+     "peak_vram_proc_mib": 12548.0,
+     "peak_vram_dev_mib": 12585.0,
+     "gpu_temp_max_c": 70.0,
+     "gpu_power_max_w": 354.8,
+     "gpu_sm_clock_mhz": "210..2865",
+     "cpu_temp_start_c": 35.0,
+     "cpu_temp_max_c": 100.0
+    }
+   ]
+  }
+ },
+ "stage2": {
+  "opn_charm_nev200": {
+   "gauge": [
+    {
+     "unit": "s2_bismuth_cpu_opn_charm_nev200",
+     "what": "gauge",
+     "file": "/home/oussama/bismuth-knechtli-em1/cnfg/Em1Opn_n1",
+     "dims": "[48, 24, 24, 24]",
+     "load_ms": 620.0,
+     "plaq_file": 1.646448992801989,
+     "plaq_bismuth": 1.646448992801989,
+     "plaq_diff": 0.0,
+     "plaq_per_colour": 0.548816
+    }
+   ],
+   "cpu_setup": [
+    {
+     "unit": "s2_bismuth_cpu_opn_charm_nev200",
+     "what": "cpu_setup",
+     "bc": "opn",
+     "quark": "charm",
+     "m0": 0.15,
+     "nrhs": 16.0,
+     "threads": 24.0
+    }
+   ],
+   "cpu_solve": [
+    {
+     "unit": "s2_bismuth_cpu_opn_charm_nev200",
+     "what": "cpu_solve",
+     "bc": "opn",
+     "quark": "charm",
+     "nrhs": 16.0,
+     "solve_ms": 22116.0,
+     "ms_per_rhs": 1382.25,
+     "iters": 56.0,
+     "restarts": 3.0,
+     "solver_res": 1.784e-11,
+     "independent_res": 1.784e-11
+    }
+   ],
+   "cpu_projection": [
+    {
+     "unit": "s2_bismuth_cpu_opn_charm_nev200",
+     "what": "cpu_projection",
+     "bc": "opn",
+     "quark": "charm",
+     "nrhs": 16.0,
+     "sinks": 48.0,
+     "proj_ms": 5234.0,
+     "ms_per_rhs": 327.13
+    }
+   ],
+   "tau_gpu_vs_cpu": [
+    {
+     "unit": "s2_bismuth_cpu_opn_charm_nev200",
+     "what": "tau_gpu_vs_cpu",
+     "bc": "opn",
+     "quark": "charm",
+     "columns": 16.0,
+     "entries": 614400.0,
+     "max_abs_diff": 5.837e-14,
+     "max_abs_tau": 0.2462,
+     "rel_to_max": 2.371e-13,
+     "worst_column_rel_frob": 8.526e-12
+    }
+   ],
+   "gpu_solve_only": [
+    {
+     "unit": "s2_bismuth_cpu_opn_charm_nev200",
+     "what": "gpu_solve_only",
+     "bc": "opn",
+     "quark": "charm",
+     "pass": "cold",
+     "nrhs": 16.0,
+     "wall_ms": 1333.5,
+     "device_ms": 444.2,
+     "ms_per_rhs_wall": 83.34,
+     "ms_per_rhs_device": 27.76,
+     "iters": 8.0,
+     "restarts": 4.0,
+     "max_true_f64_res": 2.8e-11
+    },
+    {
+     "unit": "s2_bismuth_cpu_opn_charm_nev200",
+     "what": "gpu_solve_only",
+     "bc": "opn",
+     "quark": "charm",
+     "pass": "warm",
+     "nrhs": 16.0,
+     "wall_ms": 772.0,
+     "device_ms": 444.0,
+     "ms_per_rhs_wall": 48.25,
+     "ms_per_rhs_device": 27.75,
+     "iters": 8.0,
+     "restarts": 4.0,
+     "max_true_f64_res": 2.795e-11
+    }
+   ],
+   "solution_gpu_vs_cpu": [
+    {
+     "unit": "s2_bismuth_cpu_opn_charm_nev200",
+     "what": "solution_gpu_vs_cpu",
+     "bc": "opn",
+     "quark": "charm",
+     "vectors": 16.0,
+     "entries_per_vector": 7962624.0,
+     "max_abs_diff": 4.474e-13,
+     "max_abs_x": 0.003497,
+     "rel_to_max": 1.28e-10,
+     "worst_vector_rel_norm": 9.771e-11
+    }
+   ],
+   "cpu_resources": [
+    {
+     "unit": "s2_bismuth_cpu_opn_charm_nev200",
+     "what": "cpu_resources",
+     "bc": "opn",
+     "quark": "charm",
+     "vmhwm_mib": 21064.0,
+     "peak_vram_proc_mib": 12164.0,
+     "peak_vram_dev_mib": 12176.0,
+     "gpu_temp_max_c": 50.0,
+     "gpu_power_max_w": 170.5,
+     "gpu_sm_clock_mhz": "202..2887",
+     "cpu_temp_start_c": 35.0,
+     "cpu_temp_max_c": 100.0
+    }
+   ],
+   "host_load": [
+    {
+     "unit": "s2_bismuth_cpu_opn_charm_nev200",
+     "what": "host_load",
+     "attempt": 1.0,
+     "wall_s": 63.5,
+     "own_cpu_s": 763.5,
+     "host_busy_cpu_s": 780.6,
+     "foreign_cores": 0.27
+    }
+   ]
+  },
+  "opn_light_nev200": {
+   "gauge": [
+    {
+     "unit": "s2_bismuth_cpu_opn_light_nev200",
+     "what": "gauge",
+     "file": "/home/oussama/bismuth-knechtli-em1/cnfg/Em1Opn_n1",
+     "dims": "[48, 24, 24, 24]",
+     "load_ms": 610.0,
+     "plaq_file": 1.646448992801989,
+     "plaq_bismuth": 1.646448992801989,
+     "plaq_diff": 0.0,
+     "plaq_per_colour": 0.548816
+    }
+   ],
+   "cpu_setup": [
+    {
+     "unit": "s2_bismuth_cpu_opn_light_nev200",
+     "what": "cpu_setup",
+     "bc": "opn",
+     "quark": "light",
+     "m0": -0.33,
+     "nrhs": 16.0,
+     "threads": 24.0
+    }
+   ],
+   "cpu_solve": [
+    {
+     "unit": "s2_bismuth_cpu_opn_light_nev200",
+     "what": "cpu_solve",
+     "bc": "opn",
+     "quark": "light",
+     "nrhs": 16.0,
+     "solve_ms": 64814.3,
+     "ms_per_rhs": 4050.89,
+     "iters": 313.0,
+     "restarts": 3.0,
+     "solver_res": 2.142e-11,
+     "independent_res": 2.142e-11
+    }
+   ],
+   "cpu_projection": [
+    {
+     "unit": "s2_bismuth_cpu_opn_light_nev200",
+     "what": "cpu_projection",
+     "bc": "opn",
+     "quark": "light",
+     "nrhs": 16.0,
+     "sinks": 48.0,
+     "proj_ms": 5274.1,
+     "ms_per_rhs": 329.63
+    }
+   ],
+   "tau_gpu_vs_cpu": [
+    {
+     "unit": "s2_bismuth_cpu_opn_light_nev200",
+     "what": "tau_gpu_vs_cpu",
+     "bc": "opn",
+     "quark": "light",
+     "columns": 16.0,
+     "entries": 614400.0,
+     "max_abs_diff": 1.853e-13,
+     "max_abs_tau": 0.272,
+     "rel_to_max": 6.811e-13,
+     "worst_column_rel_frob": 3.085e-11
+    }
+   ],
+   "gpu_solve_only": [
+    {
+     "unit": "s2_bismuth_cpu_opn_light_nev200",
+     "what": "gpu_solve_only",
+     "bc": "opn",
+     "quark": "light",
+     "pass": "cold",
+     "nrhs": 16.0,
+     "wall_ms": 2744.7,
+     "device_ms": 1860.6,
+     "ms_per_rhs_wall": 171.55,
+     "ms_per_rhs_device": 116.29,
+     "iters": 64.0,
+     "restarts": 5.0,
+     "max_true_f64_res": 1.626e-11
+    },
+    {
+     "unit": "s2_bismuth_cpu_opn_light_nev200",
+     "what": "gpu_solve_only",
+     "bc": "opn",
+     "quark": "light",
+     "pass": "warm",
+     "nrhs": 16.0,
+     "wall_ms": 2197.0,
+     "device_ms": 1863.9,
+     "ms_per_rhs_wall": 137.31,
+     "ms_per_rhs_device": 116.5,
+     "iters": 64.0,
+     "restarts": 5.0,
+     "max_true_f64_res": 1.677e-11
+    }
+   ],
+   "solution_gpu_vs_cpu": [
+    {
+     "unit": "s2_bismuth_cpu_opn_light_nev200",
+     "what": "solution_gpu_vs_cpu",
+     "bc": "opn",
+     "quark": "light",
+     "vectors": 16.0,
+     "entries_per_vector": 7962624.0,
+     "max_abs_diff": 7.99e-13,
+     "max_abs_x": 0.00445,
+     "rel_to_max": 1.795e-10,
+     "worst_vector_rel_norm": 3.024e-10
+    }
+   ],
+   "cpu_resources": [
+    {
+     "unit": "s2_bismuth_cpu_opn_light_nev200",
+     "what": "cpu_resources",
+     "bc": "opn",
+     "quark": "light",
+     "vmhwm_mib": 21065.0,
+     "peak_vram_proc_mib": 12164.0,
+     "peak_vram_dev_mib": 12176.0,
+     "gpu_temp_max_c": 56.0,
+     "gpu_power_max_w": 340.0,
+     "gpu_sm_clock_mhz": "202..2887",
+     "cpu_temp_start_c": 34.0,
+     "cpu_temp_max_c": 100.0
+    }
+   ],
+   "host_load": [
+    {
+     "unit": "s2_bismuth_cpu_opn_light_nev200",
+     "what": "host_load",
+     "attempt": 1.0,
+     "wall_s": 109.0,
+     "own_cpu_s": 1762.1,
+     "host_busy_cpu_s": 1796.1,
+     "foreign_cores": 0.31
+    }
+   ]
+  },
+  "per_charm_nev200": {
+   "gauge": [
+    {
+     "unit": "s2_bismuth_cpu_per_charm_nev200",
+     "what": "gauge",
+     "file": "/home/oussama/bismuth-knechtli-em1/cnfg/Em1Per_n1",
+     "dims": "[48, 24, 24, 24]",
+     "load_ms": 629.0,
+     "plaq_file": 1.663766024112415,
+     "plaq_bismuth": 1.663766024112415,
+     "plaq_diff": 0.0,
+     "plaq_per_colour": 0.554589
+    }
+   ],
+   "cpu_setup": [
+    {
+     "unit": "s2_bismuth_cpu_per_charm_nev200",
+     "what": "cpu_setup",
+     "bc": "per",
+     "quark": "charm",
+     "m0": 0.15,
+     "nrhs": 16.0,
+     "threads": 24.0
+    }
+   ],
+   "cpu_solve": [
+    {
+     "unit": "s2_bismuth_cpu_per_charm_nev200",
+     "what": "cpu_solve",
+     "bc": "per",
+     "quark": "charm",
+     "nrhs": 16.0,
+     "solve_ms": 22270.8,
+     "ms_per_rhs": 1391.93,
+     "iters": 56.0,
+     "restarts": 3.0,
+     "solver_res": 1.84e-11,
+     "independent_res": 1.84e-11
+    }
+   ],
+   "cpu_projection": [
+    {
+     "unit": "s2_bismuth_cpu_per_charm_nev200",
+     "what": "cpu_projection",
+     "bc": "per",
+     "quark": "charm",
+     "nrhs": 16.0,
+     "sinks": 48.0,
+     "proj_ms": 5470.7,
+     "ms_per_rhs": 341.92
+    }
+   ],
+   "tau_gpu_vs_cpu": [
+    {
+     "unit": "s2_bismuth_cpu_per_charm_nev200",
+     "what": "tau_gpu_vs_cpu",
+     "bc": "per",
+     "quark": "charm",
+     "columns": 16.0,
+     "entries": 614400.0,
+     "max_abs_diff": 6.078e-14,
+     "max_abs_tau": 0.2462,
+     "rel_to_max": 2.469e-13,
+     "worst_column_rel_frob": 8.705e-12
+    }
+   ],
+   "gpu_solve_only": [
+    {
+     "unit": "s2_bismuth_cpu_per_charm_nev200",
+     "what": "gpu_solve_only",
+     "bc": "per",
+     "quark": "charm",
+     "pass": "cold",
+     "nrhs": 16.0,
+     "wall_ms": 1334.0,
+     "device_ms": 445.0,
+     "ms_per_rhs_wall": 83.38,
+     "ms_per_rhs_device": 27.81,
+     "iters": 8.0,
+     "restarts": 4.0,
+     "max_true_f64_res": 2.812e-11
+    },
+    {
+     "unit": "s2_bismuth_cpu_per_charm_nev200",
+     "what": "gpu_solve_only",
+     "bc": "per",
+     "quark": "charm",
+     "pass": "warm",
+     "nrhs": 16.0,
+     "wall_ms": 777.0,
+     "device_ms": 445.5,
+     "ms_per_rhs_wall": 48.56,
+     "ms_per_rhs_device": 27.84,
+     "iters": 8.0,
+     "restarts": 4.0,
+     "max_true_f64_res": 2.811e-11
+    }
+   ],
+   "solution_gpu_vs_cpu": [
+    {
+     "unit": "s2_bismuth_cpu_per_charm_nev200",
+     "what": "solution_gpu_vs_cpu",
+     "bc": "per",
+     "quark": "charm",
+     "vectors": 16.0,
+     "entries_per_vector": 7962624.0,
+     "max_abs_diff": 4.427e-13,
+     "max_abs_x": 0.003497,
+     "rel_to_max": 1.266e-10,
+     "worst_vector_rel_norm": 9.993e-11
+    }
+   ],
+   "cpu_resources": [
+    {
+     "unit": "s2_bismuth_cpu_per_charm_nev200",
+     "what": "cpu_resources",
+     "bc": "per",
+     "quark": "charm",
+     "vmhwm_mib": 21065.0,
+     "peak_vram_proc_mib": 12164.0,
+     "peak_vram_dev_mib": 12176.0,
+     "gpu_temp_max_c": 53.0,
+     "gpu_power_max_w": 170.8,
+     "gpu_sm_clock_mhz": "202..2880",
+     "cpu_temp_start_c": 34.0,
+     "cpu_temp_max_c": 100.0
+    }
+   ],
+   "host_load": [
+    {
+     "unit": "s2_bismuth_cpu_per_charm_nev200",
+     "what": "host_load",
+     "attempt": 2.0,
+     "wall_s": 64.6,
+     "own_cpu_s": 770.3,
+     "host_busy_cpu_s": 807.7,
+     "foreign_cores": 0.58
+    }
+   ]
+  },
+  "per_light_nev200": {
+   "gauge": [
+    {
+     "unit": "s2_bismuth_cpu_per_light_nev200",
+     "what": "gauge",
+     "file": "/home/oussama/bismuth-knechtli-em1/cnfg/Em1Per_n1",
+     "dims": "[48, 24, 24, 24]",
+     "load_ms": 638.0,
+     "plaq_file": 1.663766024112415,
+     "plaq_bismuth": 1.663766024112415,
+     "plaq_diff": 0.0,
+     "plaq_per_colour": 0.554589
+    }
+   ],
+   "cpu_setup": [
+    {
+     "unit": "s2_bismuth_cpu_per_light_nev200",
+     "what": "cpu_setup",
+     "bc": "per",
+     "quark": "light",
+     "m0": -0.33,
+     "nrhs": 16.0,
+     "threads": 24.0
+    }
+   ],
+   "cpu_solve": [
+    {
+     "unit": "s2_bismuth_cpu_per_light_nev200",
+     "what": "cpu_solve",
+     "bc": "per",
+     "quark": "light",
+     "nrhs": 16.0,
+     "solve_ms": 75016.2,
+     "ms_per_rhs": 4688.51,
+     "iters": 374.0,
+     "restarts": 3.0,
+     "solver_res": 2.336e-11,
+     "independent_res": 2.336e-11
+    }
+   ],
+   "cpu_projection": [
+    {
+     "unit": "s2_bismuth_cpu_per_light_nev200",
+     "what": "cpu_projection",
+     "bc": "per",
+     "quark": "light",
+     "nrhs": 16.0,
+     "sinks": 48.0,
+     "proj_ms": 5438.5,
+     "ms_per_rhs": 339.91
+    }
+   ],
+   "tau_gpu_vs_cpu": [
+    {
+     "unit": "s2_bismuth_cpu_per_light_nev200",
+     "what": "tau_gpu_vs_cpu",
+     "bc": "per",
+     "quark": "light",
+     "columns": 16.0,
+     "entries": 614400.0,
+     "max_abs_diff": 5.373e-13,
+     "max_abs_tau": 0.272,
+     "rel_to_max": 1.975e-12,
+     "worst_column_rel_frob": 6.315e-11
+    }
+   ],
+   "gpu_solve_only": [
+    {
+     "unit": "s2_bismuth_cpu_per_light_nev200",
+     "what": "gpu_solve_only",
+     "bc": "per",
+     "quark": "light",
+     "pass": "cold",
+     "nrhs": 16.0,
+     "wall_ms": 3227.7,
+     "device_ms": 2342.4,
+     "ms_per_rhs_wall": 201.73,
+     "ms_per_rhs_device": 146.4,
+     "iters": 84.0,
+     "restarts": 5.0,
+     "max_true_f64_res": 1.254e-11
+    },
+    {
+     "unit": "s2_bismuth_cpu_per_light_nev200",
+     "what": "gpu_solve_only",
+     "bc": "per",
+     "quark": "light",
+     "pass": "warm",
+     "nrhs": 16.0,
+     "wall_ms": 2627.9,
+     "device_ms": 2297.5,
+     "ms_per_rhs_wall": 164.24,
+     "ms_per_rhs_device": 143.59,
+     "iters": 82.0,
+     "restarts": 5.0,
+     "max_true_f64_res": 1.845e-11
+    }
+   ],
+   "solution_gpu_vs_cpu": [
+    {
+     "unit": "s2_bismuth_cpu_per_light_nev200",
+     "what": "solution_gpu_vs_cpu",
+     "bc": "per",
+     "quark": "light",
+     "vectors": 16.0,
+     "entries_per_vector": 7962624.0,
+     "max_abs_diff": 1.759e-12,
+     "max_abs_x": 0.00445,
+     "rel_to_max": 3.954e-10,
+     "worst_vector_rel_norm": 5.872e-10
+    }
+   ],
+   "cpu_resources": [
+    {
+     "unit": "s2_bismuth_cpu_per_light_nev200",
+     "what": "cpu_resources",
+     "bc": "per",
+     "quark": "light",
+     "vmhwm_mib": 21064.0,
+     "peak_vram_proc_mib": 12164.0,
+     "peak_vram_dev_mib": 12176.0,
+     "gpu_temp_max_c": 58.0,
+     "gpu_power_max_w": 350.6,
+     "gpu_sm_clock_mhz": "202..2887",
+     "cpu_temp_start_c": 36.0,
+     "cpu_temp_max_c": 100.0
+    }
+   ],
+   "host_load": [
+    {
+     "unit": "s2_bismuth_cpu_per_light_nev200",
+     "what": "host_load",
+     "attempt": 1.0,
+     "wall_s": 120.7,
+     "own_cpu_s": 1998.4,
+     "host_busy_cpu_s": 2039.5,
+     "foreign_cores": 0.34
+    }
+   ]
+  }
+ },
+ "openqcd": {
+  "opn_charm_sap": {
+   "sec_per_rhs": 0.747,
+   "save_sec_per_rhs": 0.109,
+   "config_total_sec": 13.7,
+   "status_lines": [
+    "status = 4"
+   ],
+   "mpiexec_wall": "0:14.98",
+   "max_rss_one_process_mib": 272.18359375,
+   "import_errors": []
+  },
+  "opn_light_sap": {
+   "sec_per_rhs": 3.91,
+   "save_sec_per_rhs": 0.109,
+   "config_total_sec": 64.3,
+   "status_lines": [
+    "status = 22"
+   ],
+   "mpiexec_wall": "1:05.73",
+   "max_rss_one_process_mib": 277.93359375,
+   "import_errors": []
+  },
+  "per_charm_sap": {
+   "sec_per_rhs": 0.736,
+   "save_sec_per_rhs": 0.0678,
+   "config_total_sec": 12.9,
+   "status_lines": [
+    "status = 4"
+   ],
+   "mpiexec_wall": "0:13.74",
+   "max_rss_one_process_mib": 276.18359375,
+   "import_errors": []
+  },
+  "per_light_dfl": {
+   "sec_per_rhs": 3.17,
+   "save_sec_per_rhs": 0.0966,
+   "config_total_sec": 52.3,
+   "status_lines": [
+    "ifail=0, status(fgcr4vd)=1, status(gcr4v)=8",
+    "status = 11[1|8]"
+   ],
+   "mpiexec_wall": "2:03.60",
+   "max_rss_one_process_mib": 422.68359375,
+   "import_errors": []
+  },
+  "per_light_sap": {
+   "sec_per_rhs": 4.77,
+   "save_sec_per_rhs": 0.0987,
+   "config_total_sec": 77.9,
+   "status_lines": [
+    "status = 26"
+   ],
+   "mpiexec_wall": "1:19.23",
+   "max_rss_one_process_mib": 277.18359375,
+   "import_errors": []
+  }
+ },
+ "stage3": {
+  "batch6_n800_bismuth": {
+   "kind": "batch6",
+   "n": 800,
+   "engine": "bismuth",
+   "rounds": 3,
+   "round_medians_ms": [
+    27144.246,
+    27086.68,
+    27015.705
+   ],
+   "median_ms": 27086.68,
+   "per_table_ms": 4514.446666666667,
+   "vmhwm_mib_max": 851.1,
+   "fails_vs_mkl": 0,
+   "rel_gt_1e12_no_floor": 6,
+   "foreign_cores_max": 0.19,
+   "max_rel_vs_mkl": 3.432e-12,
+   "max_abs_vs_mkl": 8.132e-19,
+   "entries_checked": 7938,
+   "note": "  "
+  },
+  "batch6_n800_dynamic": {
+   "kind": "batch6",
+   "n": 800,
+   "engine": "dynamic",
+   "rounds": 3,
+   "round_medians_ms": [
+    552.267,
+    552.542,
+    552.615
+   ],
+   "median_ms": 552.542,
+   "per_table_ms": 92.09033333333333,
+   "vmhwm_mib_max": 1114.1,
+   "fails_vs_mkl": 0,
+   "rel_gt_1e12_no_floor": 6,
+   "foreign_cores_max": 0.23,
+   "max_rel_vs_mkl": 4.136e-12,
+   "max_abs_vs_mkl": 8.132e-19,
+   "entries_checked": 7938,
+   "note": "  6g+0c,6g+0c,6g+0c,6g+0c,6g+0c"
+  },
+  "batch6_n800_gpu": {
+   "kind": "batch6",
+   "n": 800,
+   "engine": "gpu",
+   "rounds": 3,
+   "round_medians_ms": [
+    550.17,
+    552.762,
+    552.173
+   ],
+   "median_ms": 552.173,
+   "per_table_ms": 92.02883333333334,
+   "vmhwm_mib_max": 818.5,
+   "fails_vs_mkl": 0,
+   "rel_gt_1e12_no_floor": 6,
+   "foreign_cores_max": 0.17,
+   "max_rel_vs_mkl": 4.136e-12,
+   "max_abs_vs_mkl": 8.132e-19,
+   "entries_checked": 7938,
+   "note": "  "
+  },
+  "batch6_n800_mkl-inner": {
+   "kind": "batch6",
+   "n": 800,
+   "engine": "mkl-inner",
+   "rounds": 3,
+   "round_medians_ms": [
+    864.333,
+    887.842,
+    871.249
+   ],
+   "median_ms": 871.249,
+   "per_table_ms": 145.20816666666667,
+   "vmhwm_mib_max": 992.7,
+   "fails_vs_mkl": 0,
+   "rel_gt_1e12_no_floor": 0,
+   "foreign_cores_max": 1.45,
+   "max_rel_vs_mkl": 0.0,
+   "max_abs_vs_mkl": 0.0,
+   "entries_checked": 7938,
+   "note": "Intel(R) oneAPI Math Kernel Library Version 2025.3-Product Build 20251007 for Intel(R) 64 architecture applications [/home/oussama/.t3/scratch/bismuth-coordinator/persistent/physics/vendor/lib/libmkl_rt.so.2] inner1x24 "
+  },
+  "batch6_n800_REF_mkl-inner": {
+   "rows": [
+    {
+     "unit": "s3_batch6_n800_mkl-inner_r0",
+     "what": "tables",
+     "engine": "mkl-inner",
+     "kind": "batch6",
+     "n": "800",
+     "round": "0",
+     "tables": "6",
+     "reps": "1",
+     "median_ms": "875.393",
+     "per_table_ms": "145.899",
+     "min_ms": "875.393",
+     "samples": "[875.393]",
+     "vmhwm_mib": "991.6",
+     "vmhwm_before_compute_mib": "566.8",
+     "wrote_reference": "1",
+     "entries": "2646",
+     "fails_vs_mkl": "0",
+     "rel_gt_1e-12_no_floor": "0",
+     "nonfinite": "0",
+     "max_rel_vs_mkl": "0.000e0",
+     "max_abs_vs_mkl": "0.000e0",
+     "table_scale": "3.981e-4",
+     "vendor": "Intel(R) oneAPI Math Kernel Library Version 2025.3-Product Build 20251007 for Intel(R) 64 architecture applications [/home/oussama/.t3/scratch/bismuth-coordinator/persistent/physics/vendor/lib/libmkl_rt.so.2]",
+     "mode": "inner1x24",
+     "worker_threads": "24",
+     "vendor_threads": "24"
+    }
+   ]
+  },
+  "batch6_n800_mkl-outer": {
+   "kind": "batch6",
+   "n": 800,
+   "engine": "mkl-outer",
+   "rounds": 3,
+   "round_medians_ms": [
+    583.147,
+    582.161,
+    582.958
+   ],
+   "median_ms": 582.958,
+   "per_table_ms": 97.15966666666667,
+   "vmhwm_mib_max": 1120.9,
+   "fails_vs_mkl": 0,
+   "rel_gt_1e12_no_floor": 9,
+   "foreign_cores_max": 0.31,
+   "max_rel_vs_mkl": 2.404e-12,
+   "max_abs_vs_mkl": 8.132e-19,
+   "entries_checked": 7938,
+   "note": "Intel(R) oneAPI Math Kernel Library Version 2025.3-Product Build 20251007 for Intel(R) 64 architecture applications [/home/oussama/.t3/scratch/bismuth-coordinator/persistent/physics/vendor/lib/libmkl_rt.so.2] outer24x1 "
+  },
+  "batch6_n800_ob-inner": {
+   "kind": "batch6",
+   "n": 800,
+   "engine": "ob-inner",
+   "rounds": 3,
+   "round_medians_ms": [
+    922.072,
+    880.31,
+    907.164
+   ],
+   "median_ms": 907.164,
+   "per_table_ms": 151.194,
+   "vmhwm_mib_max": 987.6,
+   "fails_vs_mkl": 0,
+   "rel_gt_1e12_no_floor": 9,
+   "foreign_cores_max": 0.33,
+   "max_rel_vs_mkl": 3.538e-12,
+   "max_abs_vs_mkl": 5.421e-20,
+   "entries_checked": 7938,
+   "note": "OpenBLAS 0.3.34 NO_LAPACK NO_LAPACKE NO_AFFINITY HASWELL MAX_THREADS=32 [/home/oussama/.local/opt/openblas-0.3.34/lib/libopenblas.so] inner1x24 "
+  },
+  "batch6_n800_ob-outer": {
+   "kind": "batch6",
+   "n": 800,
+   "engine": "ob-outer",
+   "rounds": 3,
+   "round_medians_ms": [
+    629.729,
+    644.644,
+    632.467
+   ],
+   "median_ms": 632.467,
+   "per_table_ms": 105.41116666666666,
+   "vmhwm_mib_max": 1034.9,
+   "fails_vs_mkl": 0,
+   "rel_gt_1e12_no_floor": 15,
+   "foreign_cores_max": 0.28,
+   "max_rel_vs_mkl": 3.914e-12,
+   "max_abs_vs_mkl": 8.132e-19,
+   "entries_checked": 7938,
+   "note": "OpenBLAS 0.3.34 NO_LAPACK NO_LAPACKE NO_AFFINITY HASWELL MAX_THREADS=32 [/home/oussama/.local/opt/openblas-0.3.34/lib/libopenblas.so] outer24x1 "
+  },
+  "single_n1300_bismuth": {
+   "kind": "single",
+   "n": 1300,
+   "engine": "bismuth",
+   "rounds": 3,
+   "round_medians_ms": [
+    251.221,
+    251.094,
+    250.395
+   ],
+   "median_ms": 251.094,
+   "per_table_ms": 251.094,
+   "vmhwm_mib_max": 1059.6,
+   "fails_vs_mkl": 0,
+   "rel_gt_1e12_no_floor": 0,
+   "foreign_cores_max": 0.23,
+   "max_rel_vs_mkl": 9.392e-14,
+   "max_abs_vs_mkl": 1.477e-17,
+   "entries_checked": 1323,
+   "note": "  "
+  },
+  "single_n1300_gpu": {
+   "kind": "single",
+   "n": 1300,
+   "engine": "gpu",
+   "rounds": 3,
+   "round_medians_ms": [
+    271.958,
+    271.637,
+    271.732
+   ],
+   "median_ms": 271.732,
+   "per_table_ms": 271.732,
+   "vmhwm_mib_max": 587.3,
+   "fails_vs_mkl": 0,
+   "rel_gt_1e12_no_floor": 0,
+   "foreign_cores_max": 0.22,
+   "max_rel_vs_mkl": 9.709e-14,
+   "max_abs_vs_mkl": 1.607e-17,
+   "entries_checked": 1323,
+   "note": "  "
+  },
+  "single_n1300_mkl-inner": {
+   "kind": "single",
+   "n": 1300,
+   "engine": "mkl-inner",
+   "rounds": 3,
+   "round_medians_ms": [
+    535.206,
+    525.937,
+    528.069
+   ],
+   "median_ms": 528.069,
+   "per_table_ms": 528.069,
+   "vmhwm_mib_max": 1421.2,
+   "fails_vs_mkl": 0,
+   "rel_gt_1e12_no_floor": 0,
+   "foreign_cores_max": 0.24,
+   "max_rel_vs_mkl": 0.0,
+   "max_abs_vs_mkl": 0.0,
+   "entries_checked": 1323,
+   "note": "Intel(R) oneAPI Math Kernel Library Version 2025.3-Product Build 20251007 for Intel(R) 64 architecture applications [/home/oussama/.t3/scratch/bismuth-coordinator/persistent/physics/vendor/lib/libmkl_rt.so.2] inner1x24 "
+  },
+  "single_n1300_REF_mkl-inner": {
+   "rows": [
+    {
+     "unit": "s3_single_n1300_mkl-inner_r0",
+     "what": "tables",
+     "engine": "mkl-inner",
+     "kind": "single",
+     "n": "1300",
+     "round": "0",
+     "tables": "1",
+     "reps": "1",
+     "median_ms": "570.972",
+     "per_table_ms": "570.972",
+     "min_ms": "570.972",
+     "samples": "[570.972]",
+     "vmhwm_mib": "1420.6",
+     "vmhwm_before_compute_mib": "325.2",
+     "wrote_reference": "1",
+     "entries": "441",
+     "fails_vs_mkl": "0",
+     "rel_gt_1e-12_no_floor": "0",
+     "nonfinite": "0",
+     "max_rel_vs_mkl": "0.000e0",
+     "max_abs_vs_mkl": "0.000e0",
+     "table_scale": "2.126e-3",
+     "vendor": "Intel(R) oneAPI Math Kernel Library Version 2025.3-Product Build 20251007 for Intel(R) 64 architecture applications [/home/oussama/.t3/scratch/bismuth-coordinator/persistent/physics/vendor/lib/libmkl_rt.so.2]",
+     "mode": "inner1x24",
+     "worker_threads": "24",
+     "vendor_threads": "24"
+    }
+   ]
+  },
+  "single_n1300_mkl-outer": {
+   "kind": "single",
+   "n": 1300,
+   "engine": "mkl-outer",
+   "rounds": 3,
+   "round_medians_ms": [
+    338.376,
+    336.988,
+    346.799
+   ],
+   "median_ms": 338.376,
+   "per_table_ms": 338.376,
+   "vmhwm_mib_max": 1588.7,
+   "fails_vs_mkl": 0,
+   "rel_gt_1e12_no_floor": 0,
+   "foreign_cores_max": 0.27,
+   "max_rel_vs_mkl": 1.567e-13,
+   "max_abs_vs_mkl": 1.475e-17,
+   "entries_checked": 1323,
+   "note": "Intel(R) oneAPI Math Kernel Library Version 2025.3-Product Build 20251007 for Intel(R) 64 architecture applications [/home/oussama/.t3/scratch/bismuth-coordinator/persistent/physics/vendor/lib/libmkl_rt.so.2] outer24x1 "
+  },
+  "single_n1300_ob-inner": {
+   "kind": "single",
+   "n": 1300,
+   "engine": "ob-inner",
+   "rounds": 3,
+   "round_medians_ms": [
+    544.277,
+    571.161,
+    535.04
+   ],
+   "median_ms": 544.277,
+   "per_table_ms": 544.277,
+   "vmhwm_mib_max": 1421.5,
+   "fails_vs_mkl": 0,
+   "rel_gt_1e12_no_floor": 0,
+   "foreign_cores_max": 0.52,
+   "max_rel_vs_mkl": 6.141e-14,
+   "max_abs_vs_mkl": 7.298e-18,
+   "entries_checked": 1323,
+   "note": "OpenBLAS 0.3.34 NO_LAPACK NO_LAPACKE NO_AFFINITY HASWELL MAX_THREADS=32 [/home/oussama/.local/opt/openblas-0.3.34/lib/libopenblas.so] inner1x24 "
+  },
+  "single_n1300_ob-outer": {
+   "kind": "single",
+   "n": 1300,
+   "engine": "ob-outer",
+   "rounds": 3,
+   "round_medians_ms": [
+    357.19,
+    375.723,
+    363.787
+   ],
+   "median_ms": 363.787,
+   "per_table_ms": 363.787,
+   "vmhwm_mib_max": 1494.7,
+   "fails_vs_mkl": 0,
+   "rel_gt_1e12_no_floor": 0,
+   "foreign_cores_max": 0.56,
+   "max_rel_vs_mkl": 1.067e-13,
+   "max_abs_vs_mkl": 1.523e-17,
+   "entries_checked": 1323,
+   "note": "OpenBLAS 0.3.34 NO_LAPACK NO_LAPACKE NO_AFFINITY HASWELL MAX_THREADS=32 [/home/oussama/.local/opt/openblas-0.3.34/lib/libopenblas.so] outer24x1 "
+  },
+  "single_n800_bismuth": {
+   "kind": "single",
+   "n": 800,
+   "engine": "bismuth",
+   "rounds": 3,
+   "round_medians_ms": [
+    4525.449,
+    4600.82,
+    4451.242
+   ],
+   "median_ms": 4525.449,
+   "per_table_ms": 4525.449,
+   "vmhwm_mib_max": 408.3,
+   "fails_vs_mkl": 0,
+   "rel_gt_1e12_no_floor": 0,
+   "foreign_cores_max": 0.31,
+   "max_rel_vs_mkl": 6.542e-14,
+   "max_abs_vs_mkl": 3.176e-22,
+   "entries_checked": 1323,
+   "note": "  "
+  },
+  "single_n800_gpu": {
+   "kind": "single",
+   "n": 800,
+   "engine": "gpu",
+   "rounds": 3,
+   "round_medians_ms": [
+    91.271,
+    91.827,
+    91.697
+   ],
+   "median_ms": 91.697,
+   "per_table_ms": 91.697,
+   "vmhwm_mib_max": 378.6,
+   "fails_vs_mkl": 0,
+   "rel_gt_1e12_no_floor": 0,
+   "foreign_cores_max": 0.16,
+   "max_rel_vs_mkl": 1.229e-13,
+   "max_abs_vs_mkl": 3.176e-22,
+   "entries_checked": 1323,
+   "note": "  "
+  },
+  "single_n800_mkl-inner": {
+   "kind": "single",
+   "n": 800,
+   "engine": "mkl-inner",
+   "rounds": 3,
+   "round_medians_ms": [
+    141.919,
+    143.219,
+    141.761
+   ],
+   "median_ms": 141.919,
+   "per_table_ms": 141.919,
+   "vmhwm_mib_max": 548.7,
+   "fails_vs_mkl": 0,
+   "rel_gt_1e12_no_floor": 0,
+   "foreign_cores_max": 0.83,
+   "max_rel_vs_mkl": 0.0,
+   "max_abs_vs_mkl": 0.0,
+   "entries_checked": 1323,
+   "note": "Intel(R) oneAPI Math Kernel Library Version 2025.3-Product Build 20251007 for Intel(R) 64 architecture applications [/home/oussama/.t3/scratch/bismuth-coordinator/persistent/physics/vendor/lib/libmkl_rt.so.2] inner1x24 "
+  },
+  "single_n800_REF_mkl-inner": {
+   "rows": [
+    {
+     "unit": "s3_single_n800_mkl-inner_r0",
+     "what": "tables",
+     "engine": "mkl-inner",
+     "kind": "single",
+     "n": "800",
+     "round": "0",
+     "tables": "1",
+     "reps": "1",
+     "median_ms": "135.877",
+     "per_table_ms": "135.877",
+     "min_ms": "135.877",
+     "samples": "[135.877]",
+     "vmhwm_mib": "547.5",
+     "vmhwm_before_compute_mib": "124.9",
+     "wrote_reference": "1",
+     "dense_check_entries": "6",
+     "dense_check_max_rel": "4.350e-13",
+     "entries": "441",
+     "fails_vs_mkl": "0",
+     "rel_gt_1e-12_no_floor": "0",
+     "nonfinite": "0",
+     "max_rel_vs_mkl": "0.000e0",
+     "max_abs_vs_mkl": "0.000e0",
+     "table_scale": "1.333e-7",
+     "vendor": "Intel(R) oneAPI Math Kernel Library Version 2025.3-Product Build 20251007 for Intel(R) 64 architecture applications [/home/oussama/.t3/scratch/bismuth-coordinator/persistent/physics/vendor/lib/libmkl_rt.so.2]",
+     "mode": "inner1x24",
+     "worker_threads": "24",
+     "vendor_threads": "24"
+    }
+   ]
+  },
+  "single_n800_mkl-outer": {
+   "kind": "single",
+   "n": 800,
+   "engine": "mkl-outer",
+   "rounds": 3,
+   "round_medians_ms": [
+    95.107,
+    96.866,
+    95.638
+   ],
+   "median_ms": 95.638,
+   "per_table_ms": 95.638,
+   "vmhwm_mib_max": 659.0,
+   "fails_vs_mkl": 0,
+   "rel_gt_1e12_no_floor": 0,
+   "foreign_cores_max": 0.97,
+   "max_rel_vs_mkl": 5.558e-14,
+   "max_abs_vs_mkl": 3.044e-22,
+   "entries_checked": 1323,
+   "note": "Intel(R) oneAPI Math Kernel Library Version 2025.3-Product Build 20251007 for Intel(R) 64 architecture applications [/home/oussama/.t3/scratch/bismuth-coordinator/persistent/physics/vendor/lib/libmkl_rt.so.2] outer24x1 "
+  },
+  "single_n800_ob-inner": {
+   "kind": "single",
+   "n": 800,
+   "engine": "ob-inner",
+   "rounds": 3,
+   "round_medians_ms": [
+    149.74,
+    146.185,
+    146.774
+   ],
+   "median_ms": 146.774,
+   "per_table_ms": 146.774,
+   "vmhwm_mib_max": 544.8,
+   "fails_vs_mkl": 0,
+   "rel_gt_1e12_no_floor": 0,
+   "foreign_cores_max": 0.28,
+   "max_rel_vs_mkl": 8.952e-14,
+   "max_abs_vs_mkl": 2.647e-23,
+   "entries_checked": 1323,
+   "note": "OpenBLAS 0.3.34 NO_LAPACK NO_LAPACKE NO_AFFINITY HASWELL MAX_THREADS=32 [/home/oussama/.local/opt/openblas-0.3.34/lib/libopenblas.so] inner1x24 "
+  },
+  "single_n800_ob-outer": {
+   "kind": "single",
+   "n": 800,
+   "engine": "ob-outer",
+   "rounds": 3,
+   "round_medians_ms": [
+    104.532,
+    104.599,
+    103.938
+   ],
+   "median_ms": 104.532,
+   "per_table_ms": 104.532,
+   "vmhwm_mib_max": 591.6,
+   "fails_vs_mkl": 0,
+   "rel_gt_1e12_no_floor": 0,
+   "foreign_cores_max": 0.21,
+   "max_rel_vs_mkl": 7.242e-14,
+   "max_abs_vs_mkl": 3.044e-22,
+   "entries_checked": 1323,
+   "note": "OpenBLAS 0.3.34 NO_LAPACK NO_LAPACKE NO_AFFINITY HASWELL MAX_THREADS=32 [/home/oussama/.local/opt/openblas-0.3.34/lib/libopenblas.so] outer24x1 "
+  }
+ },
+ "host_load": {
+  "s2_bismuth_cpu_opn_charm_nev200": "0.27",
+  "s2_bismuth_cpu_opn_light_nev200": "0.31",
+  "s2_bismuth_cpu_per_charm_nev200": "0.58",
+  "s2_bismuth_cpu_per_light_nev200": "0.34",
+  "s2_openqcd_opn_charm_sap": "0.18",
+  "s2_openqcd_opn_light_sap": "0.32",
+  "s2_openqcd_per_charm_sap": "0.22",
+  "s2_openqcd_per_light_dfl": "0.37",
+  "s2_openqcd_per_light_sap": "0.32",
+  "s3_batch6_n800_bismuth_r1": "0.19",
+  "s3_batch6_n800_bismuth_r2": "0.18",
+  "s3_batch6_n800_bismuth_r3": "0.18",
+  "s3_batch6_n800_dynamic_r1": "0.18",
+  "s3_batch6_n800_dynamic_r2": "0.15",
+  "s3_batch6_n800_dynamic_r3": "0.23",
+  "s3_batch6_n800_gpu_r1": "0.16",
+  "s3_batch6_n800_gpu_r2": "0.16",
+  "s3_batch6_n800_gpu_r3": "0.17",
+  "s3_batch6_n800_mkl-inner_r0": "0.85",
+  "s3_batch6_n800_mkl-inner_r1": "1.24",
+  "s3_batch6_n800_mkl-inner_r2": "1.45",
+  "s3_batch6_n800_mkl-inner_r3": "1.14",
+  "s3_batch6_n800_mkl-outer_r1": "0.31",
+  "s3_batch6_n800_mkl-outer_r2": "0.27",
+  "s3_batch6_n800_mkl-outer_r3": "0.20",
+  "s3_batch6_n800_ob-inner_r1": "0.33",
+  "s3_batch6_n800_ob-inner_r2": "0.18",
+  "s3_batch6_n800_ob-inner_r3": "0.19",
+  "s3_batch6_n800_ob-outer_r1": "0.28",
+  "s3_batch6_n800_ob-outer_r2": "0.26",
+  "s3_batch6_n800_ob-outer_r3": "0.20",
+  "s3_single_n1300_bismuth_r1": "0.23",
+  "s3_single_n1300_bismuth_r2": "0.06",
+  "s3_single_n1300_bismuth_r3": "0.21",
+  "s3_single_n1300_gpu_r1": "0.22",
+  "s3_single_n1300_gpu_r2": "0.21",
+  "s3_single_n1300_gpu_r3": "0.14",
+  "s3_single_n1300_mkl-inner_r0": "0.55",
+  "s3_single_n1300_mkl-inner_r1": "0.15",
+  "s3_single_n1300_mkl-inner_r2": "0.14",
+  "s3_single_n1300_mkl-inner_r3": "0.24",
+  "s3_single_n1300_mkl-outer_r1": "0.25",
+  "s3_single_n1300_mkl-outer_r2": "0.27",
+  "s3_single_n1300_mkl-outer_r3": "0.21",
+  "s3_single_n1300_ob-inner_r1": "0.52",
+  "s3_single_n1300_ob-inner_r2": "0.20",
+  "s3_single_n1300_ob-inner_r3": "0.18",
+  "s3_single_n1300_ob-outer_r1": "0.22",
+  "s3_single_n1300_ob-outer_r2": "0.56",
+  "s3_single_n1300_ob-outer_r3": "0.18",
+  "s3_single_n800_bismuth_r1": "0.17",
+  "s3_single_n800_bismuth_r2": "0.31",
+  "s3_single_n800_bismuth_r3": "0.16",
+  "s3_single_n800_gpu_r1": "0.14",
+  "s3_single_n800_gpu_r2": "0.16",
+  "s3_single_n800_gpu_r3": "0.13",
+  "s3_single_n800_mkl-inner_r0": "0.47",
+  "s3_single_n800_mkl-inner_r1": "0.83",
+  "s3_single_n800_mkl-inner_r2": "0.64",
+  "s3_single_n800_mkl-inner_r3": "0.65",
+  "s3_single_n800_mkl-outer_r1": "0.34",
+  "s3_single_n800_mkl-outer_r2": "0.97",
+  "s3_single_n800_mkl-outer_r3": "0.30",
+  "s3_single_n800_ob-inner_r1": "0.15",
+  "s3_single_n800_ob-inner_r2": "0.21",
+  "s3_single_n800_ob-inner_r3": "0.28",
+  "s3_single_n800_ob-outer_r1": "0.20",
+  "s3_single_n800_ob-outer_r2": "0.21",
+  "s3_single_n800_ob-outer_r3": "0.17"
+ }
+}

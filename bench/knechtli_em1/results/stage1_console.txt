@@ -1,0 +1,47 @@
+== 2026-12-14T11:01:35+01:00 idle check: 1.35 1.16 0.74
+quiet.sh: 11:01:37 load=1.35 busy_cpus=0 []
+== 2026-12-14T11:01:37+01:00 START s1_gpu_per_charm_nev200 load=1.35 1.16 0.74 cpuC=29 gpu[T,MiB,W,%]=39,2,21.35,0 pkg_throttle=1506848
+== 2026-12-14T11:03:34+01:00 END   s1_gpu_per_charm_nev200 rc=0 load=2.56 2.25 1.23 cpuC=35 gpu[T,MiB,W,%]=46,2,70.30,0 pkg_throttle=1506928
+RESULT what=gauge file=/home/oussama/bismuth-knechtli-em1/cnfg/Em1Per_n1 dims=[48, 24, 24, 24] load_ms=624 plaq_file=1.663766024112415 plaq_bismuth=1.663766024112415 plaq_diff=0.000e0 plaq_per_colour=0.554589
+RESULT what=gpu_setup bc=per quark=charm m0=0.15 nev=200 rhs_per_slice=800 op_build_ms=1914 basis_ms=22833 basis_gib=5.93 pinned=true orth_err=1.80e-14 threads=24
+RESULT what=gpu_ctx bc=per quark=charm ctx_setup_ms=238.4
+RESULT what=gpu_slice bc=per quark=charm nev=200 slice_index=0 state=cold t_src=16 rhs=800 wall_ms=44915.3 lib_ms=44915.3 ms_per_rhs=56.144 max_true_f64_res=2.928e-11 tau_max_abs=2.468e-1 sinks_projected=48
+RESULT what=gpu_write t_src=16 write_ms=128 bytes=491520000
+RESULT what=gpu_slice bc=per quark=charm nev=200 slice_index=1 state=warm t_src=24 rhs=800 wall_ms=44782.4 lib_ms=44782.4 ms_per_rhs=55.978 max_true_f64_res=2.919e-11 tau_max_abs=2.467e-1 sinks_projected=48
+RESULT what=gpu_write t_src=24 write_ms=129 bytes=491520000
+RESULT what=g5 bc=per quark=charm pair=16<-16 g5_err=1.080e-12 block_frob=6.948e0
+RESULT what=g5 bc=per quark=charm pair=24<-24 g5_err=1.070e-12 block_frob=6.950e0
+RESULT what=g5 bc=per quark=charm pair=24<-16_vs_16<-24 g5_err=1.045e-8 block_frob=3.651e-4 abs_err_frob=3.817e-12 block_over_source_block=5.255e-5 err_over_source_block=5.494e-13
+RESULT what=gpu_resources bc=per quark=charm vmhwm_mib=9885 peak_vram_proc_mib=12548 peak_vram_dev_mib=12585 gpu_temp_max_c=62 gpu_power_max_w=238.7 gpu_sm_clock_mhz=202..2865 cpu_temp_start_c=29 cpu_temp_max_c=100
+== 2026-12-14T11:03:34+01:00 START s1_gpu_per_light_nev200 load=2.56 2.25 1.23 cpuC=35 gpu[T,MiB,W,%]=47,2,64.41,1 pkg_throttle=1506928
+== 2026-12-14T11:08:39+01:00 END   s1_gpu_per_light_nev200 rc=0 load=1.99 2.50 1.71 cpuC=82 gpu[T,MiB,W,%]=51,2,78.38,0 pkg_throttle=1507033
+RESULT what=gauge file=/home/oussama/bismuth-knechtli-em1/cnfg/Em1Per_n1 dims=[48, 24, 24, 24] load_ms=632 plaq_file=1.663766024112415 plaq_bismuth=1.663766024112415 plaq_diff=0.000e0 plaq_per_colour=0.554589
+RESULT what=gpu_setup bc=per quark=light m0=-0.33 nev=200 rhs_per_slice=800 op_build_ms=1867 basis_ms=22840 basis_gib=5.93 pinned=true orth_err=1.80e-14 threads=24
+RESULT what=gpu_ctx bc=per quark=light ctx_setup_ms=242.1
+RESULT what=gpu_slice bc=per quark=light nev=200 slice_index=0 state=cold t_src=16 rhs=800 wall_ms=138477.2 lib_ms=138477.2 ms_per_rhs=173.096 max_true_f64_res=1.956e-11 tau_max_abs=2.729e-1 sinks_projected=48
+RESULT what=gpu_write t_src=16 write_ms=128 bytes=491520000
+RESULT what=gpu_slice bc=per quark=light nev=200 slice_index=1 state=warm t_src=24 rhs=800 wall_ms=138792.5 lib_ms=138792.5 ms_per_rhs=173.491 max_true_f64_res=1.983e-11 tau_max_abs=2.728e-1 sinks_projected=48
+RESULT what=gpu_write t_src=24 write_ms=126 bytes=491520000
+RESULT what=g5 bc=per quark=light pair=16<-16 g5_err=4.506e-12 block_frob=7.684e0
+RESULT what=g5 bc=per quark=light pair=24<-24 g5_err=4.614e-12 block_frob=7.686e0
+RESULT what=g5 bc=per quark=light pair=24<-16_vs_16<-24 g5_err=2.335e-9 block_frob=1.497e-2 abs_err_frob=3.496e-11 block_over_source_block=1.948e-3 err_over_source_block=4.549e-12
+RESULT what=gpu_resources bc=per quark=light vmhwm_mib=9885 peak_vram_proc_mib=12548 peak_vram_dev_mib=12585 gpu_temp_max_c=70 gpu_power_max_w=354.8 gpu_sm_clock_mhz=210..2865 cpu_temp_start_c=35 cpu_temp_max_c=100
+== 2026-12-14T11:08:42+01:00 START s1_gpu_opn_charm_nev200 load=1.99 2.50 1.71 cpuC=32 gpu[T,MiB,W,%]=47,2,37.20,0 pkg_throttle=1507033
+== 2026-12-14T11:09:54+01:00 END   s1_gpu_opn_charm_nev200 rc=0 load=4.46 3.50 2.14 cpuC=86 gpu[T,MiB,W,%]=46,2,64.03,1 pkg_throttle=1507043
+RESULT what=gauge file=/home/oussama/bismuth-knechtli-em1/cnfg/Em1Opn_n1 dims=[48, 24, 24, 24] load_ms=623 plaq_file=1.646448992801989 plaq_bismuth=1.646448992801989 plaq_diff=0.000e0 plaq_per_colour=0.548816
+RESULT what=gpu_setup bc=opn quark=charm m0=0.15 nev=200 rhs_per_slice=800 op_build_ms=1889 basis_ms=22710 basis_gib=5.93 pinned=true orth_err=1.80e-14 threads=24
+RESULT what=gpu_ctx bc=opn quark=charm ctx_setup_ms=274.2
+RESULT what=gpu_slice bc=opn quark=charm nev=200 slice_index=0 state=cold t_src=16 rhs=800 wall_ms=44933.7 lib_ms=44933.7 ms_per_rhs=56.167 max_true_f64_res=2.904e-11 tau_max_abs=2.468e-1 sinks_projected=48
+RESULT what=gpu_write t_src=16 write_ms=128 bytes=491520000
+RESULT what=g5 bc=opn quark=charm pair=16<-16 g5_err=1.080e-12 block_frob=6.948e0
+RESULT what=gpu_resources bc=opn quark=charm vmhwm_mib=9406 peak_vram_proc_mib=12548 peak_vram_dev_mib=12572 gpu_temp_max_c=60 gpu_power_max_w=236.8 gpu_sm_clock_mhz=210..2865 cpu_temp_start_c=32 cpu_temp_max_c=97
+== 2026-12-14T11:09:57+01:00 START s1_gpu_opn_light_nev200 load=4.46 3.50 2.14 cpuC=32 gpu[T,MiB,W,%]=43,2,32.94,0 pkg_throttle=1507043
+== 2026-12-14T11:12:19+01:00 END   s1_gpu_opn_light_nev200 rc=0 load=2.49 3.64 2.45 cpuC=51 gpu[T,MiB,W,%]=50,2,78.64,0 pkg_throttle=1507121
+RESULT what=gauge file=/home/oussama/bismuth-knechtli-em1/cnfg/Em1Opn_n1 dims=[48, 24, 24, 24] load_ms=619 plaq_file=1.646448992801989 plaq_bismuth=1.646448992801989 plaq_diff=0.000e0 plaq_per_colour=0.548816
+RESULT what=gpu_setup bc=opn quark=light m0=-0.33 nev=200 rhs_per_slice=800 op_build_ms=1821 basis_ms=23033 basis_gib=5.93 pinned=true orth_err=1.80e-14 threads=24
+RESULT what=gpu_ctx bc=opn quark=light ctx_setup_ms=244.8
+RESULT what=gpu_slice bc=opn quark=light nev=200 slice_index=0 state=cold t_src=16 rhs=800 wall_ms=115509.6 lib_ms=115509.6 ms_per_rhs=144.387 max_true_f64_res=1.899e-11 tau_max_abs=2.729e-1 sinks_projected=48
+RESULT what=gpu_write t_src=16 write_ms=128 bytes=491520000
+RESULT what=g5 bc=opn quark=light pair=16<-16 g5_err=2.078e-12 block_frob=7.684e0
+RESULT what=gpu_resources bc=opn quark=light vmhwm_mib=9407 peak_vram_proc_mib=12548 peak_vram_dev_mib=12585 gpu_temp_max_c=69 gpu_power_max_w=353.5 gpu_sm_clock_mhz=210..2865 cpu_temp_start_c=32 cpu_temp_max_c=98
+exit=0

@@ -1,0 +1,97 @@
+--- /home/oussama/bismuth-knechtli-em1/council/candidate_KNECHTLI_BENCH.md	2026-12-14 14:41:47.464526568 +0100
++++ /home/oussama/bismuth-knechtli-em1/council/candidate_r2_KNECHTLI_BENCH.md	2026-12-14 15:42:57.324408622 +0100
+@@ -13,7 +13,7 @@
+ solver is used. For the 441-entry tables, the Bismuth GPU and Intel oneMKL **tie** (91.7 against 95.6 ms, inside this
+ harness's roughly 5% margin). On the real perambulators, **Bismuth's CPU table code is 46–47× slower than oneMKL**. The
+ most likely cause is the exactness safeguard added in commit `2934ee7` (D07b). It re-sums, on one thread, every entry
+-component that has cancelled to almost nothing, and in these tables every one of the 441 entries has such a component
++component that has cancelled to almost nothing. The run did not count how many of the 441 entries trigger it
+ (section 5). Building the tables is about 1% of a fresh run, so the solves decide the total.
+ 
+ ---
+@@ -54,9 +54,9 @@
+ time, which is the right call given those rates, so it measured the same as the GPU alone (552.5 vs 552.2 ms for 6 tables).
+ 
+ For the other table size in the Wuppertal papers, **1,300 × 1,300 (325 modes, generated inputs)**, the order changes:
+-Bismuth CPU 251.1 ms, Bismuth GPU 271.7 ms, oneMKL 338.4 ms, OpenBLAS 363.8 ms per table (all M). These random inputs have
+-no cancelling components, so Bismuth's safeguard never runs (section 5). These 1,300 timings reproduce the earlier
+-HANDOFF record (Bismuth 251.14 ms against oneMKL 337.34 ms), which confirms the harness on data without cancellation.
++Bismuth CPU 251.1 ms, Bismuth GPU 271.7 ms, oneMKL 338.4 ms, OpenBLAS 363.8 ms per table (all M). We do not expect random
++inputs to produce cancelling components, so the safeguard should seldom re-sum anything here (not counted; section 5). These 1,300 timings reproduce the earlier
++HANDOFF record (Bismuth 251.14 ms against oneMKL 337.34 ms), which confirms the harness on random data.
+ 
+ ### Combined end-to-end share (charm, periodic, 288 time pairs)
+ 
+@@ -144,8 +144,9 @@
+   - **One exception:** in the very first run on this machine after the GPU library was rebuilt (the smoke test), the
+     upload took 3.25 s instead of 0.24 s. The likely cause is one-time compilation of the shipped GPU code for this card's
+     architecture, which is then cached; that was not verified.
+-- **The 200-vector basis costs as much as the solves.** On the GPU, the same charm solves without projection take
+-  27.8 ms per equation (Stage 2, M). About half of the 56 ms slice is therefore projection and data movement. Two causes
++- **The 200-vector basis probably costs about as much as the solves (estimate).** On the GPU, the inner solver
++  alone takes 27.8 ms per equation for the same charm solves (Stage 2, M). The other half of the 56 ms slice is
++  source building, odd-site reconstruction, the residual check, projection and data movement. Two causes
+   (estimates, not measured separately):
+   - The basis for all 48 times is 5.93 GiB, above the library's 512 MiB caching limit, so each 127 MiB time slice of
+     vectors is re-sent to the GPU for every batch of 16 equations: about 318 GB per slice.
+@@ -177,7 +178,10 @@
+ 
+ **GPU against CPU (different hardware, M):** the RTX 5080 solved the same 16 sources at 27.8 ms (charm) and 143.6 ms
+ (light, periodic) per equation of GPU time. Counting the host copies of full solution vectors, that is 48.6 ms and
+-164.2 ms. That is 26× (charm) and 22× (light, against openQCD's deflated solver) faster than openQCD on 24 cores. With the
++164.2 ms. Against openQCD on 24 cores (deflated solver for light), the whole GPU call including those copies is 15×
++(charm) and 19× (light) faster. The GPU-time figures alone would give 26× and 22×, but they time only the GPU's inner
++solver: preparing the right-hand side, rebuilding the odd sites, the residual check and the transfers are outside
++that timer, while openQCD's time covers its whole solve. With the
+ full Stage 1 pipeline including projection it is 13× and 18×.
+ 
+ **Checks:**
+@@ -213,27 +217,31 @@
+     Bismuth GPU 1.2e-13, OpenBLAS 7.2e-14.
+   - An independent dense evaluation of 6 entries matched oneMKL to 4.4e-13.
+   - 6-table batch (2,646 entries): 2 entries exceed 1e-12 relative for Bismuth CPU and for the GPU. oneMKL's own other
+-    threading mode has 3, OpenBLAS 3–5; the largest is 4.1e-12. These entries are pure cancellation noise, below
+-    1e-15 of the table's largest entry. With that stated absolute floor, **0 failures for every engine**.
++    threading mode has 3, OpenBLAS 3–5; the largest is 4.1e-12. The harness did not log how large these entries are.
++    Its pass test allows a difference of 1e-12 of the entry plus 1e-15 of the largest entry in the whole 6-table batch
++    (3.98e-4, an absolute allowance of about 4e-19). Under that combined test there are **0 failures for every
++    engine**.
+ - **Peak RAM per process (VmHWM, M).**
+   - Single 800 table: Bismuth CPU 408 MiB, Bismuth GPU 379 MiB (host side), OpenBLAS 592 MiB, oneMKL 659 MiB.
+   - 6-table batch: 851 / 818 / 1,035 / 1,121 MiB.
+   - 1,300 table: Bismuth CPU 1,060 MiB, GPU 587 MiB, OpenBLAS 1,495 MiB, oneMKL 1,589 MiB.
+ - **Why Bismuth CPU is slow on these tables (cause inferred, not profiled).** Profiling was not possible here: `perf` is
+-  locked by the host's `perf_event_paranoid = 4` and `gdb` is not installed. Four facts point to Bismuth's exactness
++  locked by the host's `perf_event_paranoid = 4` and `gdb` is not installed. Three facts and one untested expectation point to Bismuth's exactness
+   safeguard, `verify_cancelled` in `src/complex.rs`, which recomputes any entry component that cancelled below 1e-11 of
+   its bound with an exact sum over all 640,000 products:
+-  1. In every one of these tables, one component (real or imaginary) of each of the 441 entries is more than 10⁸ times
+-     smaller than the largest entry. These correlators are real up to rounding by symmetry, so all 441 qualify.
++  1. We expect symmetry to make one component (real or imaginary) of these entries cancel, which is the case the
++     safeguard re-sums. That was not checked: the run logged neither those components nor how many entries met
++     the safeguard's trigger (a component at most 1e-11 of that entry's own product bound).
+   2. The slow runs are mostly single-threaded: 27 s of wall time used only about 38 s of CPU time, an average of
+      1.4 busy cores out of 24.
+-  3. The random 1,300 inputs have no such components, and there Bismuth CPU is the fastest engine.
++  3. With the random 1,300 inputs, where we expect no such cancellation, Bismuth CPU is the fastest engine.
+   4. The safeguard arrived in commit `2934ee7` (D07b, 13 Dec 20:38), after the measurement HANDOFF quotes as
+      62.5 ms per 800 table (`dcd4b7e`, 13 Dec 16:07, on reconstructed lattice data of the same kind).
+ 
+   The likely conclusion: on real-structured tables, that safeguard turned a table that used to beat oneMKL into one
+-  that is 46× slower. The precision it buys is small here: oneMKL returns rounding noise for those components, and
+-  both answers agree to 1e-12 of each entry's size. Confirming this needs a profile or an A/B build without the
++  that is 46× slower. The precision it buys looks small here: on the single table Bismuth CPU and oneMKL agree to
++  1e-12 of each entry's size (largest difference 6.5e-14), and in the 6-table batch 2 of 2,646 entries differ by
++  more, up to 3.4e-12. The cancelled components themselves were not logged. Confirming this needs a profile or an A/B build without the
+   safeguard. That is a library change and outside this measurement-only run.
+ 
+ ## 6. Resource and accuracy ledger
+@@ -247,7 +255,7 @@
+ | γ₅-Hermiticity, same-slice blocks | 1.1e-12 (charm) to 4.6e-12 (light) |
+ | γ₅-Hermiticity, independent forward/reverse pair | 1.0e-8 / 2.3e-9 relative to the block; 5.5e-13 / 4.5e-12 relative to the source block |
+ | GPU against CPU perambulator entries | ≤ 5.4e-13 absolute; 2.4e-13 to 2.0e-12 relative to the largest entry |
+-| Largest 441-table difference from oneMKL | 1.2e-13 on the single real table; 4.1e-12 on cancellation-noise entries of the batch (0 failures with floor) |
++| Largest 441-table difference from oneMKL | 1.2e-13 on the single real table; 4.1e-12 on 2 to 5 entries of the 6-table batch (0 failures under the harness's combined test, section 5) |
+ | GPU temperature / power | up to 70 °C, 355 W; SM clock up to 2,865 MHz |
+ | CPU temperature | Up to 100 °C during CPU-heavy phases. The package recorded thermal-throttle events in every CPU leg: 350–923 per Bismuth CPU unit and 758–5,138 per openQCD unit. Both codes therefore ran on a thermally limited CPU; openQCD more so. |
+ | Outside load from other tenants | ≤ 0.58 cores in every kept Stage 2 unit and ≤ 0.97 in every kept Stage 3 unit, with one exception. oneMKL's own-thread 6-table batch showed 0.85–1.53 cores in all 11 attempts across its 4 runs (10 over the limit), and no other unit did. That consistency points to an accounting artifact of that run (for example kernel memory work it triggers) rather than other tenants, but it is unresolved. That run is not the reported oneMKL figure. Stage 1 ran before the accounting existed; it finished at 11:12, before the other tenant's CI started (11:15–11:26). |

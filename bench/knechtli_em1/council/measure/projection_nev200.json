@@ -1,0 +1,182 @@
+{
+ "A_gpu_per_charm": {
+  "per_config_s": 2151.7076,
+  "slice_s": 44.7824,
+  "ms_per_rhs": 55.978,
+  "tag": "X = 2.2 s setup + 48 x 44.8 s measured warm slice",
+  "scope": "solve + reconstruct + FP64 residual + V^H X projection to all 48 sinks + transfer"
+ },
+ "A_cpu_per_charm": {
+  "per_config_s": 66579.84000000001,
+  "solve_only_s": 53450.112,
+  "ms_per_rhs": 1391.93,
+  "proj_ms_per_rhs": 341.92,
+  "tag": "X = 38,400 x (1392 ms solve + 341.9 ms projection), rates from 16 measured equations"
+ },
+ "gpu_solve_only_per_charm": {
+  "ms_per_rhs_wall": 48.56,
+  "ms_per_rhs_device": 27.84
+ },
+ "A_gpu_per_light": {
+  "per_config_s": 6664.149099999999,
+  "slice_s": 138.7925,
+  "ms_per_rhs": 173.490625,
+  "tag": "X = 2.1 s setup + 48 x 138.8 s measured warm slice",
+  "scope": "solve + reconstruct + FP64 residual + V^H X projection to all 48 sinks + transfer"
+ },
+ "A_cpu_per_light": {
+  "per_config_s": 193091.328,
+  "solve_only_s": 180038.784,
+  "ms_per_rhs": 4688.51,
+  "proj_ms_per_rhs": 339.91,
+  "tag": "X = 38,400 x (4689 ms solve + 339.9 ms projection), rates from 16 measured equations"
+ },
+ "gpu_solve_only_per_light": {
+  "ms_per_rhs_wall": 164.24,
+  "ms_per_rhs_device": 143.59
+ },
+ "A_gpu_opn_charm": {
+  "per_config_s": 2158.9808,
+  "slice_s": 44.933699999999995,
+  "ms_per_rhs": 56.167125,
+  "tag": "X = 2.2 s setup + 48 x 44.9 s measured cold slice",
+  "scope": "solve + reconstruct + FP64 residual + V^H X projection to all 48 sinks + transfer"
+ },
+ "A_cpu_opn_charm": {
+  "per_config_s": 65640.19200000001,
+  "solve_only_s": 53078.4,
+  "ms_per_rhs": 1382.25,
+  "proj_ms_per_rhs": 327.13,
+  "tag": "X = 38,400 x (1382 ms solve + 327.1 ms projection), rates from 16 measured equations"
+ },
+ "gpu_solve_only_opn_charm": {
+  "ms_per_rhs_wall": 48.25,
+  "ms_per_rhs_device": 27.75
+ },
+ "A_gpu_opn_light": {
+  "per_config_s": 5546.526600000001,
+  "slice_s": 115.5096,
+  "ms_per_rhs": 144.387,
+  "tag": "X = 2.1 s setup + 48 x 115.5 s measured cold slice",
+  "scope": "solve + reconstruct + FP64 residual + V^H X projection to all 48 sinks + transfer"
+ },
+ "A_cpu_opn_light": {
+  "per_config_s": 168211.96799999996,
+  "solve_only_s": 155554.176,
+  "ms_per_rhs": 4050.89,
+  "proj_ms_per_rhs": 329.63,
+  "tag": "X = 38,400 x (4051 ms solve + 329.6 ms projection), rates from 16 measured equations"
+ },
+ "gpu_solve_only_opn_light": {
+  "ms_per_rhs_wall": 137.31,
+  "ms_per_rhs_device": 116.5
+ },
+ "A_openqcd_opn_charm_sap": {
+  "per_config_s": 28684.8,
+  "ms_per_rhs": 747.0,
+  "tag": "X = 38,400 x 747 ms (16 measured equations; solve only, no projection)"
+ },
+ "A_openqcd_opn_light_sap": {
+  "per_config_s": 150144.0,
+  "ms_per_rhs": 3910.0,
+  "tag": "X = 38,400 x 3910 ms (16 measured equations; solve only, no projection)"
+ },
+ "A_openqcd_per_charm_sap": {
+  "per_config_s": 28262.399999999998,
+  "ms_per_rhs": 736.0,
+  "tag": "X = 38,400 x 736 ms (16 measured equations; solve only, no projection)"
+ },
+ "A_openqcd_per_light_dfl": {
+  "per_config_s": 121728.0,
+  "ms_per_rhs": 3170.0,
+  "tag": "X = 38,400 x 3170 ms (16 measured equations; solve only, no projection)"
+ },
+ "A_openqcd_per_light_sap": {
+  "per_config_s": 183167.99999999997,
+  "ms_per_rhs": 4770.0,
+  "tag": "X = 38,400 x 4770 ms (16 measured equations; solve only, no projection)"
+ },
+ "B": {
+  "OpenBLAS_800": {
+   "single_table_ms": 104.532,
+   "single_engine": "ob-outer",
+   "batch_per_table_ms": 105.41116666666666,
+   "batch_engine": "ob-outer",
+   "pairs_1_s": 0.104532,
+   "pairs_48_s": 5.059736,
+   "pairs_288_s": 30.358416
+  },
+  "oneMKL_800": {
+   "single_table_ms": 95.638,
+   "single_engine": "mkl-outer",
+   "batch_per_table_ms": 97.15966666666667,
+   "batch_engine": "mkl-outer",
+   "pairs_1_s": 0.095638,
+   "pairs_48_s": 4.663664,
+   "pairs_288_s": 27.981984
+  },
+  "Bismuth CPU_800": {
+   "single_table_ms": 4525.449,
+   "single_engine": "bismuth",
+   "batch_per_table_ms": 4514.446666666667,
+   "batch_engine": "bismuth",
+   "pairs_1_s": 4.525449,
+   "pairs_48_s": 216.69344,
+   "pairs_288_s": 1300.16064
+  },
+  "Bismuth GPU_800": {
+   "single_table_ms": 91.697,
+   "single_engine": "gpu",
+   "batch_per_table_ms": 92.02883333333334,
+   "batch_engine": "gpu",
+   "pairs_1_s": 0.091697,
+   "pairs_48_s": 4.417384,
+   "pairs_288_s": 26.504304
+  },
+  "Bismuth CPU+GPU_800": {
+   "single_table_ms": null,
+   "single_engine": null,
+   "batch_per_table_ms": 92.09033333333333,
+   "batch_engine": "dynamic",
+   "pairs_1_s": 0.09209033333333333,
+   "pairs_48_s": 4.420336,
+   "pairs_288_s": 26.522016
+  },
+  "OpenBLAS_1300": {
+   "single_table_ms": 363.787,
+   "single_engine": "ob-outer",
+   "batch_per_table_ms": null,
+   "batch_engine": null,
+   "pairs_1_s": 0.36378699999999997,
+   "pairs_48_s": 17.461775999999997,
+   "pairs_288_s": 104.77065599999999
+  },
+  "oneMKL_1300": {
+   "single_table_ms": 338.376,
+   "single_engine": "mkl-outer",
+   "batch_per_table_ms": null,
+   "batch_engine": null,
+   "pairs_1_s": 0.33837599999999995,
+   "pairs_48_s": 16.242048,
+   "pairs_288_s": 97.452288
+  },
+  "Bismuth CPU_1300": {
+   "single_table_ms": 251.094,
+   "single_engine": "bismuth",
+   "batch_per_table_ms": null,
+   "batch_engine": null,
+   "pairs_1_s": 0.251094,
+   "pairs_48_s": 12.052511999999998,
+   "pairs_288_s": 72.315072
+  },
+  "Bismuth GPU_1300": {
+   "single_table_ms": 271.732,
+   "single_engine": "gpu",
+   "batch_per_table_ms": null,
+   "batch_engine": null,
+   "pairs_1_s": 0.27173200000000003,
+   "pairs_48_s": 13.043136000000002,
+   "pairs_288_s": 78.25881600000001
+  }
+ }
+}

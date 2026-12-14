@@ -1,0 +1,83 @@
+== Stage 1 (GPU slices)
+  opn_charm_nev200 t_src=16.0 cold  wall=   44933.7 ms  ms/RHS=56.167 res=2.90e-11
+  opn_charm_nev200 g5 16<-16: 1.08e-12
+  opn_charm_nev200 ctx setup 274.2 ms
+  opn_charm_nev200 VmHWM=9406.0 MiB VRAM(proc)=12548.0 MiB GPU max 60.0 C, CPU max 97.0 C
+  opn_light_nev200 t_src=16.0 cold  wall=  115509.6 ms  ms/RHS=144.387 res=1.90e-11
+  opn_light_nev200 g5 16<-16: 2.08e-12
+  opn_light_nev200 ctx setup 244.8 ms
+  opn_light_nev200 VmHWM=9407.0 MiB VRAM(proc)=12548.0 MiB GPU max 69.0 C, CPU max 98.0 C
+  per_charm_nev200 t_src=16.0 cold  wall=   44915.3 ms  ms/RHS=56.144 res=2.93e-11
+  per_charm_nev200 t_src=24.0 warm  wall=   44782.4 ms  ms/RHS=55.978 res=2.92e-11
+  per_charm_nev200 g5 16<-16: 1.08e-12
+  per_charm_nev200 g5 24<-24: 1.07e-12
+  per_charm_nev200 g5 24<-16_vs_16<-24: 1.04e-08
+  per_charm_nev200 ctx setup 238.4 ms
+  per_charm_nev200 VmHWM=9885.0 MiB VRAM(proc)=12548.0 MiB GPU max 62.0 C, CPU max 100.0 C
+  per_light_nev200 t_src=16.0 cold  wall=  138477.2 ms  ms/RHS=173.096 res=1.96e-11
+  per_light_nev200 t_src=24.0 warm  wall=  138792.5 ms  ms/RHS=173.491 res=1.98e-11
+  per_light_nev200 g5 16<-16: 4.51e-12
+  per_light_nev200 g5 24<-24: 4.61e-12
+  per_light_nev200 g5 24<-16_vs_16<-24: 2.33e-09
+  per_light_nev200 ctx setup 242.1 ms
+  per_light_nev200 VmHWM=9885.0 MiB VRAM(proc)=12548.0 MiB GPU max 70.0 C, CPU max 100.0 C
+== Stage 2 (16-RHS sample)
+  Bismuth CPU opn_charm_nev200 solve 1382.25 ms/RHS res=1.78e-11 iters=56.0
+  Bismuth CPU opn_charm_nev200 projection 327.13 ms/RHS
+  Bismuth GPU opn_charm_nev200 solve-only cold: wall 83.34 device 27.76 ms/RHS res=2.80e-11
+  Bismuth GPU opn_charm_nev200 solve-only warm: wall 48.25 device 27.75 ms/RHS res=2.80e-11
+  tau_gpu_vs_cpu         opn_charm_nev200 max_abs=5.837e-14 rel_to_max=2.371e-13
+  solution_gpu_vs_cpu    opn_charm_nev200 max_abs=4.474e-13 rel_to_max=1.28e-10
+  Bismuth CPU opn_light_nev200 solve 4050.89 ms/RHS res=2.14e-11 iters=313.0
+  Bismuth CPU opn_light_nev200 projection 329.63 ms/RHS
+  Bismuth GPU opn_light_nev200 solve-only cold: wall 171.55 device 116.29 ms/RHS res=1.63e-11
+  Bismuth GPU opn_light_nev200 solve-only warm: wall 137.31 device 116.50 ms/RHS res=1.68e-11
+  tau_gpu_vs_cpu         opn_light_nev200 max_abs=1.853e-13 rel_to_max=6.811e-13
+  solution_gpu_vs_cpu    opn_light_nev200 max_abs=7.99e-13 rel_to_max=1.795e-10
+  Bismuth CPU per_charm_nev200 solve 1391.93 ms/RHS res=1.84e-11 iters=56.0
+  Bismuth CPU per_charm_nev200 projection 341.92 ms/RHS
+  Bismuth GPU per_charm_nev200 solve-only cold: wall 83.38 device 27.81 ms/RHS res=2.81e-11
+  Bismuth GPU per_charm_nev200 solve-only warm: wall 48.56 device 27.84 ms/RHS res=2.81e-11
+  tau_gpu_vs_cpu         per_charm_nev200 max_abs=6.078e-14 rel_to_max=2.469e-13
+  solution_gpu_vs_cpu    per_charm_nev200 max_abs=4.427e-13 rel_to_max=1.266e-10
+  Bismuth CPU per_light_nev200 solve 4688.51 ms/RHS res=2.34e-11 iters=374.0
+  Bismuth CPU per_light_nev200 projection 339.91 ms/RHS
+  Bismuth GPU per_light_nev200 solve-only cold: wall 201.73 device 146.40 ms/RHS res=1.25e-11
+  Bismuth GPU per_light_nev200 solve-only warm: wall 164.24 device 143.59 ms/RHS res=1.85e-11
+  tau_gpu_vs_cpu         per_light_nev200 max_abs=5.373e-13 rel_to_max=1.975e-12
+  solution_gpu_vs_cpu    per_light_nev200 max_abs=1.759e-12 rel_to_max=3.954e-10
+  openQCD opn_charm_sap    0.747 s/RHS  (save 0.109 s/RHS, wall 0:14.98)
+  openQCD opn_light_sap    3.91 s/RHS  (save 0.109 s/RHS, wall 1:05.73)
+  openQCD per_charm_sap    0.736 s/RHS  (save 0.0678 s/RHS, wall 0:13.74)
+  openQCD per_light_dfl    3.17 s/RHS  (save 0.0966 s/RHS, wall 2:03.60)
+  openQCD per_light_sap    4.77 s/RHS  (save 0.0987 s/RHS, wall 1:19.23)
+== Stage 3 (tables)
+  batch6_n800_bismuth          median 27086.680 ms (4514.447/table) rounds=[27144.246, 27086.68, 27015.705] VmHWM=851 MiB fails=0 relgt=6 max_rel=3.43e-12 foreign=0.19
+  batch6_n800_dynamic          median   552.542 ms (  92.090/table) rounds=[552.267, 552.542, 552.615] VmHWM=1114 MiB fails=0 relgt=6 max_rel=4.14e-12 foreign=0.23
+  batch6_n800_gpu              median   552.173 ms (  92.029/table) rounds=[550.17, 552.762, 552.173] VmHWM=818 MiB fails=0 relgt=6 max_rel=4.14e-12 foreign=0.17
+  batch6_n800_mkl-inner        median   871.249 ms ( 145.208/table) rounds=[864.333, 887.842, 871.249] VmHWM=993 MiB fails=0 relgt=0 max_rel=0.00e+00 foreign=1.45
+  batch6_n800_mkl-outer        median   582.958 ms (  97.160/table) rounds=[583.147, 582.161, 582.958] VmHWM=1121 MiB fails=0 relgt=9 max_rel=2.40e-12 foreign=0.31
+  batch6_n800_ob-inner         median   907.164 ms ( 151.194/table) rounds=[922.072, 880.31, 907.164] VmHWM=988 MiB fails=0 relgt=9 max_rel=3.54e-12 foreign=0.33
+  batch6_n800_ob-outer         median   632.467 ms ( 105.411/table) rounds=[629.729, 644.644, 632.467] VmHWM=1035 MiB fails=0 relgt=15 max_rel=3.91e-12 foreign=0.28
+  single_n1300_bismuth         median   251.094 ms ( 251.094/table) rounds=[251.221, 251.094, 250.395] VmHWM=1060 MiB fails=0 relgt=0 max_rel=9.39e-14 foreign=0.23
+  single_n1300_gpu             median   271.732 ms ( 271.732/table) rounds=[271.958, 271.637, 271.732] VmHWM=587 MiB fails=0 relgt=0 max_rel=9.71e-14 foreign=0.22
+  single_n1300_mkl-inner       median   528.069 ms ( 528.069/table) rounds=[535.206, 525.937, 528.069] VmHWM=1421 MiB fails=0 relgt=0 max_rel=0.00e+00 foreign=0.24
+  single_n1300_mkl-outer       median   338.376 ms ( 338.376/table) rounds=[338.376, 336.988, 346.799] VmHWM=1589 MiB fails=0 relgt=0 max_rel=1.57e-13 foreign=0.27
+  single_n1300_ob-inner        median   544.277 ms ( 544.277/table) rounds=[544.277, 571.161, 535.04] VmHWM=1422 MiB fails=0 relgt=0 max_rel=6.14e-14 foreign=0.52
+  single_n1300_ob-outer        median   363.787 ms ( 363.787/table) rounds=[357.19, 375.723, 363.787] VmHWM=1495 MiB fails=0 relgt=0 max_rel=1.07e-13 foreign=0.56
+  single_n800_bismuth          median  4525.449 ms (4525.449/table) rounds=[4525.449, 4600.82, 4451.242] VmHWM=408 MiB fails=0 relgt=0 max_rel=6.54e-14 foreign=0.31
+  single_n800_gpu              median    91.697 ms (  91.697/table) rounds=[91.271, 91.827, 91.697] VmHWM=379 MiB fails=0 relgt=0 max_rel=1.23e-13 foreign=0.16
+  single_n800_mkl-inner        median   141.919 ms ( 141.919/table) rounds=[141.919, 143.219, 141.761] VmHWM=549 MiB fails=0 relgt=0 max_rel=0.00e+00 foreign=0.83
+  single_n800_mkl-outer        median    95.638 ms (  95.638/table) rounds=[95.107, 96.866, 95.638] VmHWM=659 MiB fails=0 relgt=0 max_rel=5.56e-14 foreign=0.97
+  single_n800_ob-inner         median   146.774 ms ( 146.774/table) rounds=[149.74, 146.185, 146.774] VmHWM=545 MiB fails=0 relgt=0 max_rel=8.95e-14 foreign=0.28
+  single_n800_ob-outer         median   104.532 ms ( 104.532/table) rounds=[104.532, 104.599, 103.938] VmHWM=592 MiB fails=0 relgt=0 max_rel=7.24e-14 foreign=0.21
+== outside load per unit (cores)
+  s2_bismuth_cpu_opn_charm_nev200          0.27
+  s2_bismuth_cpu_opn_light_nev200          0.31
+  s2_bismuth_cpu_per_charm_nev200          0.58
+  s2_bismuth_cpu_per_light_nev200          0.34
+  s2_openqcd_opn_charm_sap                 0.18
+  s2_openqcd_opn_light_sap                 0.32
+  s2_openqcd_per_charm_sap                 0.22
+  s2_openqcd_per_light_dfl                 0.37
+  s2_openqcd_per_light_sap                 0.32

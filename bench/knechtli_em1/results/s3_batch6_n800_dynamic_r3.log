@@ -1,0 +1,2 @@
+RESULT what=tables engine=dynamic kind=batch6 n=800 round=3 tables=6 reps=5 median_ms=552.615 per_table_ms=92.103 min_ms=552.247 samples=[553.532,552.247,552.679,552.323,552.615] vmhwm_mib=1113.8 vmhwm_before_compute_mib=566.7 entries=2646 fails_vs_mkl=0 rel_gt_1e-12_no_floor=2 nonfinite=0 max_rel_vs_mkl=4.136e-12 max_abs_vs_mkl=8.132e-19 table_scale=3.981e-4 est_gpu_ms=91.4 est_cpu_ms=4492.4 splits=6g+0c,6g+0c,6g+0c,6g+0c,6g+0c release_rc=0
+RESULT what=host_load unit=s3_batch6_n800_dynamic_r3 attempt=1 wall_s=13.4 own_cpu_s=17.2 host_busy_cpu_s=20.2 foreign_cores=0.23

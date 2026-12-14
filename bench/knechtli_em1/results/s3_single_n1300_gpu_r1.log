@@ -1,0 +1,2 @@
+RESULT what=tables engine=gpu kind=single n=1300 round=1 tables=1 reps=5 median_ms=271.958 per_table_ms=271.958 min_ms=271.783 samples=[271.958,272.889,272.452,271.783,271.789] vmhwm_mib=587.3 vmhwm_before_compute_mib=325.2 entries=441 fails_vs_mkl=0 rel_gt_1e-12_no_floor=0 nonfinite=0 max_rel_vs_mkl=9.709e-14 max_abs_vs_mkl=1.607e-17 table_scale=2.126e-3 release_rc=0
+RESULT what=host_load unit=s3_single_n1300_gpu_r1 attempt=1 wall_s=2.4 own_cpu_s=2.4 host_busy_cpu_s=2.9 foreign_cores=0.22

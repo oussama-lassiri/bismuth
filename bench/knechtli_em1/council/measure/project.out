@@ -1,0 +1,26 @@
+A_gpu_per_charm                35.9 min  X = 2.2 s setup + 48 x 44.8 s measured warm slice  55.978
+A_cpu_per_charm                 18.49 h  X = 38,400 x (1392 ms solve + 341.9 ms projection), rates from 16 measured equations  1391.93
+gpu_solve_only_per_charm                   
+A_gpu_per_light               111.1 min  X = 2.1 s setup + 48 x 138.8 s measured warm slice  173.490625
+A_cpu_per_light                 53.64 h  X = 38,400 x (4689 ms solve + 339.9 ms projection), rates from 16 measured equations  4688.51
+gpu_solve_only_per_light                   
+A_gpu_opn_charm                36.0 min  X = 2.2 s setup + 48 x 44.9 s measured cold slice  56.167125
+A_cpu_opn_charm                 18.23 h  X = 38,400 x (1382 ms solve + 327.1 ms projection), rates from 16 measured equations  1382.25
+gpu_solve_only_opn_charm                   
+A_gpu_opn_light                92.4 min  X = 2.1 s setup + 48 x 115.5 s measured cold slice  144.387
+A_cpu_opn_light                 46.73 h  X = 38,400 x (4051 ms solve + 329.6 ms projection), rates from 16 measured equations  4050.89
+gpu_solve_only_opn_light                   
+A_openqcd_opn_charm_sap          7.97 h  X = 38,400 x 747 ms (16 measured equations; solve only, no projection)  747.0
+A_openqcd_opn_light_sap         41.71 h  X = 38,400 x 3910 ms (16 measured equations; solve only, no projection)  3910.0
+A_openqcd_per_charm_sap          7.85 h  X = 38,400 x 736 ms (16 measured equations; solve only, no projection)  736.0
+A_openqcd_per_light_dfl         33.81 h  X = 38,400 x 3170 ms (16 measured equations; solve only, no projection)  3170.0
+A_openqcd_per_light_sap         50.88 h  X = 38,400 x 4770 ms (16 measured equations; solve only, no projection)  4770.0
+B OpenBLAS_800           1 pair   104.5 ms  48 pairs     5.1 s  288 pairs    30.4 s  (ob-outer/ob-outer)
+B oneMKL_800             1 pair    95.6 ms  48 pairs     4.7 s  288 pairs    28.0 s  (mkl-outer/mkl-outer)
+B Bismuth CPU_800        1 pair  4525.4 ms  48 pairs   3.6 min  288 pairs  21.7 min  (bismuth/bismuth)
+B Bismuth GPU_800        1 pair    91.7 ms  48 pairs     4.4 s  288 pairs    26.5 s  (gpu/gpu)
+B Bismuth CPU+GPU_800    1 pair          -  48 pairs     4.4 s  288 pairs    26.5 s  (None/dynamic)
+B OpenBLAS_1300          1 pair   363.8 ms  48 pairs    17.5 s  288 pairs   104.8 s  (ob-outer/None)
+B oneMKL_1300            1 pair   338.4 ms  48 pairs    16.2 s  288 pairs    97.5 s  (mkl-outer/None)
+B Bismuth CPU_1300       1 pair   251.1 ms  48 pairs    12.1 s  288 pairs    72.3 s  (bismuth/None)
+B Bismuth GPU_1300       1 pair   271.7 ms  48 pairs    13.0 s  288 pairs    78.3 s  (gpu/None)

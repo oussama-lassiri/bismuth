@@ -1,0 +1,7 @@
+RESULT what=gauge file=/home/oussama/bismuth-knechtli-em1/cnfg/Em1Opn_n1 dims=[48, 24, 24, 24] load_ms=623 plaq_file=1.646448992801989 plaq_bismuth=1.646448992801989 plaq_diff=0.000e0 plaq_per_colour=0.548816
+RESULT what=gpu_setup bc=opn quark=charm m0=0.15 nev=200 rhs_per_slice=800 op_build_ms=1889 basis_ms=22710 basis_gib=5.93 pinned=true orth_err=1.80e-14 threads=24
+RESULT what=gpu_ctx bc=opn quark=charm ctx_setup_ms=274.2
+RESULT what=gpu_slice bc=opn quark=charm nev=200 slice_index=0 state=cold t_src=16 rhs=800 wall_ms=44933.7 lib_ms=44933.7 ms_per_rhs=56.167 max_true_f64_res=2.904e-11 tau_max_abs=2.468e-1 sinks_projected=48
+RESULT what=gpu_write t_src=16 write_ms=128 bytes=491520000
+RESULT what=g5 bc=opn quark=charm pair=16<-16 g5_err=1.080e-12 block_frob=6.948e0
+RESULT what=gpu_resources bc=opn quark=charm vmhwm_mib=9406 peak_vram_proc_mib=12548 peak_vram_dev_mib=12572 gpu_temp_max_c=60 gpu_power_max_w=236.8 gpu_sm_clock_mhz=210..2865 cpu_temp_start_c=32 cpu_temp_max_c=97

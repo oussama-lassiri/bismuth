@@ -1,0 +1,1 @@
+RESULT what=tables engine=gpu kind=single n=64 round=3 tables=1 reps=2 median_ms=1.198 per_table_ms=1.198 min_ms=1.187 samples=[1.208,1.187] vmhwm_mib=280.2 vmhwm_before_compute_mib=3.7 entries=441 fails_vs_mkl=0 nonfinite=0 max_rel_vs_mkl=2.182e-13 max_abs_vs_mkl=1.551e-25 table_scale=8.002e-10 release_rc=0

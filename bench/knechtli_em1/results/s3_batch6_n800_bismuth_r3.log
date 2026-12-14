@@ -1,0 +1,2 @@
+RESULT what=tables engine=bismuth kind=batch6 n=800 round=3 tables=6 reps=5 median_ms=27015.705 per_table_ms=4502.617 min_ms=26948.516 samples=[27020.135,27015.705,26948.516,27050.152,27012.161] vmhwm_mib=851.1 vmhwm_before_compute_mib=566.8 entries=2646 fails_vs_mkl=0 rel_gt_1e-12_no_floor=2 nonfinite=0 max_rel_vs_mkl=3.432e-12 max_abs_vs_mkl=8.132e-19 table_scale=3.981e-4 pool_threads=24
+RESULT what=host_load unit=s3_batch6_n800_bismuth_r3 attempt=1 wall_s=162.8 own_cpu_s=223.0 host_busy_cpu_s=252.1 foreign_cores=0.18

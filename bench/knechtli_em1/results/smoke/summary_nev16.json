@@ -1,0 +1,584 @@
+{
+ "stage1": {
+  "per_charm_nev16": {
+   "gauge": [
+    {
+     "unit": "s1_gpu_per_charm_nev16",
+     "what": "gauge",
+     "file": "/home/oussama/bismuth-knechtli-em1/cnfg/Em1Per_n1",
+     "dims": "[48, 24, 24, 24]",
+     "load_ms": 601.0,
+     "plaq_file": 1.663766024112415,
+     "plaq_bismuth": 1.663766024112415,
+     "plaq_diff": 0.0,
+     "plaq_per_colour": 0.554589
+    }
+   ],
+   "gpu_setup": [
+    {
+     "unit": "s1_gpu_per_charm_nev16",
+     "what": "gpu_setup",
+     "bc": "per",
+     "quark": "charm",
+     "m0": 0.15,
+     "nev": 16.0,
+     "rhs_per_slice": 64.0,
+     "op_build_ms": 1841.0,
+     "basis_ms": 439.0,
+     "basis_gib": 0.47,
+     "pinned": "true",
+     "orth_err": 1.8e-14,
+     "threads": 24.0
+    }
+   ],
+   "gpu_ctx": [
+    {
+     "unit": "s1_gpu_per_charm_nev16",
+     "what": "gpu_ctx",
+     "bc": "per",
+     "quark": "charm",
+     "ctx_setup_ms": 3252.1
+    }
+   ],
+   "gpu_slice": [
+    {
+     "unit": "s1_gpu_per_charm_nev16",
+     "what": "gpu_slice",
+     "bc": "per",
+     "quark": "charm",
+     "nev": 16.0,
+     "slice_index": 0.0,
+     "state": "cold",
+     "t_src": 16.0,
+     "rhs": 64.0,
+     "wall_ms": 2489.4,
+     "lib_ms": 2489.4,
+     "ms_per_rhs": 38.896,
+     "max_true_f64_res": 2.812e-11,
+     "tau_max_abs": 0.2464,
+     "sinks_projected": 48.0
+    },
+    {
+     "unit": "s1_gpu_per_charm_nev16",
+     "what": "gpu_slice",
+     "bc": "per",
+     "quark": "charm",
+     "nev": 16.0,
+     "slice_index": 1.0,
+     "state": "warm",
+     "t_src": 24.0,
+     "rhs": 64.0,
+     "wall_ms": 2300.8,
+     "lib_ms": 2300.8,
+     "ms_per_rhs": 35.95,
+     "max_true_f64_res": 2.811e-11,
+     "tau_max_abs": 0.2467,
+     "sinks_projected": 48.0
+    }
+   ],
+   "gpu_write": [
+    {
+     "unit": "s1_gpu_per_charm_nev16",
+     "what": "gpu_write",
+     "t_src": 16.0,
+     "write_ms": 1.0,
+     "bytes": 3145728.0
+    },
+    {
+     "unit": "s1_gpu_per_charm_nev16",
+     "what": "gpu_write",
+     "t_src": 24.0,
+     "write_ms": 1.0,
+     "bytes": 3145728.0
+    }
+   ],
+   "g5": [
+    {
+     "unit": "s1_gpu_per_charm_nev16",
+     "what": "g5",
+     "bc": "per",
+     "quark": "charm",
+     "pair": "16<-16",
+     "g5_err": 3.048e-13
+    },
+    {
+     "unit": "s1_gpu_per_charm_nev16",
+     "what": "g5",
+     "bc": "per",
+     "quark": "charm",
+     "pair": "24<-24",
+     "g5_err": 2.978e-13
+    },
+    {
+     "unit": "s1_gpu_per_charm_nev16",
+     "what": "g5",
+     "bc": "per",
+     "quark": "charm",
+     "pair": "24<-16_vs_16<-24",
+     "g5_err": 1.057e-08
+    }
+   ],
+   "gpu_resources": [
+    {
+     "unit": "s1_gpu_per_charm_nev16",
+     "what": "gpu_resources",
+     "bc": "per",
+     "quark": "charm",
+     "vmhwm_mib": 3481.0,
+     "peak_vram_proc_mib": 12906.0,
+     "peak_vram_dev_mib": 12918.0,
+     "gpu_temp_max_c": 57.0,
+     "gpu_power_max_w": 274.1,
+     "gpu_sm_clock_mhz": "210..2865",
+     "cpu_temp_start_c": 29.0,
+     "cpu_temp_max_c": 88.0
+    }
+   ]
+  }
+ },
+ "stage2": {
+  "per_charm_nev16": {
+   "gauge": [
+    {
+     "unit": "s2_bismuth_cpu_per_charm_nev16",
+     "what": "gauge",
+     "file": "/home/oussama/bismuth-knechtli-em1/cnfg/Em1Per_n1",
+     "dims": "[48, 24, 24, 24]",
+     "load_ms": 632.0,
+     "plaq_file": 1.663766024112415,
+     "plaq_bismuth": 1.663766024112415,
+     "plaq_diff": 0.0,
+     "plaq_per_colour": 0.554589
+    }
+   ],
+   "cpu_setup": [
+    {
+     "unit": "s2_bismuth_cpu_per_charm_nev16",
+     "what": "cpu_setup",
+     "bc": "per",
+     "quark": "charm",
+     "m0": 0.15,
+     "nrhs": 16.0,
+     "threads": 24.0
+    }
+   ],
+   "cpu_solve": [
+    {
+     "unit": "s2_bismuth_cpu_per_charm_nev16",
+     "what": "cpu_solve",
+     "bc": "per",
+     "quark": "charm",
+     "nrhs": 16.0,
+     "solve_ms": 22416.9,
+     "ms_per_rhs": 1401.05,
+     "iters": 56.0,
+     "restarts": 3.0,
+     "solver_res": 1.842e-11,
+     "independent_res": 1.842e-11
+    }
+   ],
+   "cpu_projection": [
+    {
+     "unit": "s2_bismuth_cpu_per_charm_nev16",
+     "what": "cpu_projection",
+     "bc": "per",
+     "quark": "charm",
+     "nrhs": 16.0,
+     "sinks": 48.0,
+     "proj_ms": 1251.7,
+     "ms_per_rhs": 78.23
+    }
+   ],
+   "tau_gpu_vs_cpu": [
+    {
+     "unit": "s2_bismuth_cpu_per_charm_nev16",
+     "what": "tau_gpu_vs_cpu",
+     "bc": "per",
+     "quark": "charm",
+     "columns": 16.0,
+     "entries": 49152.0,
+     "max_abs_diff": 5.058e-14,
+     "max_abs_tau": 0.2462,
+     "rel_to_max": 2.055e-13,
+     "worst_column_rel_frob": 2.467e-12
+    }
+   ],
+   "gpu_solve_only": [
+    {
+     "unit": "s2_bismuth_cpu_per_charm_nev16",
+     "what": "gpu_solve_only",
+     "bc": "per",
+     "quark": "charm",
+     "pass": "cold",
+     "nrhs": 16.0,
+     "wall_ms": 1414.4,
+     "device_ms": 445.0,
+     "ms_per_rhs_wall": 88.4,
+     "ms_per_rhs_device": 27.81,
+     "iters": 8.0,
+     "restarts": 4.0,
+     "max_true_f64_res": 2.811e-11
+    },
+    {
+     "unit": "s2_bismuth_cpu_per_charm_nev16",
+     "what": "gpu_solve_only",
+     "bc": "per",
+     "quark": "charm",
+     "pass": "warm",
+     "nrhs": 16.0,
+     "wall_ms": 790.2,
+     "device_ms": 444.9,
+     "ms_per_rhs_wall": 49.39,
+     "ms_per_rhs_device": 27.8,
+     "iters": 8.0,
+     "restarts": 4.0,
+     "max_true_f64_res": 2.811e-11
+    }
+   ],
+   "solution_gpu_vs_cpu": [
+    {
+     "unit": "s2_bismuth_cpu_per_charm_nev16",
+     "what": "solution_gpu_vs_cpu",
+     "bc": "per",
+     "quark": "charm",
+     "vectors": 16.0,
+     "entries_per_vector": 7962624.0,
+     "max_abs_diff": 4.527e-13,
+     "max_abs_x": 0.003497,
+     "rel_to_max": 1.295e-10,
+     "worst_vector_rel_norm": 9.976e-11
+    }
+   ],
+   "cpu_resources": [
+    {
+     "unit": "s2_bismuth_cpu_per_charm_nev16",
+     "what": "cpu_resources",
+     "bc": "per",
+     "quark": "charm",
+     "vmhwm_mib": 15476.0,
+     "peak_vram_proc_mib": 12164.0,
+     "peak_vram_dev_mib": 12176.0,
+     "gpu_temp_max_c": 53.0,
+     "gpu_power_max_w": 172.6,
+     "gpu_sm_clock_mhz": "210..2887",
+     "cpu_temp_start_c": 39.0,
+     "cpu_temp_max_c": 91.0
+    }
+   ]
+  }
+ },
+ "openqcd": {},
+ "stage3": {
+  "batch6_n64_bismuth": {
+   "kind": "batch6",
+   "n": 64,
+   "engine": "bismuth",
+   "rounds": 3,
+   "round_medians_ms": [
+    170.307,
+    166.235,
+    166.453
+   ],
+   "median_ms": 166.453,
+   "per_table_ms": 27.742166666666666,
+   "vmhwm_mib_max": 28.2,
+   "fails_vs_mkl": 0,
+   "max_rel_vs_mkl": 9.162e-12,
+   "max_abs_vs_mkl": 8.47e-22,
+   "entries_checked": 7938,
+   "note": "  "
+  },
+  "batch6_n64_dynamic": {
+   "kind": "batch6",
+   "n": 64,
+   "engine": "dynamic",
+   "rounds": 3,
+   "round_medians_ms": [
+    7.068,
+    7.07,
+    7.07
+   ],
+   "median_ms": 7.07,
+   "per_table_ms": 1.1783333333333335,
+   "vmhwm_mib_max": 292.9,
+   "fails_vs_mkl": 0,
+   "max_rel_vs_mkl": 1.719e-12,
+   "max_abs_vs_mkl": 4.235e-22,
+   "entries_checked": 7938,
+   "note": "  6g+0c,6g+0c"
+  },
+  "batch6_n64_gpu": {
+   "kind": "batch6",
+   "n": 64,
+   "engine": "gpu",
+   "rounds": 3,
+   "round_medians_ms": [
+    7.018,
+    7.003,
+    7.03
+   ],
+   "median_ms": 7.018,
+   "per_table_ms": 1.1696666666666666,
+   "vmhwm_mib_max": 283.2,
+   "fails_vs_mkl": 0,
+   "max_rel_vs_mkl": 1.719e-12,
+   "max_abs_vs_mkl": 4.235e-22,
+   "entries_checked": 7938,
+   "note": "  "
+  },
+  "batch6_n64_mkl-inner": {
+   "kind": "batch6",
+   "n": 64,
+   "engine": "mkl-inner",
+   "rounds": 3,
+   "round_medians_ms": [
+    21.502,
+    10.384,
+    22.51
+   ],
+   "median_ms": 21.502,
+   "per_table_ms": 3.5836666666666663,
+   "vmhwm_mib_max": 21.5,
+   "fails_vs_mkl": 0,
+   "max_rel_vs_mkl": 0.0,
+   "max_abs_vs_mkl": 0.0,
+   "entries_checked": 7938,
+   "note": "Intel(R) oneAPI Math Kernel Library Version 2025.3-Product Build 20251007 for Intel(R) 64 architecture applications [/home/oussama/.t3/scratch/bismuth-coordinator/persistent/physics/vendor/lib/libmkl_rt.so.2] inner1x24 "
+  },
+  "batch6_n64_REF_mkl-inner": {
+   "rows": [
+    {
+     "unit": "s3_batch6_n64_mkl-inner_r0",
+     "what": "tables",
+     "engine": "mkl-inner",
+     "kind": "batch6",
+     "n": "64",
+     "round": "0",
+     "tables": "6",
+     "reps": "1",
+     "median_ms": "34.164",
+     "per_table_ms": "5.694",
+     "min_ms": "34.164",
+     "samples": "[34.164]",
+     "vmhwm_mib": "21.0",
+     "vmhwm_before_compute_mib": "6.4",
+     "wrote_reference": "1",
+     "entries": "2646",
+     "fails_vs_mkl": "0",
+     "nonfinite": "0",
+     "max_rel_vs_mkl": "0.000e0",
+     "max_abs_vs_mkl": "0.000e0",
+     "table_scale": "2.467e-6",
+     "vendor": "Intel(R) oneAPI Math Kernel Library Version 2025.3-Product Build 20251007 for Intel(R) 64 architecture applications [/home/oussama/.t3/scratch/bismuth-coordinator/persistent/physics/vendor/lib/libmkl_rt.so.2]",
+     "mode": "inner1x24",
+     "worker_threads": "24",
+     "vendor_threads": "24"
+    }
+   ]
+  },
+  "batch6_n64_mkl-outer": {
+   "kind": "batch6",
+   "n": 64,
+   "engine": "mkl-outer",
+   "rounds": 3,
+   "round_medians_ms": [
+    16.051,
+    5.886,
+    19.681
+   ],
+   "median_ms": 16.051,
+   "per_table_ms": 2.6751666666666662,
+   "vmhwm_mib_max": 22.2,
+   "fails_vs_mkl": 0,
+   "max_rel_vs_mkl": 1.166e-12,
+   "max_abs_vs_mkl": 9.029e-25,
+   "entries_checked": 7938,
+   "note": "Intel(R) oneAPI Math Kernel Library Version 2025.3-Product Build 20251007 for Intel(R) 64 architecture applications [/home/oussama/.t3/scratch/bismuth-coordinator/persistent/physics/vendor/lib/libmkl_rt.so.2] outer24x1 "
+  },
+  "batch6_n64_ob-inner": {
+   "kind": "batch6",
+   "n": 64,
+   "engine": "ob-inner",
+   "rounds": 3,
+   "round_medians_ms": [
+    19.995,
+    7.978,
+    7.958
+   ],
+   "median_ms": 7.978,
+   "per_table_ms": 1.3296666666666666,
+   "vmhwm_mib_max": 10.5,
+   "fails_vs_mkl": 0,
+   "max_rel_vs_mkl": 1.676e-12,
+   "max_abs_vs_mkl": 4.235e-22,
+   "entries_checked": 7938,
+   "note": "OpenBLAS 0.3.34 NO_LAPACK NO_LAPACKE NO_AFFINITY HASWELL MAX_THREADS=32 [/home/oussama/.local/opt/openblas-0.3.34/lib/libopenblas.so] inner1x24 "
+  },
+  "batch6_n64_ob-outer": {
+   "kind": "batch6",
+   "n": 64,
+   "engine": "ob-outer",
+   "rounds": 3,
+   "round_medians_ms": [
+    6.682,
+    8.109,
+    22.366
+   ],
+   "median_ms": 8.109,
+   "per_table_ms": 1.3515,
+   "vmhwm_mib_max": 9.8,
+   "fails_vs_mkl": 0,
+   "max_rel_vs_mkl": 5.005e-12,
+   "max_abs_vs_mkl": 5.294e-22,
+   "entries_checked": 7938,
+   "note": "OpenBLAS 0.3.34 NO_LAPACK NO_LAPACKE NO_AFFINITY HASWELL MAX_THREADS=32 [/home/oussama/.local/opt/openblas-0.3.34/lib/libopenblas.so] outer24x1 "
+  },
+  "single_n64_bismuth": {
+   "kind": "single",
+   "n": 64,
+   "engine": "bismuth",
+   "rounds": 3,
+   "round_medians_ms": [
+    7.741,
+    9.35,
+    9.529
+   ],
+   "median_ms": 9.35,
+   "per_table_ms": 9.35,
+   "vmhwm_mib_max": 13.0,
+   "fails_vs_mkl": 0,
+   "max_rel_vs_mkl": 4.931e-13,
+   "max_abs_vs_mkl": 2.311e-25,
+   "entries_checked": 1323,
+   "note": "  "
+  },
+  "single_n64_gpu": {
+   "kind": "single",
+   "n": 64,
+   "engine": "gpu",
+   "rounds": 3,
+   "round_medians_ms": [
+    1.196,
+    1.193,
+    1.198
+   ],
+   "median_ms": 1.196,
+   "per_table_ms": 1.196,
+   "vmhwm_mib_max": 317.4,
+   "fails_vs_mkl": 0,
+   "max_rel_vs_mkl": 2.182e-13,
+   "max_abs_vs_mkl": 1.551e-25,
+   "entries_checked": 1323,
+   "note": "  "
+  },
+  "single_n64_mkl-inner": {
+   "kind": "single",
+   "n": 64,
+   "engine": "mkl-inner",
+   "rounds": 3,
+   "round_medians_ms": [
+    6.931,
+    7.412,
+    6.174
+   ],
+   "median_ms": 6.931,
+   "per_table_ms": 6.931,
+   "vmhwm_mib_max": 18.0,
+   "fails_vs_mkl": 0,
+   "max_rel_vs_mkl": 0.0,
+   "max_abs_vs_mkl": 0.0,
+   "entries_checked": 1323,
+   "note": "Intel(R) oneAPI Math Kernel Library Version 2025.3-Product Build 20251007 for Intel(R) 64 architecture applications [/home/oussama/.t3/scratch/bismuth-coordinator/persistent/physics/vendor/lib/libmkl_rt.so.2] inner1x24 "
+  },
+  "single_n64_REF_mkl-inner": {
+   "rows": [
+    {
+     "unit": "s3_single_n64_mkl-inner_r0",
+     "what": "tables",
+     "engine": "mkl-inner",
+     "kind": "single",
+     "n": "64",
+     "round": "0",
+     "tables": "1",
+     "reps": "1",
+     "median_ms": "7.264",
+     "per_table_ms": "7.264",
+     "min_ms": "7.264",
+     "samples": "[7.264]",
+     "vmhwm_mib": "18.0",
+     "vmhwm_before_compute_mib": "3.7",
+     "wrote_reference": "1",
+     "dense_check_entries": "6",
+     "dense_check_max_rel": "1.847e-14",
+     "entries": "441",
+     "fails_vs_mkl": "0",
+     "nonfinite": "0",
+     "max_rel_vs_mkl": "0.000e0",
+     "max_abs_vs_mkl": "0.000e0",
+     "table_scale": "8.002e-10",
+     "vendor": "Intel(R) oneAPI Math Kernel Library Version 2025.3-Product Build 20251007 for Intel(R) 64 architecture applications [/home/oussama/.t3/scratch/bismuth-coordinator/persistent/physics/vendor/lib/libmkl_rt.so.2]",
+     "mode": "inner1x24",
+     "worker_threads": "24",
+     "vendor_threads": "24"
+    }
+   ]
+  },
+  "single_n64_mkl-outer": {
+   "kind": "single",
+   "n": 64,
+   "engine": "mkl-outer",
+   "rounds": 3,
+   "round_medians_ms": [
+    1.365,
+    3.419,
+    4.67
+   ],
+   "median_ms": 3.419,
+   "per_table_ms": 3.419,
+   "vmhwm_mib_max": 19.2,
+   "fails_vs_mkl": 0,
+   "max_rel_vs_mkl": 3.579e-13,
+   "max_abs_vs_mkl": 2.909e-28,
+   "entries_checked": 1323,
+   "note": "Intel(R) oneAPI Math Kernel Library Version 2025.3-Product Build 20251007 for Intel(R) 64 architecture applications [/home/oussama/.t3/scratch/bismuth-coordinator/persistent/physics/vendor/lib/libmkl_rt.so.2] outer24x1 "
+  },
+  "single_n64_ob-inner": {
+   "kind": "single",
+   "n": 64,
+   "engine": "ob-inner",
+   "rounds": 3,
+   "round_medians_ms": [
+    4.11,
+    1.318,
+    1.289
+   ],
+   "median_ms": 1.318,
+   "per_table_ms": 1.318,
+   "vmhwm_mib_max": 7.5,
+   "fails_vs_mkl": 0,
+   "max_rel_vs_mkl": 2.657e-13,
+   "max_abs_vs_mkl": 5.17e-26,
+   "entries_checked": 1323,
+   "note": "OpenBLAS 0.3.34 NO_LAPACK NO_LAPACKE NO_AFFINITY HASWELL MAX_THREADS=32 [/home/oussama/.local/opt/openblas-0.3.34/lib/libopenblas.so] inner1x24 "
+  },
+  "single_n64_ob-outer": {
+   "kind": "single",
+   "n": 64,
+   "engine": "ob-outer",
+   "rounds": 3,
+   "round_medians_ms": [
+    2.777,
+    4.594,
+    4.518
+   ],
+   "median_ms": 4.518,
+   "per_table_ms": 4.518,
+   "vmhwm_mib_max": 7.0,
+   "fails_vs_mkl": 0,
+   "max_rel_vs_mkl": 4.568e-13,
+   "max_abs_vs_mkl": 2.068e-25,
+   "entries_checked": 1323,
+   "note": "OpenBLAS 0.3.34 NO_LAPACK NO_LAPACKE NO_AFFINITY HASWELL MAX_THREADS=32 [/home/oussama/.local/opt/openblas-0.3.34/lib/libopenblas.so] outer24x1 "
+  }
+ }
+}

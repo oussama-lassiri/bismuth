@@ -1,0 +1,1 @@
+RESULT what=tables engine=gpu kind=batch6 n=64 round=3 tables=6 reps=2 median_ms=7.030 per_table_ms=1.172 min_ms=6.979 samples=[7.081,6.979] vmhwm_mib=283.1 vmhwm_before_compute_mib=6.4 entries=2646 fails_vs_mkl=0 nonfinite=0 max_rel_vs_mkl=1.719e-12 max_abs_vs_mkl=4.235e-22 table_scale=2.467e-6 release_rc=0

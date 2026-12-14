@@ -1,0 +1,1 @@
+RESULT what=tables engine=bismuth kind=batch6 n=64 round=3 tables=6 reps=2 median_ms=166.453 per_table_ms=27.742 min_ms=165.784 samples=[165.784,167.123] vmhwm_mib=21.9 vmhwm_before_compute_mib=6.4 entries=2646 fails_vs_mkl=0 nonfinite=0 max_rel_vs_mkl=9.162e-12 max_abs_vs_mkl=8.470e-22 table_scale=2.467e-6 pool_threads=24

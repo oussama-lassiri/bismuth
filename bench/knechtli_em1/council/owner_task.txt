@@ -1,0 +1,45 @@
+Build and run ONE clean, standalone, end-to-end benchmark (`bench_knechtli_em1`) on this machine that tests `bismuth` (commit `4c86b70`) directly on the **exact scale and pipeline of Professor Francesco Knechtli's 2026 Wuppertal charmonium Em1 study**, and outputs a plain-English report in **`KNECHTLI_BENCH.md`**.
+
+DO NOT modify any core solver/kernel code or any frozen Phase 0 files (`SPEC.md`, `AGENTS.md`, `tests/correctness.rs`, `build.rs`, `src/ffi_openblas.rs`, `scripts/gate.sh`). Treat this strictly as an honest, reproducible measurement run.
+
+---
+
+### BENCHMARK DESIGN (REAL Em1 SCALE, ZERO SHORTCUTS)
+
+Use the exact **`48 × 24³` Em1 lattice** (`663,552` sites, realistic rough thermalized SU(3) gauge config `<P> ≈ 0.555`, `c_sw = 1.769`) exported in exact `openQCD 2.4.3` Type-2 binary format—testing **both** periodic (`bc=3`) and open temporal boundaries (`bc=0`) where supported, and **both** Charm (`m0 = +0.15`) and Light (`m0 = -0.33`) quark masses at stopping tolerance `tol = 1e-10`.
+
+Run these 4 stages cleanly on an idle machine (verify low `loadavg` before starting; record GPU/CPU thermals):
+
+#### Stage 1 — REAL Full Em1 Time Slice on RTX 5080 (`N_ev = 200` -> `800` Full Equations, NOT `N_ev = 16`)
+- Generate 200 orthonormal spatial distillation eigenvectors per time slice (matching Knechtli's `200 × 4 = 800` layout) for a real source/sink time pair (`t_src`, `t_snk`).
+- Run **all 800 equations for a full time slice** (and 2 slices = 1,600 equations for Charm so we get a real forward + reverse `800 × 800` perambulator pair!) end-to-end on the RTX 5080:
+  - Time **cold first-batch setup** AND **warm streaming time** separately.
+  - Include every real step in wall time: RHS prep, solve, odd-site reconstruction, exact full-operator FP64 residual check (`<= 1e-10` for all 800 RHS), on-GPU `Vᴴ X` projection into the real `800 × 800` perambulator matrices, and transfer of compact perambulators.
+  - Record exact **peak system RAM (`VmHWM`)** and **peak GPU VRAM** (`nvidia-smi` / `cudaMemGetInfo`).
+- Also test **Light quarks (`m0 = -0.33`)** for 1 full 800-RHS slice on the RTX 5080 (real measured wall time, not extrapolated from 16 modes).
+
+#### Stage 2 — Fair Head-to-Head Against Real `openQCD 2.4.3` & Bismuth 24-Core CPU (Exact Same Em1 Config)
+- Do NOT wait an hour running 800 CPU equations. Instead, on the **exact same 382 MB Em1 binary gauge file**, mass, and `tol = 1e-10`:
+  - Run **upstream `openQCD 2.4.3` (24 MPI ranks)** on a matched 16-RHS sample (Charm and Light) to get exact measured `ms/RHS` and confirm `import_cnfg` plaquette matches to `< 1e-13`.
+  - Run **Bismuth 24-core CPU (`mRHS-16`)** on the exact same 16-RHS sample so **CPU-vs-CPU** and **GPU-vs-CPU** are reported cleanly on separate lines (NEVER mix hardware speedup with software speedup!).
+  - Cross-check at least one full solution vector (or perambulator entry) between Bismuth GPU and Bismuth CPU to prove `< 1e-12` exact agreement, and verify `γ₅`-Hermiticity of the `800 × 800` perambulators.
+
+#### Stage 3 — Connected Charmonium Table (`21 × 21 = 441` Complex Entries) Fed Directly From Stage 1's Real `800 × 800` Perambulators
+- Feed the **actual `800 × 800` perambulators produced by Stage 1** straight into the 441-entry contraction table (3 rotated fresh-process rounds):
+  - Race **Bismuth CPU (24c)** vs **Intel oneMKL 2025.3 (24c)** vs **OpenBLAS 0.3.34 (24c)** vs **Bismuth RTX 5080 GPU** vs **Bismuth Dynamic CPU+GPU** (for a 6-table batch).
+  - Also include one matched **`1,300 × 1,300`** (`325` modes) contraction row so both sizes from the Wuppertal papers are on the record.
+  - Verify every single one of the 441 complex entries matches Intel oneMKL within `< 1e-12` and record **peak RAM (`VmHWM`)** for every vendor.
+
+#### Stage 4 — Honest Full-Configuration Time Accounting (`KNECHTLI_BENCH.md`)
+Write **`KNECHTLI_BENCH.md`** in crystal-clear **plain English** (zero unexplained jargon) with:
+1. **The Bottom-Line Table (Real Measured 1 Slice -> Full 38,400-RHS Snapshot Projection):**
+   - Break down exact minutes/hours for:
+     - **Step A:** 38,400 Dirac solves + projection into `800 × 800` perambulators (`Charm` and `Light` separately) — `openQCD 2.4.3` (24 CPU cores) vs `Bismuth` (24 CPU cores) vs `Bismuth` (1× RTX 5080).
+     - **Step B:** Building the 441-entry charmonium tables (for 1 time pair and for a realistic set of 48–288 time pairs) — `OpenBLAS` vs `Intel oneMKL` vs `Bismuth CPU` vs `Bismuth RTX 5080`.
+     - **Combined End-to-End Share:** Show clearly what percentage of total time is spent in Step A (Dirac solves) vs Step B (tables), and how much time is saved on **fresh runs** vs **re-analyzing saved perambulators**.
+2. **Resource & Accuracy Ledger:** Peak RAM, peak VRAM, max true 64-bit solver residual, `γ₅`-Hermiticity error, max 441-table difference vs Intel oneMKL, and CPU/GPU thermal notes.
+3. **Mandatory "What This Does NOT Prove Yet" Box (Keep It 100% Honest):**
+
+   Explicitly list: (a) no GPU-vs-GPU race against NVIDIA `QUDA` (missing `cmake`), (b) single-node only (no multi-node MPI), (c) no Arm CPU / Hopper GPU test yet for JUPITER Booster, (d) leaves out eigenvector generation, disconnected diagrams, and glueballs, and (e) tested on synthetic rough thermalized Em1-scale fields rather than Knechtli's private saved ensemble files.
+
+Run `./scripts/gate.sh` afterward to confirm zero regressions on the repo, print the plain-English summary table from `KNECHTLI_BENCH.md`, and stop.
