@@ -1,0 +1,13 @@
+set -eu
+mkdir long-results
+for seed in 378751 751388; do
+ for rep in 0 1; do
+   tags='normal combined'
+   if [ "$rep" = 1 ]; then tags='combined normal';fi
+   for tag in $tags; do
+     f="long-results/$seed.$rep.$tag"
+     bash job "$tag" "$seed" "$f.bin" >"$f.log" 2>&1
+     cmp "$f.bin" "matched/$seed.$rep.original.bin"
+   done
+ done
+done

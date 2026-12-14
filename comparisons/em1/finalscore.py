@@ -20,12 +20,13 @@ def errors(got, expected):
 
 def score(folder):
     files=sorted(Path(folder).glob('*.bin'))
-    assert len(files)==(36 if folder=='replayed' else 12),folder
+    assert len(files)=={'replayed':36,'fresh-results':56,'norm-results':16,'long-results':8,'control-results':20}.get(folder,12),folder
     for p in files:
         case,rep,engine,_=p.name.split('.')
         x=p.read_bytes()
-        if engine in ('isolated','combined','original'):
+        if engine in ('isolated','combined','original','normal'):
             ref='stress/'+case+'.0.profile.bin' if case in ('paired','perturbed') else 'matched/'+case+'.0.original.bin'
+            if folder=='fresh-results':ref=folder+'/'+case+'.0.original.bin'
             assert x==Path(ref).read_bytes(),p
         got=np.frombuffer(x,'<c16')
         count=6 if case=='751388' else 1

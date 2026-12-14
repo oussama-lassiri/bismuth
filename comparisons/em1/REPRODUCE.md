@@ -190,3 +190,10 @@ to summarize. The interrupted run used the narrower original driver. For the
 rejected range scan run bash scanbuild, taskset -c 5-6 python3 -B scanrun.py
 redirected to scans.csv, then python3 scanscore.py. Use a disposable project
 directory at 54fbd45. Frame and solution hashes are in the raw rows.
+
+For the normal exponent experiment, keep refine at a2abe38 and start in verify.
+Run bash normalbuild, bash normalrun, python3 -B fresh.py with comparisons/meson
+on PYTHONPATH, then bash freshrun, bash controlrun, bash longrun and bash revisit.
+Use python3 -B finalscore.py once per results directory (norm-results,
+fresh-results, control-results and long-results). The revisit directory uses
+python3 -B revisitscore.py to retain all seven samples.

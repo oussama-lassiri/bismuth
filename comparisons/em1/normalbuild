@@ -1,0 +1,5 @@
+set -eu
+python3 -B normal.py
+cd normal
+sed 's@d=../verify;@d=..;@' ../tablebuild |bash -s normal 8
+sed -e 's@../work/@../../work/@g;s@../verify/@../@g' ../checkisolated.py | taskset -c 8 python3 -B

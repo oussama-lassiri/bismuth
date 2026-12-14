@@ -1,0 +1,17 @@
+set -eu
+mkdir revisit-results
+for seq in 0 1 2 3 4 5; do
+ case "$seq" in
+  0) tags="original combined normal";;
+  1) tags="normal combined original";;
+  2) tags="normal original combined";;
+  3) tags="combined original normal";;
+  4) tags="combined normal original";;
+  5) tags="original normal combined";;
+ esac
+ for tag in $tags;do
+   f="revisit-results/910075.$seq.$tag"
+   taskset -c 1-4 "$tag"/table/bench_openblas tables --data 910075 --kind single --n 384 --nev 96 --engine bismuth --reps 7 --capture "$f.bin" >"$f.log" 2>&1
+   cmp "$f.bin" fresh-results/910075.0.original.bin
+ done
+done

@@ -1,0 +1,14 @@
+set -eu
+mkdir control-results
+for rep in 0 1 2 3;do
+ case "$rep" in
+  0) tags="normal ob-outer combined mkl-outer original";;
+  1) tags="original mkl-outer combined ob-outer normal";;
+  2) tags="mkl-outer original normal ob-outer combined";;
+  3) tags="combined ob-outer normal original mkl-outer";;
+ esac
+ for tag in $tags;do
+   f="control-results/control.$rep.$tag"
+   bash job "$tag" control "$f.bin" >"$f.log" 2>&1
+ done
+done

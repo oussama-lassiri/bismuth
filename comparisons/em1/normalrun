@@ -1,0 +1,13 @@
+set -eu
+mkdir norm-results
+for seed in perturbed paired 607321 control; do
+ for rep in 0 1; do
+    tags='combined normal'
+    if [ "$rep" = 1 ]; then tags='normal combined';fi
+    for tag in $tags; do
+      f="norm-results/$seed.$rep.$tag"
+      bash job "$tag" "$seed" "$f.bin" >"$f.log" 2>&1
+      cmp "$f.bin" "combined-results/$seed.0.combined.bin"
+    done
+ done
+done

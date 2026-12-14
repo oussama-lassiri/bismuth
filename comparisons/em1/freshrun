@@ -1,0 +1,17 @@
+set -eu
+mkdir fresh-results
+for spec in '260 8054491' '324 7422907' '384 910075' '516 666371';do
+ set -- $spec
+ for rep in 0 1;do
+    tags='combined original mkl-inner normal ob-inner ob-outer mkl-outer'
+    if [ "$rep" = 1 ];then tags='mkl-outer ob-outer ob-inner normal mkl-inner original combined';fi
+    for tag in $tags;do
+        f=fresh-results/$2.$rep.$tag
+        bin=$tag; engine=bismuth
+        case $tag in ob*|mkl*) bin=original; engine=$tag;; esac
+        taskset -c 1-4 "$bin"/table/bench_openblas tables --data "$2" --kind single --n "$1" --nev "$(($1/4))" --engine "$engine" --reps 1 --capture "$f.bin" >"$f.log" 2>&1
+    done
+    cmp fresh-results/$2.$rep.original.bin fresh-results/$2.$rep.combined.bin
+    cmp fresh-results/$2.$rep.original.bin fresh-results/$2.$rep.normal.bin
+ done
+done

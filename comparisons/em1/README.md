@@ -99,3 +99,30 @@ operands of the protected reduction. Keep it outside production. It still needs
 range protection, adversarial within-chunk cancellation, actual propagators,
 holdouts and overhead checks. Carry both outputs through validation. Never
 silently replace the original exact result.
+
+## Exponent extraction trial, keep out of #2
+
+[Comparison-only code](normal.py) extracts the two exponents and handles normal
+finite products with integer masks. Other cases still take the original decoder.
+[Checks](normal-check.log) passed. Every captured Bismuth output matched the
+previous bytes. The trigger-heavy [paired and perturbed cases](normal.csv)
+improved in both orders. The [six-table trial](long.csv) took 9.84 and 8.60 s
+vs 11.82 and 11.29 for the current draft. The same two misses still apply.
+
+[Four new holdouts](fresh.csv) from [fresh.py](fresh.py) all passed for the
+three Bismuth builds. At 260, 324 and 516 the new path was faster than the
+draft in both orders. OpenBLAS still beat the new path on those three sizes.
+The unrelated 384 case appeared slower. [All six order permutations](revisit.csv)
+gave 51.88 vs 51.68 ms using the median of seven warm calls in each process,
+then the median across processes. At 1300 the [four further orders](control-repeat.csv)
+gave 1960 vs 1817 ms and the trial lost three times. This control normally
+runs no exact rechecks. Separate compilation on another core and changing
+load are confounders. Do not attribute that difference to marginal exponent
+costs. Keep the current head until the control has been independently repeated
+with equivalent code placement, quiet cores and the same original gate.
+
+The names original, combined and normal denote ffa60e1, a2abe38 and this
+unpublished experiment respectively. All new references use the same extended
+precision checks and original relative threshold. The 1300 repeat uses the
+outer vendor configurations only. Both were the faster configurations in the
+original comparison. [Input and build hashes](normal.sha256).
