@@ -133,3 +133,48 @@ macro_rules! row_product {
 }
 row_product!(row_product_f32, f32, gemm_f32);
 row_product!(row_product_f64, f64, gemm_f64);
+
+// Aᵀ x and xᵀ A share the ordered-dot kernel. Exercise the last partial group,
+// K partition boundaries, minimum legal extents and untouched output padding.
+macro_rules! dot_products {
+    ($name:ident, $ty:ty, $gemm:ident) => {
+        #[test]
+        fn $name() {
+            for n in [3,4,5,6,7,8,17] {
+                for k in [1,383,384,385,511,512,513,1031] {
+                    let ld = k + 5;
+                    let mut a = vec![<$ty>::NAN; (n-1)*ld+k];
+                    for j in 0..n { for p in 0..k {
+                        a[j*ld+p] = ((3*j+7*p)%13) as $ty - 6.;
+                    }}
+                    for inc in [1,7] {
+                        let mut x = vec![<$ty>::NAN; (k-1)*inc+1];
+                        for p in 0..k { x[p*inc] = (p%5) as $ty - 2.; }
+                        let (tx,ldx) = if inc == 1 { (NoTrans,k) } else { (Trans,inc) };
+                        for beta in [0.,-0.5] {
+                            let old = if beta == 0. { <$ty>::NAN } else { 3. };
+                            let mut want = vec![91.; (n-1)*5+1];
+                            let mut row = want.clone();
+                            let mut col = vec![old; n];
+                            for j in 0..n {
+                                let dot: $ty = (0..k).map(|p| a[j*ld+p]*x[p*inc]).sum();
+                                want[j*5] = 1.25*dot + 3.*beta;
+                                row[j*5] = old;
+                            }
+                            let mut other = row.clone();
+                            bismuth::$gemm(ColMajor,Trans,tx,n,1,k,1.25,&a,ld,&x,ldx,beta,&mut col,n);
+                            let row_tx = if inc == 1 { Trans } else { NoTrans };
+                            bismuth::$gemm(ColMajor,row_tx,NoTrans,1,n,k,1.25,&x,ldx,&a,ld,beta,&mut row,5);
+                            bismuth::$gemm(RowMajor,NoTrans,row_tx,n,1,k,1.25,&a,ld,&x,ldx,beta,&mut other,5);
+                            assert_eq!(row,want);
+                            assert_eq!(other,want);
+                            assert!(col.iter().copied().eq(want.iter().step_by(5).copied()));
+                        }
+                    }
+                }
+            }
+        }
+    };
+}
+dot_products!(ordered_dots_f32, f32, gemm_f32);
+dot_products!(ordered_dots_f64, f64, gemm_f64);
