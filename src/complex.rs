@@ -1628,3 +1628,38 @@ fn streamed_sources_reuse_storage_and_commit_only_after_last_batch() {
     assert!(!meson_compact(n, &sink, &src, &f, &r, &mut work, &mut got, true));
     assert!(got.iter().all(|&z| z == [42., -23.]));
 }
+
+#[test]
+fn meson_reality_requires_exact_adjoint_identities() {
+    use MesonOp::{Cross, Diagonal, Paired};
+    let n = 4;
+    let f: Vec<_> = (0..n*n).map(|k| [k as f64 / 3., (k+1) as f64 / 7.]).collect();
+    let d = [0.2, 0.3, -0.5, -0.9];
+    let h = [[0.1, 0.], [0.3, 0.2], [0.3, -0.2], [0.6, 0.]];
+    for g in [-1., 1.] {
+        let c = if g < 0. { h } else { h.map(|[x, y]| [-y, x]) };
+        let bank = [Diagonal(&d), Paired(&h), Cross(&c)];
+        let mut r = f.clone();
+        for j in 0..n { for i in 0..n {
+            let sign = if (i < n/2) == (j < n/2) { 1. } else { g };
+            let [x, y] = f[j*n+i];
+            r[i*n+j] = [sign*x, -sign*y];
+        }}
+        assert!(real_trace(n, &bank, &bank, &f, &r));
+        let mut out = [[0.; 2]; 9];
+        meson_correlators(n, &bank, &bank, &f, &r, &mut vec![], &mut out);
+        assert!(out.iter().all(|z| z[1] == 0. && z[0].is_finite()));
+        let mut bad = c;
+        bad[1][0] = f64::from_bits(bad[1][0].to_bits() + 1);
+        assert!(!real_trace(n, &bank, &[Cross(&bad)], &f, &r));
+        assert!(!real_trace(n, &[Paired(&[[f64::INFINITY, 0.]; 4])], &bank, &f, &r));
+        r[0][0] = f64::from_bits(1);
+        assert!(!real_trace(n, &bank, &bank, &f, &r));
+    }
+    let one = [Diagonal(&[1., 1.])];
+    let mut out = [[0.; 2]];
+    let mut r = [[0.; 2]; 4];
+    r[0] = [1., 2f64.powi(-90)];
+    meson_correlators(2, &one, &one, &[[1., 0.]; 4], &r, &mut vec![], &mut out);
+    assert_eq!(out[0], [-1., -2f64.powi(-90)]);
+}
