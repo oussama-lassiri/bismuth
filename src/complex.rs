@@ -714,17 +714,14 @@ fn zgemm4m(ta: bool, tb: bool, m: usize, n: usize, k: usize, alpha: f64, a: &[[f
     crate::gemm_f64(Layout::ColMajor, ta_r, tb_r, m, n, k, alpha, &ai, la, &br, lb, 1., &mut ci, m);
     for j in 0..n { for i in 0..m { c[j * ldc + i] = [cr[j * m + i], ci[j * m + i]] } }
 }
-/// Fast stage 1 (private), BLIS order per batch of at most NB `Paired`/`Cross` operators: JC slabs of NC columns, one PC block of the
-/// whole depth h, shared 3M B planes of both banks packed once per JC slab, then IC jobs per (operator, 16 rows of H) pack A once at
-/// depth h and run JR/IR over both row blocks. Each output tile runs the real driver's balanced K groups (at most 384, beta 0, then 1)
-/// in ascending k into a small job-local tile array and the same job combines it at once, storing into its own disjoint slices of the
-/// operator's `dst` (`U = op F` for sinks, `W = (op R)^T` for sources), so no large partial-product scratch exists and no separate
-/// scatter pass runs over cold memory: bit for bit what two serial [`zgemm`] calls give. Returns false, `ops` unspecified, if any
-/// entry read is NaN or above 1e100 (the caller reruns MC1; only uncommitted workspace is touched early, `dst` is rewritten there).
-/// Batches never mix sides (sinks, then sources, original order kept), so each packs only its own bank into two sets of `bp`. With
-/// dense operators on one side only it returns false (general path). Caller: AVX2/FMA, h in 256..=512, h % 8 == 0, so every size here
-/// is small. The shared `bp` (at most about 5.1 MB, excluding views) is freed on return. Each job uses at most 192 KiB of A planes and
-/// a 2.3 KB tile array. The shared thread-local S64 buffer can retain more.
+/// Pack one bank at a time in batches of up to NB non-diagonal operators.
+/// For each depth slab of up to KS and each column slab, share the two
+/// packed propagator halves across the batch. Each job packs up to GP
+/// eight-row panels, evaluates both halves in increasing depth order,
+/// and stores its disjoint output slices directly. The source bank writes
+/// a transpose. An imbalance can select four real products instead of three.
+/// Requires AVX2/FMA and h >= 64. If a bank lacks a dense operator or a
+/// range check fails, the caller discards any partially written workspace.
 fn meson_fast(h: usize, n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forward: &[[f64; 2]], reverse: &[[f64; 2]],
               ops: &mut [[f64; 2]]) -> bool {
     use {std::sync::atomic::{AtomicBool, Ordering::Relaxed}, MesonOp::{Cross, Paired}};
@@ -940,19 +937,28 @@ fn trace_with(s: usize, t: usize, len: usize, u: &[[f64; 2]], w: &[[f64; 2]], ld
 /// every pair is one dot over the `n^2` trace index in chunks of at most 4096 elements,
 /// summed in increasing chunk order. Floating-point results can differ from a single continuous dot.
 ///
-/// For diagonal pairs with a zero imaginary result, a lost component in a propagator sum triggers a check.
-/// The check sums imaginary products of the rounded weighted entries exactly. Other entries still have the
-/// componentwise rounding limits of three-product complex multiplication.
+/// For any operator pair, a sufficiently small finite real or imaginary
+/// component relative to the operand norms triggers a separate check.
+/// This exactly accumulates products of the **rounded** operator outputs
+/// for that component and rounds the trace once. A finite correction
+/// replaces the component, preserving its sign if both values are zero.
+/// Rounding lost during an operator application can still affect the
+/// answer, including a small result produced by cancellation.
 ///
 /// `work` is caller-owned scratch, grown only (never shrunk) to at most `(sink.len() + source.len()) * n^2 + ceil(n^2 / 4096) *
 /// sink.len() * source.len()` elements (16 bytes each); when the fast path below generates `ds` leading sink and `dt` leading
 /// source `Diagonal` operators during the trace instead of storing them, `ds + dt` fewer blocks of `n^2` can suffice. Its contents
 /// on entry and return are unspecified. Empty banks still require valid inputs and leave the output untouched.
 ///
-/// The packed path requires AVX2/FMA, `n` in 512..=1024 divisible by 16 and at least eight operators per bank.
-/// It can run with 4+ threads for compact diagonal banks and 16+ threads otherwise. Shared packed panels
-/// use at most 5.1 MB excluding output views. Each worker uses up to 192 KiB of packed operator planes and
-/// a 2.25 KiB tile buffer. Reusable worker scratch can retain more capacity.
+/// The packed operator path needs AVX2/FMA, at least four workers,
+/// `n >= 128` and at least eight operators per bank. Unsupported bank
+/// layouts or values fall back to the general path. Packed panels, output
+/// views and worker buffers are separate from `work`.
+///
+/// For many triggered components the vector check may also reserve up to
+/// 32 MiB for shared partial sums. Each worker can regenerate up to 16
+/// diagonal blocks of 768 complex values (192 KiB) at a time.
+/// Unavailable shared storage or unsupported inputs use scalar checks.
 ///
 /// # Panics
 /// If `n` is zero or odd, `forward` or `reverse` is not exactly `n * n` long, a `Diagonal` is not `n` long, a `Paired` or
@@ -981,7 +987,7 @@ pub fn meson_correlators(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>],
     grow_meson(work, need);
     let (ops, parts) = work[..need].split_at_mut(ops);
     let big = s.saturating_add(t).saturating_mul(nn) >= 1 << 14; // below this the pool costs more than it saves
-    // MC2b: 16+ threads, both banks >= 8 operators, h in 256..=512 divisible by 8: one packed schedule, any range miss reruns MC1.
+    // MC2b: pack eligible banks. A range miss reruns the general path.
     let fast = wide && s >= 8 && t >= 8 && meson_fast(h, n, sink, source, forward, reverse, ops);
     let use4m_gen = !fast && (imbal_slice(forward) || imbal_slice(reverse)
         || sink.iter().chain(source).any(|op| match *op { Paired(m) | Cross(m) => imbal_slice(m), Diagonal(_) => false }));
