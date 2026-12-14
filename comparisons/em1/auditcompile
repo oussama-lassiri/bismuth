@@ -1,0 +1,2 @@
+set -eu
+sed 's/for tag in group_trial original trial_gpu;/for tag in audit_group audit_base;/;s/ -gencode arch=compute_120,code=sm_120//' gpucompile | bash

@@ -131,7 +131,7 @@ solve checkout, compiles into solver/libbismuth.rlib and uses bash checksolve.
 For the comparison-only GPU plan, run python3 gpu_trial.py ../em/gpu/dirac_gpu.cu trial_gpu
 from verify. It writes the trial file and header only. On CPU compile simulate.cpp
 with g++ -std=c++14 -O2 -Wall -Wextra -pedantic -o bench_openblas. Running that binary
-checks the indexing model. Native CUDA build and execution are outstanding.
+checks the indexing model. See [GPU.md](GPU.md) for the later object builds. Native execution is outstanding.
 
 For the separate reconstruction change, start from the clean solver checkout
 at c840aaaa57e06c9e5993bf85fe5c4dbae03ba94c. In solve run bash ../verify/reusebuild

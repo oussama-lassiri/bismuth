@@ -1,0 +1,14 @@
+set -eu
+cuda=${CUDA_ROOT:-../deps/cuda/local}
+blas=${CUBLAS_INCLUDE:-../deps/cuda/cublas/targets/x86_64-linux/include}
+mkdir -p objects
+"$cuda/bin/nvcc" --version >objects/toolchain.txt
+g++ --version | head -1 >>objects/toolchain.txt
+for tag in group_trial original trial_gpu; do
+    src="$tag/dirac_gpu.cu"
+    if [ "$tag" = original ]; then src=../em/gpu/dirac_gpu.cu; fi
+    taskset -c 8 "$cuda/bin/nvcc" -std=c++17 -O3 -Xcompiler=-fPIC -I"$cuda/include" -I"$cuda/include/cccl" -I"$blas" -I../em/gpu \
+        -gencode arch=compute_90,code=sm_90 -gencode arch=compute_120,code=sm_120 \
+        -c "$src" -o "objects/$tag.o" >"objects/$tag.log" 2>&1
+    sha256sum "$src" "objects/$tag.o"
+done

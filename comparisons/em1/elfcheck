@@ -1,0 +1,8 @@
+set -eu
+dump=${CUOBJDUMP:-../deps/cuda/local/bin/cuobjdump}
+dump=$(realpath "$dump")
+cd objects
+for tag in "$@"; do
+ mkdir -p "$tag"
+ (cd "$tag"; "$dump" --extract-elf all "../$tag.o" >extract.log; sha256sum *.cubin)
+done

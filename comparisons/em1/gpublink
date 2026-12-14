@@ -1,0 +1,10 @@
+set -eu
+# Use a single native CUDA installation and identical flags for all libraries.
+: "${SM:?choose a native SM target supported by the installed toolkit}"
+mkdir native
+for tag in original group_trial audit_base audit_group; do
+    src="$tag/dirac_gpu.cu"
+    if [ "$tag" = original ]; then src=../em/gpu/dirac_gpu.cu; fi
+    mkdir "native/$tag"
+    nvcc -std=c++17 -O3 -Xcompiler=-fPIC -I../em/gpu -arch="sm_$SM" -shared "$src" -lcublas -o "native/$tag/libdirac_gpu.so"
+done

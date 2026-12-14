@@ -60,7 +60,7 @@ bytes. One-slot fallback moves 318,504,960,000 bytes. The 24-slot scenario needs
 3,185,049,600 bytes for basis storage alone. Larger budgets can cause allocation
 pressure. Bytes provide no evidence of time saved or successful GPU execution.
 
-No CUDA compiler or device was available. Keep the change outside production.
+The first schedule check used no CUDA compiler or device. A later [cross-build and grouped download trial](GPU.md) compiled for SM 90 and SM 120. Device testing is still open.
 Measure actual transfer bytes, stream synchronization, free memory and every RHS
 residual before and after the change. Check the original convergence and worst
 perambulator errors for both masses and boundaries. Match QUDA Wilson-clover,
