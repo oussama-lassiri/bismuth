@@ -1,5 +1,25 @@
 # Performance work and open comparisons
 
+## 14 December 2026 · Main integration and acceptance replay
+
+PR #5 merged into main at `ebfb993`. Standalone Cargo and C ABI builds
+passed without a vendor installation. The main audit records which work
+can move independently of the original i9 performance gate.
+
+[Combined draft measurements and reproduction details](main_review/README.md).
+The numerical stack passed 108 release tests. It was 5.72–6.63× faster
+than main on a generated 800 table, with all 441 entries passing the
+1e-12 tolerance. The sampled faster vendor schedules missed one or two
+entries each. The 1300 control kept identical bytes in both run orders.
+The four-source Dirac replay saved about 486 MiB versus main.
+OpenQCD 2.4.3 SAP+GCR led both generated-field orders. Deflation, genuine
+Em1 data and matched GPU and multi-node tests remain open.
+
+[Draft #6](https://github.com/oussama-lassiri/bismuth/pull/6) isolates the
+refinement fix on current main. The patched solver passed all 90 mixed-scale
+holdouts that exposed silent loss of small right-hand sides in main.
+The original i9 performance and complexity checks are pending.
+
 ## 14 December 2026 · Rejected operator-panel regrouping
 
 [Raw samples and decision](em1/PANEL.md). GP=1 lost all four 1300 orders.
