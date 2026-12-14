@@ -108,11 +108,10 @@ struct GpuCtx {
     Z *x = nullptr, *a = nullptr, *bank = nullptr, *part = nullptr, *out = nullptr;
     double *d = nullptr, *pa = nullptr, *px = nullptr, *pr = nullptr;
     int release() {
-        int rc = 0;
+        int rc = 0; cap_n = 0;
         if (st) { cudaError_t e = cudaStreamSynchronize(st); if (e != cudaSuccess && !rc) rc = (int)e; }
         auto fre = [&](auto *&p) { if (p) { cudaError_t e = cudaFree(p); if (e == cudaSuccess) p = nullptr; else if (!rc) rc = (int)e; } };
         fre(x); fre(d); fre(a); fre(bank); fre(out); fre(part); fre(pa); fre(px); fre(pr);
-        if (!rc) cap_n = 0;
         return rc;
     }
     void ensure(int N) {
