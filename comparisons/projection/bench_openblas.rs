@@ -10,9 +10,14 @@ extern "C" {
 
 fn main() {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    let (m,k) = (200usize, 24usize.pow(3)*3);
+    let (m,k) = match args.len() {
+        3 => (200usize, 24usize.pow(3)*3),
+        5 => (args[3].parse().unwrap(),args[4].parse().unwrap()),
+        _ => panic!("width input output [m k]"),
+    };
+    assert!((1..=2048).contains(&m) && (1..=65536).contains(&k));
     let n: usize = args[0].parse().unwrap();
-    assert!(matches!(n,4|64));
+    assert!(matches!(n,1..=5|64));
     let mut file = BufReader::new(std::fs::File::open(&args[1]).unwrap());
     let mut read = |len| (0..len).map(|_| {
         [0.;2].map(|_| {
