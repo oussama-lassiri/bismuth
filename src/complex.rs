@@ -714,17 +714,14 @@ fn zgemm4m(ta: bool, tb: bool, m: usize, n: usize, k: usize, alpha: f64, a: &[[f
     crate::gemm_f64(Layout::ColMajor, ta_r, tb_r, m, n, k, alpha, &ai, la, &br, lb, 1., &mut ci, m);
     for j in 0..n { for i in 0..m { c[j * ldc + i] = [cr[j * m + i], ci[j * m + i]] } }
 }
-/// Fast stage 1 (private), BLIS order per batch of at most NB `Paired`/`Cross` operators: JC slabs of NC columns, one PC block of the
-/// whole depth h, shared 3M B planes of both banks packed once per JC slab, then IC jobs per (operator, 16 rows of H) pack A once at
-/// depth h and run JR/IR over both row blocks. Each output tile runs the real driver's balanced K groups (at most 384, beta 0, then 1)
-/// in ascending k into a small job-local tile array and the same job combines it at once, storing into its own disjoint slices of the
-/// operator's `dst` (`U = op F` for sinks, `W = (op R)^T` for sources), so no large partial-product scratch exists and no separate
-/// scatter pass runs over cold memory: bit for bit what two serial [`zgemm`] calls give. Returns false, `ops` unspecified, if any
-/// entry read is NaN or above 1e100 (the caller reruns MC1; only uncommitted workspace is touched early, `dst` is rewritten there).
-/// Batches never mix sides (sinks, then sources, original order kept), so each packs only its own bank into two sets of `bp`. With
-/// dense operators on one side only it returns false (general path). Caller: AVX2/FMA, h in 256..=512, h % 8 == 0, so every size here
-/// is small. The shared `bp` (at most about 5.1 MB, excluding views) is freed on return. Each job uses at most 192 KiB of A planes and
-/// a 2.3 KB tile array. The shared thread-local S64 buffer can retain more.
+/// Pack one bank at a time in batches of up to NB non-diagonal operators.
+/// For each depth slab of up to KS and each column slab, share the two
+/// packed propagator halves across the batch. Each job packs up to GP
+/// eight-row panels, evaluates both halves in increasing depth order,
+/// and stores its disjoint output slices directly. The source bank writes
+/// a transpose. An imbalance can select four real products instead of three.
+/// Requires AVX2/FMA and h >= 64. If a bank lacks a dense operator or a
+/// range check fails, the caller discards any partially written workspace.
 fn meson_fast(h: usize, n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forward: &[[f64; 2]], reverse: &[[f64; 2]],
               ops: &mut [[f64; 2]]) -> bool {
     use {std::sync::atomic::{AtomicBool, Ordering::Relaxed}, MesonOp::{Cross, Paired}};
@@ -940,19 +937,28 @@ fn trace_with(s: usize, t: usize, len: usize, u: &[[f64; 2]], w: &[[f64; 2]], ld
 /// every pair is one dot over the `n^2` trace index in chunks of at most 4096 elements,
 /// summed in increasing chunk order. Floating-point results can differ from a single continuous dot.
 ///
-/// For diagonal pairs with a zero imaginary result, a lost component in a propagator sum triggers a check.
-/// The check sums imaginary products of the rounded weighted entries exactly. Other entries still have the
-/// componentwise rounding limits of three-product complex multiplication.
+/// For any operator pair, a sufficiently small finite real or imaginary
+/// component relative to the operand norms triggers a separate check.
+/// This exactly accumulates products of the **rounded** operator outputs
+/// for that component and rounds the trace once. A finite correction
+/// replaces the component, preserving its sign if both values are zero.
+/// Rounding lost during an operator application can still affect the
+/// answer, including a small result produced by cancellation.
 ///
 /// `work` is caller-owned scratch, grown only (never shrunk) to at most `(sink.len() + source.len()) * n^2 + ceil(n^2 / 4096) *
 /// sink.len() * source.len()` elements (16 bytes each); when the fast path below generates `ds` leading sink and `dt` leading
 /// source `Diagonal` operators during the trace instead of storing them, `ds + dt` fewer blocks of `n^2` can suffice. Its contents
 /// on entry and return are unspecified. Empty banks still require valid inputs and leave the output untouched.
 ///
-/// The packed path requires AVX2/FMA, `n` in 512..=1024 divisible by 16 and at least eight operators per bank.
-/// It can run with 4+ threads for compact diagonal banks and 16+ threads otherwise. Shared packed panels
-/// use at most 5.1 MB excluding output views. Each worker uses up to 192 KiB of packed operator planes and
-/// a 2.25 KiB tile buffer. Reusable worker scratch can retain more capacity.
+/// The packed operator path needs AVX2/FMA, at least four workers,
+/// `n >= 128` and at least eight operators per bank. Unsupported bank
+/// layouts or values fall back to the general path. Packed panels, output
+/// views and worker buffers are separate from `work`.
+///
+/// For many triggered components the vector check may also reserve up to
+/// 32 MiB for shared partial sums. Each worker can regenerate up to 16
+/// diagonal blocks of 768 complex values (192 KiB) at a time.
+/// Unavailable shared storage or unsupported inputs use scalar checks.
 ///
 /// # Panics
 /// If `n` is zero or odd, `forward` or `reverse` is not exactly `n * n` long, a `Diagonal` is not `n` long, a `Paired` or
@@ -981,7 +987,7 @@ pub fn meson_correlators(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>],
     grow_meson(work, need);
     let (ops, parts) = work[..need].split_at_mut(ops);
     let big = s.saturating_add(t).saturating_mul(nn) >= 1 << 14; // below this the pool costs more than it saves
-    // MC2b: 16+ threads, both banks >= 8 operators, h in 256..=512 divisible by 8: one packed schedule, any range miss reruns MC1.
+    // MC2b: pack eligible banks. A range miss reruns the general path.
     let fast = wide && s >= 8 && t >= 8 && meson_fast(h, n, sink, source, forward, reverse, ops);
     let use4m_gen = !fast && (imbal_slice(forward) || imbal_slice(reverse)
         || sink.iter().chain(source).any(|op| match *op { Paired(m) | Cross(m) => imbal_slice(m), Diagonal(_) => false }));
@@ -1017,6 +1023,136 @@ pub fn meson_correlators(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>],
     })).collect();
     verify_cancelled(n, sink, source, forward, reverse, ops, 0, 0, &norms, out);
 }
+const TRACE_TILE: usize = 768; // 1536 products, each digit contribution <= 2^52 in magnitude
+fn trace_bounds(a: &[[f64; 2]]) -> (i32,i32) {
+    let (mut lo, mut hi) = (2047,0);
+    for &v in a.as_flattened() {
+        let r = v.abs().to_bits();
+        let e = (r >> 52) as i32;
+        if r != 0 { lo = lo.min(e); }
+        hi = hi.max(e);
+    }
+    if lo == 0 || hi == 2047 { (-4096,4096) } // nonfinite or subnormal, use original products
+    else if hi == 0 { (0,0) }
+    else { (lo-1023,hi-1023) }
+}
+
+/// A tile's exact product sum is sum(d[k] * 2^(e-52*(k+1))).
+/// Each signed word splits into two exactly representable binary64 terms.
+#[derive(Clone, Copy, Default)]
+struct TraceDigits { e: i32, d: [i64; 4] }
+impl TraceDigits {
+    fn terms(&self) -> impl Iterator<Item=(f64,f64)> + '_ {
+        self.d.iter().enumerate().flat_map(|(k, &v)| {
+            let p = self.e - 52 * (k as i32 + 1);
+            let pow = |b: i32| f64::from_bits(((b + 1023) as u64) << 52);
+            [(v as u32 as f64, pow(p)), ((v >> 32) as f64, pow(p + 32))]
+        })
+    }
+}
+
+/// Subtract the center bits modulo 2^64. Each of at most 1536 real
+/// products contributes at most 2^52 units to a grid (two half-grid
+/// remainders), so the unbiased signed total fits in i64.
+///
+/// # Safety
+/// AVX2/FMA, nearest rounding. Equal even lengths <=768. With e four
+/// above the sum of maximum unbiased exponents, the combined spread must
+/// be <=48 (<=100 with WIDE). All inputs are normal or zero and -800 <= e <= 900.
+#[inline(never)]
+#[target_feature(enable = "avx2,fma")]
+unsafe fn bismuth_ukr_f64_4x1_trace<const WIDE:bool>(a: &[[f64;2]], b: &[[f64;2]], e: i32, imag: bool) -> TraceDigits {
+    use core::arch::x86_64::*;
+    let center = |p: i32| (((p + 1023) as i64) << 52) + (1 << 51);
+    let bias = |p: i32| _mm256_set1_pd(f64::from_bits(center(p) as u64));
+    let (h,m,l) = (bias(e), bias(e-52), bias(e-104));
+    let (mut x,mut y,mut z) = (_mm256_setzero_si256(),_mm256_setzero_si256(),_mm256_setzero_si256());
+    let mut bottom = _mm256_setzero_si256();
+    let last = bias(e-156);
+    for (u,w) in a.chunks_exact(2).zip(b.chunks_exact(2)) {
+        // SAFETY: two adjacent complex entries hold four doubles each load.
+        let (s,t) = unsafe { (_mm256_loadu_pd(u.as_ptr().cast()), _mm256_loadu_pd(w.as_ptr().cast())) };
+        let t = if imag { _mm256_permute_pd::<5>(t) } else { _mm256_xor_pd(t,_mm256_set_pd(-0.,0.,-0.,0.)) };
+        // Exact xy = p+q. Adding a center rounds to its grid. Subtracting
+        // it and the resulting high part is exact (Sterbenz). The tails
+        // of p and q lie on the middle and low grids respectively for
+        // spread <=48. WIDE adds one grid to each (52 extra bits).
+        let p = _mm256_mul_pd(s,t);
+        let q = _mm256_fmsub_pd(s,t,p);
+        let hi = _mm256_add_pd(h,p);
+        let r = _mm256_sub_pd(p,_mm256_sub_pd(hi,h));
+        let a1 = _mm256_add_pd(m,r);
+        let a2 = _mm256_add_pd(m,q);
+        let rem = _mm256_sub_pd(q,_mm256_sub_pd(a2,m));
+        let lo = _mm256_add_pd(l,rem);
+        if WIDE {
+            let lo1 = _mm256_add_pd(l,_mm256_sub_pd(r,_mm256_sub_pd(a1,m)));
+            let tail = _mm256_add_pd(last,_mm256_sub_pd(rem,_mm256_sub_pd(lo,l)));
+            z = _mm256_add_epi64(z,_mm256_castpd_si256(lo1));
+            bottom = _mm256_add_epi64(bottom,_mm256_castpd_si256(tail));
+        }
+        x = _mm256_add_epi64(x,_mm256_castpd_si256(hi));
+        y = _mm256_add_epi64(y,_mm256_add_epi64(_mm256_castpd_si256(a1),_mm256_castpd_si256(a2)));
+        z = _mm256_add_epi64(z,_mm256_castpd_si256(lo));
+    }
+    let sum = |v: __m256i, c: i64| {
+        // SAFETY: four integer lanes, no alignment needed for a value cast.
+        let lanes = unsafe { core::mem::transmute::<__m256i,[i64;4]>(v) };
+        let total = lanes.into_iter().fold(0i64,i64::wrapping_add);
+        total.wrapping_sub(c.wrapping_mul(2*a.len() as i64))
+    };
+    let y = sum(y,center(e-52).wrapping_mul(2));
+    let z = sum(z,center(e-104).wrapping_mul(if WIDE {2} else {1}));
+    let t = if WIDE { sum(bottom,center(e-156)) } else { 0 };
+    TraceDigits { e, d: [sum(x,center(e)),y,z,t] }
+}
+
+#[test]
+fn trace_bounds_distinguish_zero_and_subnormal() {
+    assert_eq!(trace_bounds(&[[-0., 0.]]), (0,0));
+    assert_eq!(trace_bounds(&[[1., 0.],[-8., 0.25]]), (-2,3));
+    for v in [f64::from_bits(1), f64::NAN, f64::INFINITY] {
+        assert_eq!(trace_bounds(&[[0., -v]]), (-4096,4096));
+    }
+}
+
+#[test]
+fn mixed_trace_tiles_match_original_products() {
+    // Uneven final tile, both compact diagonals, both components, subnormal,
+    // a range miss, and a narrow/wide transition. Force both checks with
+    // deliberately loose norm bounds. Compare to the original scalar path.
+    let n = 70;
+    let nn = n*n;
+    let d: Vec<_> = (0..n).map(|k| (k as f64 - 28.)/31.).collect();
+    let m = vec![[0.;2]; nn/4];
+    let bank = [MesonOp::Diagonal(&d), MesonOp::Cross(&m), MesonOp::Paired(&m)];
+    let mut state = 1309165u64;
+    let mut value = || {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+        (state as i64 as f64)*2f64.powi(-63)
+    };
+    let mut ops: Vec<_> = (0..4*nn).map(|_| [value(), value()]).collect();
+    for (q,v) in [f64::from_bits(1),2f64.powi(-300),2f64.powi(-56),0.,2f64.powi(200)].into_iter().enumerate() {
+        ops[q*TRACE_TILE][0] = v;
+    }
+    let f = &ops[nn..2*nn];
+    let r = &ops[3*nn..];
+    let mut out = [[-0.,0.];9];
+    verify_cancelled(n,&bank,&bank,f,r,&ops,1,1,&[[1e12;4];6],&mut out);
+    for (x,o) in out.iter().enumerate() {
+        let (i,j) = (x%3,x/3);
+        for k in 0..2 {
+            let ideal = crate::cholesky::inverse_dot((0..nn).flat_map(|p| {
+                let (row,col) = (p%n,p/n);
+                let a = if i==0 { f[p].map(|v| d[row]*v) } else { ops[(i-1)*nn+p] };
+                let b = if j==0 { r[row*n+col].map(|v| d[col]*v) } else { ops[(1+j)*nn+p] };
+                [(a[0],b[k]),(if k==0 { -a[1] } else { a[1] },b[1-k])]
+            }),1.);
+            assert_eq!(o[k].to_bits(),ideal.to_bits(),"{x} {k}");
+        }
+    }
+}
+
 /// Structural cancellation verifier: checks every (sink, source) pair against overflow-free (L1, max) bounds for Re, Im,
 /// and 3M cross-talk. Any entry whose Re or Im cancelled below 1e-11 of its bound is recomputed via exact Kulisch `inverse_dot`
 /// over the 4M-safe `U_i, W_j` (on-the-fly for leading compact `Diagonal` ops, stored in `ops` for all others).
@@ -1024,29 +1160,115 @@ pub fn meson_correlators(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>],
 fn verify_cancelled(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forward: &[[f64; 2]], reverse: &[[f64; 2]],
                     ops: &[[f64; 2]], ds: usize, dt: usize, norms: &[[f64; 4]], out: &mut [[f64; 2]]) {
     let (s, nn) = (sink.len(), n * n);
-    let get = |sunk: bool, idx: usize, k: usize| -> [f64; 2] {
+    let get = |sunk: bool, idx: usize, col: usize, row: usize| -> [f64; 2] {
+        let k = col*n+row;
         let (op, lead, base) = if sunk { (sink[idx], ds, 0) } else { (source[idx], dt, s - ds) };
         if idx < lead {
             let MesonOp::Diagonal(d) = op else { unreachable!() };
-            let (x, w) = if sunk { (forward[k], d[k % n]) } else { (reverse[k % n * n + k / n], d[k / n]) };
+            let (x, w) = if sunk { (forward[k], d[row]) } else { (reverse[row*n+col], d[col]) };
             [w * x[0], w * x[1]]
         } else { ops[(base + idx - lead) * nn + k] }
     };
-    for (x, o) in out.iter_mut().enumerate() {
+    // Decide from the unmodified table. Number only components that need an
+    // exact result. Small, sparse or unusually large banks can still stream.
+    let suspect = |x: usize, o: [f64; 2]| {
         let (i, j) = (x % s, x / s);
         let ([url, urm, uil, uim], [wrl, wrm, wil, wim]) = (norms[i], norms[s + j]);
         let bre = (url * wrm).min(urm * wrl) + (uil * wim).min(uim * wil);
         let bim = (url * wim).min(urm * wil) + (uil * wrm).min(uim * wrl);
         let b3 = fmax(bre, bim);
-        if o[0].is_finite() && bre > 0. && o[0].abs() <= 1e-11 * bre {
-            let re = crate::cholesky::inverse_dot((0..nn).flat_map(|k| { let (u, w) = (get(true, i, k), get(false, j, k)); [(u[0], w[0]), (-u[1], w[1])] }), 1.0);
-            if re.is_finite() && (re != 0. || o[0] != 0.) { o[0] = re }
+        [o[0].is_finite() && bre > 0. && o[0].abs() <= 1e-11 * bre,
+         o[1].is_finite() && bim > 0. && (o[1].abs() <= 1e-11 * bim || o[1].abs() <= 1e-11 * b3)]
+    };
+    let mut active = Vec::new();
+    let banks = s + source.len();
+    let mut parts: Vec<TraceDigits> = Vec::new();
+    let mut index = Vec::new();
+    if nn >= CHUNK && banks <= 64 && is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") {
+        for (x, &o) in out.iter().enumerate() {
+            for (k, yes) in suspect(x, o).into_iter().enumerate() {
+                if yes { active.push((x,k)) }
+            }
         }
-        if o[1].is_finite() && bim > 0. && (o[1].abs() <= 1e-11 * bim || o[1].abs() <= 1e-11 * b3) {
-            let im = crate::cholesky::inverse_dot((0..nn).flat_map(|k| { let (u, w) = (get(true, i, k), get(false, j, k)); [(u[0], w[1]), (u[1], w[0])] }), 1.0);
-            if im.is_finite() && (im != 0. || o[1] != 0.) { o[1] = im }
-        }
+        if active.is_empty() { return }
     }
+    let count = active.len();
+    let tiles = nn.div_ceil(TRACE_TILE);
+    // Bound extra storage even when the caller supplied a large bank.
+    if count >= banks && count * tiles <= (32 << 20) / std::mem::size_of::<TraceDigits>()
+        && parts.try_reserve_exact(count * tiles).is_ok() {
+        index.resize(out.len(), [usize::MAX; 2]);
+        for (p, &(x,k)) in active.iter().enumerate() { index[x][k] = p; }
+        parts.resize(count * tiles, TraceDigits::default());
+        each(true, parts.chunks_mut(count), |q, slot| {
+            // Check each participating thread. Never change its rounding mode.
+            #[allow(deprecated)]
+            // SAFETY: x86-64 always supports reading MXCSR.
+            if unsafe { core::arch::x86_64::_mm_getcsr() } & 0x6000 != 0 {
+                for z in slot { z.e = i32::MAX; }
+                return;
+            }
+            let start = q * TRACE_TILE;
+            let len = TRACE_TILE.min(nn-start);
+            let mut diag = vec![[0.; 2]; (ds+dt)*len];
+            for (p,d) in diag.chunks_mut(len).enumerate() {
+                let idx = if p < ds { p } else { p - ds };
+                for (k,v) in d.iter_mut().enumerate() {
+                    let r = start+k;
+                    *v = get(p < ds, idx, r/n, r%n);
+                }
+            }
+            let block = |p: usize| {
+                if p < ds { &diag[p*len..][..len] }
+                else if (s..s+dt).contains(&p) { &diag[(ds+p-s)*len..][..len] }
+                else {
+                    let offset = if p < s { p-ds } else { p-ds-dt };
+                    &ops[offset*nn+start..][..len]
+                }
+            };
+            let mut bounds = [(0,0); 64];
+            for (p,b) in bounds.iter_mut().enumerate().take(banks) { *b = trace_bounds(block(p)); }
+            for (z, &(x,k)) in slot.iter_mut().zip(&active) {
+                let (i,j) = (x%s, s+x/s);
+                let ((a,b),(c,d)) = (bounds[i],bounds[j]);
+                let e = b+d+4;
+                if (-800..=900).contains(&e) && e-a-c <= 104 {
+                    // SAFETY: AVX2/FMA detected. Equal even lengths since n
+                    // and TRACE_TILE are even. Bounds checked above.
+                    *z = unsafe {
+                        if e-a-c <= 52 { bismuth_ukr_f64_4x1_trace::<false>(block(i),block(j),e,k==1) }
+                        else { bismuth_ukr_f64_4x1_trace::<true>(block(i),block(j),e,k==1) }
+                    };
+                } else { z.e = i32::MAX }
+            }
+        });
+    }
+    each(nn >= CHUNK && out.len() > 1 && crate::pool::threads() > 1, out.iter_mut(), |x, o| {
+        let (i,j) = (x%s,x/s);
+        let checks = if index.is_empty() { suspect(x,*o) } else { index[x].map(|p| p!=usize::MAX) };
+        for (k, yes) in checks.into_iter().enumerate() {
+            if !yes { continue }
+            let products = |c,r| {
+                let (u,w) = (get(true,i,c,r), get(false,j,c,r));
+                [(u[0],w[k]), (if k==0 { -u[1] } else { u[1] },w[1-k])]
+            };
+            let value = if index.is_empty() {
+                let terms = (0..n).flat_map(|c| (0..n).flat_map(move |r| products(c,r)));
+                crate::cholesky::table_dot(nn, terms)
+            } else {
+                let pos = index[x][k];
+                let terms = parts.chunks(count).enumerate().flat_map(|(q,chunk)| {
+                    let z = &chunk[pos];
+                    let start = q*TRACE_TILE;
+                    let raw = if z.e == i32::MAX { TRACE_TILE.min(nn-start) } else { 0 };
+                    let entries = (start..start+raw).flat_map(|r| products(r/n,r%n));
+                    entries.chain((raw==0).then_some(z).into_iter().flat_map(TraceDigits::terms))
+                });
+                crate::cholesky::table_dot(nn, terms)
+            };
+            if value.is_finite() && (value != 0. || o[k] != 0.) { o[k] = value }
+        }
+    });
 }
 fn grow_meson(work: &mut Vec<[f64; 2]>, need: usize) {
     if work.capacity() < need { // MC7: free the old scratch, then a zeroed vec (calloc) leaves first touch to the parallel jobs
