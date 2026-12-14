@@ -16,6 +16,7 @@
 
 struct Clover32 { float d[2][6]; float u[2][15][2]; };
 struct Clover64 { double d[2][6]; double u[2][15][2]; };
+struct Clover16 { float sc; __half d[2][6]; __half u[2][15][2]; };
 
 struct DiracGpuCtx {
     int lt, lx, ly, lz, vol, half_vol;
@@ -23,6 +24,7 @@ struct DiracGpuCtx {
     double *d_links12_64; // [vol * 4 * 12]
     __half *d_links12_h;  // [vol * 4 * 12]
     Clover32 *d_cl, *d_cl_inv;
+    Clover16 *d_cl_inv_h;
     Clover64 *d_cl64, *d_cl64_inv;
     int *d_fwd, *d_bwd;
     uint8_t *d_twrap;
@@ -43,6 +45,19 @@ struct DiracGpuCtx {
 #define CK_CLEAN(x) do { cudaError_t e = (x); if (e != cudaSuccess) { \
     fprintf(stderr, "CUDA error %s at %s:%d\n", cudaGetErrorString(e), __FILE__, __LINE__); \
     rc = -2; goto cleanup; } } while(0)
+
+__global__ void pack_cl16_k(const Clover32 *__restrict__ in, Clover16 *__restrict__ out, int n) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    const float *src = &in[i].d[0][0];
+    float mx = 0.0f;
+    for (int k = 0; k < 72; ++k) mx = fmaxf(mx, fabsf(src[k]));
+    float sc = (mx > 1e-30f) ? (mx * (1.0f / 32768.0f)) : 1.0f;
+    float inv = (mx > 1e-30f) ? (32768.0f / mx) : 0.0f;
+    out[i].sc = sc;
+    __half *dst = &out[i].d[0][0];
+    for (int k = 0; k < 72; ++k) dst[k] = __float2half(src[k] * inv);
+}
 
 __global__ void f32_to_f16_arr(const float *__restrict__ in, __half *__restrict__ out, size_t n) {
     size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
@@ -80,8 +95,9 @@ __device__ __forceinline__ void unpack12_t(const T *__restrict__ p, bool dag, T 
 
 __device__ __forceinline__ void unpack12_h(const __half *__restrict__ p, bool dag, float s, float u[18]) {
     float a[12];
+    const __half2 *p2 = reinterpret_cast<const __half2*>(p);
     #pragma unroll
-    for (int i = 0; i < 12; ++i) a[i] = __half2float(__ldg(p + i));
+    for (int i = 0; i < 6; ++i) { float2 v = __half22float2(__ldg(p2 + i)); a[2*i] = v.x; a[2*i+1] = v.y; }
     auto cm = [](float ar, float ai, float br, float bi, float cr, float ci, float dr, float di, float &or_, float &oi) {
         or_ = (ar*br - ai*bi) - (cr*dr - ci*di);
         oi  = -((ar*bi + ai*br) - (cr*di + ci*dr));
@@ -138,6 +154,34 @@ __device__ __forceinline__ void apply_hop_reg(const T src[24], T acc[24], const 
             else if (rm == 1) { acc[plo] -= ar; acc[plo+1] -= ai; }
             else if (rm == 2) { acc[plo] -= ai; acc[plo+1] += ar; }
             else              { acc[plo] += ai; acc[plo+1] -= ar; }
+        }
+    }
+}
+
+__device__ __forceinline__ void apply_clover_reg(const Clover16 *__restrict__ cl, const float x[24], float y[24]) {
+    float sc = __ldg(&cl->sc);
+    #pragma unroll
+    for (int h = 0; h < 2; ++h) {
+        int o = h * 12;
+        float d[6];
+        const __half2 *dp = reinterpret_cast<const __half2*>(&cl->d[h][0]);
+        #pragma unroll
+        for (int i = 0; i < 3; ++i) { float2 v = __half22float2(__ldg(dp + i)); d[2*i] = v.x; d[2*i+1] = v.y; }
+        #pragma unroll
+        for (int r = 0; r < 6; ++r) {
+            float ar = d[r] * x[o + r*2], ai = d[r] * x[o + r*2 + 1];
+            #pragma unroll
+            for (int c = 0; c < 6; ++c) {
+                if (c == r) continue;
+                int lo = c < r ? c : r, hi = c < r ? r : c;
+                int idx = lo * 5 - (lo * (lo - 1)) / 2 + (hi - lo - 1);
+                float2 m = __half22float2(__ldg(reinterpret_cast<const __half2*>(&cl->u[h][idx][0])));
+                float mr = m.x, mi = (c < r) ? -m.y : m.y;
+                float vr = x[o + c*2], vi = x[o + c*2 + 1];
+                ar += mr * vr - mi * vi;
+                ai += mr * vi + mi * vr;
+            }
+            y[o + r*2] = ar * sc; y[o + r*2 + 1] = ai * sc;
         }
     }
 }
@@ -276,10 +320,10 @@ __global__ void unpack_scaled_fp16_k(int half_vol, int R, const __half *__restri
     for (int k = 0; k < 24; ++k) po[(size_t)k * R] = __half2float(pi[(size_t)k * R]) * sc;
 }
 
-template <int R_TILE>
+template <int R_TILE, typename ClT = Clover32>
 __global__ void hop_fused_mrhs_fp16_k(
     int half_vol, int parity_out, int mode,
-    const __half *__restrict__ links12_h, const Clover32 *__restrict__ cl_arr,
+    const __half *__restrict__ links12_h, const ClT *__restrict__ cl_arr,
     const int *__restrict__ fwd, const int *__restrict__ bwd, const uint8_t *__restrict__ twrap,
     const __half *__restrict__ x_in, const float *__restrict__ x_sc,
     const __half *__restrict__ x_diag, const float *__restrict__ xd_sc,
@@ -713,7 +757,7 @@ void dirac_gpu_destroy(DiracGpuCtx *ctx) {
     if (!ctx) return;
     free_ws_locked(ctx); // unlocked by design: the caller owns ctx exclusively at destroy
     cudaFree(ctx->d_links12); cudaFree(ctx->d_links12_64); cudaFree(ctx->d_links12_h);
-    cudaFree(ctx->d_cl); cudaFree(ctx->d_cl_inv); cudaFree(ctx->d_cl64); cudaFree(ctx->d_cl64_inv);
+    cudaFree(ctx->d_cl); cudaFree(ctx->d_cl_inv); cudaFree(ctx->d_cl_inv_h); cudaFree(ctx->d_cl64); cudaFree(ctx->d_cl64_inv);
     cudaFree(ctx->d_fwd); cudaFree(ctx->d_bwd); cudaFree(ctx->d_twrap);
     if (ctx->cublas) cublasDestroy(ctx->cublas);
     if (ctx->stream) cudaStreamDestroy(ctx->stream);
@@ -749,6 +793,7 @@ DiracGpuCtx* dirac_gpu_create(
     CK_FAIL(cudaMalloc(&ctx->d_links12_h, l_n * sizeof(__half)));
     CK_FAIL(cudaMalloc(&ctx->d_cl, v_sz * sizeof(Clover32)));
     CK_FAIL(cudaMalloc(&ctx->d_cl_inv, v_sz * sizeof(Clover32)));
+    CK_FAIL(cudaMalloc(&ctx->d_cl_inv_h, v_sz * sizeof(Clover16)));
     CK_FAIL(cudaMalloc(&ctx->d_cl64, v_sz * sizeof(Clover64)));
     CK_FAIL(cudaMalloc(&ctx->d_cl64_inv, v_sz * sizeof(Clover64)));
     CK_FAIL(cudaMalloc(&ctx->d_fwd, v_sz * 4 * sizeof(int)));
@@ -764,6 +809,7 @@ DiracGpuCtx* dirac_gpu_create(
     CK_FAIL(cudaMemcpyAsync(ctx->d_bwd, bwd, v_sz * 4 * sizeof(int), cudaMemcpyHostToDevice, ctx->stream));
     CK_FAIL(cudaMemcpyAsync(ctx->d_twrap, twrap, v_sz * sizeof(uint8_t), cudaMemcpyHostToDevice, ctx->stream));
     f32_to_f16_arr<<<(l_n + 255) / 256, 256, 0, ctx->stream>>>(ctx->d_links12, ctx->d_links12_h, l_n);
+    pack_cl16_k<<<(ctx->vol + 255) / 256, 256, 0, ctx->stream>>>(ctx->d_cl_inv, ctx->d_cl_inv_h, ctx->vol);
     CK_FAIL(cudaGetLastError());
     CK_FAIL(cudaStreamSynchronize(ctx->stream));
     return ctx;
@@ -834,13 +880,13 @@ int dirac_gpu_bench_schur(
         else pack_scaled_fp16_k<32><<<grd, blk, 0, ctx->stream>>>(ctx->half_vol, R, d_x, hx, sx);
         auto launch16 = [&]() {
             if (rtile == 8) {
-                hop_fused_mrhs_fp16_k<8><<<grd, blk, 0, ctx->stream>>>(ctx->half_vol, 1, 0, ctx->d_links12_h, ctx->d_cl_inv, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, hx, sx, nullptr, nullptr, ht, st, nullptr, nullptr, R);
+                hop_fused_mrhs_fp16_k<8><<<grd, blk, 0, ctx->stream>>>(ctx->half_vol, 1, 0, ctx->d_links12_h, ctx->d_cl_inv_h, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, hx, sx, nullptr, nullptr, ht, st, nullptr, nullptr, R);
                 hop_fused_mrhs_fp16_k<8><<<grd, blk, 0, ctx->stream>>>(ctx->half_vol, 0, 1, ctx->d_links12_h, ctx->d_cl, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, ht, st, hx, sx, hy, sy, nullptr, nullptr, R);
             } else if (rtile == 16) {
-                hop_fused_mrhs_fp16_k<16><<<grd, blk, 0, ctx->stream>>>(ctx->half_vol, 1, 0, ctx->d_links12_h, ctx->d_cl_inv, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, hx, sx, nullptr, nullptr, ht, st, nullptr, nullptr, R);
+                hop_fused_mrhs_fp16_k<16><<<grd, blk, 0, ctx->stream>>>(ctx->half_vol, 1, 0, ctx->d_links12_h, ctx->d_cl_inv_h, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, hx, sx, nullptr, nullptr, ht, st, nullptr, nullptr, R);
                 hop_fused_mrhs_fp16_k<16><<<grd, blk, 0, ctx->stream>>>(ctx->half_vol, 0, 1, ctx->d_links12_h, ctx->d_cl, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, ht, st, hx, sx, hy, sy, nullptr, nullptr, R);
             } else {
-                hop_fused_mrhs_fp16_k<32><<<grd, blk, 0, ctx->stream>>>(ctx->half_vol, 1, 0, ctx->d_links12_h, ctx->d_cl_inv, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, hx, sx, nullptr, nullptr, ht, st, nullptr, nullptr, R);
+                hop_fused_mrhs_fp16_k<32><<<grd, blk, 0, ctx->stream>>>(ctx->half_vol, 1, 0, ctx->d_links12_h, ctx->d_cl_inv_h, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, hx, sx, nullptr, nullptr, ht, st, nullptr, nullptr, R);
                 hop_fused_mrhs_fp16_k<32><<<grd, blk, 0, ctx->stream>>>(ctx->half_vol, 0, 1, ctx->d_links12_h, ctx->d_cl, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, ht, st, hx, sx, hy, sy, nullptr, nullptr, R);
             }
         };
@@ -1004,11 +1050,11 @@ static int solve_schur_dev_locked(DiracGpuCtx *ctx, int R, int prec_mode, double
                 constexpr int RT = decltype(tag)::value;
                 pack_scaled_fp16_k<RT><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, R, xin, d_hx, d_sx);
                 for (int k = 0; k < steps - 1; ++k) {
-                    hop_fused_mrhs_fp16_k<RT><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, 1, 0, ctx->d_links12_h, ctx->d_cl_inv, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, d_hx, d_sx, nullptr, nullptr, d_ht, d_st, nullptr, nullptr, R);
-                    hop_fused_mrhs_fp16_k<RT><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, 0, 0, ctx->d_links12_h, ctx->d_cl_inv, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, d_ht, d_st, nullptr, nullptr, d_hx, d_sx, nullptr, nullptr, R);
+                    hop_fused_mrhs_fp16_k<RT><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, 1, 0, ctx->d_links12_h, ctx->d_cl_inv_h, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, d_hx, d_sx, nullptr, nullptr, d_ht, d_st, nullptr, nullptr, R);
+                    hop_fused_mrhs_fp16_k<RT><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, 0, 0, ctx->d_links12_h, ctx->d_cl_inv_h, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, d_ht, d_st, nullptr, nullptr, d_hx, d_sx, nullptr, nullptr, R);
                 }
-                hop_fused_mrhs_fp16_k<RT><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, 1, 0, ctx->d_links12_h, ctx->d_cl_inv, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, d_hx, d_sx, nullptr, nullptr, d_ht, d_st, nullptr, nullptr, R);
-                hop_fused_mrhs_fp16_k<RT><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, 0, 2, ctx->d_links12_h, ctx->d_cl_inv, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, d_ht, d_st, nullptr, nullptr, nullptr, nullptr, xin, yout, R);
+                hop_fused_mrhs_fp16_k<RT><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, 1, 0, ctx->d_links12_h, ctx->d_cl_inv_h, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, d_hx, d_sx, nullptr, nullptr, d_ht, d_st, nullptr, nullptr, R);
+                hop_fused_mrhs_fp16_k<RT><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, 0, 2, ctx->d_links12_h, ctx->d_cl_inv_h, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, d_ht, d_st, nullptr, nullptr, nullptr, nullptr, xin, yout, R);
             };
             if (rtile == 8) run_poly(std::integral_constant<int, 8>{});
             else if (rtile == 16) run_poly(std::integral_constant<int, 16>{});
@@ -1016,15 +1062,15 @@ static int solve_schur_dev_locked(DiracGpuCtx *ctx, int R, int prec_mode, double
         } else {
             if (rtile == 8) {
                 pack_scaled_fp16_k<8><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, R, xin, d_hx, d_sx);
-                hop_fused_mrhs_fp16_k<8><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, 1, 0, ctx->d_links12_h, ctx->d_cl_inv, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, d_hx, d_sx, nullptr, nullptr, d_ht, d_st, nullptr, nullptr, R);
+                hop_fused_mrhs_fp16_k<8><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, 1, 0, ctx->d_links12_h, ctx->d_cl_inv_h, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, d_hx, d_sx, nullptr, nullptr, d_ht, d_st, nullptr, nullptr, R);
                 hop_fused_mrhs_fp16_k<8><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, 0, 1, ctx->d_links12_h, ctx->d_cl, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, d_ht, d_st, nullptr, nullptr, nullptr, nullptr, xin, yout, R);
             } else if (rtile == 16) {
                 pack_scaled_fp16_k<16><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, R, xin, d_hx, d_sx);
-                hop_fused_mrhs_fp16_k<16><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, 1, 0, ctx->d_links12_h, ctx->d_cl_inv, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, d_hx, d_sx, nullptr, nullptr, d_ht, d_st, nullptr, nullptr, R);
+                hop_fused_mrhs_fp16_k<16><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, 1, 0, ctx->d_links12_h, ctx->d_cl_inv_h, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, d_hx, d_sx, nullptr, nullptr, d_ht, d_st, nullptr, nullptr, R);
                 hop_fused_mrhs_fp16_k<16><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, 0, 1, ctx->d_links12_h, ctx->d_cl, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, d_ht, d_st, nullptr, nullptr, nullptr, nullptr, xin, yout, R);
             } else {
                 pack_scaled_fp16_k<32><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, R, xin, d_hx, d_sx);
-                hop_fused_mrhs_fp16_k<32><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, 1, 0, ctx->d_links12_h, ctx->d_cl_inv, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, d_hx, d_sx, nullptr, nullptr, d_ht, d_st, nullptr, nullptr, R);
+                hop_fused_mrhs_fp16_k<32><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, 1, 0, ctx->d_links12_h, ctx->d_cl_inv_h, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, d_hx, d_sx, nullptr, nullptr, d_ht, d_st, nullptr, nullptr, R);
                 hop_fused_mrhs_fp16_k<32><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, 0, 1, ctx->d_links12_h, ctx->d_cl, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, d_ht, d_st, nullptr, nullptr, nullptr, nullptr, xin, yout, R);
             }
         }
@@ -1150,8 +1196,8 @@ static int solve_schur_dev_locked(DiracGpuCtx *ctx, int R, int prec_mode, double
                 cudaMemcpyAsync(d_to, d_dx, nf*4, cudaMemcpyDeviceToDevice, ctx->stream);
                 for (int k = 0; k < deg; ++k) {
                     pack_scaled_fp16_k<RT><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, R, d_to, d_hx, d_sx);
-                    hop_fused_mrhs_fp16_k<RT><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, 1, 0, ctx->d_links12_h, ctx->d_cl_inv, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, d_hx, d_sx, nullptr, nullptr, d_ht, d_st, nullptr, nullptr, R);
-                    hop_fused_mrhs_fp16_k<RT><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, 0, 3, ctx->d_links12_h, ctx->d_cl_inv, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, d_ht, d_st, nullptr, nullptr, nullptr, nullptr, d_dx, d_to, R);
+                    hop_fused_mrhs_fp16_k<RT><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, 1, 0, ctx->d_links12_h, ctx->d_cl_inv_h, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, d_hx, d_sx, nullptr, nullptr, d_ht, d_st, nullptr, nullptr, R);
+                    hop_fused_mrhs_fp16_k<RT><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, 0, 3, ctx->d_links12_h, ctx->d_cl_inv_h, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, d_ht, d_st, nullptr, nullptr, nullptr, nullptr, d_dx, d_to, R);
                 }
             };
             if (rtile == 8) post_poly(std::integral_constant<int, 8>{});
