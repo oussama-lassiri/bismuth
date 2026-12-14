@@ -34,13 +34,16 @@ fn fmax_nan(a: f64, b: f64) -> f64 {
     if a.is_nan() || b.is_nan() { f64::NAN } else { a.max(b) }
 }
 
-fn spinor_max_abs(x: &[Spinor]) -> f64 {
+// Keep zero and nonfinite inputs distinct. A subnormal maximum can have
+// an infinite reciprocal. The smallest normal scale still maps the least
+// subnormal to 2^-52, safely above underflow when squared.
+fn spinor_scale(x: &[Spinor]) -> f64 {
     let mut mx = 0.0f64;
     for s in x { for sp in s { for c in sp {
         if !c[0].is_finite() || !c[1].is_finite() { return f64::NAN; }
         mx = mx.max(c[0].abs()).max(c[1].abs());
     }}}
-    mx
+    if mx.is_subnormal() { f64::MIN_POSITIVE } else { mx }
 }
 
 pub fn spinor_norm2(x: &[Spinor]) -> f64 {
@@ -48,7 +51,7 @@ pub fn spinor_norm2(x: &[Spinor]) -> f64 {
 }
 
 fn scaled_norm(x: &[Spinor]) -> f64 {
-    let mx = spinor_max_abs(x);
+    let mx = spinor_scale(x);
     if !mx.is_finite() { return f64::NAN; }
     if mx == 0.0 { return 0.0; }
     let inv = 1.0 / mx;
@@ -60,9 +63,24 @@ fn scaled_norm(x: &[Spinor]) -> f64 {
 pub fn true_rel_residual(op: &DiracOp, x: &[Spinor], b: &[Spinor]) -> f64 {
     assert_eq!(x.len(), op.lat.vol);
     assert_eq!(b.len(), op.lat.vol);
+    let bs = spinor_scale(b);
+    if bs <= f64::MIN_POSITIVE {
+        let xs = spinor_scale(x);
+        if xs <= f64::MIN_POSITIVE && (bs != 0. || xs != 0.) {
+            // Lift before applying D so quantization of D*x cannot hide an
+            // error. The common binary shift cancels in the ratio. At least
+            // one scaled component is now >= 2^-52, so this recurs only once.
+            let lift = |v: &[Spinor]| {
+                let mut y = v.to_vec();
+                for a in y.iter_mut().flatten().flatten().flatten() { *a *= 1. / f64::MIN_POSITIVE; }
+                y
+            };
+            return true_rel_residual(op, &lift(x), &lift(b));
+        }
+    }
     let mut dx = vec![[[[0.0; 2]; 3]; 4]; op.lat.vol];
     op.apply_full(x, &mut dx);
-    let mx = fmax_nan(spinor_max_abs(&dx), spinor_max_abs(b));
+    let mx = fmax_nan(spinor_scale(&dx), bs);
     if !mx.is_finite() { return f64::NAN; }
     if mx == 0.0 { return 0.0; }
     let inv = 1.0 / mx;
@@ -101,7 +119,7 @@ pub fn solve_single_bicgstab(op: &DiracOp, b: &[Spinor], tol: f64, max_iters: us
     let (v, h) = (op.lat.vol, op.lat.half);
     assert_eq!(b.len(), v, "solve_single_bicgstab: b.len() != vol");
     let mut x = vec![[[[0.0; 2]; 3]; 4]; v];
-    let bmax = spinor_max_abs(b);
+    let bmax = spinor_scale(b);
     if !bmax.is_finite() || !tol.is_finite() || tol < 0.0 {
         return (x, SolveStats { outer_restarts: 0, inner_matvecs: 0, max_true_rel_res: f64::NAN, converged: false });
     }
@@ -286,7 +304,7 @@ pub fn solve_mrhs_bicgstab(op: &DiracOp, bs: &[Vec<Spinor>], tol: f64, max_iters
     let mut b_sc = zeros();
     for r in 0..nrhs {
         assert_eq!(bs[r].len(), v, "solve_mrhs_bicgstab: bs[{r}].len() != vol");
-        let bm = spinor_max_abs(&bs[r]);
+        let bm = spinor_scale(&bs[r]);
         if !bm.is_finite() {
             return (zeros(), SolveStats { outer_restarts: 0, inner_matvecs: 0, max_true_rel_res: f64::NAN, converged: false });
         }
@@ -556,7 +574,7 @@ where
     let (v_vol, h) = (op.lat.vol, op.lat.half);
     assert_eq!(b.len(), v_vol, "solve_fgmres_precond: b.len() != vol");
     let mut x = vec![[[[0.0; 2]; 3]; 4]; v_vol];
-    let bmax = spinor_max_abs(b);
+    let bmax = spinor_scale(b);
     if !bmax.is_finite() || !tol.is_finite() || tol < 0.0 || m == 0 {
         return (x, SolveStats { outer_restarts: 0, inner_matvecs: 0, max_true_rel_res: f64::NAN, converged: false });
     }
@@ -682,4 +700,28 @@ fn mrhs_reconstruction_preserves_zero_sources_and_error_returns() {
     let (failed, st) = solve_mrhs_bicgstab(&op, &bs, 1e-10, 500);
     assert!(!st.converged && st.max_true_rel_res.is_nan());
     assert!(failed.iter().all(|x| *x == zero));
+}
+
+#[test]
+fn subnormal_sources_keep_finite_residuals() {
+    use crate::dirac::{GaugeField, Lattice};
+    let lat = Lattice::new([4; 4]);
+    let gf = GaugeField::thermalized(lat.clone(), 5.8, 3, 0x68a1);
+    let op = DiracOp::new(&gf, 0.15, 1.769);
+    let zero = vec![[[[0.; 2]; 3]; 4]; lat.vol];
+    let mut b = zero.clone();
+    b[1][2][0][0] = f64::from_bits(1);
+    assert_eq!(true_rel_residual(&op, &zero, &b), 1.);
+    assert_eq!(scaled_norm(&b), f64::from_bits(1));
+    assert!(!solve_single_bicgstab(&op, &b, 1e-10, 500).1.converged);
+
+    b[1][2][0][0] = f64::from_bits(1 << 44);
+    assert_eq!(true_rel_residual(&op, &zero, &b), 1.);
+    let (xs, multi) = solve_mrhs_bicgstab(&op, &[b.clone(), zero.clone()], 1e-10, 500);
+    assert_eq!(xs[1], zero);
+    let (_, single) = solve_single_bicgstab(&op, &b, 1e-10, 500);
+    let (_, gmres) = solve_fgmres_precond(&op, &b, 24, 1e-10, 500, |x, y| y.copy_from_slice(x));
+    for stats in [single, multi, gmres] {
+        assert!(stats.converged && stats.max_true_rel_res <= 1e-10);
+    }
 }
