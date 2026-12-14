@@ -99,6 +99,111 @@ impl GaugeField {
             core::array::from_fn(|i| p[i] as f32)
         }).collect()
     }
+
+    /// Average plaquette in openQCD 2.4.3 `archive.c` convention: sum Re Tr(P) / (6*V).
+    /// Under `open_bc` (bc=0), temporal plaquettes at t = Lt-1 are omitted (`3*(1 - 1/(2*Lt))` for unit gauge).
+    pub fn openqcd_plaq(&self, open_bc: bool) -> f64 {
+        let lt = self.lat.dims[0];
+        let (mut sum, mut comp) = (0.0, 0.0);
+        for id in 0..self.lat.vol {
+            let t = self.lat.t_of(id);
+            for mu in 0..4 {
+                if open_bc && mu == 0 && t == lt - 1 { continue; }
+                let xm = self.step(id, mu, true);
+                for nu in (mu + 1)..4 {
+                    let xn = self.step(id, nu, true);
+                    let p = su3_mul(&su3_mul(self.link(id, mu), self.link(xm, nu)),
+                                    &su3_mul(&su3_dag(self.link(xn, mu)), &su3_dag(self.link(id, nu))));
+                    let y = (p[0][0][0] + p[1][1][0] + p[2][2][0]) - comp;
+                    let s = sum + y; comp = (s - sum) - y; sum = s;
+                }
+            }
+        }
+        sum / (6.0 * self.lat.vol as f64)
+    }
+
+    /// Write gauge field in exact openQCD 2.4.3 Type-2 universal little-endian binary format (`export_cnfg`).
+    pub fn to_openqcd_file(&self, path: &std::path::Path, open_bc: bool) -> std::io::Result<()> {
+        use std::io::{BufWriter, Write};
+        let mut w = BufWriter::new(std::fs::File::create(path)?);
+        let d = self.lat.dims;
+        for &n in &d { w.write_all(&(n as i32).to_le_bytes())?; }
+        w.write_all(&self.openqcd_plaq(open_bc).to_le_bytes())?;
+        let zero: Su3 = [[[0.0; 2]; 3]; 3];
+        let mut buf = [0u8; 18 * 8];
+        for t in 0..d[0] { for x in 0..d[1] { for y in 0..d[2] { for z in 0..d[3] {
+            if ((t + x + y + z) & 1) == 0 { continue; }
+            let id = self.lat.eo_of_lex[Lattice::lex_of(d, [t, x, y, z])];
+            for mu in 0..4 {
+                let nb = self.step(id, mu, false);
+                let u_fwd = if open_bc && mu == 0 && t == d[0] - 1 { &zero } else { self.link(id, mu) };
+                let u_bwd = if open_bc && mu == 0 && t == 0 { &zero } else { self.link(nb, mu) };
+                for u in [u_fwd, u_bwd] {
+                    for i in 0..3 { for j in 0..3 {
+                        let o = (i * 3 + j) * 16;
+                        buf[o..o + 8].copy_from_slice(&u[i][j][0].to_le_bytes());
+                        buf[o + 8..o + 16].copy_from_slice(&u[i][j][1].to_le_bytes());
+                    }}
+                    w.write_all(&buf)?;
+                }
+            }
+        }}}}
+        w.flush()
+    }
+
+    /// Read gauge field from exact openQCD 2.4.3 Type-2 universal little-endian binary format (`import_cnfg`).
+    pub fn from_openqcd_file(path: &std::path::Path, open_bc: bool) -> std::io::Result<Self> {
+        use std::io::{BufReader, Error, ErrorKind, Read};
+        let mut r = BufReader::new(std::fs::File::open(path)?);
+        let mut hdr = [0u8; 24];
+        r.read_exact(&mut hdr)?;
+        let mut dims = [0usize; 4];
+        for mu in 0..4 {
+            let n = i32::from_le_bytes(hdr[mu * 4..mu * 4 + 4].try_into().unwrap());
+            if n < 2 || (n & 1) != 0 { return Err(Error::new(ErrorKind::InvalidData, "invalid openQCD lattice dims")); }
+            dims[mu] = n as usize;
+        }
+        let file_plaq = f64::from_le_bytes(hdr[16..24].try_into().unwrap());
+        let lat = Lattice::new(dims);
+        let mut gf = Self::unit(lat);
+        let mut buf = [0u8; 18 * 8];
+        let mut read_su3 = |rd: &mut BufReader<std::fs::File>, expect_zero: bool| -> std::io::Result<Su3> {
+            rd.read_exact(&mut buf)?;
+            let mut u = [[[0.0; 2]; 3]; 3];
+            for i in 0..3 { for j in 0..3 {
+                let o = (i * 3 + j) * 16;
+                u[i][j][0] = f64::from_le_bytes(buf[o..o + 8].try_into().unwrap());
+                u[i][j][1] = f64::from_le_bytes(buf[o + 8..o + 16].try_into().unwrap());
+                if !u[i][j][0].is_finite() || !u[i][j][1].is_finite() { return Err(Error::new(ErrorKind::InvalidData, "non-finite link")); }
+            }}
+            if expect_zero {
+                let n2: f64 = u.iter().flatten().map(|z| z[0]*z[0] + z[1]*z[1]).sum();
+                if n2 > 1e-24 { return Err(Error::new(ErrorKind::InvalidData, "non-zero open-BC wrap link")); }
+            } else {
+                let p = su3_mul(&su3_dag(&u), &u);
+                let mut err = 0.0f64;
+                for i in 0..3 { for j in 0..3 {
+                    let dr = p[i][j][0] - if i == j { 1.0 } else { 0.0 };
+                    err = err.max(dr.hypot(p[i][j][1]));
+                }}
+                if err > 1e-10 { return Err(Error::new(ErrorKind::InvalidData, "non-unitary SU(3) link")); }
+            }
+            Ok(u)
+        };
+        for t in 0..dims[0] { for x in 0..dims[1] { for y in 0..dims[2] { for z in 0..dims[3] {
+            if ((t + x + y + z) & 1) == 0 { continue; }
+            let id = gf.lat.eo_of_lex[Lattice::lex_of(dims, [t, x, y, z])];
+            for mu in 0..4 {
+                let nb = gf.step(id, mu, false);
+                gf.links[id * 4 + mu] = read_su3(&mut r, open_bc && mu == 0 && t == dims[0] - 1)?;
+                gf.links[nb * 4 + mu] = read_su3(&mut r, open_bc && mu == 0 && t == 0)?;
+            }
+        }}}}
+        if r.read(&mut [0u8; 1])? != 0 { return Err(Error::new(ErrorKind::InvalidData, "trailing bytes in openQCD file")); }
+        let calc_plaq = gf.openqcd_plaq(open_bc);
+        if (calc_plaq - file_plaq).abs() > 1e-10 { return Err(Error::new(ErrorKind::InvalidData, "openQCD plaquette checksum mismatch")); }
+        Ok(gf)
+    }
 }
 
 #[inline(always)]
