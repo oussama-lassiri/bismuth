@@ -28,9 +28,22 @@ pub mod pivot;
 pub use pivot::{getrf_full_piv};
 pub mod zlu;
 pub use zlu::{zgetrf, zgetri, zgetrs};
+#[cfg(target_arch = "x86_64")]
 mod blis;
+mod portable;
+#[cfg(not(target_arch = "x86_64"))]
+use portable as blis;
+
+#[inline]
+fn has_avx2_fma() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    { is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") }
+    #[cfg(not(target_arch = "x86_64"))]
+    { false }
+}
 mod pool;
 pub use pool::with_max_threads;
+#[cfg(target_arch = "x86_64")]
 mod ukr;
 
 #[cfg(any(test, feature = "bench"))]

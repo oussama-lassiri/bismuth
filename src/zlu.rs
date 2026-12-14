@@ -125,7 +125,8 @@ fn rec(s: &mut Vec<C>, m: usize, n: usize, a: &mut [C], lda: usize, ipiv: &mut [
     let k = m.min(n);
     if k <= 8 { // unblocked: pivot, swap the panel's rows, scale below the pivot, rank-1 update the panel's rest
         let mut info = Ok(());
-        let vector = m >= 16 && is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma");
+        #[cfg(target_arch = "x86_64")]
+        let vector = m >= 16 && crate::has_avx2_fma();
         for j in 0..k {
             let col = &a[j * lda..][..m];
             let (mut p, mut best) = (j, cabs1(col[j]));
@@ -177,11 +178,14 @@ fn rec(s: &mut Vec<C>, m: usize, n: usize, a: &mut [C], lda: usize, ipiv: &mut [
             for c in trailing.chunks_mut(lda).take(n - 1 - j) {
                 let f = c[j];
                 let out = &mut c[j+1..m];
+                #[cfg(target_arch = "x86_64")]
                 let copied = if vector {
                     // SAFETY: AVX2 and FMA checked above. Rows match and come from disjoint columns.
                     unsafe { crate::ukr::bismuth_ukr_c64_2x1_sub(out, below, f) }
                     out.len() / 2 * 2
                 } else { 0 };
+                #[cfg(not(target_arch = "x86_64"))]
+                let copied = 0;
                 for (x, &l) in out[copied..].iter_mut().zip(&below[copied..]) { *x = sub(*x, mul(l, f)) }
             }
         }
@@ -304,7 +308,7 @@ fn trsm_rlu(m: usize, n: usize, x: &mut [C], ldx: usize, t: &[C], ldt: usize) {
     // < 8 each) and 15 three-product updates (growth < 1024 each) preserve
     // the full-width 3M choice. Every real dot has at most 64 terms.
     if matches!(n,64|80|96|128) && (256..=2048).contains(&m) && crate::pool::threads() > 1
-        && is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")
+        && crate::has_avx2_fma()
         && (0..n-1).all(|j| t[j*ldt..][j+1..n].iter().flatten().all(|v| v.abs() <= 2.))
         && x.chunks(ldx).take(n).all(|c| c[..m].iter().flatten().all(|v| v.abs() <= 1e75)) {
         let h = if m / 64 < crate::pool::threads() { 32 } else { 64 };
