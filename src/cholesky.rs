@@ -661,41 +661,77 @@ where T: Copy + PartialOrd + Add<Output = T> + Sub<Output = T> + Mul<Output = T>
     wide_cross(w)
 }
 
+#[inline(always)]
+fn dot_parts(x: f64) -> (u128, usize) {
+    let (b, h) = (x.abs().to_bits(), 1u64 << 52);
+    (((b % h) + if b >= h { h } else { 0 }) as u128, (b >> 52).saturating_sub(1) as usize)
+}
+
 /// For extreme scales, accumulate the dot exactly before dividing. Write |x| = m * 2^(e-1074),
-/// with a 53-bit integer m even for subnormals (no hidden bit then). Split the signed
-/// product at bit 64 and shift both halves by at most 31. This gives two overlapping
-/// contributions of magnitude < 2^95. Propagate carries every 2^30 terms to stay
-/// within i128. The 134 radix-2^32 digits cover 4196 product bits, a guard bit and
-/// carries for up to 2^61 terms. Normalize into the division radix only at the end.
+/// with a 53-bit integer m even for subnormals (no hidden bit then). A product spans at most
+/// three radix-2^64 digits. Even a rectangular f32/f64 dot plus its seed has at most 2^61 terms.
+/// Each contributes <2^65 to a digit, so i128 and 67 digits cover 4196 product bits plus carries.
+#[cold]
 pub(crate) fn inverse_dot<T: Into<f64>>(terms: impl Iterator<Item = (T, T)>, diagonal: T) -> f64 {
-    let parts = |x: f64| {
-        let (b, h) = (x.abs().to_bits(), 1u64 << 52);
-        (((b % h) + if b >= h { h } else { 0 }) as u128, (b >> 52).saturating_sub(1) as usize)
-    };
-    let (mut bins, mut special) = ([0i128; 134], 0.);
-    let normalize = |b: &mut [i128; 134]| {
-        for k in 0..133 { b[k+1] += b[k] >> 32; b[k] = b[k] as u32 as i128; }
+    let (mut a, mut special) = ([0i128; 67], 0.);
+    for (x, y) in terms {
+        let (x, y) = (x.into(), y.into());
+        if !x.is_finite() || !y.is_finite() { special -= x*y; continue }
+        if x == 0. || y == 0. { continue }
+        let ((u, i), (v, j)) = (dot_parts(x), dot_parts(y));
+        let (p, k, shift) = (u*v, (i+j+1)/64, (i+j+1)%64);
+        let (lo, hi) = (((p as u64) as u128) << shift, (p >> 64) << shift);
+        let sign = if (x < 0.) == (y < 0.) { 1 } else { -1 };
+        a[k] += sign * (lo as u64 as i128);
+        a[k+1] += sign * ((lo >> 64) as i128 + hi as u64 as i128);
+        a[k+2] += sign * (hi >> 64) as i128;
+    }
+    if special != 0. { return special }
+    // The accumulator holds twice the numerator (one guard bit). Normalize the magnitude,
+    // divide all digits, and keep the remainder in the sticky bit for nearest-even rounding.
+    for k in 0..66 { a[k+1] += a[k] >> 64; a[k] = a[k] as u64 as i128; }
+    round_dot(a, diagonal)
+}
+
+/// Long traces amortize a denser accumulator. Keep the small Cholesky
+/// reductions and short traces on the original three-digit path.
+pub(crate) fn table_dot(nn: usize, terms: impl Iterator<Item = (f64, f64)>) -> f64 {
+    if nn < 4096 { inverse_dot(terms, 1.) } else { long_dot(terms) }
+}
+
+/// A signed 53x53 product shifted by at most 3 occupies < 2^109 in magnitude.
+/// In 2^17 steps each bin stays below 2^126 + 16, leaving room for incoming
+/// carries. 1072 hexadecimal digits have the same range as 67 64-bit limbs.
+/// Keep the 17 KiB buffer off the small caller's stack.
+#[inline(never)]
+fn long_dot(terms: impl Iterator<Item = (f64, f64)>) -> f64 {
+    let (mut bins, mut special) = ([0i128; 1072], 0.);
+    let normalize = |b: &mut [i128; 1072]| {
+        for k in 0..1071 { b[k+1] += b[k] >> 4; b[k] &= 15; }
     };
     terms.enumerate().for_each(|(count, (x, y))| {
-        if count & ((1 << 30) - 1) == (1 << 30) - 1 { normalize(&mut bins); }
-        let (x, y) = (x.into(), y.into());
+        if count & ((1 << 17) - 1) == (1 << 17) - 1 { normalize(&mut bins); }
         if !x.is_finite() || !y.is_finite() { special -= x*y; return }
         if x == 0. || y == 0. { return }
-        let ((u, i), (v, j)) = (parts(x), parts(y));
+        let ((u, i), (v, j)) = (dot_parts(x), dot_parts(y));
         let signed = if (x.to_bits() ^ y.to_bits()) >> 63 == 0 { u as i64 } else { -(u as i64) };
-        let (p, k, shift) = (signed as i128 * v as i128, (i+j+1)/32, (i+j+1)%32);
-        bins[k] += (p as u64 as i128) << shift;
-        bins[k+2] += (p >> 64) << shift;
+        let e = i + j + 1;
+        bins[e / 4] += (signed as i128 * v as i128) << (e % 4);
     });
     if special != 0. { return special }
     normalize(&mut bins);
-    let mut a: [i128; 67] = std::array::from_fn(|k| bins[2*k] | (bins[2*k+1] << 32));
+    let a = std::array::from_fn(|k| bins[16*k..16*k+16].iter().rev().fold(0, |v, &x| (v << 4) | x));
+    round_dot(a, 1.)
+}
+
+#[inline(always)]
+fn round_dot<T: Into<f64>>(mut a: [i128; 67], diagonal: T) -> f64 {
     let negative = a[66] < 0;
     if negative {
         let mut carry = 0;
         for v in &mut a { carry -= *v; *v = carry as u64 as i128; carry >>= 64; }
     }
-    let ((d, e), mut rem) = (parts(diagonal.into()), 0u128);
+    let ((d, e), mut rem) = (dot_parts(diagonal.into()), 0u128);
     for v in a.iter_mut().rev() {
         let x = (rem << 64) | *v as u128;
         (*v, rem) = ((x/d) as i128, x%d);
@@ -712,6 +748,18 @@ pub(crate) fn inverse_dot<T: Into<f64>>(terms: impl Iterator<Item = (T, T)>, dia
     let exp = (s-e) as i32 - 1074;
     let y = rounded as f64 * power(exp.clamp(-1022, 1024)) * power((exp+1022).min(0));
     if negative { y } else { -y }
+}
+
+#[test]
+fn long_trace_matches_short_dot_across_carries() {
+    for k in [131071, 131072, 131073] {
+        let v = f64::MAX;
+        let tiny = f64::from_bits(1);
+        let terms = std::iter::repeat((v, v)).take(k).chain([(tiny, -1.)])
+            .chain(std::iter::repeat((-v, v)).take(k));
+        assert_eq!(long_dot(terms.clone()), inverse_dot(terms, 1.));
+    }
+    assert!(long_dot([(f64::INFINITY, 0.)].into_iter()).is_nan());
 }
 
 #[test]
