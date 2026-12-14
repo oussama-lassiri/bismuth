@@ -11,6 +11,12 @@ The [broader comparison](BREADTH.md) separates development results from fresh in
 
 The size of a win matters if a program repeats the same calculation many times. Take two of the fresh double-precision multiplications on 24 cores. Bismuth processed 1.82–1.86 times as much work per second as OpenBLAS at 826 × 275 × 805. OpenBLAS processed 3.98–4.08 times as much as Bismuth at 53 × 176 × 202. These are each library’s strongest leads after taking the smaller of its two margins. The ranges show what happened when we switched the timing order. The examples also differ in how the first input is stored.
 
+### How to interpret the earlier figures
+
+Excluding the eight batch-versus-loop comparisons as well leaves **82 of 88** strict median wins. The batch comparison measured scheduling as well as multiplication. The rook and complete-pivot routines make different pivot choices. Neither ratio estimates a drop-in speedup for an equivalent algorithm.
+
+These are historical records. The current throughput runner restores the original C before switching libraries. The destructive benchmark now rejects discrepancies between any measured output and the warmup before applying the existing residual checks. The adaptive runner also checks that the returned method agrees. Earlier logs establish only the checks in the version that produced them. The [separate comparison runner](comparisons/README.md) includes native batch calls, matched external scheduling and fresh per-sample checks.
+
 ### Size of the lead
 
 The win counts include very small differences. The table counts a lead only if one library does at least 5% more work per second. For fresh multiplications it must do so with either library running first. The last column includes smaller differences, ties and changes of winner. The 5% cutoff illustrates the size of the gap. These tests do not establish statistical significance.
