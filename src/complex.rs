@@ -1027,11 +1027,12 @@ fn repair_diagonal(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forwa
         for (part, value) in o.iter_mut().enumerate() {
             if value.abs() > limit { continue }
             if part == 1 && fi == 0. && ri == 0. { continue }
-            let terms = (0..n*n).flat_map(|k| {
-                let (i, j) = (k % n, k / n);
-                let [a, b] = forward[k].map(|v| d[i] * v);
-                let [c, f] = reverse[i*n+j].map(|v| e[j] * v);
-                if part == 0 { [(a, c), (-b, f)] } else { [(a, f), (b, c)] }
+            let terms = forward.chunks_exact(n).zip(e).enumerate().flat_map(|(j, (col, &weight))| {
+                col.iter().zip(d).zip(reverse.chunks_exact(n)).flat_map(move |((&z, &scale), row)| {
+                    let [a, b] = z.map(|v| scale * v);
+                    let [c, f] = row[j].map(|v| weight * v);
+                    if part == 0 { [(a, c), (-b, f)] } else { [(a, f), (b, c)] }
+                })
             });
             let corrected = crate::cholesky::inverse_dot(terms, 1.);
             if corrected.is_finite() && corrected != *value { *value = corrected; }
