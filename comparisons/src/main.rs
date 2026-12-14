@@ -297,7 +297,7 @@ fn verify(expected: &[f64], c: &[f64], k: usize, label: &str) -> f64 {
 }
 
 type Runner<'a> = (String, Box<dyn Fn(&mut [f64]) + 'a>);
-fn run(case: &Case, vendors: &[Vendor], threads: usize, outer: bool) {
+fn run(case: &Case, vendors: &[Vendor], threads: usize, outer: bool, separate: bool) {
     let want = case.reference();
     let mut dst = vec![0.; want.len()];
     let mut jobs: Vec<Runner> = vec![("bismuth".into(), Box::new(|c| case.bi(c)))];
@@ -305,10 +305,13 @@ fn run(case: &Case, vendors: &[Vendor], threads: usize, outer: bool) {
         jobs.push(("faer".into(), Box::new(|c| case.faer(c))));
         jobs.push(("oxiblas".into(), Box::new(|c| case.oxi(c))));
     }
+    if separate && !vendors.is_empty() {
+        jobs.clear();
+    }
     for vendor in vendors {
         vendor.add(case, threads, outer, &mut jobs);
     }
-    assert!(jobs.len() > 1, "no applicable vendor control");
+    assert!(jobs.len() > usize::from(!separate), "no applicable control");
     let Case {
         op, m, n, k, count, ..
     } = case;
@@ -354,15 +357,33 @@ fn main() {
             vendors[0].table(n, s, t, f, r, work, out)
         });
     }
-    assert!(std::env::args().len() <= 2);
+    // Separate Rust and native worker pools even during warmup.
+    let separate = mode.as_deref() == Some("--separate");
+    let mode = if separate {
+        std::env::args().nth(2)
+    } else {
+        mode
+    };
+    assert!(std::env::args().len() <= 2 + usize::from(separate));
     let outer = match mode.as_deref() {
-        Some("--sweep") => return solves::suite(threads, &[], true),
-        Some("--solves") => return solves::suite(threads, &Vendor::load(threads, false), false),
+        Some("--sweep") if !separate => return solves::suite(threads, &[], true, false),
+        Some("--solves") => {
+            let vendors = Vendor::load(threads, false);
+            assert!(
+                !separate || vendors.len() <= 1,
+                "select at most one runtime"
+            );
+            return solves::suite(threads, &vendors, false, separate);
+        }
         Some("--outer") => true,
         None => false,
         _ => panic!("expected no arguments, --sweep, --solves or --outer"),
     };
     let vendors = Vendor::load(threads, outer);
+    assert!(
+        !separate || vendors.len() <= 1,
+        "select at most one runtime"
+    );
     println!("op,m,n,k,count,threads,provider,round,order,ns,max_abs_error");
     if !outer {
         for m in [52, 53, 54] {
@@ -371,18 +392,37 @@ fn main() {
                 &vendors,
                 threads,
                 false,
+                separate,
             );
         }
-        run(&Case::new(Gemm, 53, 176, 202, 1), &vendors, threads, false);
+        run(
+            &Case::new(Gemm, 53, 176, 202, 1),
+            &vendors,
+            threads,
+            false,
+            separate,
+        );
         for n in [128, 372, 373, 374, 512] {
             for op in [Gemm, Complex, Syrk] {
-                run(&Case::new(op, n, n, n, 1), &vendors, threads, false);
+                run(
+                    &Case::new(op, n, n, n, 1),
+                    &vendors,
+                    threads,
+                    false,
+                    separate,
+                );
             }
         }
     }
-    if vendors.iter().any(|v| v.batch.is_some() || outer) {
+    if (separate && vendors.is_empty()) || vendors.iter().any(|v| v.batch.is_some() || outer) {
         for (n, count) in [(16, 4096), (32, 1024), (64, 256)] {
-            run(&Case::new(Batch, n, n, n, count), &vendors, threads, outer);
+            run(
+                &Case::new(Batch, n, n, n, count),
+                &vendors,
+                threads,
+                outer,
+                separate,
+            );
         }
     }
 }

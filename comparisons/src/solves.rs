@@ -78,7 +78,7 @@ impl System {
     }
 }
 
-fn run(sys: &System, family: &str, threads: usize, vendors: &[Vendor]) {
+fn run(sys: &System, family: &str, threads: usize, vendors: &[Vendor], separate: bool) {
     let System {
         n,
         cols,
@@ -87,7 +87,10 @@ fn run(sys: &System, family: &str, threads: usize, vendors: &[Vendor]) {
         ..
     } = *sys;
     let (mut lu, mut piv) = (a.clone(), vec![0; n]);
-    getrf_f64(n, n, &mut lu, n, &mut piv).unwrap();
+    let native_only = separate && !vendors.is_empty();
+    if !native_only {
+        getrf_f64(n, n, &mut lu, n, &mut piv).unwrap();
+    }
     let mut jobs: Vec<SolveJob> = vec![
         (
             "bismuth",
@@ -118,7 +121,9 @@ fn run(sys: &System, family: &str, threads: usize, vendors: &[Vendor]) {
             }),
         ),
     ];
-    if threads == 1 && !vendors.is_empty() {
+    if native_only {
+        jobs.clear();
+    } else if threads == 1 && (separate || !vendors.is_empty()) {
         jobs.push((
             "faer",
             Box::new(|| {
@@ -145,6 +150,7 @@ fn run(sys: &System, family: &str, threads: usize, vendors: &[Vendor]) {
             jobs.push((name, Box::new(move || (call(n, cols, a, b), "lu"))));
         }
     }
+    assert!(!jobs.is_empty(), "selected runtime has no solver");
     for round in 0..=6 {
         let forward = round % 2 == 1;
         for i in 0..jobs.len() {
@@ -171,7 +177,7 @@ fn run(sys: &System, family: &str, threads: usize, vendors: &[Vendor]) {
     }
 }
 
-pub(super) fn suite(threads: usize, vendors: &[Vendor], sweep: bool) {
+pub(super) fn suite(threads: usize, vendors: &[Vendor], sweep: bool, separate: bool) {
     println!("family,n,rhs,threads,provider,path,round,order,ns,max_relative_column_error");
     if sweep {
         for n in [
@@ -179,7 +185,7 @@ pub(super) fn suite(threads: usize, vendors: &[Vendor], sweep: bool) {
         ] {
             let sys = System::new(n, 1, "rotation");
             for cap in [1, 2, 4, 8, 24].into_iter().filter(|&v| v <= threads) {
-                bismuth::with_max_threads(cap, || run(&sys, "rotation", cap, &[]));
+                bismuth::with_max_threads(cap, || run(&sys, "rotation", cap, &[], false));
             }
         }
     } else {
@@ -190,7 +196,13 @@ pub(super) fn suite(threads: usize, vendors: &[Vendor], sweep: bool) {
             ("rotation", 373, 16),
             ("rotation", 512, 8),
         ] {
-            run(&System::new(n, cols, family), family, threads, vendors);
+            run(
+                &System::new(n, cols, family),
+                family,
+                threads,
+                vendors,
+                separate,
+            );
         }
     }
 }
