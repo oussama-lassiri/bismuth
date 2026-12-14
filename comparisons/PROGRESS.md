@@ -1,5 +1,40 @@
 # Performance work and open comparisons
 
+## 14 December 2026 · Report source recovered, three independent drafts
+
+The earlier missing-commit notes are superseded. Report 4c86b70, main e7d156f,
+D07b 2934ee7 and bench/knechtli-em1 a62b6a0 are accessible. The numerical source
+matches astra-interim ffa60e1. PR 1 is an older numerical line. Keep its evidence
+separate. [Versions, build and commands](em1/REPRODUCE.md), [rivals and open
+scope](em1/RIVALS.md). No accepted i9 binary, thermal logs here or gate pass.
+
+- [#2](https://github.com/oussama-lassiri/bismuth/pull/2) at 2576601.
+  [Table checks](em1/TABLES.md). Exact verification used 96.6% of one synthetic
+  800 call. Identical outputs, 11.46–11.85 s down to 2.92–3.03 s there and
+  70.93–72.27 s down to 19.42–19.85 s for six. The strict misses remain.
+  An experimental partial-sum screen followed by compensated reprojection found
+  five misses among 5292 outputs. Seven entries were reprojected. Keep out of
+  production until the original exact corrections and all ranges are protected.
+  Native 1300 generator passed all entries twice. Preserve the inverse checks.
+- [#3](https://github.com/oussama-lassiri/bismuth/pull/3) at 54fbd45.
+  [Projections and GPU](em1/PROJECTION.md). Reused the verified four-spin
+  openQCD solution. Limit the second packed panel to widths through eight.
+  Reject extending this kernel to 64. Width five loses to OpenBLAS.
+  GPU basis schedule simulated only. Validate on native hardware.
+- [#4](https://github.com/oussama-lassiri/bismuth/pull/4) at c840aaa.
+  [Solver checks](em1/SOLVERS.md). Both generated gauge hashes match the report.
+  Aligned openQCD 2.4.3 ms4 with the same basis columns and checked saved solutions.
+  Four open charm sources saved 486 MiB. openQCD remained faster. Reject switching
+  automatically to the single solver. Ns=28 ran short of memory twice. Ns=12
+  took 80.68 s setup plus 15.7 s to solve one periodic light source.
+
+**Next.** Run the private BUW CPU kit v2 on quiet allocated nodes. Obtain or regenerate
+the Stage 1 perambulators and match their provenance. Check all 441 and 2646
+entries with direct trigger counts. Retry Ns=28 and 16 sources on a larger node.
+Do not infer a report fix from synthetic fields. Still need physical ensembles,
+Laplacian eigenvectors, all operators and configurations, QUDA, Arm, Hopper,
+distributed runs and the full independent CPU comparison matrix.
+
 ## 14 December 2026 · BUW pilot ready for external validation
 
 [Offline Slurm kit](buw/README.md) with candidate 340a851466654345917eb2fe226116782e788060 vs prior PR 1fd54773. [Local smoke and supplied-file tests](buw/local/README.md), 152 processes. The final archive reproduced a four-column projection tie with MKL on one synthetic input. Candidate and previous outputs were identical. The small batch failed three strict checks and the six-table 800 failures below remain open. Next collect two independent native runs on matched CPUs, including module versions, thermal data, vendor schedules and supplied input provenance. No BUW results yet.
