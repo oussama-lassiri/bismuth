@@ -51,9 +51,9 @@ for pass in a b; do
     done
 done
 head -1 "$out/raw.csv" > "$out/recheck.csv"
-for pass in c d; do
+for pass in c d e f; do
     order=(candidate interim base)
-    if [[ $pass == d ]]; then order=(base interim candidate); fi
+    if [[ $pass == d || $pass == f ]]; then order=(base interim candidate); fi
     for impl in "${order[@]}"; do
         "$out/$impl/bench_openblas" edges | sed "1d;s/^/$pass,$impl,edges,/" >> "$out/recheck.csv"
     done
