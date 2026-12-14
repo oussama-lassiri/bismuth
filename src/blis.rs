@@ -233,7 +233,15 @@ fn drive<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T
     if m == 0 || n == 0 || k == 0 || alpha == zero {
         return crate::reference::gemm(ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc);
     }
-    if !ta && n == 1 { // matrix-vector: R-row strips of contiguous A columns, no packing or padded tiles
+    if (!ta && n == 1) || (m == 1 && tb && n > 1) {
+        // A row times Bᵀ is the transpose of B times the input vector.
+        // The reduction order and K blocks stay unchanged. Only the result
+        // stride and the vector stride differ from a column-vector call.
+        let (m, a, lda, b, ldb, tb, inc) = if n == 1 {
+            (m, a, lda, b, ldb, tb, 1)
+        } else {
+            (n, b, ldb, a, lda, !ta, ldc)
+        };
         const R: usize = 128;
         // The packed path's balanced k-blocks; each partial uses the same writeback as a packed tile.
         let kb = k.div_ceil(k.div_ceil(KC));
@@ -252,12 +260,23 @@ fn drive<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T
                 }
             }
         };
+        let strip = |i: usize, out: &mut [T]| {
+            if inc == 1 { return gemv(i * R, out) }
+            let mut tmp = [zero; R];
+            let dst = &mut tmp[..out.len().div_ceil(inc)];
+            if beta != zero {
+                for (v, &x) in dst.iter_mut().zip(out.iter().step_by(inc)) { *v = x; }
+            }
+            gemv(i * R, dst);
+            for (x, &v) in out.iter_mut().step_by(inc).zip(&*dst) { *x = v; }
+        };
+        // The final column may have no trailing padding.
+        let strips = c[..(m - 1) * inc + 1].chunks_mut(R.saturating_mul(inc)).enumerate();
         if m.saturating_mul(k) >= 1 << 20 && m >= 4 * R && crate::pool::threads() > 1 {
-            // Disjoint R-row chunks of C handed out under a lock that is released before the chunk is computed.
-            let chunks = Mutex::new(c[..m].chunks_mut(R).enumerate());
-            run(crate::pool::threads(), || while let Some((i, cc)) = { let x = chunks.lock().unwrap_or_else(|e| e.into_inner()).next(); x } { gemv(i * R, cc) });
+            let chunks = Mutex::new(strips);
+            run(crate::pool::threads(), || while let Some((i, cc)) = { let x = chunks.lock().unwrap_or_else(|e| e.into_inner()).next(); x } { strip(i, cc) });
         } else {
-            for (i, cc) in c[..m].chunks_mut(R).enumerate() { gemv(i * R, cc) }
+            for (i, cc) in strips { strip(i, cc) }
         }
         return;
     }
