@@ -1174,35 +1174,92 @@ fn verify_cancelled(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forw
         [o[0].is_finite() && bre > 0. && o[0].abs() <= 1e-11 * bre,
          o[1].is_finite() && bim > 0. && (o[1].abs() <= 1e-11 * bim || o[1].abs() <= 1e-11 * b3)]
     };
-    let stored = |i: usize, j: usize, k| -> Option<f64> {
-        if i < ds || j < dt || nn < CHUNK || !is_x86_feature_detected!("avx2") || !is_x86_feature_detected!("fma") { return None }
-        #[allow(deprecated)]
-        // SAFETY: always available on x86-64.
-        if unsafe { core::arch::x86_64::_mm_getcsr() } & 0x6000 != 0 { return None }
-        let u = &ops[(i-ds)*nn..][..nn];
-        let w = &ops[(s-ds+j-dt)*nn..][..nn];
-        let mut v = Vec::new();
-        for (x,y) in u.chunks(TRACE_TILE).zip(w.chunks(TRACE_TILE)) {
-            let ((a,b),(c,d)) = (trace_bounds(x),trace_bounds(y));
-            let e = b+d+4;
-            if !(-800..=900).contains(&e) || e-a-c>104 { return None }
-            // SAFETY: AVX2/FMA, even blocks, nearest mode and exponents checked above.
-            v.push(unsafe { if e-a-c <= 52 { bismuth_ukr_f64_4x1_trace::<false>(x,y,e,k==1) }
-                            else { bismuth_ukr_f64_4x1_trace::<true>(x,y,e,k==1) } });
+    let mut active = Vec::new();
+    let banks = s + source.len();
+    let mut parts: Vec<TraceDigits> = Vec::new();
+    let mut index = Vec::new();
+    if nn >= CHUNK && banks <= 64 && is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") {
+        for (x, &o) in out.iter().enumerate() {
+            for (k, yes) in suspect(x, o).into_iter().enumerate() {
+                if yes { active.push((x,k)) }
+            }
         }
-        Some(crate::cholesky::table_dot(nn,v.iter().flat_map(TraceDigits::terms)))
-    };
+        if active.is_empty() { return }
+    }
+    let count = active.len();
+    let tiles = nn.div_ceil(TRACE_TILE);
+    // Bound extra storage even when the caller supplied a large bank.
+    if count >= banks && count * tiles <= (32 << 20) / std::mem::size_of::<TraceDigits>()
+        && parts.try_reserve_exact(count * tiles).is_ok() {
+        index.resize(out.len(), [usize::MAX; 2]);
+        for (p, &(x,k)) in active.iter().enumerate() { index[x][k] = p; }
+        parts.resize(count * tiles, TraceDigits::default());
+        each(true, parts.chunks_mut(count), |q, slot| {
+            // Check each participating thread. Never change its rounding mode.
+            #[allow(deprecated)]
+            // SAFETY: x86-64 always supports reading MXCSR.
+            if unsafe { core::arch::x86_64::_mm_getcsr() } & 0x6000 != 0 {
+                for z in slot { z.e = i32::MAX; }
+                return;
+            }
+            let start = q * TRACE_TILE;
+            let len = TRACE_TILE.min(nn-start);
+            let mut diag = vec![[0.; 2]; (ds+dt)*len];
+            for (p,d) in diag.chunks_mut(len).enumerate() {
+                let idx = if p < ds { p } else { p - ds };
+                for (k,v) in d.iter_mut().enumerate() {
+                    let r = start+k;
+                    *v = get(p < ds, idx, r/n, r%n);
+                }
+            }
+            let block = |p: usize| {
+                if p < ds { &diag[p*len..][..len] }
+                else if (s..s+dt).contains(&p) { &diag[(ds+p-s)*len..][..len] }
+                else {
+                    let offset = if p < s { p-ds } else { p-ds-dt };
+                    &ops[offset*nn+start..][..len]
+                }
+            };
+            let mut bounds = [(0,0); 64];
+            for (p,b) in bounds.iter_mut().enumerate().take(banks) { *b = trace_bounds(block(p)); }
+            for (z, &(x,k)) in slot.iter_mut().zip(&active) {
+                let (i,j) = (x%s, s+x/s);
+                let ((a,b),(c,d)) = (bounds[i],bounds[j]);
+                let e = b+d+4;
+                if (-800..=900).contains(&e) && e-a-c <= 104 {
+                    // SAFETY: AVX2/FMA detected. Equal even lengths since n
+                    // and TRACE_TILE are even. Bounds checked above.
+                    *z = unsafe {
+                        if e-a-c <= 52 { bismuth_ukr_f64_4x1_trace::<false>(block(i),block(j),e,k==1) }
+                        else { bismuth_ukr_f64_4x1_trace::<true>(block(i),block(j),e,k==1) }
+                    };
+                } else { z.e = i32::MAX }
+            }
+        });
+    }
     each(nn >= CHUNK && out.len() > 1 && crate::pool::threads() > 1, out.iter_mut(), |x, o| {
         let (i,j) = (x%s,x/s);
-        let checks = suspect(x,*o);
+        let checks = if index.is_empty() { suspect(x,*o) } else { index[x].map(|p| p!=usize::MAX) };
         for (k, yes) in checks.into_iter().enumerate() {
             if !yes { continue }
             let products = |c,r| {
                 let (u,w) = (get(true,i,c,r), get(false,j,c,r));
                 [(u[0],w[k]), (if k==0 { -u[1] } else { u[1] },w[1-k])]
             };
-            let terms = (0..n).flat_map(|c| (0..n).flat_map(move |r| products(c,r)));
-            let value = stored(i,j,k).unwrap_or_else(|| crate::cholesky::table_dot(nn, terms));
+            let value = if index.is_empty() {
+                let terms = (0..n).flat_map(|c| (0..n).flat_map(move |r| products(c,r)));
+                crate::cholesky::table_dot(nn, terms)
+            } else {
+                let pos = index[x][k];
+                let terms = parts.chunks(count).enumerate().flat_map(|(q,chunk)| {
+                    let z = &chunk[pos];
+                    let start = q*TRACE_TILE;
+                    let raw = if z.e == i32::MAX { TRACE_TILE.min(nn-start) } else { 0 };
+                    let entries = (start..start+raw).flat_map(|r| products(r/n,r%n));
+                    entries.chain((raw==0).then_some(z).into_iter().flat_map(TraceDigits::terms))
+                });
+                crate::cholesky::table_dot(nn, terms)
+            };
             if value.is_finite() && (value != 0. || o[k] != 0.) { o[k] = value }
         }
     });
