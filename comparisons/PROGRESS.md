@@ -243,3 +243,15 @@ The [triangular comparison](tri/inputs.sha256) adds in-place faer and OxiBLAS, f
 | Platform libraries | Versions pending native hardware | Check Accelerate on Apple, Arm Performance Libraries on Arm, AOCL on AMD, cuBLAS and cuSOLVER on NVIDIA, rocBLAS and rocSOLVER on AMD GPUs. Include transfers and resident workloads separately. |
 
 No competitor is counted as beaten because an adapter, library version, device or reference dataset was missing.
+
+
+## 14 December 2026 · Compact W=4 Dirac batches
+
+Exact parent: PR #4 `8306d74`. Draft kernel [#7](https://github.com/oussama-lassiri/bismuth/pull/7) `c0351b2`; stacked solver [#8](https://github.com/oussama-lassiri/bismuth/pull/8) `16dfac8`. [Full report and raw captures](em1/DIRAC_W4_20261214.md).
+
+- **Kept for draft review.** Pack one through four f32 sources in a W=4 Schur tile. On the generated open field, three fresh processes per build gave 22.094 s baseline versus 17.878 s candidate median (19.1% faster), unchanged 52 matvecs/3 restarts, independent residual at most 1.88e-11 and peak memory 6004 versus 5032 MiB.
+- **Holdouts passed.** Two open-boundary sources improved 28.0%; four periodic-boundary sources improved 13.3%. All 77 available release checks passed, including the tiny/subnormal-source tests from PR #4.
+- **Not an Em1 result.** Inputs reproduce the recorded hashes but are generated controls without a Wuppertal ensemble ID. The original i9 and `bench_openblas` gates were unavailable. No source PR may merge from this evidence alone.
+- **Competitor status.** The new solve-only median is numerically 3.7% below the earlier fastest plain-openQCD observation, but those processes were not interleaved in the same series. Rerun both before claiming a win. Deflated openQCD, QUDA, genuine ensemble, 800 equations, native Arm/Hopper and distributed comparisons remain open.
+- **Rejected paths remain rejected.** Sequential per-source compact dispatch discarded shared traffic; SAP/FGMRES was slower and larger; eager full-link caching missed 3% and reversed by order. Do not repeat them without a new mechanism.
+- **Next.** Interleave #8 and openQCD 2.4.3 plain on the original acceptance host, then repeat DFL setup/reuse cells. Run source counts 1, 2, 4, 8 and 16 and the full 800-equation workload. Preserve full f64 residual checks, process memory, setup allocation, order reversal and raw captures.
