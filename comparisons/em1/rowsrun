@@ -1,0 +1,11 @@
+set -eu
+for seed in perturbed paired; do
+ for rep in 4 5; do
+  tags="rows bins"; if [ "$rep" = 5 ]; then tags="bins rows"; fi
+  for tag in $tags; do
+    f=compare-radix/$seed.$rep.$tag
+    bash job "$tag" "$seed" "$f.bin" >"$f.log" 2>&1
+    cmp "$f.bin" "compare-radix/$seed.2.bins.bin"
+  done
+ done
+done

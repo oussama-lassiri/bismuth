@@ -1,0 +1,5 @@
+set -eu
+python3 reproject.py
+mkdir -p protected/alternate
+taskset -c 6 rustc -O --edition 2021 -C codegen-units=1 -C llvm-args=-align-all-functions=6 -C target-feature=+avx2,+fma --cfg interleaved --extern bismuth=protected/libbismuth.rlib protected/alternate.rs -o protected/alternate/bench_openblas
+sed 's/protected-results/alternate-results/g;s,protected/bench_openblas,protected/alternate/bench_openblas,g' protectrun |bash

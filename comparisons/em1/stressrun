@@ -1,0 +1,12 @@
+set -eu
+mkdir stress
+for case in perturbed paired; do
+ for rep in 0 1; do
+  tags="profile mkl-inner ob-outer bins ob-inner mkl-outer"
+  if [ "$rep" = 1 ]; then tags="mkl-outer ob-inner bins ob-outer mkl-inner profile"; fi
+  for tag in $tags; do
+   f="stress/$case.$rep.$tag"
+   bash job "$tag" "$case" "$f.bin" >"$f.log" 2>&1
+  done
+ done
+done

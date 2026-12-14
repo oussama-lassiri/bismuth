@@ -1,0 +1,16 @@
+set -eu
+mkdir -p isolated/inv
+taskset -c 8 rustc -O --edition 2021 -C codegen-units=1 -C llvm-args=-align-all-functions=6 --extern bismuth=isolated/libbismuth.rlib inverse.rs -o isolated/inv/bench_openblas
+echo 'engine,order,n,power,pass,mean_us,max_rel'>recheck.csv
+for n in 32 64 128;do
+ for power in 0 350;do
+  for rep in 0 1 2 3;do
+   tags='isolated original'
+   if [ $((rep%2)) = 1 ];then tags='original isolated';fi
+   for tag in $tags;do
+    taskset -c 8 "$tag/inv/bench_openblas" "$n" "$power" >inverse.check
+    sed "s/^/$tag,$rep,/" inverse.check >>recheck.csv
+   done
+  done
+ done
+done

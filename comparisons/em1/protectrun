@@ -1,0 +1,9 @@
+set -eu
+mkdir protected-results
+for pair in "260 1776109" "332 601165" "516 170913" "804 380491" "800 378751" "800 607321" "800 751388" "800 paired" "800 perturbed"; do
+ set -- $pair
+ kind=single
+ if [ "$2" = 751388 ]; then kind=batch6; fi
+ f=protected-results/$2
+ taskset -c 5-8 protected/bench_openblas tables --data "$2" --kind "$kind" --n "$1" --nev "$(($1/4))" --engine bismuth --reps 1 --limit 4096 --capture "$f.bin" > "$f.log" 2>&1
+done

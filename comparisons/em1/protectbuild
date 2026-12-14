@@ -1,0 +1,5 @@
+set -eu
+python3 protect.py
+opts=(--edition 2021 -O -C codegen-units=1 -C llvm-args=-align-all-functions=6)
+taskset -c 7 rustc "${opts[@]}" --crate-type rlib --crate-name bismuth protected/src/lib.rs -o protected/libbismuth.rlib
+taskset -c 7 rustc "${opts[@]}" -C target-feature=+avx2,+fma --cfg interleaved --extern bismuth=protected/libbismuth.rlib protected/main.rs -o protected/bench_openblas

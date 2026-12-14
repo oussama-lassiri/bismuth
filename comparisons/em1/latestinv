@@ -1,0 +1,16 @@
+set -eu
+mkdir -p combined/inv
+taskset -c 8 rustc -O --edition 2021 -C codegen-units=1 -C llvm-args=-align-all-functions=6 --extern bismuth=combined/libbismuth.rlib inverse.rs -o combined/inv/bench_openblas
+echo 'engine,order,n,power,pass,mean_us,max_rel'>final-inverse.csv
+for n in 32 64 128;do
+ for power in 0 350;do
+  for rep in 0 1 2 3;do
+   tags='combined original'
+   if [ $((rep%2)) = 1 ];then tags='original combined';fi
+   for tag in $tags;do
+    taskset -c 8 "$tag/inv/bench_openblas" "$n" "$power" >inverse.latest
+    sed "s/^/$tag,$rep,/" inverse.latest >>final-inverse.csv
+   done
+  done
+ done
+done

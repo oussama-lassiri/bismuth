@@ -3,6 +3,8 @@
 [Report and source](https://github.com/oussama-lassiri/bismuth/tree/a62b6a01031b18a9c609d12f0bdd1cf24fcd830a/bench/knechtli_em1).
 [D07b change for review](https://github.com/oussama-lassiri/bismuth/pull/2). No original-machine acceptance.
 
+**Historical checkpoint at 2576601.** See the [revised verifier, inverse regression and exact error floor](README.md) before using any numbers below.
+
 ## What caused the slowdown here
 
 [Instrumentation](instrument.py) counts exact rechecks in a disposable copy of the

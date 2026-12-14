@@ -1,0 +1,18 @@
+set -eu
+for tag in original bins radix; do
+ mkdir -p "$tag/inv"
+ taskset -c 6 rustc -O --edition 2021 -C codegen-units=1 -C llvm-args=-align-all-functions=6 --extern "bismuth=$tag/libbismuth.rlib" inverse.rs -o "$tag/inv/bench_openblas"
+done
+echo 'engine,order,n,power,pass,mean_us,max_rel'>inverse.csv
+for n in 32 64 128;do
+ for power in 0 350;do
+  for rep in 0 1;do
+   tags='bins original radix'
+   if [ "$rep" = 1 ];then tags='radix original bins';fi
+   for tag in $tags;do
+    taskset -c 6 "$tag/inv/bench_openblas" "$n" "$power" >inverse.tmp
+    sed "s/^/$tag,$rep,/" inverse.tmp >>inverse.csv
+   done
+  done
+ done
+done

@@ -1,0 +1,12 @@
+set -eu
+mkdir isolated-results
+for seed in 378751 607321 perturbed paired control 751388; do
+ for rep in 0 1; do
+   f="isolated-results/$seed.$rep.isolated"
+   bash job isolated "$seed" "$f.bin" >"$f.log" 2>&1
+   case "$seed" in
+     perturbed|paired) cmp "$f.bin" "stress/$seed.$rep.profile.bin";;
+     *) cmp "$f.bin" "matched/$seed.$rep.original.bin";;
+   esac
+ done
+done

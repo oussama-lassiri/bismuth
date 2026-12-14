@@ -1,0 +1,15 @@
+set -eu
+mkdir compare-radix
+for seed in paired perturbed control; do
+ for rep in 2 3; do
+   tags='bins radix'
+   if [ "$rep" = 3 ]; then tags='radix bins'; fi
+   for tag in $tags; do
+     f=compare-radix/$seed.$rep.$tag
+     bash job "$tag" "$seed" "$f.bin" >"$f.log" 2>&1
+     cmp "$f.bin" "compare-radix/$seed.2.bins.bin"
+     if [ "$seed" = control ]; then cmp "$f.bin" matched/control.0.original.bin
+     else cmp "$f.bin" stress/$seed.0.profile.bin; fi
+   done
+ done
+done

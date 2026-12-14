@@ -30,13 +30,13 @@ the original hardware gate.
   driver configures either library. Use a matching loader path. Projection builds
   need OPENBLAS_LIB_DIR, MKL_DIR and BLIS_DIR for linking. See [hashes](binaries.sha256).
 - Native BUW handoff package Bismuth-BUW-Em1-CPU-v2.zip has SHA-256
-  e5a60ec19f767f6c7b77b4459eeb9ece3756ececbb41d5a0d08a488c537b477d.
-  The private offline package uses draft #2. It builds both libraries plus an
+  6530a707101e70cb3e80779efd1cf59af73182dc2d9ff351fad93d3c86843f40.
+  The private offline package uses draft #2 at a2abe3897666962c395d8613ec0f252960e29bbf. It builds both libraries plus an
   instrumented baseline and supports an independent reference on supplied Stage 3
   files. One local one-CPU size 160 smoke test used 12 comparison processes plus
   the instrumented check. All passed. It has never run under BUW Slurm here.
 
-## Directories and tables
+## Directories and first table checkpoint at 2576601
 
 Use full git checkouts with the relevant remote branches fetched. The scripts expect
 sibling directories named work (the PR 1 comparison checkout), em (a disposable
@@ -140,3 +140,46 @@ taskset -c 7 python3 checkreuse.py, bash memory and then bash open4.
 Use a fresh memory4 directory name or remove your old test directory first.
 The last step uses the same four exported columns for openQCD. Do not mix
 these results with the one-column periodic files.
+
+## Revised verifier and independent accuracy checks
+
+Use the directories, data and settings above. First generate the two projections
+and operator banks. From verify, with PYTHONPATH pointing at comparisons/meson,
+run python3 -B stress.py, bash stressrun and python3 stressscore.py. Keep
+the original bins executable for comparison. [Additional hashes](late-binaries.sha256).
+In separate disposable copies of 2576601, apply either radix.py or rows.py
+then use tablebuild with tag radix or rows. In verify run bash radixrun,
+bash rowsrun, python3 benchvariants.py and bash invrun.
+
+Check out #2 as refine next to verify. Use bash ../verify/tablebuild isolated 6
+from refine at 8a169eae6df17a7f2951ea2827a9c53e30c98a74 and the same command with
+tag combined at a2abe3897666962c395d8613ec0f252960e29bbf. The combined timing
+label denotes both verifier optimizations on #2 alone. Leave refine at this
+second revision for all later experiments. Run python3 -B ../verify/checkisolated.py
+there. In verify use the following commands, each with a fresh results directory.
+
+```bash
+bash recheckinv
+bash latestinv
+bash isolatedrun
+bash combinedrun
+python3 -B finalscore.py isolated-results combined-results
+bash replay
+python3 -B finalscore.py replayed
+bash protectbuild
+bash protectrun
+python3 -B protectscore.py
+bash reprojectrun
+python3 -B reprojectscore.py
+python3 -B exactcheck.py
+OPENBLAS_NUM_THREADS=1 python3 -B exact.py
+```
+
+The two projection diagnostics require AVX2 and FMA. Measure only the extra
+per-cell costs in those diagnostic logs. The original harness summary labels
+are inapplicable to this mode. Cases must use the seeding, shape and operator
+orders above. The exact oracle is restricted to the flagged moderate inputs.
+
+For the combined release test use a disposable clean ffa60e1 checkout, apply
+the source diffs of #2 at a2abe38, #3 at 54fbd45 and #4 at c840aaa relative
+to that base, verify latest.sha and run cargo test --release --locked --offline.

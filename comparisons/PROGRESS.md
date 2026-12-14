@@ -1,5 +1,24 @@
 # Performance work and open comparisons
 
+## 14 December 2026 · Corrected verifier and exact error floor
+
+[Current report evidence](em1/README.md) supersedes the older #2 figures below.
+Head a2abe3897666962c395d8613ec0f252960e29bbf keeps the original Cholesky
+reductions after a 39–48% regression on extreme inputs. Combined 104 release
+tests passed with #3 and #4 in a disposable copy. No gate pass or merge.
+Six synthetic tables took 10.60–10.63 s and retain both strict errors.
+On the passing perturbed synthetic 800 case oneMKL still takes 459–470 ms
+vs 2111–2184 ms for #2. The 1300 ranking reversed. Keep both orders.
+
+[Exact fractions](em1/dyadic.csv) prove four of five synthetic misses are
+unavoidable if protected components stay fixed. A separate compensated
+projection followed by exact accumulation passes all 6174 entries tested.
+Keep it experimental. Next check adversarial cancellation inside one chunk,
+measure correction cost and obtain the actual Stage 3 forward and reverse
+files with hashes. Repeat on the original node with thermal counters and
+the accepted binary. Verify Ns=28 and all sources with adequate memory.
+[Reproduction](em1/REPRODUCE.md) includes the private CPU pilot checksum.
+
 ## 14 December 2026 · Report source recovered, three independent drafts
 
 The earlier missing-commit notes are superseded. Report 4c86b70, main e7d156f,

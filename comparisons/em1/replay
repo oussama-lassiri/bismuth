@@ -1,0 +1,13 @@
+set -eu
+mkdir replayed
+for seed in control perturbed 607321; do
+ for rep in 0 1; do
+   tags='original mkl-inner ob-outer combined ob-inner mkl-outer'
+   if [ "$rep" = 1 ]; then tags='mkl-outer ob-inner combined ob-outer mkl-inner original';fi
+   for tag in $tags; do
+     f="replayed/$seed.$rep.$tag"
+     bash job "$tag" "$seed" "$f.bin" >"$f.log" 2>&1
+   done
+   cmp "replayed/$seed.$rep.combined.bin" "replayed/$seed.$rep.original.bin"
+ done
+done
