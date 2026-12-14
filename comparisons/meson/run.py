@@ -47,7 +47,9 @@ for job in sys.argv[4:]:
                 rel = diff / np.maximum(abs(results[other]), np.finfo(float).tiny)
                 print(case, n, seed, t, rd, tag, other, diff.max(), rel.max(), sum(rel>1e-12),
                       abs(a.imag).max(), sep=',', file=errors)
-            if tag not in ('ob', 'mkl', 'interim'):
+            if tag == 'proof' and case in ('profile', 'batch'):
+                assert not a.imag.any() and a.real.tobytes() == baseline.real.tobytes()
+            elif tag not in ('ob', 'mkl', 'interim'):
                 assert a.tobytes() == baseline.tobytes(), (tag, job)
     for path in inputs:
         path.unlink()

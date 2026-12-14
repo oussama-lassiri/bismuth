@@ -25,6 +25,11 @@ def reference(file, n, indices):
             return weights[side*7+i, :, None] * a
         block = blocks[side*14+i-7]
         # Independent dense expansion of both types of operator.
+        if n > 64:
+            top, bottom = a[:h].copy(order='F'), a[h:].copy(order='F')
+            if i >= 14:
+                top, bottom = bottom, -top
+            return np.vstack((block @ top, block @ bottom))
         op = np.kron(np.eye(2) if i < 14 else [[0, 1], [-1, 0]], block)
         return op @ a
 
@@ -37,10 +42,12 @@ if __name__ == '__main__':
     case, n, seed, threads = root.name.split('-')
     n = int(n)
     tags = ('base', 'par', 'fold', 'interim', 'mkl', 'ob')
+    if (root/'proof.0').exists():
+        tags = ('base', 'proof', 'interim', 'mkl', 'ob')
     results = {t: np.fromfile(root/f'{t}.0', '<c16') for t in tags}
     idx = np.arange(441)
     if n > 64:
-        suspect = np.where(np.maximum(abs(results['mkl']-results['ob']), abs(results['fold']-results['ob'])) > 1e-12*abs(results['ob']))[0]
+        suspect = np.where(np.maximum(abs(results['mkl']-results['ob']), abs(results['base']-results['ob'])) > 1e-12*abs(results['ob']))[0]
         idx = np.unique(np.r_[0, 1, 22, 126, 132, suspect])
     with tempfile.TemporaryDirectory() as d:
         path = Path(d)/'input'
