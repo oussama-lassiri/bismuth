@@ -1,0 +1,2 @@
+case,n,seed,threads,passes,base,proof,interim,mkl,ob,base_over_proof,faster_passes_vs_base
+batch,800,751388,4,2,8291.271,3156.003,2980.279,5412.751,5267.489,2.627,2

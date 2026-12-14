@@ -198,11 +198,13 @@ fn run_suite(suite: &Suite) {
 
         let mut s = make_sets::<f64>((m, n, k), |x| x);
         let nsets = s.a.len();
+        let initial_c = s.c.clone();
         let t_ob = time_median(nsets, |i| {
             ob::dgemm(false, false, false, m, n, k, black_box(1.0), black_box(&s.a[i]), m,
                 black_box(&s.b[i]), k, black_box(1.0), black_box(&mut s.c[i]), m);
             black_box(&s.c[i]);
         });
+        s.c.clone_from(&initial_c); // both beta=1 runs start with the same C
         let t_bi = time_median(nsets, |i| {
             gemm_f64(cm, nt, nt, m, n, k, black_box(1.0), black_box(&s.a[i]), m,
                 black_box(&s.b[i]), k, black_box(1.0), black_box(&mut s.c[i]), m);
@@ -214,11 +216,13 @@ fn run_suite(suite: &Suite) {
 
         let mut s = make_sets::<f32>((m, n, k), |x| x as f32);
         let nsets = s.a.len();
+        let initial_c = s.c.clone();
         let t_ob = time_median(nsets, |i| {
             ob::sgemm(false, false, false, m, n, k, black_box(1.0), black_box(&s.a[i]), m,
                 black_box(&s.b[i]), k, black_box(1.0), black_box(&mut s.c[i]), m);
             black_box(&s.c[i]);
         });
+        s.c.clone_from(&initial_c); // both beta=1 runs start with the same C
         let t_bi = time_median(nsets, |i| {
             gemm_f32(cm, nt, nt, m, n, k, black_box(1.0), black_box(&s.a[i]), m,
                 black_box(&s.b[i]), k, black_box(1.0), black_box(&mut s.c[i]), m);
@@ -229,8 +233,11 @@ fn run_suite(suite: &Suite) {
     }
 }
 
+#[path = "bench/meson.rs"]
+mod meson_probe;
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("--meson") { return meson_probe::run(&args[2..]); }
     let all = suites();
     if args.len() == 3 && args[1] == "--suite" {
         let suite = all.iter().find(|s| s.name == args[2]).expect("unknown suite");

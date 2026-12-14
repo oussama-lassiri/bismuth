@@ -1,0 +1,2 @@
+case,n,seed,threads,passes,base,proof,interim,mkl,ob,base_over_proof,faster_passes_vs_base
+random,1300,93771,4,2,1792.773,2004.627,1868.720,3951.314,3288.899,0.894,0

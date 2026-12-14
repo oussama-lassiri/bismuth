@@ -1,0 +1,82 @@
+{
+  "topology": "logical only",
+  "mode": "supplied",
+  "slurm": false,
+  "cpu": "AMD EPYC 9V74 80-Core Processor",
+  "arch": "x86_64",
+  "kernel": "6.18.64",
+  "cpus": [
+    1,
+    2,
+    3,
+    4
+  ],
+  "threads": [
+    4
+  ],
+  "suites": [
+    "projection",
+    "table"
+  ],
+  "passes": 4,
+  "seed": null,
+  "python": "3.12.16",
+  "numpy": "2.3.5",
+  "flags": [
+    "--edition=2021",
+    "-O",
+    "-C",
+    "codegen-units=1",
+    "-C",
+    "llvm-args=-align-all-functions=6"
+  ],
+  "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)\nbinary: rustc\ncommit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf\ncommit-date: 2026-11-25\nhost: x86_64-unknown-linux-gnu\nrelease: 1.100.1\nLLVM version: 23.1.5\n",
+  "source_manifest": "e97494382b8113b7eb7ec386b34911cbe033da598ae7b99fc7bcea5c8ac27e6d",
+  "start_load": [
+    0.7275390625,
+    1.46484375,
+    1.88330078125
+  ],
+  "precision": 63,
+  "builds": {
+    "openblas": {
+      "version": "OpenBLAS 0.3.29 NO_LAPACKE DYNAMIC_ARCH NO_AFFINITY Cooperlake MAX_THREADS=128",
+      "library_sha256": "10d1c640ecccd21063a7d80f90e949b1d48202830b6ec0b52b2796c5d0fbce63",
+      "executables": {
+        "projection": "c90806048d17aba42cccceaaf59ba21017866747b2ba760afa69ec654fb9bd5f",
+        "table": "ab17403b98c429bdf4387a3220cb06238c38b496861cff68f785c6d8c30e42b8"
+      }
+    },
+    "mkl": {
+      "version": "Intel(R) oneAPI Math Kernel Library Version 2026.2-Product Build 20260915 for Intel(R) 64 architecture applications",
+      "library_sha256": "d64d2da6303fb79f3332903ad37148c13f1c64b1f118010cdbaac06e8e680151",
+      "executables": {
+        "projection": "c89f3bcc6ee11e4264eb5cd991f2d8e1327e7b26f19d6c9438b3aa853abaa32d",
+        "table": "49980bb40d6e89143c01ab7b1db14c1f13c6d5e793820c1ac03531849d4a0dff"
+      }
+    },
+    "candidate": {
+      "version": "340a851466654345917eb2fe226116782e788060",
+      "executables": {
+        "projection": "90d6083139ca9ac6b97c4c1fb1964e57547e94b9e0350c69236c040ee324de25",
+        "table": "2b52f54f3bdcf48781cd4f3efa49638781725879784ebe268e805e3730b777f4"
+      }
+    },
+    "previous": {
+      "version": "1fd54773ae809c29e33506412ab1e962dd5cf73d",
+      "executables": {
+        "projection": "85971fed4531847cac128176e9898f5bf6e0059841baaebd5f1b6cf10850becf",
+        "table": "6c2b9dc80ba7a671aabe63930a312a4142cd970461eac6904525197951c600ee"
+      }
+    }
+  },
+  "seeds": {
+    "projection": null,
+    "table": null
+  },
+  "end_load": [
+    2.76953125,
+    1.78466796875,
+    1.9189453125
+  ]
+}

@@ -1,0 +1,20 @@
+[package]
+name = "bismuth-comparison"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "bench_openblas"
+path = "src/main.rs"
+
+[dependencies]
+faer = { version = "=0.24.4", default-features = false, features = ["std", "linalg"] }
+oxiblas-blas = { version = "=0.2.4", default-features = false }
+oxiblas-matrix = "=0.2.4"
+num-complex = { version = "0.4", features = ["bytemuck"] }
+bytemuck = "1"
+libloading = "0.8"
+bismuth = { package = "bismuth-core", path = "../core" }
+
+oxiblas-lapack = "=0.2.4"

@@ -1,0 +1,31 @@
+[package]
+name = "bismuth-core"
+version = "0.0.0"
+edition = "2021"
+publish = false
+build = false
+description = "Bismuth dense linear algebra without the vendor validation harness"
+
+[features]
+meson-profile = []
+
+[lib]
+name = "bismuth"
+path = "../src/lib.rs"
+
+# The same library file also belongs to the reference harness at the repo root.
+# Only that manifest can enable vendor FFI.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("bench"))'] }
+
+[[test]]
+name = "precision"
+path = "../tests/precision.rs"
+
+[[test]]
+name = "edge_sweep"
+path = "../tests/edge_sweep.rs"
+
+[[test]]
+name = "worker_budget"
+path = "../tests/worker_budget.rs"

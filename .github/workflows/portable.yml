@@ -1,0 +1,30 @@
+name: Portable core
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  portable:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check offline core and independent consumer
+        run: bash scripts/check_core.sh
+      - name: Cross-check Arm64 compilation
+        run: |
+          rustup target add aarch64-unknown-linux-gnu
+          cargo check --tests --offline --locked --manifest-path core/Cargo.toml --target aarch64-unknown-linux-gnu
+      - name: Check benchmark evidence
+        run: |
+          python3 -I comparisons/check_evidence.py
+          python3 -I comparisons/syrk/report.py | diff -u comparisons/syrk/scores.csv -
+          python3 -I comparisons/vector/report.py | diff -u comparisons/vector/scores.csv -
+          python3 -I comparisons/tri/report.py | diff -u comparisons/tri/scores.csv -
+          python3 -B -m unittest discover -s comparisons -p test_gaps.py

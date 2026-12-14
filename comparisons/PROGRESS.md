@@ -1,0 +1,77 @@
+# Performance work and open comparisons
+
+## 14 December 2026 · BUW pilot ready for external validation
+
+[Offline Slurm kit](buw/README.md) with candidate 340a851466654345917eb2fe226116782e788060 vs prior PR 1fd54773. [Local smoke and supplied-file tests](buw/local/README.md), 152 processes. The final archive reproduced a four-column projection tie with MKL on one synthetic input. Candidate and previous outputs were identical. The small batch failed three strict checks and the six-table 800 failures below remain open. Next collect two independent native runs on matched CPUs, including module versions, thermal data, vendor schedules and supplied input provenance. No BUW results yet.
+
+## 14 December 2026 · Direct conjugate projections and complete synthetic table checks
+
+[Builds, input hashes, raw projection timings and controls](projection/narrow/README.md).
+Production 08a01c12170148bcbc3406f2dc625fd22306b61d vs c8affa09 (unchanged at PR 1fd54773) and interim 0267ec7. Rust 1.100.1, EPYC 9V74, CPUs 1–4 or CPU 1. Draft only. No original i9 gate or accepted binary.
+
+- **Kept for review.** Stream left columns without materializing the full three-plane copy for long conjugate projections with 1–4 columns. Four-thread four-column medians fell from 39.75–53.14 to 7.75–9.85 ms over the first two series. A third run after other local jobs finished gave 7.71 and 8.82 ms vs oneMKL 8.24 and 8.13 ms. Bitwise identical to previous production. All 112 release tests, 78 core tests and three target checks passed. Reject per-depth range checks. Keep width 64, one-column BLIS and neighboring width five losses open.
+- **New evidence.** [All 441 and 2646 entry checks, 1300 control and memory](meson/whole/README.md). The 800 holdout passed. The six-table batch still fails strict relative checks at 376 on the first table and 288 on the fifth. The second miss escaped disagreement-based sampling. Reprojection with interleaved compensated pairs helped all three diagnostic entries and beat the earlier diagnostic in 12/12 pairs. Reject separate component lanes and automatic use. Preserve exact cancellation. Monitor the 1300 control, slower median with 2/4 paired wins.
+- **Next.** Check partial-sum cancellation estimates on unseen asymmetric operators and reuse corrected panels. Try packing one right panel for several four-column groups. [Solver controls and basis traffic model](projection/solver-controls.md). The connected history still lacks 4c86b70, e7d156f, D07b 2934ee7 and bismuth-knechtli-em1. Need actual propagators, original and ensemble inputs, openQCD deflation, matched QUDA, thermal logs, native Arm/Hopper and distributed end-to-end results. Earlier workload gaps remain open.
+
+## 14 December 2026 · Projection gap before the table step
+
+[Projection experiment and workload sources](projection/README.md) at PR ed6ef4446fd0a55f97e807bd0570f8307d084004 using unchanged production c8affa0. Both seeds lost at both thread counts and both batch widths. All outputs passed 1e-12. Four-thread single-solution projection took 4.2–4.6 times the fastest tested alternative. Profile conjugate transpose with long reductions and few columns. Keep actual local MPI shapes, matched deflated openQCD solves and reanalysis from disk separate. The 2026 work reused previously computed data.
+
+## 14 December 2026 · Meson cancellation and the Knechtli workload
+
+[Methods, raw times, errors, checksums and commands](meson/README.md). Production c8affa09f0931c59bbf283390f4b3eb8439d6b02 versus d5eb150 and 0267ec7. Rust 1.100.1, EPYC 9V74, at most four logical CPUs. Synthetic 21 by 21 tables. No original Em1 replay or hardware gate.
+
+- **Kept for review.** Parallelize independent diagonal corrections, use overlapping signed bins and prove a real trace by checking both adjoint identities exactly. Two 800 profile seeds improved by 2.97× and 2.86× over the prior PR. Six shared-source tables took 3.156 s vs 8.291 s in two orders. The one-thread 268 profile fell from 171 to 66 ms. The unstructured 800 control stayed around 400 ms. [Random 1300](meson/README.md#random-side-1300-control) lost twice then split four fresh passes. Repeat on a quiet machine. Interim still ran faster on several cells. Keep small-table losses and higher memory than vendor controls open.
+- **Accuracy.** All real components match the prior PR bitwise, with both components unchanged on asymmetric fixtures. All 111 root tests, 77 offline core tests, three historical checks and 8,192 randomized rational checks passed. Independent checks still found 1.98e-12 and 3.70e-12 relative errors. Reject 16-column traversal and default compensated reprojection. The latter fixes three selected cases but adds hundreds of ms per entry.
+- **Next.** Estimate projection error and test reusable compensated panels on unseen tables. Recheck full revision 4c86b70, missing D07b code 2934ee7 and original binary, gauge, propagators and harness. The real solve and GPU projection are still missing here. Compare identical RHS and true residuals with openQCD and QUDA. Measure basis residency versus streaming and retain native Arm, GPU and MPI as open gaps. Continue earlier solve and multiplication experiments.
+
+## 14 December 2026 · Triangular solves and shared vector products
+
+[Raw measurements, exact builds and per-input scores](tri/README.md) at `3280e7073153eb1f6e7cd74b791f8c064aaf2f94` versus PR head `e712324` and interim `0267ec7`. One Xeon 8573C logical CPU. Draft only. Original i9 binary and gate still unavailable.
+
+- **Kept for review.** Four ordered dots avoid packing for transposed vector products. Borrow disjoint solve slices and normalize compact right vectors. 207/608 solve inputs improved over the prior PR in eight passes. No slower input persisted through both four-pass groups. Keep the f64 d=63 two-RHS and f32 d=481 single-RHS warnings open. All 48 candidate allocation probes showed zero extra Rust heap.
+- **Rejected.** Inner-driver dispatch hurt a neighboring vector case. Slicing alone left a reproducible d=263 f32 regression. See [trial data](tri/checks.zip). Do not revive explicit diagonal block inversion from T41.
+- **Still losing.** 602/608 inputs lost to an external solver, six unclear. Include TRSV with scaling for single RHS. Matrix-only comparison missed 13 apparent wins that disappeared under the wider test.
+- **Next.** Compare direct substitution against recursive updates for single RHS with componentwise error and difficult scaling controls. Rotate to Cholesky factorization plus solve with factor reuse separate. Revisit skinny GEMM, realistic inputs, memory, parallel callers, native Arm and GPU. Keep the earlier product and SYRK gaps open.
+
+## 14 December 2026 · Single-row real matrix products
+
+[Experiment and raw timings](vector/README.md) at `d9452216a3c09e874ab3e70adcce89052954007a` against PR head `5c2705d` and interim `0267ec7`. One logical CPU of a Xeon 8573C, Rust 1.100.1, four alternating passes per seed. The original hardware gate and per-ticket review still apply.
+
+- **Kept for review.** Compute the transpose of a row product with the existing column-vector kernel. 272/272 targeted inputs improved against both Bismuth controls. No consistent slowdown against the prior PR on 136 neighboring inputs. 254/272 targets still lost to at least one external implementation and 18 were unclear. Recheck the 15 column-vector losses against interim that did not persist in a separate repeat.
+- **Rejected.** Four-column accumulation slowed one large unrelated f32 control. Aligning the temporary accumulator alone gave no consistent wins. Patches, timings and build hashes are in [trials](vector/trials).
+- **Next.** Rotate to triangular solves with direct strided RHS, residual checks and separate factor preparation. For products, isolate packing versus arithmetic for untransposed-right rows and multirow skinny matrices. Examine accumulator traffic with an independent register-blocked implementation. Hold fixed the order of fused operations. Add faer and OxiBLAS to the vector suite and broaden full layout and stride coverage.
+- **Open.** The gaps from the earlier work remain, including the original i9 gate and accepted binary, native Arm, GPU, concurrency, memory and end-to-end workloads. No claim of parity. Keep the results below tied to their specific revisions.
+
+## 14 December 2026 · Single-worker symmetric updates
+
+The review branch is based on `astra-interim` at `0267ec7`. [Original 80 comparisons](GAPS.md) at `70c5539` remain historical. [New SYRK experiment](syrk/README.md) at `d4a9c49` covers only the overwrite operation on a single Xeon logical CPU. Keep these datasets separate. Neither establishes an i9 gate pass.
+
+- **Kept for review.** Pack two diagonal triangles and one rectangle with the larger block first. 79 out of 152 eligible comparisons improved consistently across available repetitions against the prior PR, with smaller measured heap peaks on the seven eligible allocation controls. No production dependencies were added.
+- **Rejected.** Blanket one-thread limits for SYRK and automatic serial LU thresholds hurt other shapes. One large packing buffer increased memory. The initial two-block version regressed on short f32 reductions in successive rechecks. Preserve the older path below k = 128 in f32.
+- **Next.** Profile one-worker f64 general and transposed products with separate packing, arithmetic and writeback costs. Compare both exact and non-integer inputs and a fresh hidden cohort. Keep neighboring shapes, short f32 reductions and nonzero β as controls. For solves, instrument correction count and time in factorization versus residual evaluation on rotation and multiple-RHS systems. Reuse starts from different inputs and must remain separate.
+- **Unmeasured.** The original i9-14900KF, native Arm, GPU, sustained parallel callers, full preparation and memory costs, non-synthetic end-to-end tables, and many shapes, layouts and precisions remain open. Triangular solves, Cholesky, pivoting, inversion and refinement need direct external coverage beyond existing correctness tests. The larger draft still requires ticket-level review and the original acceptance process.
+
+## Competitor inventory · revision 6, 14 December 2026
+
+The [triangular comparison](tri/inputs.sha256) adds in-place faer and OxiBLAS, five native matrix builds and four vector builds. Record exact versions with every experiment. Historical binaries are identified in [the original manifest](evidence/separate.sha256) and [the SYRK manifest](syrk/inputs.sha256). [Vector builds](vector/inputs.sha256) include Eigen and two dynamic OpenBLAS targets. A source revision listed below is a research reference, not evidence that the implementation ran.
+
+| Implementation | Version or pinned source | Status and next comparison |
+|---|---|---|
+| Intel oneMKL | 2026.2.2 GNU LP64 | Measured for products, solves, batches, synthetic table, f32/f64 SYRK and row products. Test another CPU family. |
+| OpenBLAS | 0.3.34 Haswell CBLAS, 0.3.29 LAPACK, 0.3.29 Cooperlake and 0.3.34.481.6 SkylakeX | Both dynamic targets measured separately on row products. Test matched LAPACK builds. |
+| BLIS | 1.1 and 2.1 pthread | Product, symmetric, row and 2.1 narrow projection controls. Keep application-level batches separate. |
+| faer | 0.24.4 | Sequential Rust controls. Strided triangular views measured. Add explicit parallel budgets. |
+| OxiBLAS | 0.2.4 | Sequential Rust controls. Strided triangular solves measured in both precisions. |
+| [BLASFEO](https://github.com/giaf/blasfeo/tree/1fe2654d7a1c645b8c0bca4c20c4cc32267c2212) | `1fe2654` | Also measured bundled 0.1.4.2 generic column-major BLAS. Add a native tuned build. Charge conversion costs for panel-major input and measure reuse separately. |
+| [Eigen](https://libeigen.gitlab.io/news/eigen_5.0.1_released/) | 5.0.1 | Native one-thread vector views measured. Add dynamic matrix and triangular solve controls. |
+| [LIBXSMM](https://github.com/libxsmm/libxsmm/tree/e8e5655aef993e4f160ed6917411b6969cdfaf07) | `e8e5655` | New candidate for small fixed-shape and batch-reduce products. Report initialization, first dispatch and steady state separately. |
+| [faer-fast](https://docs.rs/faer-fast/0.24.401/faer/linalg/triangular_solve/fn.solve_unit_lower_triangular_in_place.html) | 0.24.401 | Separate candidate with in-place triangular APIs. Check provenance and measure independently of faer. |
+| [nalgebra](https://docs.rs/nalgebra/0.35.0/nalgebra/base/struct.Matrix.html) | 0.35.0 | Pending strided solve tests. Verify implicit-diagonal and singular behavior before timing. |
+| [openQCD](https://luscher.web.cern.ch/luscher/openQCD/index.html) | 2.4.3 | Match boundary conditions, field, RHS, residual definition, threads and projection. Keep deflation setup and reuse separate. |
+| [DD-αAMG multiple RHS](https://arxiv.org/abs/2601.05816) | arXiv 2601.05816 | CPU and Arm candidate. Compare Wilson-Dirac evaluation and whole solves with matched even-odd preconditioning and budget. |
+| [QUDA](https://github.com/lattice/quda/tree/8a9f5ead73763dcb37e95d2d44422c79d84efd8b) | source 8a9f5ea | Native GPU control still missing. Measure solve and projection separately, including transfers and initialization. |
+| [EasyDistillation](https://github.com/IHEP-LQCD/EasyDistillation/tree/f74bf7de5ebb3ae94107c147339f66c5552cf240) | source f74bf7d | Candidate end-to-end control. Verify operator convention, basis, normalization and CPU/GPU backend before timing. |
+| Platform libraries | Versions pending native hardware | Check Accelerate on Apple, Arm Performance Libraries on Arm, AOCL on AMD, cuBLAS and cuSOLVER on NVIDIA, rocBLAS and rocSOLVER on AMD GPUs. Include transfers and resident workloads separately. |
+
+No competitor is counted as beaten because an adapter, library version, device or reference dataset was missing.

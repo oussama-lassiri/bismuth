@@ -60,85 +60,7 @@ static REFERENCE: ArchOps = ArchOps {
     f64: |ta,tb,m,n,k,g,a,da,b,db,s,c,dc| portable(ta,tb,m,n,k,g,a,da,b,db,s,c,dc,f64::mul_add,|x| x),
     f32: |ta,tb,m,n,k,g,a,da,b,db,s,c,dc| portable(ta,tb,m,n,k,g,a,da,b,db,s,c,dc,f32::mul_add,|x| x as f32),
 };
-/// Reference arithmetic in 512-term panels. Repair individual results when
-/// rounding each product separately risks overflow or loss of subnormals.
-#[allow(clippy::too_many_arguments)]
-fn portable<T>(ta: bool, tb: bool, m: usize, n: usize, k: usize, alpha: T, a: &[T], lda: usize,
-               b: &[T], ldb: usize, beta: T, c: &mut [T], ldc: usize, fma: fn(T,T,T)->T, cast: fn(f64)->T)
-    where T: Copy + PartialEq + From<i8> + Into<f64> + core::ops::Add<Output = T> + core::ops::Mul<Output = T> {
-    const KB: usize = 512;
-    let (zero, one) = (T::from(0), T::from(1));
-    if m == 0 || n == 0 || k == 0 || alpha == zero {
-        return crate::reference::gemm(ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc);
-    }
-    let tiny = if std::mem::size_of::<T>() == 8 { f64::MIN_POSITIVE } else { f32::MIN_POSITIVE as f64 };
-    let limit = KB as f64 * tiny;
-    // Negate the complete dot so a zero Cholesky update gives -0.
-    let flip = alpha == T::from(-1) && beta == zero;
-    let g = if flip { one } else { alpha };
-    // With all three nonzero factors in this range, even their smallest product
-    // exceeds 512 * MIN_POSITIVE and the largest stays finite. Exact zeros
-    // therefore need no replay, particularly on sparse inverse corrections.
-    let bound = if tiny == f64::MIN_POSITIVE { 2f64.powi(320) } else { 2f64.powi(36) };
-    let extreme = |x: T| x != zero && !(1./bound..=bound).contains(&x.into().abs());
-    let (rows, cols) = if ta { (k,m) } else { (m,k) };
-    let scan_b = !extreme(g) && !a.chunks(lda).take(cols).any(|col| col[..rows].iter().copied().any(extreme));
-    let mut tmp = [zero; 128];
-    for j in 0..n {
-        let b = &b[if tb { j } else { j*ldb }..];
-        let replay = !scan_b || (0..k).any(|q| extreme(b[if tb { q*ldb } else { q }]));
-        for (r, ys) in c[j*ldc..][..m].chunks_mut(128).enumerate() {
-            let a = &a[if ta { r*128*lda } else { r*128 }..];
-            let term = |i: usize, q: usize| {
-                let x = a[if ta { q+i*lda } else { i+q*lda }];
-                let y = b[if tb { q*ldb } else { q }];
-                let v = g*y;
-                if g != one && (v == zero || !v.into().is_finite()) { (x*y,g) } else { (x,v) }
-            };
-            let (mut seed, mut lost) = ([zero;128], [false;128]);
-            if beta != zero { for (t,&x) in seed.iter_mut().zip(ys.iter()) { *t = beta*x; } }
-            let s = &mut tmp[..ys.len()];
-            for p in (0..k).step_by(KB) {
-                let w = KB.min(k-p);
-                let aa = &a[if ta { p } else { p*lda }..];
-                let bb = &b[if tb { p*ldb } else { p }..];
-                // Only an unsplit reduction starts with beta*C. Longer ones add complete partials.
-                let initial = if k<=KB { beta } else { zero };
-                if initial != zero { s.copy_from_slice(ys); }
-                crate::reference::gemm(ta,tb,s.len(),1,w,g,aa,lda,bb,ldb,initial,s,s.len());
-                for (i,(x,&v)) in ys.iter_mut().zip(s.iter()).enumerate() {
-                    let mut t = v;
-                    if replay && (!v.into().is_finite() || v.into().abs() <= limit) {
-                        let mut acc = if initial == zero { zero } else { seed[i] };
-                        for q in p..p+w {
-                            let (u,z) = term(i,q);
-                            let h = u*z;
-                            let small = h.into().abs() <= tiny && u != zero && z != zero;
-                            lost[i] |= small;
-                            // Include every term of a nonnegative panel in the replay range.
-                            acc = if h.into().abs() <= limit || !h.into().is_finite() { fma(u,z,acc) } else { acc+h };
-                        }
-                        if acc.into().is_finite() { t = acc; }
-                    }
-                    *x = if k<=KB || (p==0 && beta==zero) { t } else if p==0 { seed[i]+t } else { *x+t };
-                }
-            }
-            for (i,x) in ys.iter_mut().enumerate() {
-                if lost[i] && (*x).into().abs() <= k as f64*tiny {
-                    // Round tiny cancellations and cross-panel underflow once. Never regroup a
-                    // normal-scale cancellation or change a single nonnegative panel of squares.
-                    let terms = std::iter::once((seed[i],one)).chain((0..k).map(|p| term(i,p)));
-                    let (mut pos,mut neg) = (false,false);
-                    if terms.clone().all(|(u,v)| {
-                        if u!=zero && v!=zero { if (u.into()<0.)==(v.into()<0.) { pos=true } else { neg=true } }
-                        (u*v).into().abs() <= tiny
-                    }) && (k>KB || pos && neg) { *x = cast(-crate::cholesky::inverse_dot(terms,one)); }
-                }
-                if flip { *x = T::from(-1) * *x; }
-            }
-        }
-    }
-}
+use crate::portable::{portable, pack_columns};
 /// The backend, chosen on first use: AVX2+FMA when both are detected, else the scalar reference.
 fn ops() -> &'static ArchOps {
     static OPS: OnceLock<&'static ArchOps> = OnceLock::new();
@@ -222,6 +144,8 @@ pub(crate) fn syrk_f64(lower: bool, tr: bool, n: usize, k: usize, alpha: f64, a:
 /// Single-precision [`syrk_f64`].
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn syrk_f32(lower: bool, tr: bool, n: usize, k: usize, alpha: f32, a: &[f32], lda: usize, beta: f32, c: &mut [f32], ldc: usize) -> bool {
+    // Short reductions do too little work to amortize 16-row packed edges.
+    if n < 256 && k < 128 && beta == 0.0 { return false; }
     if !syrk_ok(n, k, alpha == 0.0, beta != 0.0) { return false; }
     gemm::<f32, 16, 6, 512>(f32::mul_add, bismuth_ukr_f32_16x6, bismuth_ukr_f32_16x4_direct::<false>, bismuth_ukr_f32_16x4_direct::<true>, bismuth_ukr_f32_16x6_direct, &BUF32, &SHB32, Some(lower), None, tr, !tr, n, n, k, alpha, a, lda, a, lda, beta, c, ldc);
     true
@@ -229,30 +153,12 @@ pub(crate) fn syrk_f32(lower: bool, tr: bool, n: usize, k: usize, alpha: f32, a:
 /// SYRK uses the packed path in both drivers because ta != tb.
 fn syrk_ok(n: usize, k: usize, alpha_zero: bool, update: bool) -> bool {
     !alpha_zero && k > 0 && ((n >= 256 && n.saturating_mul(n).saturating_mul(k) >= 1 << 24)
+        // A single K panel can cover the triangle without further subdivision
+        // of the diagonal blocks. Keep parallel and accumulating calls unchanged.
+        || (!update && (96..256).contains(&n) && k <= 384 && n*n*k >= 1 << 20 && crate::pool::threads() == 1)
         || (update && n >= 192 && crate::pool::threads() == 1))
         && std::ptr::eq(ops(), &AVX2_FMA)
 }
-/// Full panels of contiguous rows. The last column needs no padding.
-#[inline]
-pub(crate) fn pack_columns<T: Copy, const W: usize>(dst: &mut [T], src: &[T], kc: usize, cs: usize) {
-    let count = dst.len() / kc;
-    let panels = dst.as_chunks_mut::<W>().0;
-    if W != 6 && count == 8 * W {
-        // Fixed group of eight disjoint panels. Visit each source column once.
-        let mut chunks = panels.chunks_exact_mut(kc);
-        let mut lanes: [&mut [[T; W]]; 8] = core::array::from_fn(|_| chunks.next().unwrap());
-        for p in 0..kc {
-            let col = src[p*cs..][..8*W].as_chunks::<W>().0;
-            for (j, lane) in lanes.iter_mut().enumerate() { lane[p] = col[j] }
-        }
-        return;
-    }
-    for p in 0..kc {
-        let col = src[p * cs..p * cs + count].as_chunks::<W>().0;
-        for (panel, line) in panels.chunks_exact_mut(kc).zip(col) { panel[p] = *line; }
-    }
-}
-
 /// Pack full panels in groups. When K is contiguous in the source,
 /// interleave the lanes in destination order, including in a short last
 /// group. The final partial panel still needs padding.
@@ -294,6 +200,38 @@ fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T,
         buf: &'static std::thread::LocalKey<RefCell<(Vec<T>, Vec<T>)>>, shb: &'static Mutex<(Vec<T>, Vec<T>)>, tri: Option<bool>, cut: Option<bool>, ta: bool, tb: bool, m: usize, n: usize, k: usize,
         alpha: T, a: &[T], lda: usize, b: &[T], ldb: usize, beta: T, c: &mut [T], ldc: usize)
     where T: Copy + PartialEq + From<i8> + core::ops::Add<Output = T> + core::ops::Mul<Output = T> + Send + Sync {
+    // Aᵀ x and xᵀ B reduce contiguous matrix columns against one shared
+    // vector. Preserve the packed path's K blocks and order within each dot.
+    if ((ta && n == 1 && m >= 4) || (!tb && m == 1 && n >= 4))
+        && tri.is_none() && cut.is_none() && k != 0 && alpha != T::from(0)
+        && (m.max(n).saturating_mul(k) < 1 << 24 || crate::pool::threads() == 1) {
+        let (zero, one) = (T::from(0), T::from(1));
+        let (len, mat, ld, x, inc, out) = if n == 1 {
+            (m, a, lda, b, if tb { ldb } else { 1 }, 1)
+        } else {
+            (n, b, ldb, a, if ta { 1 } else { lda }, ldc)
+        };
+        let kb = k.div_ceil(k.div_ceil(KC));
+        for p in (0..k).step_by(kb) {
+            let count = kb.min(k-p);
+            let bt = if p == 0 { beta } else { one };
+            for i in (0..len).step_by(4) {
+                // Overlap only reads on the last group. Write each output once.
+                let start = i.min(len-4);
+                let mut sums = [zero; 4];
+                // SAFETY: gemm requires AVX2/FMA. Four live columns, count
+                // reduction entries and the vector stride are validated above.
+                unsafe { bismuth_ukr_dots(fma, &mat[start*ld+p..], ld, &x[p*inc..], inc, count, &mut sums) }
+                for j in i..len.min(i+4) {
+                    let (y, v) = (&mut c[j*out], sums[j-start]);
+                    *y = if bt == zero { alpha*v } else if alpha == one || alpha == T::from(-1) {
+                        alpha*v + bt* *y
+                    } else { fma(alpha, v, bt* *y) };
+                }
+            }
+        }
+        return;
+    }
     // Tall dense NN products whose two packed A panels (all rows) far exceed cache: hand drive successive
     // row groups of 4 * 48 rows per worker, so the active packed storage stays bounded. Each C element keeps
     // its k-blocks (kb depends only on k) and kernel order; B, alpha and beta are unchanged.
@@ -327,7 +265,15 @@ fn drive<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T
     if m == 0 || n == 0 || k == 0 || alpha == zero {
         return crate::reference::gemm(ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc);
     }
-    if !ta && n == 1 { // matrix-vector: R-row strips of contiguous A columns, no packing or padded tiles
+    if (!ta && n == 1) || (m == 1 && tb && n > 1) {
+        // A row times Bᵀ is the transpose of B times the input vector.
+        // The reduction order and K blocks stay unchanged. Only the result
+        // stride and the vector stride differ from a column-vector call.
+        let (m, a, lda, b, ldb, tb, inc) = if n == 1 {
+            (m, a, lda, b, ldb, tb, 1)
+        } else {
+            (n, b, ldb, a, lda, !ta, ldc)
+        };
         const R: usize = 128;
         // The packed path's balanced k-blocks; each partial uses the same writeback as a packed tile.
         let kb = k.div_ceil(k.div_ceil(KC));
@@ -346,12 +292,23 @@ fn drive<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T
                 }
             }
         };
+        let strip = |i: usize, out: &mut [T]| {
+            if inc == 1 { return gemv(i * R, out) }
+            let mut tmp = [zero; R];
+            let dst = &mut tmp[..out.len().div_ceil(inc)];
+            if beta != zero {
+                for (v, &x) in dst.iter_mut().zip(out.iter().step_by(inc)) { *v = x; }
+            }
+            gemv(i * R, dst);
+            for (x, &v) in out.iter_mut().step_by(inc).zip(&*dst) { *x = v; }
+        };
+        // The final column may have no trailing padding.
+        let strips = c[..(m - 1) * inc + 1].chunks_mut(R.saturating_mul(inc)).enumerate();
         if m.saturating_mul(k) >= 1 << 20 && m >= 4 * R && crate::pool::threads() > 1 {
-            // Disjoint R-row chunks of C handed out under a lock that is released before the chunk is computed.
-            let chunks = Mutex::new(c[..m].chunks_mut(R).enumerate());
-            run(crate::pool::threads(), || while let Some((i, cc)) = { let x = chunks.lock().unwrap_or_else(|e| e.into_inner()).next(); x } { gemv(i * R, cc) });
+            let chunks = Mutex::new(strips);
+            run(crate::pool::threads(), || while let Some((i, cc)) = { let x = chunks.lock().unwrap_or_else(|e| e.into_inner()).next(); x } { strip(i, cc) });
         } else {
-            for (i, cc) in c[..m].chunks_mut(R).enumerate() { gemv(i * R, cc) }
+            for (i, cc) in strips { strip(i, cc) }
         }
         return;
     }
@@ -699,6 +656,20 @@ fn drive<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T
     } else if let Some(Cut::Lower(left)) = cut {
         serial::<T, MR, NR, false, true>(ukr, buf, m, n, k, kb, mb, (rsa, csa, rsb, csb), alpha, a, b, beta, c, ldc, left);
     } else if let Some(lower) = tri {
+        // Keep two half-width packing buffers for modest single-panel triangles.
+        // Visit the crossing rectangle once. Only diagonal blocks need masking.
+        if (96..256).contains(&n) && k == kb && beta == zero {
+            // Size the larger half first so the final block cannot grow either buffer.
+            let d = n.div_ceil(2).next_multiple_of(MR);
+            let strides = (rsa, csa, rsb, csb);
+            let (left, right) = c.split_at_mut(d * ldc);
+            let (a2, b2) = (&a[d * rsa..], &b[d * csb..]);
+            serial::<T, MR, NR, true, false>(ukr, buf, d, d, k, kb, mb, strides, alpha, a, b, beta, left, ldc, lower);
+            let (h, w, x, y, z) = if lower { (n-d, d, a2, b, &mut left[d..]) }
+                else { (d, n-d, a, b2, &mut *right) };
+            serial::<T, MR, NR, false, false>(ukr, buf, h, w, k, kb, mb, strides, alpha, x, y, beta, z, ldc, false);
+            return serial::<T, MR, NR, true, false>(ukr, buf, n-d, n-d, k, kb, mb, strides, alpha, a2, b2, beta, &mut right[d..], ldc, lower);
+        }
         serial::<T, MR, NR, true, false>(ukr, buf, m, n, k, kb, mb, (rsa, csa, rsb, csb), alpha, a, b, beta, c, ldc, lower);
     } else {
         serial::<T, MR, NR, false, false>(ukr, buf, m, n, k, kb, mb, (rsa, csa, rsb, csb), alpha, a, b, beta, c, ldc, false);
@@ -870,6 +841,23 @@ fn direct_aligned<T, const MR: usize>(dir: unsafe fn(usize, *const T, usize, *co
         }
     }
 }
+/// Four independent dot products. No horizontal reduction or reassociation.
+/// # Safety
+/// Caller detected AVX2 and FMA. All memory access is slice checked.
+#[inline(never)]
+#[target_feature(enable = "avx2,fma")]
+unsafe fn bismuth_ukr_dots<T: Copy>(fma: impl Fn(T,T,T)->T, a: &[T], ld: usize,
+                                    x: &[T], inc: usize, k: usize, s: &mut [T; 4]) {
+    let col = |i: usize| &a[i*ld..][..k];
+    let (a0,a1,a2,a3) = (col(0),col(1),col(2),col(3));
+    for (p,&v) in x.iter().step_by(inc).take(k).enumerate() {
+        s[0] = fma(a0[p],v,s[0]);
+        s[1] = fma(a1[p],v,s[1]);
+        s[2] = fma(a2[p],v,s[2]);
+        s[3] = fma(a3[p],v,s[3]);
+    }
+}
+
 /// s[i] += sum over p < kk of a[i + p*lda] * x[p*incx], i < s.len(), accumulated in p order with one fused multiply-add
 /// per term (no intermediate rounding or overflow of a product), like the packed micro-kernels.
 /// # Safety

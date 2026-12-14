@@ -37,6 +37,22 @@ fn main() {
 }
 ```
 
+### Check solutions of different sizes
+
+`solve_f64_ir_report` returns the solution and a `RefinementReport` with the matrix residual, worst individual right-hand-side residual, its zero-based column, correction count and f64 fallback flag. For multiple right-hand sides, the mixed solver scales each column separately and checks both errors before accepting an answer. The original `solve_f64_ir` return type is unchanged.
+
+```rust
+use bismuth::{solve_f64_ir_report, with_max_threads};
+
+let (x, report) = with_max_threads(2, || {
+    solve_f64_ir_report(1, 2, &[1.], &[1., 1e-50]).unwrap()
+});
+assert_eq!(x, vec![1., 1e-50]);
+assert_eq!(report.worst_column_residual, 0.);
+```
+
+`with_max_threads` caps participating threads, including the caller. Use one inside an existing parallel loop to avoid competing for workers. Nested scopes can lower the cap and restore it on return or panic. Other application threads keep their own budgets. The cap does not reserve workers or shrink an existing pool.
+
 ### Let the solver pick a method
 
 For one right-hand side, `solve_f64_auto` tries up to 12 Jacobi steps when each row has a distinct strong pivot. Above 128 rows it can also try up to 32 steps when the positive diagonal entries are the selected row maxima, then check positive definiteness of the symmetric part by a shifted Cholesky factorization. Both paths require a fresh double-precision residual. A failed check or stalled iteration falls back to the verified LU solver. The returned `SolvePath` identifies the method that produced the solution.
@@ -91,20 +107,29 @@ The function uses f64 throughout. It computes the full residual `R = I − AX` a
 
 Pivots and failure indices are zero-based. Complex values use interleaved `[real, imaginary]` pairs. Floating-point reduction order can vary with shape and thread count. The crate provides a Rust API for the listed operations. Software expecting CBLAS or Fortran symbols needs an adapter.
 
+## Physics tables
+
+`complex::meson_correlators` retains the previous layout selection. `complex::meson_correlators_low_memory` accepts the same arguments and tries a smaller working set for uneven and larger problems. It can trade speed for memory. Where the packed path applies, the latter streams at most six dense source operators at a time above side 1,024. Range and layout fallback can require full scratch. Start with an empty scratch vector when testing memory.
+
+Both paths check whether the matrices prove that the entire table is real. If the reverse is the adjoint of the forward in the same metric that makes all operators self-adjoint (identity or opposite signs on the two halves), finite outputs receive an exact imaginary zero. No tolerance is used to establish this identity. Diagonal pairs still re-evaluate suspected cancellations in all other components with an exact dot product of the rounded weighted values. This screen can miss cases. It gives no general accuracy guarantee for arbitrary dense projections. See [table replay instructions](comparisons/README.md#replaying-a-physics-table).
+
 ## Build and verify
 
-The tested environment is Linux x86-64. Cargo discovers `libopenblas.so` at build time, including with default features disabled. OpenBLAS supplies the test and benchmark reference. The library itself uses only Rust. To use it from another local project, point a path dependency at this checkout and set `default-features = false`.
+Use the unpublished `bismuth-core` package for a local consumer. It shares the library source with the root package and has no Rust dependencies or OpenBLAS discovery step. Keep the import name `bismuth`.
 
-```sh
-cargo build --release --lib --no-default-features
-cargo doc --no-deps --no-default-features
+```toml
+[dependencies]
+bismuth = { package = "bismuth-core", path = "../bismuth/core" }
 ```
 
-To compile just the library independently of the Cargo reference harness, run this from the checkout.
-
 ```sh
-rustc --edition 2021 --crate-name bismuth --crate-type rlib -O src/lib.rs -o libbismuth.rlib
+cargo build --manifest-path core/Cargo.toml --release --locked --offline
+bash scripts/check_core.sh
 ```
+
+The check runs the core tests, verifies historical target scoring, and builds a temporary application outside the checkout. The default x86-64 backend detects AVX2 and FMA at runtime. Other architectures use scalar matrix products. Arm64 has been checked under Linux user-mode emulation. Native performance on Arm and GPU execution remain unmeasured.
+
+The root manifest remains the vendor validation harness. Its build script discovers OpenBLAS even if default features are disabled. The optional [competitive comparisons](comparisons/README.md) use a separate dependency lockfile. See the [measurements and limitations](comparisons/RESULTS.md).
 
 For the complete test and performance suites, use the two separate LP64 OpenBLAS builds described in [the reproduction notes](DOMINANCE.md#reproduction-on-the-audited-host). Set `OPENBLAS_LIB_DIR` to the BLAS directory and `BISMUTH_LAPACK_LIB` to the LAPACK-enabled shared object. The benchmark CPU masks follow the audited host topology.
 
@@ -121,7 +146,7 @@ chmod 555 scripts/gate.sh
 ./scripts/gate_mt.sh
 ```
 
-The wrapper runs the frozen gate once, then repeats the complete throughput suite twice. Look for `MULTIRUN PASS` after the table of 26 medians. The three raw logs stay in the directory printed under `target/gate/`. This checks completeness and correctness. A pass alone says nothing about which library was faster.
+The wrapper runs the frozen gate once, then repeats the complete throughput suite twice. Look for `MULTIRUN PASS` after the table of 26 medians. The three raw logs stay in the directory printed under `target/gate/`. This checks completeness and correctness. The report separately counts T1, T2 and T3. Use `python3 -I scripts/targets.py --require-targets LOG_DIRECTORY` to fail on a missed target. The peak thresholds assume the original default 5.7 GHz P-core.
 
 ### Compare repeated runs
 

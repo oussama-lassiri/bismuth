@@ -1,0 +1,21 @@
+--- a/src/blis.rs
++++ b/src/blis.rs
+@@ -821,2 +821,16 @@
+-    for (col, &xp) in a.chunks(lda).zip(x.iter().step_by(incx)).take(kk) {
+-        for (s, &v) in s.iter_mut().zip(&col[..n]) { *s = fma(v, xp, *s); }
++    let mut p = 0;
++    while kk - p >= 4 {
++        let col = |d: usize| &a[d*lda..d*lda+n];
++        let (a0,a1,a2,a3) = (col(p),col(p+1),col(p+2),col(p+3));
++        let (x0,x1,x2,x3) = (x[p*incx],x[(p+1)*incx],x[(p+2)*incx],x[(p+3)*incx]);
++        for i in 0..n {
++            let v = fma(a0[i],x0,s[i]);
++            let v = fma(a1[i],x1,v);
++            let v = fma(a2[i],x2,v);
++            s[i] = fma(a3[i],x3,v);
++        }
++        p += 4;
++    }
++    for j in p..kk {
++        let xp = x[j*incx];
++        for (s, &v) in s.iter_mut().zip(&a[j*lda..j*lda+n]) { *s = fma(v, xp, *s); }
