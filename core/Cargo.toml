@@ -25,3 +25,7 @@ path = "../tests/precision.rs"
 [[test]]
 name = "edge_sweep"
 path = "../tests/edge_sweep.rs"
+
+[[test]]
+name = "worker_budget"
+path = "../tests/worker_budget.rs"
