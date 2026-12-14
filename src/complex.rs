@@ -32,6 +32,31 @@ pub fn zgemm(layout: Layout, transa: CTranspose, transb: CTranspose, m: usize, n
              a: &[[f64; 2]], lda: usize, b: &[[f64; 2]], ldb: usize, beta: [f64; 2], c: &mut [[f64; 2]], ldc: usize) {
     gemm3m(crate::gemm_f64, &S64, [f64::MAX / 8.0, k as f64], 0, None, layout, transa, transb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
 }
+/// Three columns of A against four lanes of packed B. Match the packed f64
+/// driver's balanced 384-deep blocks, including the final short block.
+#[cfg(target_arch="x86_64")]
+#[inline(never)]
+#[target_feature(enable="avx2,fma")]
+unsafe fn bismuth_ukr_c64_3x4_projection(a: &[[f64;2]], ld: usize, b: &[[[f64;4];3]], sums: &mut [[[f64;4];3];3]) {
+    use core::arch::x86_64::*;
+    let mut acc = [[_mm256_setzero_pd();3];3];
+    for (p, z) in b.iter().enumerate() {
+        // SAFETY: z contains three complete vectors. Caller validated three A columns.
+        unsafe {
+            let [u,v,w] = z.each_ref().map(|x| _mm256_loadu_pd(x.as_ptr()));
+            for i in 0..3 {
+                let [r,d] = *a.get_unchecked(i*ld+p);
+                acc[i][0] = _mm256_fmadd_pd(_mm256_set1_pd(r),u,acc[i][0]);
+                acc[i][1] = _mm256_fmadd_pd(_mm256_set1_pd(-d),v,acc[i][1]);
+                acc[i][2] = _mm256_fmadd_pd(_mm256_set1_pd(r-d),w,acc[i][2]);
+            }
+        }
+    }
+    for (row, dst) in acc.into_iter().zip(sums) { for (x,y) in row.into_iter().zip(dst) {
+        // SAFETY: every y contains four live doubles, possibly unaligned.
+        unsafe { _mm256_storeu_pd(y.as_mut_ptr(),_mm256_add_pd(_mm256_loadu_pd(y.as_ptr()),x)); }
+    }}
+}
 /// Single-complex GEMM, drop-in for `cblas_cgemm`. Same contract as [`zgemm`].
 #[allow(clippy::too_many_arguments)]
 pub fn cgemm(layout: Layout, transa: CTranspose, transb: CTranspose, m: usize, n: usize, k: usize, alpha: [f32; 2],
