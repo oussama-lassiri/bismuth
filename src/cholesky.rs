@@ -59,7 +59,10 @@ fn potrf_tiled_f64(uplo: Uplo, n: usize, a: &mut [f64], lda: usize) -> Option<Re
     let state: Vec<Slot> = (0..num).map(|_| Slot(AtomicU32::new(0))).collect();
     let (diag_k, min_col, next_w, abort, err_col) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0), AtomicBool::new(false), AtomicUsize::new(usize::MAX));
     let (id, dim) = (|i: usize, j: usize| i * (i + 1) / 2 + j, |q: usize| b.min(n - q * b));
+    struct AbortGuard<'a>(&'a AtomicBool, bool);
+    impl Drop for AbortGuard<'_> { fn drop(&mut self) { if !self.1 { self.0.store(true, Release); } } }
     crate::pool::run(t, &|| {
+        let mut _ag = AbortGuard(&abort, false);
         let ((ap, tp), wid) = (({ let x = ap; x.0 }, { let x = tp; x.0 }), next_w.fetch_add(1, Relaxed));
         // SAFETY: each worker gets a unique wid < t, owning its private b2 scratch slice at (2*num + wid)*b2.
         let lt_buf = unsafe { std::slice::from_raw_parts_mut(tp.add((2 * num + wid) * b2), b2) };
@@ -72,11 +75,11 @@ fn potrf_tiled_f64(uplo: Uplo, n: usize, a: &mut [f64], lda: usize) -> Option<Re
                 mc += 1;
             }
             let mut worked = false;
-            'scan: for pass in 0..2 {
+            'scan: for pass in 0..1 { let _ = pass;
                 for j in mc..nt { for i in j..nt {
                     let (q, st) = (id(i, j), state[id(i, j)].0.load(Acquire));
                     if st & busy != 0 || st == (j + 2) as u32 { continue }
-                    let ready = if pass == 1 { st == 0 } else if st == 0 {
+                    let ready = if st == 0 {
                         (j == 0 && (i == 0 || state[0].0.load(Acquire) == 2))
                             || (j > 0 && state[id(i, 0)].0.load(Acquire) == 2 && state[id(j, 0)].0.load(Acquire) == 2)
                     } else {
@@ -90,19 +93,7 @@ fn potrf_tiled_f64(uplo: Uplo, n: usize, a: &mut [f64], lda: usize) -> Option<Re
                     let (ri8, rj6, i0, j0) = (ri.next_multiple_of(8), rj.next_multiple_of(6), i * b, j * b);
                     // SAFETY: exclusive BUSY on tile q grants sole mutable access to slot q (size b2 >= ri8*rj6).
                     let tile = unsafe { std::slice::from_raw_parts_mut(tp.add(q * b2), ri8 * rj6) };
-                    if cur == 0 {
-                        if i == j || ri != b || rj != b { tile.fill(0.0); }
-                        if lower && i > j {
-                            // SAFETY: i0+ri<=n, j0+rj<=n; copies lower-triangle columns of `a` into disjoint tile.
-                            for c in 0..rj { unsafe { std::ptr::copy_nonoverlapping(ap.add((j0 + c) * lda + i0), tile.as_mut_ptr().add(c * ri8), ri); } }
-                        } else {
-                            for c in 0..rj { for r in (if i == j { c } else { 0 })..ri {
-                                // SAFETY: i0+r<n, j0+c<n; reads only uplo triangle of `a` before any write to (i, j).
-                                tile[c * ri8 + r] = unsafe { *ap.add(if lower { (j0 + c) * lda + i0 + r } else { (i0 + r) * lda + j0 + c }) };
-                            }}
-                        }
-                        cur = 1;
-                    }
+                    if cur == 0 { tile.fill(0.0); cur = 1; }
                     if pass == 0 {
                         while (cur as usize) <= j {
                             let k = (cur - 1) as usize;
@@ -115,17 +106,26 @@ fn potrf_tiled_f64(uplo: Uplo, n: usize, a: &mut [f64], lda: usize) -> Option<Re
                             }}
                             cur += 1;
                         }
-                        if cur == (j + 1) as u32 {
+                        if cur == (j + 1) as u32 && (i == j || state[id(j, j)].0.load(Acquire) == (j + 2) as u32) {
+                            // Add A(i,j) once after all -L(i,k)L(j,k)^T panels so cancellation matches sequential accumulation.
+                            for c in 0..rj { for r in (if i == j { c } else { 0 })..ri {
+                                // SAFETY: i0+r<n, j0+c<n; reads only uplo triangle of `a` before any write to (i, j).
+                                tile[c * ri8 + r] += unsafe { *ap.add(if lower { (j0 + c) * lda + i0 + r } else { (i0 + r) * lda + j0 + c }) };
+                            }}
                             if i == j {
                                 match potrf(&F64, Uplo::Lower, rj, tile, ri8) {
                                     Ok(()) => {
                                         // SAFETY: disjoint (j,j) cells inside uplo triangle of `a`; exclusive BUSY held.
                                         for c in 0..rj { for r in c..rj { unsafe { *ap.add(if lower { (j0 + c) * lda + j0 + r } else { (j0 + r) * lda + j0 + c }) = tile[c * ri8 + r]; } } }
-                                        state[q].0.store((j + 2) as u32, Release); diag_k.store(j + 1, Release); break 'scan
+                                        state[q].0.store((j + 2) as u32, Release); diag_k.fetch_max(j + 1, Release); break 'scan
                                     }
-                                    Err(e) => { err_col.store(j * b + e, Release); abort.store(true, Release); state[q].0.store(cur, Release); break 'scan }
+                                    Err(e) => {
+                                        // SAFETY: publish completed prefix 0..e, then freeze tile q in terminal BUSY state.
+                                        for c in 0..e { for r in c..rj { unsafe { *ap.add(if lower { (j0 + c) * lda + j0 + r } else { (j0 + r) * lda + j0 + c }) = tile[c * ri8 + r]; } } }
+                                        err_col.store(j * b + e, Release); abort.store(true, Release); state[q].0.store((j + 2) as u32 | busy, Release); break 'scan
+                                    }
                                 }
-                            } else if state[id(j, j)].0.load(Acquire) == (j + 2) as u32 {
+                            } else {
                                 // SAFETY: L(j,j) is frozen (state==j+2, rj=b); Lt_pack(q) exclusively owned via BUSY on q.
                                 let (ljj, ltp) = unsafe { (std::slice::from_raw_parts(tp.add(id(j, j) * b2), b2), std::slice::from_raw_parts_mut(tp.add((num + q) * b2), ri.next_multiple_of(6) * rj)) };
                                 let lt = &mut lt_buf[..rj * ri];
@@ -146,6 +146,7 @@ fn potrf_tiled_f64(uplo: Uplo, n: usize, a: &mut [f64], lda: usize) -> Option<Re
             }
             if !worked { std::hint::spin_loop(); }
         }
+        _ag.1 = true;
     });
     let e = err_col.load(Acquire);
     Some(if e == usize::MAX { Ok(()) } else { Err(e) })

@@ -103,10 +103,12 @@ pub(crate) fn for_each_worker(f: &(dyn Fn() + Sync)) {
     POOL.done.store(0, Relaxed);
     POOL.epoch.store(((POOL.epoch.load(Relaxed) >> 16) + 1) << 16 | p as u64, SeqCst);
     if POOL.sleepers.load(SeqCst) > 0 { let _g = POOL.park.lock().unwrap(); POOL.cv.notify_all(); }
-    let _ = { let _j = InJob::enter(); catch_unwind(AssertUnwindSafe(f)) };
+    let mine = { let _j = InJob::enter(); catch_unwind(AssertUnwindSafe(f)) };
     while POOL.done.load(Acquire) < p - 1 { std::thread::yield_now() }
-    POOL.panics.lock().unwrap().clear();
+    let errors = std::mem::take(&mut *POOL.panics.lock().unwrap_or_else(|e| e.into_inner()));
     drop(busy);
+    if let Err(p) = mine { if let Err(n) = catch_unwind(AssertUnwindSafe(|| drop(p))) { std::mem::forget(n) } }
+    for other in errors { if let Err(n) = catch_unwind(AssertUnwindSafe(|| drop(other))) { std::mem::forget(n) } }
 }
 
 #[test]

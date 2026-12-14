@@ -154,7 +154,9 @@ impl GaugeField {
     /// Read gauge field from exact openQCD 2.4.3 Type-2 universal little-endian binary format (`import_cnfg`).
     pub fn from_openqcd_file(path: &std::path::Path, open_bc: bool) -> std::io::Result<Self> {
         use std::io::{BufReader, Error, ErrorKind, Read};
-        let mut r = BufReader::new(std::fs::File::open(path)?);
+        let file = std::fs::File::open(path)?;
+        let file_len = file.metadata()?.len();
+        let mut r = BufReader::new(file);
         let mut hdr = [0u8; 24];
         r.read_exact(&mut hdr)?;
         let mut dims = [0usize; 4];
@@ -163,7 +165,13 @@ impl GaugeField {
             if n < 2 || (n & 1) != 0 { return Err(Error::new(ErrorKind::InvalidData, "invalid openQCD lattice dims")); }
             dims[mu] = n as usize;
         }
+        let vol = dims.iter().try_fold(1usize, |a, &d| a.checked_mul(d))
+            .ok_or_else(|| Error::new(ErrorKind::InvalidData, "openQCD lattice volume overflow"))?;
+        let expect_bytes = (vol / 2).checked_mul(8 * 18 * 8).and_then(|b| (b as u64).checked_add(24))
+            .ok_or_else(|| Error::new(ErrorKind::InvalidData, "openQCD file size overflow"))?;
+        if file_len != expect_bytes { return Err(Error::new(ErrorKind::InvalidData, "openQCD file size mismatch")); }
         let file_plaq = f64::from_le_bytes(hdr[16..24].try_into().unwrap());
+        if !file_plaq.is_finite() { return Err(Error::new(ErrorKind::InvalidData, "non-finite openQCD plaquette")); }
         let lat = Lattice::new(dims);
         let mut gf = Self::unit(lat);
         let mut buf = [0u8; 18 * 8];
@@ -186,7 +194,9 @@ impl GaugeField {
                     let dr = p[i][j][0] - if i == j { 1.0 } else { 0.0 };
                     err = err.max(dr.hypot(p[i][j][1]));
                 }}
-                if err > 1e-10 { return Err(Error::new(ErrorKind::InvalidData, "non-unitary SU(3) link")); }
+                let r2 = super::su3_project(u)[2];
+                for j in 0..3 { err = err.max((u[2][j][0] - r2[j][0]).hypot(u[2][j][1] - r2[j][1])); }
+                if err > 1e-10 { return Err(Error::new(ErrorKind::InvalidData, "non-SU(3) link")); }
             }
             Ok(u)
         };
