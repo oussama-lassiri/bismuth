@@ -7,10 +7,9 @@ from reference import reference
 import numpy as np
 
 
-def generate(folder, seed, source):
+def materialize(path, seed, source):
     n = 800
     with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp)/'input'
         write(path,n,seed,'profile')
         if source != seed:
             other = Path(tmp)/'source'
@@ -23,6 +22,13 @@ def generate(folder, seed, source):
                     out.seek(start)
                     src.seek(start)
                     out.write(src.read(count))
+
+
+def generate(folder, seed, source):
+    n = 800
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp)/'input'
+        materialize(path,seed,source)
         vals = reference(path,n,range(441))
     with (folder/f'{seed}.ref').open('x') as out:
         for x in vals:

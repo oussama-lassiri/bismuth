@@ -36,6 +36,31 @@ fn project(n: usize, op: MesonOp, input: &[Z]) -> Vec<Z> {
                             for block in 0..2 {
                                 let offset = (block ^ usize::from(cross))*h;
                                 let sign = if cross && block == 1 { -1. } else { 1. };
+                                // Separate high and low vectors per component. Preserve the
+                                // order of both products and additions in each output.
+                                #[cfg(lanes)]
+                                for start in (0..h).step_by(4) {
+                                    let len = (h-start).min(4);
+                                    let mut hi = [[0.;4];2];
+                                    let mut lo = [[0.;4];2];
+                                    for (row, &[u,v]) in a.chunks_exact(h).zip(&x[offset..]) {
+                                        let mut a = [[0.;2];4];
+                                        a[..len].copy_from_slice(&row[start..start+len]);
+                                        for (op, factors) in [[u,v],[-v,u]].into_iter().enumerate() {
+                                            for c in 0..2 {
+                                                for j in 0..4 {
+                                                    let mut s = [hi[c][j],lo[c][j]];
+                                                    add(&mut s,a[j][op],factors[c]);
+                                                    [hi[c][j],lo[c][j]] = s;
+                                                }
+                                            }
+                                        }
+                                    }
+                                    for i in 0..len {
+                                        dst[block*h+start+i] = std::array::from_fn(|c| sign*(hi[c][i]+lo[c][i]));
+                                    }
+                                }
+                                #[cfg(not(lanes))]
                                 for start in (0..h).step_by(16) {
                                     let len = (h-start).min(16);
                                     let mut sums = [[[0.; 2]; 2]; 16];
