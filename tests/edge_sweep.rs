@@ -94,3 +94,42 @@ macro_rules! triangle {
 }
 triangle!(symmetric_edges_f64, f64, syrk_f64);
 triangle!(symmetric_edges_f32, f32, syrk_f32);
+
+// A transposed matrix on the right can turn a row product into a GEMV.
+// Use minimal extents and poison every input gap and every overwritten entry.
+macro_rules! row_product {
+    ($name:ident, $ty:ty, $gemm:ident) => {
+        #[test]
+        fn $name() {
+            for (n,k,workers) in [(2,1,1),(127,255,1),(128,384,1),(129,513,1),(1025,1027,3)] {
+                bismuth::with_max_threads(workers, || {
+                    for (tr,pad,beta) in [(NoTrans,3,0.),(Trans,0,0.5),(Trans,5,0.),(NoTrans,0,-1.)] {
+                        let lda = if tr == Trans { k + pad } else { 1 + pad };
+                        let step = if tr == Trans { 1 } else { lda };
+                        let (ldb,ldc) = (n+7,1+pad);
+                        let mut x = vec![<$ty>::NAN; (k-1)*step+1];
+                        let mut b = vec![<$ty>::NAN; (k-1)*ldb+n];
+                        let mut expected = vec![127.; (n-1)*ldc+1];
+                        for p in 0..k {
+                            x[p*step] = ((p*17+2)%13) as $ty - 6.;
+                            for j in 0..n { b[p*ldb+j] = ((p*3+j*5)%11) as $ty - 5.; }
+                        }
+                        let mut init = expected.clone();
+                        for j in 0..n {
+                            init[j*ldc] = if beta == 0. { <$ty>::NAN } else { -2. };
+                            let dot: $ty = (0..k).map(|p| x[p*step]*b[p*ldb+j]).sum();
+                            expected[j*ldc] = -1.25*dot - 2.*beta;
+                        }
+                        let mut c = init.clone();
+                        bismuth::$gemm(ColMajor,tr,Trans,1,n,k,-1.25,&x,lda,&b,ldb,beta,&mut c,ldc);
+                        assert_eq!(c, expected);
+                        bismuth::$gemm(RowMajor,Trans,tr,n,1,k,-1.25,&b,ldb,&x,lda,beta,&mut init,ldc);
+                        assert_eq!(init, expected);
+                    }
+                });
+            }
+        }
+    };
+}
+row_product!(row_product_f32, f32, gemm_f32);
+row_product!(row_product_f64, f64, gemm_f64);
