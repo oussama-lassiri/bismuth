@@ -75,3 +75,19 @@ fn cancellation_across_chunks_with_different_weights() {
     assert_eq!(out[1], [0., 1.]);
     assert_eq!(out[0], [2f64.powi(59), 65.]);
 }
+
+#[test]
+fn report_describes_the_returned_iterate() {
+    use bismuth::solve_f64_ir_report;
+    let (x, r) = solve_f64_ir_report(1, 3, &[3.], &[0., 1e-50, 0.]).unwrap();
+    assert!(r.corrections > 0 && !r.used_f64);
+    assert_eq!(r.worst_column, Some(1));
+    assert_eq!(r.residual, r.worst_column_residual);
+    assert!(r.residual <= 1e-14);
+    assert!((x[1] * 3. - 1e-50).abs() <= 2e-64);
+    let (x, r) = solve_f64_ir_report(1, 2, &[1e-60], &[1e-60, 2e-60]).unwrap();
+    assert!(r.used_f64);
+    assert_eq!(x, vec![1., 2.]);
+    let (_, r) = solve_f64_ir_report(1, 0, &[1.], &[]).unwrap();
+    assert_eq!(r.worst_column, None);
+}
