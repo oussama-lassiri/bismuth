@@ -1024,11 +1024,12 @@ pub fn meson_correlators(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>],
 fn verify_cancelled(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forward: &[[f64; 2]], reverse: &[[f64; 2]],
                     ops: &[[f64; 2]], ds: usize, dt: usize, norms: &[[f64; 4]], out: &mut [[f64; 2]]) {
     let (s, nn) = (sink.len(), n * n);
-    let get = |sunk: bool, idx: usize, k: usize| -> [f64; 2] {
+    let get = |sunk: bool, idx: usize, col: usize, row: usize| -> [f64; 2] {
+        let k = col*n+row;
         let (op, lead, base) = if sunk { (sink[idx], ds, 0) } else { (source[idx], dt, s - ds) };
         if idx < lead {
             let MesonOp::Diagonal(d) = op else { unreachable!() };
-            let (x, w) = if sunk { (forward[k], d[k % n]) } else { (reverse[k % n * n + k / n], d[k / n]) };
+            let (x, w) = if sunk { (forward[k], d[row]) } else { (reverse[row*n+col], d[col]) };
             [w * x[0], w * x[1]]
         } else { ops[(base + idx - lead) * nn + k] }
     };
@@ -1039,13 +1040,14 @@ fn verify_cancelled(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forw
         let ([url, urm, uil, uim], [wrl, wrm, wil, wim]) = (norms[i], norms[s + j]);
         let bre = (url * wrm).min(urm * wrl) + (uil * wim).min(uim * wil);
         let bim = (url * wim).min(urm * wil) + (uil * wrm).min(uim * wrl);
+        let entries = (0..n).flat_map(|col| (0..n).map(move |row| (col, row)));
         let b3 = fmax(bre, bim);
         if o[0].is_finite() && bre > 0. && o[0].abs() <= 1e-11 * bre {
-            let re = crate::cholesky::table_dot(nn, (0..nn).flat_map(|k| { let (u, w) = (get(true, i, k), get(false, j, k)); [(u[0], w[0]), (-u[1], w[1])] }));
+            let re = crate::cholesky::table_dot(nn, entries.clone().flat_map(|(c, r)| { let (u, w) = (get(true, i, c, r), get(false, j, c, r)); [(u[0], w[0]), (-u[1], w[1])] }));
             if re.is_finite() && (re != 0. || o[0] != 0.) { o[0] = re }
         }
         if o[1].is_finite() && bim > 0. && (o[1].abs() <= 1e-11 * bim || o[1].abs() <= 1e-11 * b3) {
-            let im = crate::cholesky::table_dot(nn, (0..nn).flat_map(|k| { let (u, w) = (get(true, i, k), get(false, j, k)); [(u[0], w[1]), (u[1], w[0])] }));
+            let im = crate::cholesky::table_dot(nn, entries.clone().flat_map(|(c, r)| { let (u, w) = (get(true, i, c, r), get(false, j, c, r)); [(u[0], w[1]), (u[1], w[0])] }));
             if im.is_finite() && (im != 0. || o[1] != 0.) { o[1] = im }
         }
     });
