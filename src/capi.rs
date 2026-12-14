@@ -132,6 +132,27 @@ unsafe fn wr_piv(ipiv: *mut c_int, piv: &[usize]) {
     // SAFETY: caller passes writable `ipiv` for `piv.len()` c_ints (raw write handles uninitialized Fortran storage).
     for (i, &p) in piv.iter().enumerate() { unsafe { ipiv.add(i).write((p + 1) as c_int) } }
 }
+unsafe fn rd_rect<T: Copy + Default>(p: *const T, m: usize, n: usize, ld: usize) -> Vec<T> {
+    let mut v = vec![T::default(); m * n];
+    // SAFETY: reads only live m x n column-major cells; skips uninitialized stride padding.
+    for j in 0..n { unsafe { std::ptr::copy_nonoverlapping(p.add(j * ld), v.as_mut_ptr().add(j * m), m) } }
+    v
+}
+unsafe fn wr_rect<T: Copy>(p: *mut T, v: &[T], m: usize, n: usize, ld: usize) {
+    // SAFETY: writes only live m x n column-major cells via raw pointer (safe for uninit padding).
+    for j in 0..n { unsafe { std::ptr::copy_nonoverlapping(v.as_ptr().add(j * m), p.add(j * ld), m) } }
+}
+unsafe fn rd_tri<T: Copy + Default>(p: *const T, u: Uplo, n: usize, ld: usize) -> Vec<T> {
+    let mut v = vec![T::default(); n * n];
+    // SAFETY: reads only active uplo triangle; opposite triangle and stride padding may be uninitialized.
+    for j in 0..n { let rng = if u == Uplo::Upper { 0..j + 1 } else { j..n }; for i in rng { unsafe { v[j * n + i] = p.add(j * ld + i).read() } } }
+    v
+}
+unsafe fn wr_tri<T: Copy>(p: *mut T, v: &[T], u: Uplo, n: usize, ld: usize) {
+    // SAFETY: writes only active uplo triangle via raw pointer; opposite triangle and padding untouched.
+    for j in 0..n { let rng = if u == Uplo::Upper { 0..j + 1 } else { j..n }; for i in rng { unsafe { p.add(j * ld + i).write(v[j * n + i]) } } }
+}
+fn f32_work_ceil(n: usize) -> f32 { let f = n as f32; if (f as usize) < n { f32::from_bits(f.to_bits() + 1) } else { f } }
 unsafe fn rd_piv(p: *const c_int, n: usize) -> Option<Vec<usize>> {
     if p.is_null() { return None }
     // SAFETY: caller passes `ipiv` with `n` 1-based Fortran pivot indices (`i+1..=n`).
@@ -159,8 +180,9 @@ macro_rules! fortran_getrf { ($name:ident, $ty:ty, $func:ident) => {
             let (m, n, lda) = (m as usize, n as usize, lda as usize);
             if m == 0 || n == 0 { set_info(info, 0); return }
             if a.is_null() || ipiv.is_null() { set_info(info, if a.is_null() { -3 } else { -5 }); return }
-            let mut piv = vec![0usize; m.min(n)];
-            let r = $func(m, n, safe_mut(a, dims(Layout::ColMajor, m, n, lda)), lda, &mut piv);
+            let (mut piv, mut sa) = (vec![0usize; m.min(n)], rd_rect(a, m, n, lda));
+            let r = $func(m, n, &mut sa, m, &mut piv);
+            wr_rect(a, &sa, m, n, lda);
             wr_piv(ipiv, &piv);
             set_info(info, match r { Ok(()) => 0, Err(j) => (j + 1) as c_int });
         });
@@ -178,8 +200,9 @@ macro_rules! fortran_getrs { ($name:ident, $ty:ty, $func:ident, $tr:ident) => {
             if n == 0 || nrhs == 0 { set_info(info, 0); return }
             let Some(piv) = rd_piv(ipiv, n) else { set_info(info, -6); return };
             if a.is_null() || b.is_null() { set_info(info, if a.is_null() { -4 } else { -7 }); return }
-            let (blen, mut ba) = (dims(Layout::ColMajor, n, nrhs, ldb), Vec::new());
-            $func(tr, n, nrhs, safe_in(a, Layout::ColMajor, n, n, lda, b, blen, &mut ba), lda, &piv, safe_mut(b, blen), ldb);
+            let (sa, mut sb) = (rd_rect(a, n, n, lda), rd_rect(b, n, nrhs, ldb));
+            $func(tr, n, nrhs, &sa, n, &piv, &mut sb, n);
+            wr_rect(b, &sb, n, nrhs, ldb);
             set_info(info, 0);
         });
     }
@@ -191,18 +214,20 @@ macro_rules! fortran_getri { ($name:ident, $ty:ty, $func:ident, $wset:expr) => {
             if [n, lda, lwork].iter().any(|p| p.is_null()) { set_info(info, -1); return }
             let (n, lda, lw) = (*n, *lda, *lwork);
             if n < 0 || lda < n.max(1) || (lw != -1 && lw < n.max(1)) { set_info(info, if n < 0 { -1 } else if lda < n.max(1) { -3 } else { -6 }); return }
-            if lw == -1 { if !work.is_null() { *work = ($wset)(n.max(1) as f64) } set_info(info, 0); return }
+            if lw == -1 { if !work.is_null() { work.write(($wset)(n.max(1) as usize)) } set_info(info, 0); return }
             let (n, lda) = (n as usize, lda as usize);
-            if n == 0 { set_info(info, 0); return }
+            if n == 0 { if !work.is_null() { work.write(($wset)(1)) } set_info(info, 0); return }
             let Some(piv) = rd_piv(ipiv, n) else { set_info(info, -4); return };
             if a.is_null() { set_info(info, -2); return }
-            let r = $func(n, safe_mut(a, dims(Layout::ColMajor, n, n, lda)), lda, &piv);
-            if r.is_ok() && !work.is_null() { *work = ($wset)(n.max(1) as f64) }
+            let mut sa = rd_rect(a, n, n, lda);
+            let r = $func(n, &mut sa, n, &piv);
+            wr_rect(a, &sa, n, n, lda);
+            if r.is_ok() && !work.is_null() { work.write(($wset)(n.max(1))) }
             set_info(info, match r { Ok(()) => 0, Err(j) => (j + 1) as c_int });
         });
     }
 }; }
-fortran_getri!(dgetri_, f64, getri_f64, |x| x); fortran_getri!(sgetri_, f32, getri_f32, |x| x as f32); fortran_getri!(zgetri_, [f64; 2], zgetri, |x| [x, 0.0]);
+fortran_getri!(dgetri_, f64, getri_f64, |x| x as f64); fortran_getri!(sgetri_, f32, getri_f32, f32_work_ceil); fortran_getri!(zgetri_, [f64; 2], zgetri, |x| [x as f64, 0.0]);
 macro_rules! fortran_gesv { ($name:ident, $ty:ty, $rf:ident, $rs:ident, $nt:expr) => {
 #[no_mangle] pub unsafe extern "C" fn $name(n: *const c_int, nrhs: *const c_int, a: *mut $ty, lda: *const c_int, ipiv: *mut c_int, b: *mut $ty, ldb: *const c_int, info: *mut c_int) {
     ffi_info(info, || unsafe { // SAFETY: null-checked LAPACK args; factors even at nrhs==0, leaves B untouched on singularity.
@@ -213,10 +238,11 @@ macro_rules! fortran_gesv { ($name:ident, $ty:ty, $rf:ident, $rs:ident, $nt:expr
         if n == 0 { set_info(info, 0); return }
         let (alen, blen) = (dims(Layout::ColMajor, n, n, lda), dims(Layout::ColMajor, n, nrhs, ldb));
         if a.is_null() || ipiv.is_null() || (nrhs > 0 && (b.is_null() || overlaps(a, alen, b, blen))) { set_info(info, if a.is_null() { -3 } else if ipiv.is_null() { -5 } else { -6 }); return }
-        let (mut piv, sa) = (vec![0usize; n], safe_mut(a, alen));
-        let r = $rf(n, n, sa, lda, &mut piv);
+        let (mut piv, mut sa) = (vec![0usize; n], rd_rect(a, n, n, lda));
+        let r = $rf(n, n, &mut sa, n, &mut piv);
+        wr_rect(a, &sa, n, n, lda);
         wr_piv(ipiv, &piv);
-        if r.is_ok() && nrhs > 0 { $rs($nt, n, nrhs, sa, lda, &piv, safe_mut(b, blen), ldb); }
+        if r.is_ok() && nrhs > 0 { let mut sb = rd_rect(b, n, nrhs, ldb); $rs($nt, n, nrhs, &sa, n, &piv, &mut sb, n); wr_rect(b, &sb, n, nrhs, ldb); }
         set_info(info, match r { Ok(()) => 0, Err(j) => (j + 1) as c_int });
     });
 } }; }
@@ -231,7 +257,10 @@ macro_rules! fortran_pot { ($name:ident, $ty:ty, $func:ident) => {
             let (n, lda) = (n as usize, lda as usize);
             if n == 0 { set_info(info, 0); return }
             if a.is_null() { set_info(info, -3); return }
-            set_info(info, match $func(u, n, safe_mut(a, dims(Layout::ColMajor, n, n, lda)), lda) { Ok(()) => 0, Err(j) => (j + 1) as c_int });
+            let mut sa = rd_tri(a, u, n, lda);
+            let r = $func(u, n, &mut sa, n);
+            wr_tri(a, &sa, u, n, lda);
+            set_info(info, match r { Ok(()) => 0, Err(j) => (j + 1) as c_int });
         });
     }
 }; }
@@ -246,8 +275,9 @@ macro_rules! fortran_potrs { ($name:ident, $ty:ty, $func:ident) => {
         let (n, nrhs, lda, ldb) = (n as usize, nrhs as usize, lda as usize, ldb as usize);
         if n == 0 || nrhs == 0 { set_info(info, 0); return }
         if a.is_null() || b.is_null() { set_info(info, if a.is_null() { -4 } else { -6 }); return }
-        let (blen, mut ba) = (dims(Layout::ColMajor, n, nrhs, ldb), Vec::new());
-        $func(u, n, nrhs, safe_in(a, Layout::ColMajor, n, n, lda, b, blen, &mut ba), lda, safe_mut(b, blen), ldb);
+        let (sa, mut sb) = (rd_tri(a, u, n, lda), rd_rect(b, n, nrhs, ldb));
+        $func(u, n, nrhs, &sa, n, &mut sb, n);
+        wr_rect(b, &sb, n, nrhs, ldb);
         set_info(info, 0);
     });
 } }; }

@@ -68,6 +68,11 @@ int main(void) {
     zgesv_(&n, &nrhs, zG, &lda, ipiv, zB, &lda, &info); assert(info == 0 && fabs(zB[0] - 1.0) < 1e-12 && fabs(zB[2] - 1.0) < 1e-12);
     zgesv_(&n, &nrhs, z0A, &lda, ipiv, z0B, &lda, &info); assert(info == 2 && z0B[0] == 7.0 && z0B[3] == 10.0);
     int *uip = malloc(2 * sizeof(int)); zgesv_(&n, &nr0, zF, &lda, uip, NULL, &lda, &info); assert(info == 0 && uip[0] >= 1 && uip[1] >= 1); free(uip);
+    int nb = 16777217, n0 = 0, lw_one = 1; float swb = -1.0f;
+    sgetri_(&nb, NULL, &nb, NULL, &swb, &lwq, &info); assert(info == 0 && swb >= 16777217.0f);
+    swb = -1.0f; sgetri_(&n0, NULL, &lw_one, NULL, &swb, &lw_one, &info); assert(info == 0 && swb == 1.0f);
+    float *up = malloc(10 * sizeof(float)); int pld = 5; up[0] = 4.0f; up[1] = 2.0f; up[6] = 5.0f; // uninit upper & pad
+    spotrf_(&lo, &n, up, &pld, &info); assert(info == 0 && fabsf(up[0] - 2.0f) < 1e-5f && fabsf(up[6] - 2.0f) < 1e-5f); free(up);
     // 4. Sol audit repros: alpha==0 scaling, malloc uninit beta==0, WORK(1), bad ipiv, dpotrf bad lda
     double z7 = 7.0; cblas_dgemm(CblasColMajor, CblasNoTrans, CblasNoTrans, 1, 1, 1, 0.0, NULL, 1, NULL, 1, 2.0, &z7, 1); assert(fabs(z7 - 14.0) < 1e-12);
     z7 = 7.0; cblas_dsyrk(CblasColMajor, CblasLower, CblasNoTrans, 1, 1, 0.0, NULL, 1, 2.0, &z7, 1); assert(fabs(z7 - 14.0) < 1e-12);
