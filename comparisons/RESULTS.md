@@ -1,5 +1,7 @@
 # What changed and what the tests show
 
+**Update.** [The two-pass comparison](GAPS.md) separates Bismuth and native workers into different processes. Use it for current per-case rankings. The earlier paired timings below can be sensitive to competing worker pools.
+
 14 December 2026 · Compared with `astra-interim` at `0267ec7`. The measurements below are local experiments on a shared Xeon. The repository's acceptance machine is a Core i9-14900KF. The frozen gate, 120-line ticket cap and complexity rule remain in force. This multi-part proposal exceeds the ticket cap and has no acceptance run or qualifying BENCHLOG entry.
 
 ## Two wrong answers fixed

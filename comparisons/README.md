@@ -1,5 +1,7 @@
 # Reproducing the comparisons
 
+**Update.** [The two-pass comparison](GAPS.md) separates Bismuth and native workers into different processes. Use it for current per-case rankings. The earlier paired timings below can be sensitive to competing worker pools.
+
 This directory is a separate, unpublished consumer of [the core package](../core/Cargo.toml). It has a separate lockfile. Building or using Bismuth does not install these competitors. The [measurements](RESULTS.md) are exploratory and apply to the specified machine and inputs.
 
 ## Build and run
