@@ -1,5 +1,17 @@
 # Performance work and open comparisons
 
+## 14 December 2026 · Recovering December benchmark inputs
+
+[Hashes, checks and extraction instructions](em1/RECOVERY.md). Both gauge
+files match the run manifest. The first CPU source matches the prior solver
+record. Two preparations reproduced 27 files locally, including all 14
+operator files. All six 1300 files also match the BUW 3.1 generator.
+The next step for the 800 table is recovering seven independent GPU matrix
+blocks from the original host and comparing the original operator hashes.
+Keep the independently solved single reverse. The genuine Em1 ensemble
+requires separate access through the authors. No new table timing or gate
+result. All prior accuracy failures and comparison gaps remain open.
+
 ## 14 December 2026 · Shared exact trace tiles and projection failures
 
 [Results, raw samples and proofs](em1/DIGITS.md) for #2 at
