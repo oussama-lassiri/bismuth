@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <type_traits>
 #include <mutex>
+#include <chrono>
 #include <cuda_runtime.h>
 #include <cuda_fp16.h>
 
@@ -30,6 +31,7 @@ struct DiracGpuCtx {
     double *ws_bt64, *ws_xe64, *ws_r64; float *ws_pool; __half *ws_hx, *ws_ht; float *ws_sx, *ws_st;
     double *ws_red, *ws_n2, *ws_al, *ws_om, *ws_bt, *ws_sc, *ws_invsc; uint8_t *ws_act;
     cudaEvent_t ws_ev0, ws_ev1; double *ws_h_pin; // pinned host staging, ws_R * half_vol * 24 doubles
+    cudaStream_t stream_xfer; double *ws_be64, *ws_bo64, *ws_xo64, *ws_stage64; cudaEvent_t ws_ev_h2d, ws_ev_d2h; // full solve + copy stream
 };
 
 #define CK_FAIL(x) do { cudaError_t e = (x); if (e != cudaSuccess) { \
@@ -226,9 +228,12 @@ __global__ void hop_fused_mrhs_k(
             #pragma unroll
             for (int k = 0; k < 24; ++k) xd[k] = __ldg(pd + (size_t)k * R);
         }
-        apply_clover_reg(cl_arr + id, xd, cd);
+        T sg = (mode == 1) ? (T)-1 : (mode == 4 ? (T)1 : (T)0); // 1: A xd - acc, 2: xd - acc, 3: A (xd - acc), 4: A xd + acc
         #pragma unroll
-        for (int k = 0; k < 24; ++k) out[k] = cd[k] - acc[k];
+        for (int k = 0; k < 24; ++k) if (mode == 2 || mode == 3) xd[k] -= acc[k];
+        if (mode != 2) apply_clover_reg(cl_arr + id, xd, cd);
+        #pragma unroll
+        for (int k = 0; k < 24; ++k) out[k] = (mode == 2 ? xd[k] : cd[k]) + sg * acc[k];
     }
     if (R_TILE == 1) {
         #pragma unroll
@@ -470,13 +475,13 @@ __global__ void f64_sub_norm_inplace_k(
 }
 
 // Apply site-local A_ee^{-1} in FP32 to scale RHS for clover-normalized (I - K) solve: out = A_ee^{-1} * in.
-template <int R_TILE>
-__global__ void apply_cl_inv_f32_k(int half_vol, int R, const Clover32 *__restrict__ cl_inv, const float *__restrict__ in, float *__restrict__ out) {
+template <typename T, typename ClT, int R_TILE>
+__global__ void apply_cl_inv_t_k(int half_vol, int R, const ClT *__restrict__ cl_inv, const T *__restrict__ in, T *__restrict__ out) {
     int tid = blockIdx.x * blockDim.x + threadIdx.x;
     int s = (R_TILE == 1) ? tid : (tid / R_TILE);
     int r = (R_TILE == 1) ? 0   : (tid % R_TILE);
     if (s >= half_vol || r >= R) return;
-    float x[24], y[24];
+    T x[24], y[24];
     if (R_TILE == 1) {
         #pragma unroll
         for (int k = 0; k < 24; ++k) x[k] = __ldg(in + (size_t)k * half_vol + s);
@@ -484,14 +489,30 @@ __global__ void apply_cl_inv_f32_k(int half_vol, int R, const Clover32 *__restri
         #pragma unroll
         for (int k = 0; k < 24; ++k) out[(size_t)k * half_vol + s] = y[k];
     } else {
-        const float *pi = in + (size_t)s * 24 * R + r;
+        const T *pi = in + (size_t)s * 24 * R + r;
         #pragma unroll
         for (int k = 0; k < 24; ++k) x[k] = __ldg(pi + (size_t)k * R);
         apply_clover_reg(cl_inv + s, x, y);
-        float *po = out + (size_t)s * 24 * R + r;
+        T *po = out + (size_t)s * 24 * R + r;
         #pragma unroll
         for (int k = 0; k < 24; ++k) po[(size_t)k * R] = y[k];
     }
+}
+
+// Accumulates per-RHS ||a - b||^2 (||a||^2 when b == nullptr) into out_n2[r]; same coalesced reduction as above.
+template <int R_TILE>
+__global__ void f64_norm2_acc_k(int half_vol, int R, const double *__restrict__ a, const double *__restrict__ b, double *__restrict__ out_n2) {
+    int tid = threadIdx.x, r = (R_TILE == 1) ? 0 : (tid % R_TILE), s_per_blk = (R_TILE == 1) ? blockDim.x : (blockDim.x / R_TILE);
+    size_t ks = (R_TILE == 1) ? (size_t)half_vol : (size_t)R; double sn = 0.0;
+    for (int s = blockIdx.x * s_per_blk + ((R_TILE == 1) ? tid : (tid / R_TILE)); r < R && s < half_vol; s += gridDim.x * s_per_blk) {
+        size_t base = (R_TILE == 1) ? (size_t)s : ((size_t)s * 24 * R + r);
+        #pragma unroll
+        for (int k = 0; k < 24; ++k) { double d = a[base + k * ks] - (b ? b[base + k * ks] : 0.0); sn += d * d; }
+    }
+    __shared__ double sh[256]; sh[tid] = sn; __syncthreads();
+    if (R_TILE == 1) { for (int off = blockDim.x >> 1; off > 0; off >>= 1) { if (tid < off) sh[tid] += sh[tid+off]; __syncthreads(); } }
+    else if (tid < R) { for (int k = 1; k < s_per_blk; ++k) sh[tid] += sh[k * R_TILE + tid]; }
+    if (R_TILE == 1 ? tid == 0 : tid < R) atomicAdd(&out_n2[tid], sh[tid]);
 }
 
 __global__ void f64_to_f32_scaled_k(int half_vol, int R, int is_soa1, const double *__restrict__ r64, const double *__restrict__ inv_sc, float *__restrict__ r32, float *__restrict__ r0_32) {
@@ -613,6 +634,8 @@ __global__ void bicg_xr_norm_rho_k(
 
 static void free_ws_locked(DiracGpuCtx *ctx) {
     if (ctx->stream) cudaStreamSynchronize(ctx->stream);
+    if (ctx->stream_xfer) cudaStreamSynchronize(ctx->stream_xfer); if (ctx->ws_ev_h2d) cudaEventDestroy(ctx->ws_ev_h2d); if (ctx->ws_ev_d2h) cudaEventDestroy(ctx->ws_ev_d2h);
+    cudaFree(ctx->ws_be64); cudaFree(ctx->ws_bo64); cudaFree(ctx->ws_xo64); cudaFree(ctx->ws_stage64); ctx->ws_be64 = ctx->ws_bo64 = ctx->ws_xo64 = ctx->ws_stage64 = nullptr; ctx->ws_ev_h2d = ctx->ws_ev_d2h = nullptr;
     if (ctx->ws_ev0) cudaEventDestroy(ctx->ws_ev0);
     if (ctx->ws_ev1) cudaEventDestroy(ctx->ws_ev1);
     if (ctx->ws_h_pin) cudaFreeHost(ctx->ws_h_pin);
@@ -642,6 +665,14 @@ static cudaError_t ensure_ws_locked(DiracGpuCtx *ctx, int R, bool need_fp16) {
     return cudaSuccess;
 }
 
+static cudaError_t ensure_full_ws_locked(DiracGpuCtx *ctx, int R, bool need_fp16, bool need_stage) {
+    cudaError_t e = ensure_ws_locked(ctx, R, need_fp16); size_t nb = (size_t)ctx->half_vol * 24 * ctx->ws_R * 8;
+    if (e || (!ctx->ws_be64 && (e = cudaMalloc(&ctx->ws_be64, nb))) || (!ctx->ws_bo64 && (e = cudaMalloc(&ctx->ws_bo64, nb))) || (!ctx->ws_xo64 && (e = cudaMalloc(&ctx->ws_xo64, nb)))
+        || (!ctx->ws_ev_h2d && (e = cudaEventCreateWithFlags(&ctx->ws_ev_h2d, cudaEventDisableTiming))) || (!ctx->ws_ev_d2h && (e = cudaEventCreateWithFlags(&ctx->ws_ev_d2h, cudaEventDisableTiming)))
+        || (need_stage && !ctx->ws_stage64 && (e = cudaMalloc(&ctx->ws_stage64, 2 * nb)))) free_ws_locked(ctx);
+    return e; // full-solve buffers sized for ws_R like the rest of ws; any failure frees the whole workspace
+}
+
 extern "C" {
 
 void dirac_gpu_destroy(DiracGpuCtx *ctx) {
@@ -651,6 +682,7 @@ void dirac_gpu_destroy(DiracGpuCtx *ctx) {
     cudaFree(ctx->d_cl); cudaFree(ctx->d_cl_inv); cudaFree(ctx->d_cl64); cudaFree(ctx->d_cl64_inv);
     cudaFree(ctx->d_fwd); cudaFree(ctx->d_bwd); cudaFree(ctx->d_twrap);
     if (ctx->stream) cudaStreamDestroy(ctx->stream);
+    if (ctx->stream_xfer) cudaStreamDestroy(ctx->stream_xfer);
     delete ctx;
 }
 
@@ -676,6 +708,7 @@ DiracGpuCtx* dirac_gpu_create(
     ctx->vol = (int)v_sz; ctx->half_vol = (int)(v_sz / 2);
     size_t l_n = v_sz * 4 * 12;
     CK_FAIL(cudaStreamCreate(&ctx->stream));
+    CK_FAIL(cudaStreamCreateWithFlags(&ctx->stream_xfer, cudaStreamNonBlocking));
     CK_FAIL(cudaMalloc(&ctx->d_links12, l_n * sizeof(float)));
     CK_FAIL(cudaMalloc(&ctx->d_links12_64, l_n * sizeof(double)));
     CK_FAIL(cudaMalloc(&ctx->d_links12_h, l_n * sizeof(__half)));
@@ -1000,9 +1033,9 @@ static int solve_schur_dev_locked(DiracGpuCtx *ctx, int R, int prec_mode, double
         CK_CLEAN(cudaMemcpyAsync(d_sc, sc, R*8, cudaMemcpyHostToDevice, ctx->stream));
         f64_to_f32_scaled_k<<<grd_vec24, 256, 0, ctx->stream>>>(ctx->half_vol, R, is_soa1, d_r64, d_invsc, d_r, d_r0);
         if (cur_prec == 3 || cur_prec == 4) {
-            if (rtile == 8) apply_cl_inv_f32_k<8><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, R, ctx->d_cl_inv, d_r0, d_r);
-            else if (rtile == 16) apply_cl_inv_f32_k<16><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, R, ctx->d_cl_inv, d_r0, d_r);
-            else apply_cl_inv_f32_k<32><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, R, ctx->d_cl_inv, d_r0, d_r);
+            if (rtile == 8) apply_cl_inv_t_k<float, Clover32, 8><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, R, ctx->d_cl_inv, d_r0, d_r);
+            else if (rtile == 16) apply_cl_inv_t_k<float, Clover32, 16><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, R, ctx->d_cl_inv, d_r0, d_r);
+            else apply_cl_inv_t_k<float, Clover32, 32><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, R, ctx->d_cl_inv, d_r0, d_r);
             CK_CLEAN(cudaMemcpyAsync(d_r0, d_r, nf*4, cudaMemcpyDeviceToDevice, ctx->stream));
         }
         CK_CLEAN(cudaMemsetAsync(d_p, 0, nf*4, ctx->stream));
@@ -1121,4 +1154,66 @@ cleanup:
     return rc;
 }
 
+static double worst_of(double a, double b) { return (std::isnan(a) || b <= a) ? a : b; } // NaN-propagating max
+static bool solve_args_ok(int R, int pm, double tol, int mi) { return R >= 1 && R <= 32 && pm >= 0 && pm <= 4 && (pm != 2 || R == 1) && std::isfinite(tol) && tol >= 0.0 && mi >= 0; }
+// Full D x = b, ws_be64/bo64 -> ws_xe64/xo64 on ctx->stream (caller: mtx, ensure_full_ws_locked, b queued); rc as solve_schur, on the exact full FP64 residual.
+static int solve_full_dev_locked(DiracGpuCtx *ctx, int R, int prec_mode, double tol, int max_iters, double *out_max_res, int *out_matvecs, int *out_restarts, double *out_gpu_ms) {
+    int hv = ctx->half_vol, rt = (prec_mode == 2) ? 1 : ((R <= 8) ? 8 : (R <= 16 ? 16 : 32)), grd = (int)(((size_t)hv * rt + 127) / 128), grd_red = (hv >= 65536) ? 336 : 84, rc = 0;
+    double *to64 = (double*)ctx->ws_pool, rn2[32], bn2[32], mx = 0.0; bool bad = false, conv = true; cudaStream_t st = ctx->stream;
+    auto by_rt = [&](auto f) { if (rt == 1) f(std::integral_constant<int, 1>{}); else if (rt == 8) f(std::integral_constant<int, 8>{}); else if (rt == 16) f(std::integral_constant<int, 16>{}); else f(std::integral_constant<int, 32>{}); };
+    by_rt([&](auto tag) { constexpr int RT = decltype(tag)::value;
+        auto hop = [&](int par, int mode, const Clover64 *cl, const double *xin, const double *xd, double *y) { hop_fused_mrhs_k<double, Clover64, RT><<<grd, 128, 0, st>>>(hv, par, mode, ctx->d_links12_64, cl, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, xin, xd, y, R); };
+        apply_cl_inv_t_k<double, Clover64, RT><<<grd, 128, 0, st>>>(hv, R, ctx->d_cl64_inv + hv, ctx->ws_bo64, to64); hop(0, 2, ctx->d_cl64, to64, ctx->ws_be64, ctx->ws_bt64); // bt_e = b_e - D_eo A_oo^{-1} b_o
+        if ((rc = solve_schur_dev_locked(ctx, R, prec_mode, tol, max_iters, out_matvecs, out_restarts, out_gpu_ms)) == -1 || rc == -2) return;
+        hop(1, 3, ctx->d_cl64_inv, ctx->ws_xe64, ctx->ws_bo64, ctx->ws_xo64); // eo_reconstruct_x: x_o = A_oo^{-1}(b_o - D_oe x_e)
+        hop(0, 4, ctx->d_cl64, ctx->ws_xo64, ctx->ws_xe64, ctx->ws_r64); hop(1, 4, ctx->d_cl64, ctx->ws_xe64, ctx->ws_xo64, to64); // D x, both parities
+        cudaMemsetAsync(ctx->ws_n2, 0, R * 8, st); cudaMemsetAsync(ctx->ws_red, 0, R * 8, st); // errors surface via cudaGetLastError below
+        const double *a[4] = {ctx->ws_be64, ctx->ws_bo64, ctx->ws_be64, ctx->ws_bo64}, *b[4] = {ctx->ws_r64, to64, nullptr, nullptr}; // ||b - D x||^2, ||b||^2
+        for (int i = 0; i < 4; ++i) f64_norm2_acc_k<RT><<<grd_red, 256, 0, st>>>(hv, R, a[i], b[i], (i < 2) ? ctx->ws_n2 : ctx->ws_red); });
+    if (rc == -1 || rc == -2) return rc; else if (cudaGetLastError() || cudaMemcpyAsync(rn2, ctx->ws_n2, R * 8, cudaMemcpyDeviceToHost, st)
+        || cudaMemcpyAsync(bn2, ctx->ws_red, R * 8, cudaMemcpyDeviceToHost, st) || cudaStreamSynchronize(st)) return -2;
+    for (int r = 0; r < R; ++r) { // non-finite (incl. b == 0 with r != 0 -> inf) -> -3, like solve_schur
+        double rel = (!std::isfinite(rn2[r]) || !std::isfinite(bn2[r])) ? NAN : (bn2[r] > 0.0 ? sqrt(rn2[r] / bn2[r]) : (rn2[r] > 0.0 ? INFINITY : 0.0));
+        bad = bad || !std::isfinite(rel); conv = conv && rel <= tol; mx = worst_of(mx, rel); }
+    if (out_max_res) *out_max_res = mx; return bad ? -3 : (conv ? 0 : 1);
+}
+
+void* dirac_gpu_alloc_pinned(size_t bytes) { void *p = nullptr; return (bytes && cudaHostAlloc(&p, bytes, cudaHostAllocDefault) == cudaSuccess) ? p : nullptr; }
+void dirac_gpu_free_pinned(void *p) { if (p) cudaFreeHost(p); }
+// Full even-odd solve of D x = b (host b_e, b_o in; x_e, x_o out). Returns as dirac_gpu_solve_schur_f64.
+int dirac_gpu_solve_full_f64(DiracGpuCtx *ctx, int R, int prec_mode, double tol, int max_iters, const double *h_be64, const double *h_bo64, double *h_xe64,
+                             double *h_xo64, double *out_max_res, int *out_matvecs, int *out_restarts, double *out_gpu_ms) {
+    if (!ctx || !h_be64 || !h_bo64 || !h_xe64 || !h_xo64 || !solve_args_ok(R, prec_mode, tol, max_iters)) return -1;
+    int rc = 0; size_t nb = (size_t)ctx->half_vol * 24 * R * 8; std::lock_guard<std::mutex> lk(ctx->mtx);
+    CK_CLEAN(ensure_full_ws_locked(ctx, R, prec_mode == 1 || prec_mode >= 3, false));
+    CK_CLEAN(cudaMemcpyAsync(ctx->ws_be64, h_be64, nb, cudaMemcpyHostToDevice, ctx->stream)); CK_CLEAN(cudaMemcpyAsync(ctx->ws_bo64, h_bo64, nb, cudaMemcpyHostToDevice, ctx->stream));
+    rc = solve_full_dev_locked(ctx, R, prec_mode, tol, max_iters, out_max_res, out_matvecs, out_restarts, out_gpu_ms);
+    if (rc == 0 || rc == 1 || rc == -3) { CK_CLEAN(cudaMemcpyAsync(h_xe64, ctx->ws_xe64, nb, cudaMemcpyDeviceToHost, ctx->stream)); CK_CLEAN(cudaMemcpyAsync(h_xo64, ctx->ws_xo64, nb, cudaMemcpyDeviceToHost, ctx->stream)); }
+cleanup: return (cudaStreamSynchronize(ctx->stream) != cudaSuccess) ? -2 : rc; // no copy outlives the call
+}
+
+// Pipeline: batch k solves on ctx->stream while stream_xfer drains x[k-1] and loads b[k+1] through ws_stage64. h_b_batches[k] = [b_e | b_o], h_x_batches[k] = [x_e | x_o],
+// 2*half_vol*24*R doubles each (pinned to overlap). rc: -1/-2 abort, else worst batch (-3 > 1 > 0); *out_max_res worst (NaN wins); *out_total_ms wall time after the lock.
+int dirac_gpu_solve_stream_f64(DiracGpuCtx *ctx, int n_batches, int R, int prec_mode, double tol, int max_iters,
+                               const double *const *h_b_batches, double *const *h_x_batches, double *out_max_res, double *out_total_ms) {
+    if (!ctx || n_batches < 1 || !h_b_batches || !h_x_batches || !solve_args_ok(R, prec_mode, tol, max_iters)) return -1; for (int k = 0; k < n_batches; ++k) if (!h_b_batches[k] || !h_x_batches[k]) return -1;
+    int rc = 0, rk = 0; size_t nf = (size_t)ctx->half_vol * 24 * R, nb = nf * 8; double worst = 0.0, mr = 0.0; cudaStream_t st = ctx->stream, xf = ctx->stream_xfer;
+    std::lock_guard<std::mutex> lk(ctx->mtx); auto t0 = std::chrono::steady_clock::now();
+    CK_CLEAN(ensure_full_ws_locked(ctx, R, prec_mode == 1 || prec_mode >= 3, n_batches > 1));
+    CK_CLEAN(cudaMemcpyAsync(ctx->ws_be64, h_b_batches[0], nb, cudaMemcpyHostToDevice, xf)); CK_CLEAN(cudaMemcpyAsync(ctx->ws_bo64, h_b_batches[0] + nf, nb, cudaMemcpyHostToDevice, xf));
+    CK_CLEAN(cudaEventRecord(ctx->ws_ev_h2d, xf)); CK_CLEAN(cudaStreamWaitEvent(st, ctx->ws_ev_h2d, 0)); // binds batch 0 before the re-record
+    if (n_batches > 1) { CK_CLEAN(cudaMemcpyAsync(ctx->ws_stage64, h_b_batches[1], 2 * nb, cudaMemcpyHostToDevice, xf)); CK_CLEAN(cudaEventRecord(ctx->ws_ev_h2d, xf)); }
+    for (int k = 0; k < n_batches; ++k) {
+        if ((rk = solve_full_dev_locked(ctx, R, prec_mode, tol, max_iters, &mr, nullptr, nullptr, nullptr)) == -1 || rk == -2) { rc = rk; goto cleanup; }
+        worst = worst_of(worst, mr); rc = (rc == -3 || rk == -3) ? -3 : ((rc == 1 || rk == 1) ? 1 : 0);
+        if (k + 1 < n_batches) { CK_CLEAN(cudaStreamWaitEvent(st, ctx->ws_ev_h2d, 0)); // stage holds b[k+1]: move it in, park x[k]; xf drains x[k], loads b[k+2]
+            CK_CLEAN(cudaMemcpyAsync(ctx->ws_be64, ctx->ws_stage64, nb, cudaMemcpyDeviceToDevice, st)); CK_CLEAN(cudaMemcpyAsync(ctx->ws_bo64, ctx->ws_stage64 + nf, nb, cudaMemcpyDeviceToDevice, st));
+            CK_CLEAN(cudaMemcpyAsync(ctx->ws_stage64, ctx->ws_xe64, nb, cudaMemcpyDeviceToDevice, st)); CK_CLEAN(cudaMemcpyAsync(ctx->ws_stage64 + nf, ctx->ws_xo64, nb, cudaMemcpyDeviceToDevice, st));
+            CK_CLEAN(cudaEventRecord(ctx->ws_ev_d2h, st)); CK_CLEAN(cudaStreamWaitEvent(xf, ctx->ws_ev_d2h, 0)); CK_CLEAN(cudaMemcpyAsync(h_x_batches[k], ctx->ws_stage64, 2 * nb, cudaMemcpyDeviceToHost, xf));
+            if (k + 2 < n_batches) { CK_CLEAN(cudaMemcpyAsync(ctx->ws_stage64, h_b_batches[k + 2], 2 * nb, cudaMemcpyHostToDevice, xf)); CK_CLEAN(cudaEventRecord(ctx->ws_ev_h2d, xf)); }
+        } else { CK_CLEAN(cudaMemcpyAsync(h_x_batches[k], ctx->ws_xe64, nb, cudaMemcpyDeviceToHost, st)); CK_CLEAN(cudaMemcpyAsync(h_x_batches[k] + nf, ctx->ws_xo64, nb, cudaMemcpyDeviceToHost, st)); }
+    }
+cleanup: if ((cudaStreamSynchronize(xf) != cudaSuccess) | (cudaStreamSynchronize(st) != cudaSuccess)) rc = -2; // no copy outlives the call
+    if (out_max_res) *out_max_res = worst; if (out_total_ms) *out_total_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); return rc;
+}
 } // extern "C"
