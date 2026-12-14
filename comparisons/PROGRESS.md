@@ -1,5 +1,9 @@
 # Performance work and open comparisons
 
+## 14 December 2026 · BUW pilot ready for external validation
+
+[Offline Slurm kit](buw/README.md) with candidate 340a851466654345917eb2fe226116782e788060 vs prior PR 1fd54773. [Local smoke and supplied-file tests](buw/local/README.md), 152 processes. The final archive reproduced a four-column projection tie with MKL on one synthetic input. Candidate and previous outputs were identical. The small batch failed three strict checks and the six-table 800 failures below remain open. Next collect two independent native runs on matched CPUs, including module versions, thermal data, vendor schedules and supplied input provenance. No BUW results yet.
+
 ## 14 December 2026 · Direct conjugate projections and complete synthetic table checks
 
 [Builds, input hashes, raw projection timings and controls](projection/narrow/README.md).

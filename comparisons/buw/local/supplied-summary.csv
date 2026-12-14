@@ -1,0 +1,9 @@
+case,threads,engine,cold_ms,warm_ms,peak_kib,max_rel,failed,stable,matches_previous,paired_wins_vs_previous,fastest_passing_vendor,vendor_ms,paired_wins_vs_vendor,thermal_warning
+projection-200x4x41472,4,candidate,11.120485,8.0952495,133916,3.129883196449245e-14,0,True,True,4,mkl,8.0986955,3,NA
+projection-200x4x41472,4,openblas,11.161487000000001,9.334574499999999,136548,1.698841363360772e-14,0,True,False,4,mkl,8.0986955,0,NA
+projection-200x4x41472,4,mkl,15.8561905,8.0986955,146588,2.747044877019272e-14,0,True,False,4,mkl,8.0986955,0,NA
+projection-200x4x41472,4,previous,79.52267900000001,43.265106,144144,3.129883196449245e-14,0,True,True,0,mkl,8.0986955,0,NA
+table-800,4,candidate,515.881,466.5245,380952,3.3916567173011635e-13,0,True,True,1,openblas,837.88,4,NA
+table-800,4,openblas,912.7025,837.88,337408,4.857787686248577e-13,0,True,False,0,openblas,837.88,0,NA
+table-800,4,mkl,1188.5265,959.867,349484,7.99874753926285e-12,5,True,False,NA,openblas,837.88,NA,NA
+table-800,4,previous,469.6535,444.774,380956,3.3916567173011635e-13,0,True,True,0,openblas,837.88,4,NA
