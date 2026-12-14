@@ -1,0 +1,13 @@
+set -eu
+mkdir -p matched
+for seed in "$@"; do
+for rep in 0 1; do
+ tags="original mkl-inner ob-outer bins ob-inner mkl-outer"
+ if [ "$rep" = 1 ]; then tags="mkl-outer ob-inner bins ob-outer mkl-inner original"; fi
+ for tag in $tags; do
+  f=matched/$seed.$rep.$tag
+  bash job "$tag" "$seed" "$f.bin" >"$f.log" 2>&1 || { tail -c 500 "$f.log"; exit 1; }
+  sha256sum "$f.bin" >>matched/checksums
+ done
+done
+done

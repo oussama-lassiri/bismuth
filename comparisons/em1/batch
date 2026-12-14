@@ -1,0 +1,9 @@
+set -eu
+for rep in 0 1; do
+ tags="bins ob-outer mkl-outer ob-inner mkl-inner original"
+ if [ "$rep" = 1 ]; then tags="original mkl-inner ob-inner mkl-outer ob-outer bins"; fi
+ for tag in $tags; do
+  f=matched/751388.$rep.$tag
+  bash job "$tag" 751388 "$f.bin" >"$f.log" 2>&1
+ done
+done

@@ -1,0 +1,12 @@
+set -eu
+tag=$1
+seed=$2
+dest=$3
+kind=single; n=800
+if [ "$seed" = control ]; then n=1300; fi
+if [ "$seed" = 751388 ]; then kind=batch6; fi
+bin=$tag; engine=bismuth
+case $tag in
+mkl*|ob*) bin=original; engine=$tag;;
+esac
+taskset -c 1-4 "$bin"/table/bench_openblas tables --data "$seed" --kind "$kind" --n "$n" --engine "$engine" --reps 1 --capture "$dest"

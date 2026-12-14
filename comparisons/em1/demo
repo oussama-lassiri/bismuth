@@ -1,0 +1,6 @@
+set -eu
+mkdir -p matched
+for spec in "378751 single" "607321 single" "751388 batch6"; do
+ set -- $spec
+ taskset -c 1-4 probe/bench_openblas tables --data "$1" --kind "$2" --n 800 --engine bismuth --reps 1 --limit 4096 --capture "matched/$1.0.probe.bin" >"matched/$1.0.probe.log" 2>&1
+done

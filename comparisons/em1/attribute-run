@@ -1,0 +1,7 @@
+set -eu
+mkdir -p attribute
+for seed in 378751 control; do
+ n=800; if [ "$seed" = control ]; then n=1300; fi
+ taskset -c 5-8 profile/table/bench_openblas tables --data "$seed" --kind single --n "$n" --engine bismuth --reps 1 --capture "attribute/$seed.bin" >"attribute/$seed.log" 2>&1
+ cmp "attribute/$seed.bin" "matched/$seed.0.original.bin"
+done

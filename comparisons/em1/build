@@ -1,0 +1,8 @@
+set -eu
+d=../verify; tag=$1; cpu=$2
+mkdir -p "$d/$tag"
+opts=(--edition 2021 -O -C codegen-units=1 -C llvm-args=-align-all-functions=6)
+taskset -c "$cpu" rustc "${opts[@]}" --crate-type rlib --crate-name bismuth src/lib.rs -o "$d/$tag/libbismuth.rlib"
+for kind in field; do
+taskset -c "$cpu" rustc "${opts[@]}" --extern bismuth="$d/$tag/libbismuth.rlib" "$d/$kind.rs" -o "$d/$tag/bench_openblas"
+done

@@ -1,0 +1,6 @@
+VERIFY n=800 entries=441 real=0 imag=441 verify_ms=13172.612
+VERIFY n=800 entries=441 real=0 imag=441 verify_ms=11683.044
+RESULT what=tables engine=bismuth kind=single n=800 round=0 tables=1 reps=1 median_ms=12091.863 per_table_ms=12091.863 min_ms=12091.863 samples=[12091.863] vmhwm_mib=400.0 vmhwm_before_compute_mib=123.7  pool_threads=4
+VERIFY n=1300 entries=441 real=0 imag=0 verify_ms=0.003
+VERIFY n=1300 entries=441 real=0 imag=0 verify_ms=0.003
+RESULT what=tables engine=bismuth kind=single n=1300 round=0 tables=1 reps=1 median_ms=2172.915 per_table_ms=2172.915 min_ms=2172.915 samples=[2172.915] vmhwm_mib=1050.6 vmhwm_before_compute_mib=324.2  pool_threads=4
