@@ -1,0 +1,120 @@
+test batch::plan_policy ... ok
+test blis::busy_packing_buffer_allows_progress ... ok
+test batch::vectors_as_columns ... ok
+test blis::partial_tiles_fuse_alpha_like_the_interior ... ok
+test blis::scalar_guarded_reductions ... ok
+test blis::short_wide_products_preserve_direct_arithmetic ... ok
+test cholesky::inverse_cancels_before_dividing ... ok
+test cholesky::inverse_preserves_small_entry ... ok
+test blis::gram_starts_at_first_live_panel ... ok
+test cholesky::inverse_rounds_once_and_preserves_panels ... ok
+test cholesky::long_trace_matches_short_dot_across_carries ... ok
+test cholesky::product_cancels_across_panels ... ok
+test cholesky::signed_zero_in_serial_diagonal_panel ... ok
+test cholesky::product_counts_absolute_underflow ... ok
+test cholesky::tiny_gram_diagonal_keeps_lauum_grouping ... ok
+test complex::cancelled_imag_is_restored_for_diagonal_pairs ... ok
+test complex::full_range_and_real_reduction_boundaries ... ok
+test cholesky::single_worker_cholesky_preserves_panel_cancellation ... ok
+test complex::meson_compact_matches_stored_path_bitwise ... ok
+test complex::meson_table_matches_dense_traces ... ok
+test complex::meson_trace_matches_zgemm_bitwise ... ok
+test complex::narrow_projection_order_and_late_fallback ... ok
+test complex::narrow_update_and_range ... ok
+test complex::one_worker_plane_lanes_and_range ... ok
+test complex::shared_complex_update_groups_and_range ... ok
+test complex::shared_rows_match_disjoint_complex_updates ... ok
+test complex::shared_upper_keeps_multipliers_out_of_the_product ... ok
+test complex::short_wide_update_with_a_final_partial_job ... ok
+test complex::split_peak_covers_each_lane_and_tail ... ok
+test complex::tall_updates_and_tiled_range ... ok
+test complex::tile_cancellation_before_scaling ... ok
+test complex::meson_fast_stage_matches_zgemm_bitwise ... ok
+test dirac::solver::mrhs_reconstruction_preserves_zero_sources_and_error_returns ... ok
+test dirac::solver::subnormal_sources_keep_finite_residuals ... ok
+test level3::incomplete_solve_keeps_one_dot_through_both_edges ... ok
+test level3::left_solve_keeps_long_dots_in_short_rhs_strips ... ok
+test level3::normalized_solve_cancels_the_first_column ... ok
+test level3::parallel_substitution_does_not_split_the_dot ... ok
+test level3::right_solve_preserves_unsplit_rhs_reductions ... ok
+test level3::scaled_diagonal_preserves_finite_cancellations ... ok
+test lu::invalid_pivots_leave_rhs_unchanged ... ok
+test complex::upper_product_preserves_range_and_packed_boundaries ... ok
+test lu::lu_strips_keep_cancelling_terms_together ... ok
+test lu::scaled_inverse_with_minimal_storage ... ok
+test pool::nested_and_panicking_jobs ... ok
+test refine::compensate_disjoint_upper_entries ... ok
+test lu::predicted_panel_keeps_half_ulp_updates_and_rejects_ties ... ok
+test refine::keep_verified_inverse_on_worse_or_failed_correction ... ok
+test refine::ordered_seed_across_tile_boundaries ... ok
+test refine::pivoted_correction ... ok
+test refine::positive_jacobi_and_fallback ... ok
+test refine::scaled_residual_guards ... ok
+test refine::correction_crosses_plane_boundary ... ok
+test refine::tiny_rhs ... ok
+test zlu::grouped_and_scalar_columns_agree ... ok
+test zlu::narrow_multiplier_bound ... ok
+test zlu::padded_parallel_solves_keep_the_full_update_range ... ok
+test zlu::pivot_ties_and_smith_scales ... ok
+test refine::shifted_symmetric_part ... ok
+test zlu::scaled_division_and_bad_pivot ... ok
+test zlu::short_left_keeps_small_final_column ... ok
+test zlu::right_solve_preserves_global_range_and_minimum_pitch ... ok
+test result: ok. 62 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.99s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test audit_repros_balanced_maxima_fold_overflow_and_subnormal ... ok
+test cancellation_cross_chunk_real_and_imag ... ok
+test cancellation_rotated_orthogonal_and_complex_unitary_1e12 ... ok
+test cancellation_all_op_pairs_at_2p60_on_general_and_compact_paths ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.02s
+test zgemm_vs_openblas ... ok
+test cgemm_vs_openblas ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+test independent_callers ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.40s
+test big_f32 ... ok
+test big_f64 ... ok
+test dims_f32 ... ok
+test harness_rejects_wrong_results ... ok
+test scalars_f32 ... ok
+test scalars_f64 ... ok
+test dims_f64 ... ok
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.41s
+test dirac_avx2_mrhs_matches_reference_schur ... ok
+test dirac_free_field_antiperiodic_spectrum ... ok
+test dirac_physics_dense_ref_gamma5_gauge_cov_and_schur ... ok
+test dirac_sol_audit_repros_nan_tiny_odd_sap_and_offdiag_mg ... ok
+test dirac_end_to_end_distillation_perambulator_and_meson_correlators ... ok
+test open_bc_g5_hermiticity_mrhs_and_openqcd_io_roundtrip ... ok
+test dirac_solvers_and_twogrid_mg_on_rough_thermalized_field ... ok
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.89s
+test direct_shapes_f32 ... ok
+test direct_shapes_f64 ... ok
+test fused_single_rhs ... ok
+test long_k_tail ... ok
+test direct_b_after_packing_a ... ok
+test packed_epilogue_range ... ok
+test misaligned_a ... ok
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.79s
+test lu_reconstruction_solve_and_inverse ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.71s
+test batch_against_gemm ... ok
+test syrk_against_openblas ... ok
+test trsm_vs_openblas_f32 ... ok
+test trsm_vs_openblas_f64 ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.90s
+test complex_factors_and_inverse ... ok
+test rectangular_complex_panels ... ok
+test rook_pivots ... ok
+test parallel_pivot_strips_with_short_final_columns ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.01s
+test adaptive_solves ... ok
+test checked_f64_inverse ... ok
+test pivoted_inverse_refinement ... ok
+test rank_and_empty_rhs ... ok
+test verified_refinement ... ok
+test cholesky ... ok
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.60s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

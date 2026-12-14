@@ -1,0 +1,4 @@
+set -eu
+mkdir -p scale
+taskset -c 6 rustc --edition 2021 -O -C codegen-units=1 -C llvm-args=-align-all-functions=6 --crate-type rlib --crate-name bismuth ../solve/src/lib.rs -o scale/libbismuth.rlib
+bash tinybuild scale

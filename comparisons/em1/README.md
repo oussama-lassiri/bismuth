@@ -1,5 +1,18 @@
 # Knechtli Em1 investigation · 14 December 2026
 
+## Current review heads
+
+- [Exact cancellation](https://github.com/oussama-lassiri/bismuth/pull/2) at a2abe3897666962c395d8613ec0f252960e29bbf
+- [Conjugate panels](https://github.com/oussama-lassiri/bismuth/pull/3) at 54fbd4528fcec3031f43ef49d1504ea54a563485
+- [Dirac workspace and residuals](https://github.com/oussama-lassiri/bismuth/pull/4) at 8306d744297cf8fff48e3a74d5a68a17845deb43
+
+[105 combined release tests](integrated-scale.log) passed on this host.
+[Solver sensitivity](SOLVERS.md) shows why even a full residual below 1e-12
+does not by itself certify individual distant projections. The [GPU handoff](GPU.md)
+uses artificial matrices to check file exchange here. Native output, the
+original thermal and hardware gates, full deflation and genuine ensemble tests
+are outstanding.
+
 The [report checkout](https://github.com/oussama-lassiri/bismuth/tree/a62b6a01031b18a9c609d12f0bdd1cf24fcd830a/bench/knechtli_em1) and the two seeded gauge files are identified.
 The 800 × 800 GPU propagators and genuine ensemble remain unavailable.
 **No reproduction of the reported 4525.449 vs 95.638 ms pair.** Do not substitute

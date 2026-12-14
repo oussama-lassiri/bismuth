@@ -1,0 +1,9 @@
+set -eu
+mkdir tightlight
+cd tightlight
+cp ../tight/rhs.bin .
+sha256sum rhs.bin ../tight/bench_openblas
+for exp in 13 10 12;do
+   taskset -c 1-4 ../tight/bench_openblas matched --mode single --nrhs 1 --bc per --quark light --cnfg ../fields --tolerance "1e-$exp" --solution "x$exp.bin"
+   sha256sum "x$exp.bin"
+done

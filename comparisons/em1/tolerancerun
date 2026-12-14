@@ -1,0 +1,11 @@
+set -eu
+mkdir tight
+python3 -B tolerance.py
+taskset -c 6 rustc --edition 2021 -O -C codegen-units=1 -C llvm-args=-align-all-functions=6 --extern bismuth=original/libbismuth.rlib tolerance.rs -o tight/bench_openblas
+cd tight
+taskset -c 1-4 ./bench_openblas matched --mode export --nrhs 1 --bc per --quark charm
+sha256sum rhs.bin bench_openblas
+for exp in 13 10 12;do
+   taskset -c 1-4 ./bench_openblas matched --mode single --nrhs 1 --bc per --quark charm --cnfg ../fields --tolerance "1e-$exp" --solution "x$exp.bin"
+   sha256sum "x$exp.bin"
+done

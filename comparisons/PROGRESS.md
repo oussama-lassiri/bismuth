@@ -1,5 +1,21 @@
 # Performance work and open comparisons
 
+## 14 December 2026 · Dirac residuals and BUW validation
+
+[Latest report evidence](em1/README.md) covers #2 a2abe38, #3 54fbd45 and
+#4 8306d74 together. [105 release tests](em1/integrated-scale.log) passed.
+[Tiny right-hand sides](em1/SOLVERS.md) now give finite residuals in all 60
+cases and 36 meet tolerance, up from 12. The earlier speed and memory results
+predate the scaling correction. Light and charm checks on the two seeded
+slices show that full solve tolerance alone cannot certify individual projections.
+
+Next obtain both native periodic charm exports and verify every RHS, the six
+tables and the 1300 control with [the matched workflow](em1/GPU.md). Repeat
+on the gated CPU with thermal evidence. Preserve the locked cancellation
+component and investigate operand error separately. Ns=28 deflation, QUDA,
+native Arm and Hopper, distributed solves, genuine ensembles and full coverage
+remain open. None of the four drafts is accepted or merged.
+
 ## 14 December 2026 · Corrected verifier and exact error floor
 
 [Current report evidence](em1/README.md) supersedes the older #2 figures below.

@@ -109,3 +109,25 @@ needs a matched gauge, phases, clover construction, sources and independent full
 residual. Include multigrid tuning and setup and compare both one-use and reuse.
 Do not require cross-library bit identity. The bit check here is specific to
 changing only the scheduling of a fixed implementation.
+
+## GPU file format to CPU tables
+
+[Artificial fixture](bridgefixture.py) and [input extraction](tableinputs.py)
+exercise the two independent periodic charm files. Each 800 by 800 matrix has
+just one complex entry at (0,0), encoding both times. The independent
+[check](bridgecheck.py) reads the regenerated operator diagonals, reconstructs
+the rotated source and sink factors and evaluates their outer product times
+the scalar pair. This distinguishes the independent reverse matrix in the
+single case from conjugation in the batch. It cannot certify permutations
+away from the origin. Use the full layout tests above too.
+
+[All four engines](bridgecheck.csv) passed 441 single entries and 2646 batch
+entries each. All 245 and 1470 expected zeros stayed zero. Largest nonzero
+relative difference was below 2.45e-16. The two Bismuth versions produced
+identical bytes. This checks host file exchange only. The sparse artificial
+values are unsuitable for performance or physical conclusions.
+
+Private offline package SHA-256 values for this check
+
+- Bismuth-BUW-GPU-check.zip `e7c777cd9ec589baf372f9be79d2e4149fd2c4984335731453727228f2cb7250`
+- Bismuth-BUW-Em1-CPU-v2.zip `6530a707101e70cb3e80779efd1cf59af73182dc2d9ff351fad93d3c86843f40`

@@ -197,3 +197,33 @@ on PYTHONPATH, then bash freshrun, bash controlrun, bash longrun and bash revisi
 Use python3 -B finalscore.py once per results directory (norm-results,
 fresh-results, control-results and long-results). The revisit directory uses
 python3 -B revisitscore.py to retain all seven samples.
+
+For the scale checks, use a solve checkout at 8306d744297cf8fff48e3a74d5a68a17845deb43.
+Build the older reuse folder at c840aaa and run checkreuse.py before switching
+heads. From verify use bash tinybuild reuse, bash scalebuild, taskset -c 6
+python3 -B scalecompare.py redirected to scale-ordinary.csv and python3 -B
+tinycheck.py. [Scale binary hashes](scale.sha256).
+
+For solver sensitivity, keep the ffa60e1 original library, the exported
+openQCD solution directories, regenerated fields and operator files. First
+run bash tolerancerun and python3 -B tolerancescore.py. Then run bash
+lighttolerance and python3 -B lightscore.py. The projections require NumPy
+extended arithmetic. The comparison reads solutions in lexicographic order
+after the 28-byte openQCD header, or from the raw Bismuth export. Timings
+exclude file export and the additional full residual check.
+
+For the handoff check use a fresh GPU kit directory after the prepare step.
+Place bridgefixture.py and bridgecheck.py next to tableinputs.py in its
+verify directory. Make offline there point to the CPU kit working directory
+with its built previous and candidate binaries. Use the same vendor runtime
+environment as the CPU kit and set the affinity in bridgecheck.py to the
+four allocated CPUs. From that verify directory run the following without
+Python optimization (the checks require assertions).
+
+```sh
+python3 -B bridgefixture.py
+python3 -B bridgecheck.py synthetic-check/for-cpu > bridgecheck.csv
+```
+
+These files are artificial. Keep this directory separate from native results.
+The output depends on extended complex precision and the little-endian layout.

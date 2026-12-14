@@ -111,3 +111,62 @@ per source, with all four externally recomputed relative residuals at or below
 well ahead in this observation. It ran after the two Bismuth pairs. Do not treat
 it as a repeated alternating-order head-to-head result. Next time interleave
 the vendor with both Bismuth builds and capture aggregate MPI memory.
+
+## Very small finite right-hand sides
+
+A follow-up in draft #4 at 8306d744297cf8fff48e3a74d5a68a17845deb43
+fixes a separate numerical failure outside the report's input scale. The
+previous reciprocal overflowed on some finite subnormal sources. The
+relative residual for a zero guess against a nonzero source must be one.
+The [old binary](reuse-tiny.csv) reported NaN on 48 of 60 checks. All three
+methods were affected, including FGMRES, single and multi-RHS BiCGStab.
+
+The revised scaling bounds the reciprocal while preserving zero and invalid
+inputs. For a tiny solution and tiny source the residual check lifts both by
+the same binary factor before applying the full operator. This branch needs
+two extra temporary spinor copies on those exceptional inputs only. The
+[updated results](scale-tiny.csv) give one for all 60 zero guesses. At
+tolerance 1e-10, 36 solves met the threshold vs 12 previously. The other
+24 report finite residuals and nonconvergence. Every status agrees with the
+explicitly rescaled check. It uses the same full operator. The zero-guess
+identity is an independent check. [Ten manufactured ordinary cases](scale-ordinary.csv)
+retained every solution byte, iteration count and printed residual across
+ffa60e1, c840aaa and 8306d74. Their sequential timings overlap unrelated
+compilation and are excluded from comparisons. The earlier Em1 memory and
+timing observations apply to c840aaa. No new Em1 speed claim.
+
+## Periodic charm sensitivity
+
+[Tolerance sweep](tolerances.log) on the first exported periodic charm
+source with ffa60e1 used the same field and RHS hashes as SAP. The full
+residual at tolerance 1e-10 was 1.36e-11 in 49 inner matvecs. At 1e-12 it
+was 1.19e-13 in 59. A sensitivity reference at 1e-13 reached 1.84e-14 in
+65. Each was run once, with other work on separate cores. Treat the tightest
+solution as a comparison point, never an exact solution.
+
+[All four spins and 200 vectors](sensitivity.csv) were projected in extended
+precision on each of the two seeded slices. At source time 16, maximum absolute
+difference divided by the largest reference magnitude was 6.52e-14 for the
+1e-10 solve. At sink 24 it was 9.99e-9, even though the largest absolute
+difference there was only 1.39e-14. Tightening to 1e-12 lowered the latter
+relative number to 6.29e-11. The worst individual relative difference was
+still 2.07e-9. A whole-vector residual cannot certify a small, distant block.
+The openQCD SAP row uses the same convention and the same comparison point.
+These are sensitivity measurements, separate from the 441-entry table test.
+
+## Periodic light sensitivity and combined tests
+
+The [first light source](lighttolerance.log) took 340, 424 and 463 inner
+matvecs at requested tolerances 1e-10, 1e-12 and 1e-13. Independent full
+residuals were 1.844e-11, 1.788e-13 and 1.915e-14. Against the last solution,
+the [peak-normalized projection difference](light-sensitivity.csv) at time 24
+fell from 2.834e-9 to 2.035e-11. Still, 798 of 800 individual differences
+exceeded 1e-12 relative. At time 16 that count fell from 799 to 406. The same
+file includes SAP and deflated SAP with 12 modes. These differences measure
+sensitivity to solve accuracy on one source. The tight solution itself has
+error. No table or device accuracy conclusion follows from this comparison.
+
+A fresh integration of #2 a2abe38, #3 54fbd45 and #4 8306d74 on ffa60e1
+passed [105 release tests](integrated-scale.log). Check the [combined source
+hashes](integrated-scale.sha) and run `cargo test --release --locked --offline`.
+The original hardware gate remains open.

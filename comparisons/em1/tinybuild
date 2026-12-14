@@ -1,0 +1,5 @@
+set -eu
+mkdir "$1"/tiny
+taskset -c 6 rustc -O --edition 2021 -C codegen-units=1 -C llvm-args=-align-all-functions=6 --extern "bismuth=$1/libbismuth.rlib" tiny.rs -o "$1"/tiny/bench_openblas
+echo 'mass,mantissa_bit,method,zero_relative,converged,reported_rel,scaled_check_rel' >"$1-tiny.csv"
+taskset -c 6 "$1"/tiny/bench_openblas >>"$1-tiny.csv"
