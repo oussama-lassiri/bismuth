@@ -213,6 +213,11 @@ define_avx2_kernels!(
     _mm256_fmadd_ps, _mm256_fnmadd_ps
 );
 define_avx2_kernels!(
+    fn bismuth_ukr_dslash_f32_w4, fn bismuth_ukr_clover_f32_w4, f32, 4, __m128, CloverF32,
+    _mm_set1_ps, _mm_loadu_ps, _mm_storeu_ps, _mm_add_ps, _mm_sub_ps, _mm_mul_ps,
+    _mm_fmadd_ps, _mm_fnmadd_ps
+);
+define_avx2_kernels!(
     fn bismuth_ukr_dslash_f64_w4, fn bismuth_ukr_clover_f64_w4, f64, 4, __m256d, CloverF64,
     _mm256_set1_pd, _mm256_loadu_pd, _mm256_storeu_pd, _mm256_add_pd, _mm256_sub_pd, _mm256_mul_pd,
     _mm256_fmadd_pd, _mm256_fnmadd_pd
@@ -342,6 +347,70 @@ impl DiracOp {
     pub fn apply_schur_f32_w8(&self, xe: &MrhsHalf<f32, 8>, ye: &mut MrhsHalf<f32, 8>, tmp_o: &mut MrhsHalf<f32, 8>) {
         self.apply_hop_fused_f32_w8(1, true, xe, None, tmp_o);
         self.apply_hop_fused_f32_w8(0, false, tmp_o, Some(xe), ye);
+    }
+
+    pub fn apply_hop_fused_f32_w4(
+        &self, parity_out: usize, inv_clover: bool, x_in: &MrhsHalf<f32, 4>,
+        x_diag: Option<&MrhsHalf<f32, 4>>, y_out: &mut MrhsHalf<f32, 4>,
+    ) {
+        check_avx2_fma();
+        assert!(parity_out < 2);
+        let half = self.lat.half;
+        check_op_invariants(self);
+        assert!(x_in.half == half && x_in.data.len() == half * 96);
+        assert!(y_out.half == half && y_out.data.len() == half * 96);
+        if let Some(xd) = x_diag { assert!(xd.half == half && xd.data.len() == half * 96); }
+        let (base_out, base_in) = (parity_out * half, (1 - parity_out) * half);
+        let cl = if inv_clover { &self.clover_inv_f32 } else { &self.clover_f32 };
+        let next = AtomicUsize::new(0);
+        let yp = SendPtr(y_out.data.as_mut_ptr());
+        let xp = SendPtr(x_in.data.as_ptr() as *mut f32);
+        let dp = x_diag.map(|d| SendPtr(d.data.as_ptr() as *mut f32));
+        let nthr = if half >= 256 { pool::threads() } else { 1 };
+        pool::run(nthr, &|| {
+            let mut l1 = [0.0f32; 96];
+            loop {
+                let s0 = next.fetch_add(64, Ordering::Relaxed);
+                if s0 >= half { break; }
+                for s in s0..(s0 + 64).min(half) {
+                    let id = base_out + s;
+                    let wrap = self.t_wrap[id];
+                    l1.fill(0.0);
+                    for mu in 0..4 {
+                        let (nf, nb) = (self.lat.fwd[id][mu], self.lat.bwd[id][mu]);
+                        let sf = if (wrap & 4) != 0 || (mu == 0 && (wrap & 8) != 0) { 0.0 } else if mu == 0 && (wrap & 1) != 0 { 0.5 } else { -0.5 };
+                        let sb = if (wrap & 4) != 0 || (mu == 0 && (wrap & 16) != 0) { 0.0 } else if mu == 0 && (wrap & 2) != 0 { 0.5 } else { -0.5 };
+                        let (uf, ub) = (
+                            prep_u_f32(&self.links12_f32[id * 4 + mu], false, sf),
+                            prep_u_f32(&self.links12_f32[(base_in + nb) * 4 + mu], true, sb),
+                        );
+                        let (cf, cb) = (HOP_CFG[mu][0], HOP_CFG[mu][1]);
+                        // SAFETY: SSE+FMA are covered by the AVX2+FMA check; every tile has 96 f32 values.
+                        unsafe {
+                            bismuth_ukr_dslash_f32_w4(xp.ptr().add(nf * 96), l1.as_mut_ptr(), uf.as_ptr(), cf.0, cf.1, cf.2, cf.3, cf.4, cf.5);
+                            bismuth_ukr_dslash_f32_w4(xp.ptr().add(nb * 96), l1.as_mut_ptr(), ub.as_ptr(), cb.0, cb.1, cb.2, cb.3, cb.4, cb.5);
+                        }
+                    }
+                    // SAFETY: `l1`, the output tile, and an optional diagonal tile each contain 96 f32 values.
+                    unsafe {
+                        let out = yp.ptr().add(s * 96);
+                        if let Some(d) = dp {
+                            core::ptr::copy_nonoverlapping(l1.as_ptr(), out, 96);
+                            bismuth_ukr_clover_f32_w4(d.ptr().add(s * 96), out, &cl[id], -1.0);
+                        } else if inv_clover {
+                            bismuth_ukr_clover_f32_w4(l1.as_ptr(), out, &cl[id], 0.0);
+                        } else {
+                            core::ptr::copy_nonoverlapping(l1.as_ptr(), out, 96);
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    pub fn apply_schur_f32_w4(&self, x: &MrhsHalf<f32, 4>, y: &mut MrhsHalf<f32, 4>, t: &mut MrhsHalf<f32, 4>) {
+        self.apply_hop_fused_f32_w4(1, true, x, None, t);
+        self.apply_hop_fused_f32_w4(0, false, t, Some(x), y);
     }
 
     pub fn apply_hop_fused_f64_w4(
@@ -601,3 +670,4 @@ fn clover_single_f32(cl: &CloverF32, x: &[f32; 24]) -> [f32; 24] {
     }
     y
 }
+
