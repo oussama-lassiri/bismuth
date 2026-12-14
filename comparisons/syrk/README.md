@@ -44,3 +44,20 @@ python3 -I comparisons/syrk/report.py | diff -u comparisons/syrk/scores.csv -
 ```
 
 The native sweep uses OpenBLAS 0.3.34 Haswell, oneMKL 2026.2.2 GNU LP64 and BLIS 1.1. Dependencies are confined to comparison executables. Arm, GPUs, hybrid cores, multi-worker performance, sustained concurrency, nonzero β and application data remain outside this result.
+
+## Floating-point cross-check and validation
+
+The [ordinary Rust comparison](rust.csv) uses the existing non-integer f64 inputs. Pass A runs the preceding PR executable then the candidate. Pass B reverses them. Both used the locked comparison manifest in release mode, built from outside the root Cargo configuration, with native library variables unset. Each executable ran on CPU 3 with `--separate`. At side 128, the only eligible symmetric case in that suite, maximum absolute error was 1.42 × 10⁻¹⁴ for both builds, faer and OxiBLAS.
+
+| Build or competitor | Pass A median µs | Pass B median µs |
+|---|---:|---:|
+| Prior Bismuth | 117.25 | 101.99 |
+| Revised Bismuth | 81.23 | 78.66 |
+| faer 0.24.4 in the revised run | 38.56 | 39.09 |
+| OxiBLAS 0.2.4 in the revised run | 43.30 | 43.65 |
+
+The unaffected 256-product batch at side 64 initially flagged slower. Four more fresh runs with `--separate --outer` measured only Bismuth's same batch calls, alternating executable order. The four median ratios were 1.112, 1.086, 0.988 and 1.001. Treat that control as unresolved. Do not credit the apparent improvement on the unchanged side-512 general product either.
+
+The [previous executable](../evidence/separate.sha256) begins with hash 614b66fa. The revised comparison executable SHA-256 is `339f1195ebaba5aca64e2cb86957c1d3b126f02f2385e903946cede6a4473d24`. The two Rust competitors have only this narrower coverage. Strided f32/f64 comparisons against them remain open.
+
+On the revised code, 105 root release tests and 71 overlapping offline core tests passed. The separate one-CPU OpenBLAS check reported 646 cases per precision without a failure. The independent consumer ran and Arm64 compilation passed. No native Arm measurements were taken.
