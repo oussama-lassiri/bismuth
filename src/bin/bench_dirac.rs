@@ -20,8 +20,16 @@ type FnCreate = unsafe extern "C" fn(c_int, c_int, c_int, c_int, *const f32, *co
 type FnDestroy = unsafe extern "C" fn(*mut c_void);
 type FnBench = unsafe extern "C" fn(*mut c_void, c_int, c_int, c_int, *const f32, *mut f32, *mut f64) -> c_int;
 type FnSolve = unsafe extern "C" fn(*mut c_void, c_int, c_int, f64, c_int, *const f64, *mut f64, *mut c_int, *mut c_int, *mut f64) -> c_int;
+type FnAllocPin = unsafe extern "C" fn(usize) -> *mut c_void;
+type FnFreePin = unsafe extern "C" fn(*mut c_void);
+type FnStream = unsafe extern "C" fn(*mut c_void, c_int, c_int, c_int, f64, c_int, *const *const f64, *const *mut f64, *mut f64, *mut f64) -> c_int;
+type FnDistill = unsafe extern "C" fn(*mut c_void, c_int, c_int, c_int, c_int, f64, c_int, *const f64, *mut f64, *mut f64, *mut f64) -> c_int;
 
-struct GpuLib { create: FnCreate, destroy: FnDestroy, bench: FnBench, solve: FnSolve }
+struct GpuLib {
+    create: FnCreate, destroy: FnDestroy, bench: FnBench, solve: FnSolve,
+    release_ws: Option<FnDestroy>, alloc_pin: Option<FnAllocPin>, free_pin: Option<FnFreePin>,
+    solve_stream: Option<FnStream>, distill_slice: Option<FnDistill>,
+}
 
 impl GpuLib {
     fn load() -> Option<Self> {
@@ -31,7 +39,15 @@ impl GpuLib {
         let sym = |n: &str| { let s = CString::new(n).unwrap(); unsafe { dlsym(h, s.as_ptr()) } };
         let (c, d, b, slv) = (sym("dirac_gpu_create"), sym("dirac_gpu_destroy"), sym("dirac_gpu_bench_schur"), sym("dirac_gpu_solve_schur_f64"));
         if c.is_null() || d.is_null() || b.is_null() || slv.is_null() { return None; }
-        Some(unsafe { Self { create: core::mem::transmute(c), destroy: core::mem::transmute(d), bench: core::mem::transmute(b), solve: core::mem::transmute(slv) } })
+        let opt = |n: &str| { let p = sym(n); if p.is_null() { None } else { Some(p) } };
+        Some(unsafe { Self {
+            create: core::mem::transmute(c), destroy: core::mem::transmute(d), bench: core::mem::transmute(b), solve: core::mem::transmute(slv),
+            release_ws: opt("dirac_gpu_release_workspace").map(|p| core::mem::transmute(p)),
+            alloc_pin: opt("dirac_gpu_alloc_pinned").map(|p| core::mem::transmute(p)),
+            free_pin: opt("dirac_gpu_free_pinned").map(|p| core::mem::transmute(p)),
+            solve_stream: opt("dirac_gpu_solve_stream_f64").map(|p| core::mem::transmute(p)),
+            distill_slice: opt("dirac_gpu_distill_slice").map(|p| core::mem::transmute(p)),
+        } })
     }
     unsafe fn make_ctx(&self, op: &DiracOp) -> *mut c_void {
         let d = op.lat.dims;
@@ -301,30 +317,75 @@ fn bench_distill(dims: [usize; 4], n_ev: usize, m0: f64, gpu: Option<&GpuLib>) {
 
     if let Some(gpu) = gpu {
         let ctx = unsafe { gpu.make_ctx(&op) };
-        let t0 = Instant::now();
-        let tau_g0 = build_perambulator_slice(&op, &basis, 0, 16, |bs| {
-            let (xs, _, _, res, _, _) = solve_gpu_mixed(gpu, ctx, &op, bs, 4, 1e-10, 600);
-            assert!(res <= 1e-10);
-            xs
-        });
-        let gpu_ms = t0.elapsed().as_secs_f64() * 1e3;
-        let tau_g1 = build_perambulator_slice(&op, &basis, 1, 16, |bs| {
-            let (xs, _, _, res, _, _) = solve_gpu_mixed(gpu, ctx, &op, bs, 4, 1e-10, 600);
-            assert!(res <= 1e-10);
-            xs
-        });
-        let g5_err = perambulator_g5_error(&tau_g0[1], &tau_g1[0], n_ev);
-        let mut diff = 0.0f64;
-        for (a, b) in tau_cpu[1].iter().zip(&tau_g0[1]) { diff = diff.max((a[0]-b[0]).hypot(a[1]-b[1])); }
-        println!("  RTX 5080 Poly4  + ZGEMM proj : {:8.1} ms total ({:6.2} ms/RHS, {:.2}x vs CPU) | g5_err={g5_err:.2e} | cpu_vs_gpu={diff:.2e} | VmHWM={:.1} MiB",
-                 gpu_ms, gpu_ms / total_rhs as f64, cpu_ms / gpu_ms, read_vm_hwm_mib());
+        if let Some(distill_fn) = gpu.distill_slice {
+            let v_all: Vec<f64> = basis.vecs.iter().flat_map(|s| s.iter().flat_map(|z| [z[0], z[1]])).collect();
+            let dim = 4 * n_ev;
+            let mut h_tau0 = vec![0.0f64; dims[0] * dim * dim * 2];
+            let mut h_tau1 = vec![0.0f64; dims[0] * dim * dim * 2];
+            let (mut mres0, mut ms0, mut mres1, mut ms1) = (0.0, 0.0, 0.0, 0.0);
+            // Slice 0 (includes one-time cuBLAS + workspace init) and slice 1 (warm steady-state!)
+            let rc0 = unsafe { distill_fn(ctx, 0, n_ev as c_int, 16, 4, 1e-10, 600, v_all.as_ptr(), h_tau0.as_mut_ptr(), &mut mres0, &mut ms0) };
+            assert_eq!(rc0, 0, "dirac_gpu_distill_slice(0) failed: rc={rc0} res={mres0:.2e}");
+            let rc1 = unsafe { distill_fn(ctx, 1, n_ev as c_int, 16, 4, 1e-10, 600, v_all.as_ptr(), h_tau1.as_mut_ptr(), &mut mres1, &mut ms1) };
+            assert_eq!(rc1, 0, "dirac_gpu_distill_slice(1) failed: rc={rc1} res={mres1:.2e}");
+            let slice_c64 = |buf: &[f64], t: usize| -> Vec<[f64; 2]> {
+                let off = t * dim * dim * 2;
+                (0..dim * dim).map(|i| [buf[off + 2*i], buf[off + 2*i + 1]]).collect()
+            };
+            let g5_err = perambulator_g5_error(&slice_c64(&h_tau0, 1), &slice_c64(&h_tau1, 0), n_ev);
+            let mut diff = 0.0f64;
+            for (a, b) in tau_cpu[1].iter().zip(slice_c64(&h_tau0, 1)) { diff = diff.max((a[0]-b[0]).hypot(a[1]-b[1])); }
+            println!("  RTX 5080 On-GPU Distill (cold): {:7.1} ms ({:5.2} ms/RHS, {:5.1}x vs CPU) | res={mres0:.2e}", ms0, ms0 / total_rhs as f64, cpu_ms / ms0);
+            println!("  RTX 5080 On-GPU Distill (warm): {:7.1} ms ({:5.2} ms/RHS, {:5.1}x vs CPU) | g5_err={g5_err:.2e} | cpu_vs_gpu={diff:.2e} | res={mres1:.2e} | VmHWM={:.1} MiB",
+                     ms1, ms1 / total_rhs as f64, cpu_ms / ms1, read_vm_hwm_mib());
+        }
+        if let Some(rel) = gpu.release_ws { unsafe { rel(ctx) }; }
         unsafe { (gpu.destroy)(ctx) };
     }
+}
+
+fn bench_stream_em1(m0: f64, regime: &str, tol: f64, gpu: &GpuLib) {
+    let (alloc_pin, free_pin, stream_fn) = (gpu.alloc_pin.unwrap(), gpu.free_pin.unwrap(), gpu.solve_stream.unwrap());
+    let dims = [48, 24, 24, 24];
+    let lat = Lattice::new(dims);
+    let gf = GaugeField::thermalized(lat.clone(), 5.8, 12, 0x5017);
+    let op = DiracOp::new(&gf, m0, 1.769);
+    let (h, r_cnt, nb) = (lat.half, 16usize, 4usize);
+    let nf = h * 24 * r_cnt;
+    let mut rng = Rng(0x9999);
+    let mut h_bs = Vec::with_capacity(nb);
+    let mut h_xs = Vec::with_capacity(nb);
+    for _ in 0..nb {
+        let pb = unsafe { alloc_pin(2 * nf * 8) } as *mut f64;
+        let px = unsafe { alloc_pin(2 * nf * 8) } as *mut f64;
+        assert!(!pb.is_null() && !px.is_null());
+        let sb = unsafe { core::slice::from_raw_parts_mut(pb, 2 * nf) };
+        for v in sb.iter_mut() { *v = rng.sym(); }
+        h_bs.push(pb as *const f64); h_xs.push(px);
+    }
+    let ctx = unsafe { gpu.make_ctx(&op) };
+    let (mut mres, mut tot_ms) = (0.0, 0.0);
+    // Warmup 1 batch so persistent workspace is allocated, then time 4-batch (64 RHS) overlapped stream!
+    assert_eq!(unsafe { stream_fn(ctx, 1, r_cnt as c_int, 4, tol, 1500, h_bs.as_ptr(), h_xs.as_ptr(), &mut mres, &mut tot_ms) }, 0);
+    let rc = unsafe { stream_fn(ctx, nb as c_int, r_cnt as c_int, 4, tol, 1500, h_bs.as_ptr(), h_xs.as_ptr(), &mut mres, &mut tot_ms) };
+    assert_eq!(rc, 0, "Em1 stream failed: rc={rc} mres={mres:.2e}");
+    let ms_rhs = tot_ms / (nb * r_cnt) as f64;
+    println!("[EM1 STREAM {regime}] tol={tol:.0e} 4x16=64 RHS: total={tot_ms:.1} ms ({ms_rhs:.2} ms/RHS) | max_true_f64_res={mres:.2e} | 38,400 RHS proj={:.1} min",
+             ms_rhs * 38400.0 / 60000.0);
+    if let Some(rel) = gpu.release_ws { unsafe { rel(ctx) }; }
+    unsafe { (gpu.destroy)(ctx) };
+    for b in 0..nb { unsafe { free_pin(h_bs[b] as *mut c_void); free_pin(h_xs[b] as *mut c_void); } }
 }
 
 fn main() {
     let gpu = GpuLib::load();
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--stream-em1") {
+        let g = gpu.as_ref().expect("libdirac_gpu.so required");
+        let tol = if args.iter().any(|a| a == "--tol12") { 1e-12 } else { 1e-10 };
+        bench_stream_em1(0.15, "CHARM", tol, g);
+        return;
+    }
     if args.iter().any(|a| a == "--distill") {
         bench_distill([16, 8, 8, 8], 16, 0.15, gpu.as_ref());
         bench_distill([32, 16, 16, 16], 16, 0.15, gpu.as_ref());
