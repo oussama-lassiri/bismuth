@@ -1731,3 +1731,41 @@ fn meson_reality_requires_exact_adjoint_identities() {
     meson_correlators(2, &one, &one, &[[1., 0.]; 4], &r, &mut vec![], &mut out);
     assert_eq!(out[0], [-1., -2f64.powi(-90)]);
 }
+
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn narrow_projection_order_and_late_fallback() {
+    if !crate::has_avx2_fma() { return }
+    use CTranspose::{ConjTrans, NoTrans};
+    let mut state = 0x7d7a9286u64;
+    let mut draw = || {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+        (state as i64 as f64) / (1u64<<63) as f64
+    };
+    for (m,n,k) in [(32,1,2049),(33,2,2431),(34,3,4096),(47,4,4481),(129,4,8219)] {
+        let (lda,ldb,ldc) = (k+3,k+7,m+1);
+        let mut input = |cols: usize, ld: usize| {
+            let mut x = vec![[f64::NAN;2];(cols-1)*ld+k];
+            for col in x.chunks_mut(ld) { for v in &mut col[..k] { *v = [draw(),draw()]; } }
+            x
+        };
+        let (mut a, mut b) = (input(m,lda),input(n,ldb));
+        let blank = vec![[f64::NAN;2];(n-1)*ldc+m];
+        let mut old = blank.clone();
+        let mut got = blank.clone();
+        gemm3m(crate::gemm_f64,&S64,[f64::MAX/8.,k as f64],0,None,Layout::ColMajor,ConjTrans,NoTrans,
+            m,n,k,[1.,0.],&a,lda,&b,ldb,[0.;2],&mut old,ldc);
+        zgemm(Layout::ColMajor,ConjTrans,NoTrans,m,n,k,[1.,0.],&a,lda,&b,ldb,[0.;2],&mut got,ldc);
+        for (i,(x,y)) in got.iter().zip(&old).enumerate() {
+            assert_eq!(x.map(f64::to_bits),y.map(f64::to_bits));
+            assert_eq!(x.iter().all(|v| v.is_finite()), i%ldc < m);
+        }
+        let last = *a.last().unwrap();
+        a.last_mut().unwrap()[1] = 1e200;
+        assert!(!project(m,n,k,&a,lda,&b,ldb,&mut got,ldc));
+        *a.last_mut().unwrap() = last;
+        b.last_mut().unwrap()[0] = f64::NAN;
+        assert!(!project(m,n,k,&a,lda,&b,ldb,&mut got,ldc));
+        for (x,y) in got.iter().zip(old) { assert_eq!(x.map(f64::to_bits),y.map(f64::to_bits)); }
+    }
+}
