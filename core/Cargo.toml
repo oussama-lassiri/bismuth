@@ -6,6 +6,9 @@ publish = false
 build = false
 description = "Bismuth dense linear algebra without the vendor validation harness"
 
+[features]
+meson-profile = []
+
 [lib]
 name = "bismuth"
 path = "../src/lib.rs"

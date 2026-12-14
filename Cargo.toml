@@ -10,6 +10,8 @@ publish = false
 [dependencies]
 
 [features]
+# Diagnostic builds only. Phase barriers perturb timings.
+meson-profile = []
 # `bench` exposes `bismuth::ffi_openblas` to the bench binary. It is on by
 # default so `cargo run --release --bin bench_openblas` works as written.
 # `--no-default-features` builds the pure library with no OpenBLAS symbols.

@@ -668,6 +668,8 @@ pub enum MesonOp<'a> {
     /// `[[0, H], [-H, 0]]` with `H` as in `Paired`.
     Cross(&'a [[f64; 2]]),
 }
+#[cfg(feature = "meson-profile")]
+mod profile;
 const CHUNK: usize = 4096; // trace-index elements per final-stage product
 #[cfg(target_arch = "x86_64")]
 const NC: usize = 204;
@@ -920,6 +922,8 @@ pub fn meson_correlators(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>],
     let ops = (s + t).checked_mul(nn).expect("operator scratch size overflows");
     let need = nn.div_ceil(CHUNK).checked_mul(pairs).and_then(|p| p.checked_add(ops)).expect("scratch size overflows");
     if pairs == 0 { return; }
+    #[cfg(feature = "meson-profile")]
+    profile::checkpoint("start");
     // MC10 thresholds: compact diagonal handling at >= COMPACT_THREADS, ordinary packed meson_fast only at >= FAST_THREADS.
     #[cfg(target_arch = "x86_64")]
     const COMPACT_THREADS: usize = 4;
@@ -934,6 +938,8 @@ pub fn meson_correlators(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>],
     #[cfg(target_arch = "x86_64")]
     if threads >= COMPACT_THREADS && guard && meson_compact(n, sink, source, forward, reverse, work, out) { return } // MC6; on a decline nothing was written to out
     grow_meson(work, need);
+    #[cfg(feature = "meson-profile")]
+    profile::checkpoint("allocation");
     let (ops, parts) = work[..need].split_at_mut(ops);
     let big = s.saturating_add(t).saturating_mul(nn) >= 1 << 14; // below this the pool costs more than it saves
     // MC2b: 16+ threads, both banks >= 8 operators, h in 256..=768: one packed schedule, any range miss reruns MC1.
@@ -958,6 +964,8 @@ pub fn meson_correlators(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>],
             },
         }
     });
+    #[cfg(feature = "meson-profile")]
+    profile::checkpoint("full projection");
     let (u, w) = (&*ops).split_at(s * nn);
     each(big, parts.chunks_mut(pairs), |q, p| { // partial[i + s * j] = sum over this chunk of U_i[x] * W_j[x]
         let (c0, len) = (q * CHUNK, CHUNK.min(nn - q * CHUNK));
@@ -965,8 +973,12 @@ pub fn meson_correlators(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>],
         if n >= 256 && meson_trace(s, t, len, &u[c0..], &w[c0..], nn, p) { return } // MC3; when it declines, p is untouched
         zgemm(Layout::ColMajor, CTranspose::Trans, CTranspose::NoTrans, s, t, len, [1., 0.], &u[c0..], nn, &w[c0..], nn, [0.; 2], p, s);
     });
+    #[cfg(feature = "meson-profile")]
+    profile::checkpoint("trace");
     fold(parts, out);
     repair_diagonal(n, sink, source, forward, reverse, out);
+    #[cfg(feature = "meson-profile")]
+    profile::checkpoint("fold and correction");
 }
 // A zero-only test misses cancellation that leaves the wrong nonzero value.
 // Screen relative to the inputs, since both parts of the result can be tiny.
@@ -1026,8 +1038,12 @@ fn meson_compact(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forward
     let (ops, pairs, declined) = ((s - ds + t - dt) * nn, s * t, AtomicBool::new(false));
     let need = ops + nn.div_ceil(CHUNK) * pairs; // below the checked dense size
     grow_meson(work, need);
+    #[cfg(feature = "meson-profile")]
+    profile::checkpoint("allocation");
     let (ops, parts) = work[..need].split_at_mut(ops);
     if !meson_fast(n / 2, n, &sink[ds..], &source[dt..], forward, reverse, ops) { return false }
+    #[cfg(feature = "meson-profile")]
+    profile::checkpoint("compact projection");
     let (u, w) = (&*ops).split_at((s - ds) * nn);
     each(true, parts.chunks_mut(pairs), |q, p| {
         let c0 = q * CHUNK;
@@ -1035,8 +1051,12 @@ fn meson_compact(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forward
         if !trace_with(s, t, CHUNK.min(nn - c0), &u[c0..], &w[c0..], nn, p, Some(&e)) { declined.store(true, Relaxed) }
     });
     if declined.into_inner() { return false } // joined above: the caller reruns the stored path
+    #[cfg(feature = "meson-profile")]
+    profile::checkpoint("trace");
     fold(parts, out);
     repair_diagonal(n, sink, source, forward, reverse, out);
+    #[cfg(feature = "meson-profile")]
+    profile::checkpoint("fold and correction");
     true
 }
 
