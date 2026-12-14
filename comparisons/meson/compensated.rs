@@ -60,7 +60,30 @@ fn project(n: usize, op: MesonOp, input: &[Z]) -> Vec<Z> {
                                         dst[block*h+start+i] = std::array::from_fn(|c| sign*(hi[c][i]+lo[c][i]));
                                     }
                                 }
-                                #[cfg(not(lanes))]
+                                // Fixed groups of complex rows. Keep adjacent real and imaginary
+                                // values in the same vector and revisit the last group on a tail.
+                                #[cfg(interleaved)]
+                                for base in (0..h).step_by(4) {
+                                    assert!(h >= 4);
+                                    let start = base.min(h-4);
+                                    let mut hi = [0.;8];
+                                    let mut lo = [0.;8];
+                                    for (row, &[u,v]) in a.chunks_exact(h).zip(&x[offset..]) {
+                                        let z = &row[start..start+4];
+                                        for op in 0..2 {
+                                            let scale = if op == 0 { [u,v] } else { [-v,u] };
+                                            for j in 0..8 {
+                                                let mut pair = [hi[j],lo[j]];
+                                                add(&mut pair,z[j/2][op],scale[j%2]);
+                                                [hi[j],lo[j]] = pair;
+                                            }
+                                        }
+                                    }
+                                    for i in base-start..4 {
+                                        dst[block*h+start+i] = std::array::from_fn(|c| sign*(hi[2*i+c]+lo[2*i+c]));
+                                    }
+                                }
+                                #[cfg(not(any(lanes,interleaved)))]
                                 for start in (0..h).step_by(16) {
                                     let len = (h-start).min(16);
                                     let mut sums = [[[0.; 2]; 2]; 16];

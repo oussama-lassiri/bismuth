@@ -8,7 +8,9 @@ import tempfile
 import numpy as np
 from full_reference import materialize
 
-root, refs = map(Path,sys.argv[1:])
+root, refs = map(Path,sys.argv[1:3])
+variant = sys.argv[3] if len(sys.argv)>3 else "lanes"
+assert variant in ("lanes","interleaved")
 print('seed,index,pass,slot,tag,iteration,ms,scratch_bytes,peak_kib,extra_ms,original_re,original_im,corrected_re,corrected_im,ref_re,ref_im,before_relative,after_relative')
 for seed, source, index in [(378751,378751,14),(751388,751388,376),(751392,751388,288)]:
     re,im = np.loadtxt(refs/f'{seed}.ref',dtype=np.longdouble,delimiter=',').T
@@ -18,7 +20,7 @@ for seed, source, index in [(378751,378751,14),(751388,751388,376),(751392,75138
         materialize(path,seed,source)
         first = None
         for rd in range(4):
-            for slot,tag in enumerate(['serial','lanes'][::(-1)**rd]):
+            for slot,tag in enumerate(['serial',variant][::(-1)**rd]):
                 result = Path(d)/f'{rd}-{tag}'
                 cmd = ['taskset','-c','1-4',root/tag/'bench_openblas','800','1',result,path,str(index)]
                 p = subprocess.run(cmd,text=True,capture_output=True,check=True)
