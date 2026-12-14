@@ -107,6 +107,12 @@ where T: Copy + PartialEq + Add<Output = T> + Sub<Output = T> + Mul<Output = T> 
     // A normalized triangular factor may have its diagonal explicitly stored.
     // Amortize the check across RHS vectors. An implicit diagonal is never read.
     let unit = diag == Diag::Unit || (o >= 4 && (0..d).all(|j| a[j*lda+j] == one));
+    // A compact row X op(A) = B is the same storage as op(A)ᵀ Xᵀ = Bᵀ.
+    // Use the column solver throughout, including its contiguous leaf updates.
+    if !left && o == 1 && ldb == 1 {
+        let op = if tr { NoTrans } else { Trans };
+        return solve_strip(g, s, (true, lower == tr, lower, op, unit, one, leaf, &direct), d, 1, a, lda, b, d, 1);
+    }
     // LU prepares disjoint column strips. Keep the width of the entire update
     // for arithmetic dispatch while all slice extents use the local width.
     solve_strip(g, s, (left, lower != tr, lower, transa, unit, one, leaf, &direct), d, o, a, lda, b, ldb, width.unwrap_or(o));
@@ -303,6 +309,12 @@ where T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output
                 j += w;
             }
         }
+    } else if left && o == 1 {
+        // A single RHS has disjoint solved and pending slices. No snapshot
+        // or scratch growth is needed, even when the caller supplied padding.
+        let (head, tail) = b[..d].split_at_mut(d1);
+        let (x, y) = if so == 0 { (&*head, tail) } else { (&*tail, head) };
+        g(Layout::ColMajor, ta, NoTrans, tl, 1, sl, zero - one, blk, lda, x, sl, one, y, tl);
     } else if left {
         if s.len() < sl * o { s.resize(sl * o, zero) }
         for j in 0..o { s[j * sl..][..sl].copy_from_slice(&b[so + j * ldb..][..sl]) } // X copied out: shares columns with C
