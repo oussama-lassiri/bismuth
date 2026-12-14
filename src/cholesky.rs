@@ -20,6 +20,9 @@ const F32: Ops<f32> = (crate::trsm_f32, crate::syrk_f32, crate::gemm_f32, f32::s
 /// Factors the `n x n` `A` in place; on `Err` the factorization stopped at that column.
 pub fn potrf_f64(uplo: Uplo, n: usize, a: &mut [f64], lda: usize) -> Result<(), usize> {
     check("A", a.len(), lda, n, n); // before any arithmetic on n: n*n <= a.len() from here on
+    if n >= 512 && crate::pool::threads() > 1 && is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") {
+        if let Some(res) = potrf_tiled_f64(uplo, n, a, lda) { return res }
+    }
     // One worker, Lower, n % 8 == 0 and 4n^2 bytes <= half the 36 MiB LLC (4096 keeps the old path).
     let hist = uplo == Uplo::Lower && (384..=2172).contains(&n) && n % 8 == 0 && 4 * n * n <= 18 << 20
         && crate::pool::threads() == 1 && is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")
@@ -31,6 +34,121 @@ pub fn potrf_f64(uplo: Uplo, n: usize, a: &mut [f64], lda: usize) -> Result<(), 
             true
         })).unwrap_or(false);
     potrf(if hist { &HIST_OPS } else { &F64 }, uplo, n, a, lda)
+}
+static TILE_F64: std::sync::Mutex<Vec<f64>> = std::sync::Mutex::new(Vec::new());
+/// Single-barrier pre-packed compact-tile Atomic-DAG Cholesky (f64, Lower & Upper) on 2+ workers.
+/// Tile `b` is a multiple of 24 (`lcm(8,6)`): off-diagonal tiles pack once after TRSM into MR=8 / NR=6
+/// panels so every trailing GEMM and diagonal SYRK calls `bismuth_ukr_f64_8x6` directly with zero re-packing.
+fn potrf_tiled_f64(uplo: Uplo, n: usize, a: &mut [f64], lda: usize) -> Option<Result<(), usize>> {
+    use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::{Acquire, Relaxed, Release}};
+    #[derive(Clone, Copy)] struct Ptr(*mut f64);
+    // SAFETY: workers access disjoint (i, j) tiles of `a` and `buf` under exclusive BUSY/Release-Acquire protocol.
+    unsafe impl Send for Ptr {}
+    // SAFETY: same disjoint tile protocol as Send.
+    unsafe impl Sync for Ptr {}
+    #[repr(align(64))] struct Slot(AtomicU32);
+    let b = if n <= 1280 { 48 } else if n <= 2560 { 72 } else { 120 };
+    let (nt, b2, lower) = (n.div_ceil(b), b * b, uplo == Uplo::Lower);
+    let (num, t) = (nt * (nt + 1) / 2, crate::pool::threads().min(nt * (nt + 1) / 2));
+    let need = (2 * num + t) * b2 + 8;
+    let mut guard = TILE_F64.try_lock().ok()?;
+    let cur_len = guard.len();
+    if cur_len < need { guard.try_reserve_exact(need - cur_len).ok()?; guard.resize(need, 0.0); }
+    let off = guard.as_ptr().align_offset(64);
+    let (ap, tp, busy) = (Ptr(a.as_mut_ptr()), Ptr(guard[off..].as_mut_ptr()), 1u32 << 31);
+    let state: Vec<Slot> = (0..num).map(|_| Slot(AtomicU32::new(0))).collect();
+    let (diag_k, min_col, next_w, abort, err_col) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0), AtomicBool::new(false), AtomicUsize::new(usize::MAX));
+    let (id, dim) = (|i: usize, j: usize| i * (i + 1) / 2 + j, |q: usize| b.min(n - q * b));
+    crate::pool::run(t, &|| {
+        let ((ap, tp), wid) = (({ let x = ap; x.0 }, { let x = tp; x.0 }), next_w.fetch_add(1, Relaxed));
+        // SAFETY: each worker gets a unique wid < t, owning its private b2 scratch slice at (2*num + wid)*b2.
+        let lt_buf = unsafe { std::slice::from_raw_parts_mut(tp.add((2 * num + wid) * b2), b2) };
+        while !abort.load(Acquire) {
+            let dk = diag_k.load(Acquire);
+            if dk >= nt { break }
+            let mut mc = min_col.load(Relaxed);
+            while mc < dk && (mc + 1..nt).all(|i| state[id(i, mc)].0.load(Relaxed) == (mc + 2) as u32) {
+                let _ = min_col.compare_exchange(mc, mc + 1, Relaxed, Relaxed);
+                mc += 1;
+            }
+            let mut worked = false;
+            'scan: for pass in 0..2 {
+                for j in mc..nt { for i in j..nt {
+                    let (q, st) = (id(i, j), state[id(i, j)].0.load(Acquire));
+                    if st & busy != 0 || st == (j + 2) as u32 { continue }
+                    let ready = if pass == 1 { st == 0 } else if st == 0 {
+                        (j == 0 && (i == 0 || state[0].0.load(Acquire) == 2))
+                            || (j > 0 && state[id(i, 0)].0.load(Acquire) == 2 && state[id(j, 0)].0.load(Acquire) == 2)
+                    } else {
+                        let k = (st - 1) as usize;
+                        if k < j { state[id(i, k)].0.load(Acquire) == (k + 2) as u32 && state[id(j, k)].0.load(Acquire) == (k + 2) as u32 }
+                        else { i == j || state[id(j, j)].0.load(Acquire) == (j + 2) as u32 }
+                    };
+                    if !ready || state[q].0.compare_exchange(st, st | busy, Acquire, Relaxed).is_err() { continue }
+                    worked = true;
+                    let (ri, rj, mut cur) = (dim(i), dim(j), st);
+                    let (ri8, rj6, i0, j0) = (ri.next_multiple_of(8), rj.next_multiple_of(6), i * b, j * b);
+                    // SAFETY: exclusive BUSY on tile q grants sole mutable access to slot q (size b2 >= ri8*rj6).
+                    let tile = unsafe { std::slice::from_raw_parts_mut(tp.add(q * b2), ri8 * rj6) };
+                    if cur == 0 {
+                        if i == j || ri != b || rj != b { tile.fill(0.0); }
+                        if lower && i > j {
+                            // SAFETY: i0+ri<=n, j0+rj<=n; copies lower-triangle columns of `a` into disjoint tile.
+                            for c in 0..rj { unsafe { std::ptr::copy_nonoverlapping(ap.add((j0 + c) * lda + i0), tile.as_mut_ptr().add(c * ri8), ri); } }
+                        } else {
+                            for c in 0..rj { for r in (if i == j { c } else { 0 })..ri {
+                                // SAFETY: i0+r<n, j0+c<n; reads only uplo triangle of `a` before any write to (i, j).
+                                tile[c * ri8 + r] = unsafe { *ap.add(if lower { (j0 + c) * lda + i0 + r } else { (i0 + r) * lda + j0 + c }) };
+                            }}
+                        }
+                        cur = 1;
+                    }
+                    if pass == 0 {
+                        while (cur as usize) <= j {
+                            let k = (cur - 1) as usize;
+                            if state[id(i, k)].0.load(Acquire) != (k + 2) as u32 || state[id(j, k)].0.load(Acquire) != (k + 2) as u32 { break }
+                            let (pa, pb) = (id(i, k) * b2, (num + id(j, k)) * b2);
+                            for jr in (0..rj6).step_by(6) { for ir in (0..ri8).step_by(8) {
+                                if i == j && ir + 8 <= jr { continue }
+                                // SAFETY: AVX2+FMA checked; state==k+2 guarantees frozen MR=8 / NR=6 packed panels (k<j => rk=b); tile owns ri8*rj6.
+                                unsafe { crate::ukr::bismuth_ukr_f64_8x6(b, tp.add(pa + ir * b), tp.add(pb + jr * b), tile.as_mut_ptr().add(jr * ri8 + ir), ri8, -1.0, 1.0) }
+                            }}
+                            cur += 1;
+                        }
+                        if cur == (j + 1) as u32 {
+                            if i == j {
+                                match potrf(&F64, Uplo::Lower, rj, tile, ri8) {
+                                    Ok(()) => {
+                                        // SAFETY: disjoint (j,j) cells inside uplo triangle of `a`; exclusive BUSY held.
+                                        for c in 0..rj { for r in c..rj { unsafe { *ap.add(if lower { (j0 + c) * lda + j0 + r } else { (j0 + r) * lda + j0 + c }) = tile[c * ri8 + r]; } } }
+                                        state[q].0.store((j + 2) as u32, Release); diag_k.store(j + 1, Release); break 'scan
+                                    }
+                                    Err(e) => { err_col.store(j * b + e, Release); abort.store(true, Release); state[q].0.store(cur, Release); break 'scan }
+                                }
+                            } else if state[id(j, j)].0.load(Acquire) == (j + 2) as u32 {
+                                // SAFETY: L(j,j) is frozen (state==j+2, rj=b); Lt_pack(q) exclusively owned via BUSY on q.
+                                let (ljj, ltp) = unsafe { (std::slice::from_raw_parts(tp.add(id(j, j) * b2), b2), std::slice::from_raw_parts_mut(tp.add((num + q) * b2), ri.next_multiple_of(6) * rj)) };
+                                let lt = &mut lt_buf[..rj * ri];
+                                for r in 0..ri { for c in 0..rj { lt[r * rj + c] = tile[c * ri8 + r]; } }
+                                crate::trsm_f64(ColMajor, Side::Left, Uplo::Lower, NoTrans, Diag::NonUnit, rj, ri, 1.0, ljj, b, lt, rj);
+                                // SAFETY: disjoint (i,j) cells inside uplo triangle of `a`; sequential column writes.
+                                if lower { for c in 0..rj { for r in 0..ri { unsafe { *ap.add((j0 + c) * lda + i0 + r) = lt[r * rj + c]; } } } }
+                                else { for r in 0..ri { unsafe { std::ptr::copy_nonoverlapping(lt.as_ptr().add(r * rj), ap.add((i0 + r) * lda + j0), rj); } } }
+                                for ir in (0..ri8).step_by(8) { for p in 0..rj { for h in 0..8 { tile[ir * rj + 8 * p + h] = if ir + h < ri { lt[(ir + h) * rj + p] } else { 0.0 }; }}}
+                                for jr in (0..ri.next_multiple_of(6)).step_by(6) { for p in 0..rj { for h in 0..6 { ltp[jr * rj + 6 * p + h] = if jr + h < ri { lt[(jr + h) * rj + p] } else { 0.0 }; }}}
+                                cur = (j + 2) as u32;
+                            }
+                        }
+                    }
+                    state[q].0.store(cur, Release);
+                    break 'scan;
+                }}
+            }
+            if !worked { std::hint::spin_loop(); }
+        }
+    });
+    let e = err_col.load(Acquire);
+    Some(if e == usize::MAX { Ok(()) } else { Err(e) })
 }
 thread_local!(static HIST: std::cell::RefCell<(Vec<f64>, (usize, usize, usize, usize))> = const { std::cell::RefCell::new((Vec::new(), (0, 0, 0, 0))) });
 // F64 with the panel products (slots 2 and 5) read from one packed copy of the solved prefix, which the 192-column
