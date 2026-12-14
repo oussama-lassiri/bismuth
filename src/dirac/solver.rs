@@ -278,17 +278,17 @@ pub fn solve_mrhs_bicgstab(op: &DiracOp, bs: &[Vec<Spinor>], tol: f64, max_iters
     if nrhs == 0 {
         return (Vec::new(), SolveStats { outer_restarts: 0, inner_matvecs: 0, max_true_rel_res: 0.0, converged: true });
     }
-    let mut xs = vec![vec![[[[0.0; 2]; 3]; 4]; v]; nrhs];
+    let zeros = || vec![vec![[[[0.0; 2]; 3]; 4]; v]; nrhs];
     if !tol.is_finite() || tol < 0.0 {
-        return (xs, SolveStats { outer_restarts: 0, inner_matvecs: 0, max_true_rel_res: f64::NAN, converged: false });
+        return (zeros(), SolveStats { outer_restarts: 0, inner_matvecs: 0, max_true_rel_res: f64::NAN, converged: false });
     }
     let mut bmaxs = vec![0.0f64; nrhs];
-    let mut b_sc = vec![vec![[[[0.0; 2]; 3]; 4]; v]; nrhs];
+    let mut b_sc = zeros();
     for r in 0..nrhs {
         assert_eq!(bs[r].len(), v, "solve_mrhs_bicgstab: bs[{r}].len() != vol");
         let bm = spinor_max_abs(&bs[r]);
         if !bm.is_finite() {
-            return (xs, SolveStats { outer_restarts: 0, inner_matvecs: 0, max_true_rel_res: f64::NAN, converged: false });
+            return (zeros(), SolveStats { outer_restarts: 0, inner_matvecs: 0, max_true_rel_res: f64::NAN, converged: false });
         }
         bmaxs[r] = bm;
         if bm > 0.0 {
@@ -309,7 +309,7 @@ pub fn solve_mrhs_bicgstab(op: &DiracOp, bs: &[Vec<Spinor>], tol: f64, max_iters
         op.eo_prepare_rhs(&b_sc[r], &mut bts[r], &mut tmp_o);
         let bn = scaled_norm(&bts[r]);
         if !bn.is_finite() {
-            return (xs, SolveStats { outer_restarts: 0, inner_matvecs: 0, max_true_rel_res: f64::NAN, converged: false });
+            return (zeros(), SolveStats { outer_restarts: 0, inner_matvecs: 0, max_true_rel_res: f64::NAN, converged: false });
         }
         bns[r] = bn.max(1e-300);
     }
@@ -529,10 +529,14 @@ pub fn solve_mrhs_bicgstab(op: &DiracOp, bs: &[Vec<Spinor>], tol: f64, max_iters
         }
     }
 
+    // Reconstruct into the scaled input. Only its odd half is still needed,
+    // and the last outer residual is dead. Zero sources are already zero.
+    let mut xs = b_sc;
     let mut max_true = 0.0f64;
     for r in 0..nrhs {
         if bmaxs[r] > 0.0 {
-            op.eo_reconstruct_x(&b_sc[r][h..], &xes[r], &mut xs[r], &mut tmp_o);
+            re64[r].copy_from_slice(&xs[r][h..]);
+            op.eo_reconstruct_x(&re64[r], &xes[r], &mut xs[r], &mut tmp_o);
             let bm = bmaxs[r];
             for s in &mut xs[r] { for sp in s { for c in sp { c[0] *= bm; c[1] *= bm; } } }
         }
@@ -657,4 +661,25 @@ where
     for s in &mut x { for sp in s { for c in sp { c[0] *= bmax; c[1] *= bmax; } } }
     let true_res = true_rel_residual(op, &x, b);
     (x, SolveStats { outer_restarts: restarts, inner_matvecs: matvecs, max_true_rel_res: true_res, converged: true_res.is_finite() && true_res <= tol })
+}
+
+#[test]
+fn mrhs_reconstruction_preserves_zero_sources_and_error_returns() {
+    use crate::dirac::{GaugeField, Lattice};
+    let lat = Lattice::new([4; 4]);
+    let gf = GaugeField::thermalized(lat.clone(), 5.8, 3, 0x68a1);
+    let op = DiracOp::new(&gf, 0.15, 1.769);
+    let zero = vec![[[[0.; 2]; 3]; 4]; lat.vol];
+    let mut bs = vec![zero.clone(); 3];
+    bs[0][lat.half+1][0][2] = [3., -2.];
+    bs[2][1][2][0] = [1e-60, -4e-60];
+    let (xs, st) = solve_mrhs_bicgstab(&op, &bs, 1e-10, 500);
+    assert!(st.converged);
+    assert_eq!(xs[1], zero);
+    for r in [0, 2] { assert!(true_rel_residual(&op, &xs[r], &bs[r]) <= 1e-10); }
+
+    bs[2][0][0][0][1] = f64::NAN;
+    let (failed, st) = solve_mrhs_bicgstab(&op, &bs, 1e-10, 500);
+    assert!(!st.converged && st.max_true_rel_res.is_nan());
+    assert!(failed.iter().all(|x| *x == zero));
 }
