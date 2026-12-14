@@ -335,6 +335,10 @@ fn run(case: &Case, vendors: &[Vendor], threads: usize, outer: bool) {
 fn main() {
     let threads = std::thread::available_parallelism().unwrap().get();
     let mode = std::env::args().nth(1);
+    if mode.as_deref() == Some("--meson-standard") {
+        let args: Vec<_> = std::env::args().skip(2).collect();
+        return replay::run_with(&args, bismuth::complex::meson_correlators);
+    }
     if matches!(mode.as_deref(), Some("--meson" | "--vendor-meson")) {
         let args: Vec<_> = std::env::args().skip(2).collect();
         if mode.as_deref() == Some("--meson") {

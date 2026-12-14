@@ -900,11 +900,10 @@ fn trace_with(s: usize, t: usize, len: usize, u: &[[f64; 2]], w: &[[f64; 2]], ld
 /// `work` is caller-owned scratch, grown only (never shrunk) to at most `(sink.len() + source.len()) * n^2 + ceil(n^2 / 4096) *
 /// sink.len() * source.len()` elements (16 bytes each); when the fast path below generates `ds` leading sink and `dt` leading
 /// source `Diagonal` operators during the trace instead of storing them, `ds + dt` fewer blocks of `n^2` can suffice. Its contents
-/// on entry and return are unspecified. Above side 1024 the compact path stores at most six dense
-/// source projections at once. All sink projections are reused across source batches.
+/// on entry and return are unspecified. See [`meson_correlators_low_memory`] for larger and uneven sides.
 /// Empty banks still require valid inputs and leave the output untouched.
 ///
-/// The packed path requires AVX2/FMA, `n` in 512..=1536 and at least eight operators per bank.
+/// The default packed path requires AVX2/FMA, `n` in 512..=1024 divisible by 16 and at least eight operators per bank.
 /// It can run with 4+ threads for compact diagonal banks and 16+ threads otherwise. Shared packed panels
 /// use at most 7.2 MiB excluding output views. Each worker uses up to 288 KiB of packed operator planes and
 /// a 2.25 KiB tile buffer. Reusable worker scratch can retain more capacity.
@@ -914,6 +913,28 @@ fn trace_with(s: usize, t: usize, len: usize, u: &[[f64; 2]], w: &[[f64; 2]], ld
 /// `Cross` is not `(n / 2)^2` long, `out.len() != sink.len() * source.len()`, or any size computation overflows `usize`.
 pub fn meson_correlators(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forward: &[[f64; 2]], reverse: &[[f64; 2]],
                          work: &mut Vec<[f64; 2]>, out: &mut [[f64; 2]]) {
+    table(n, sink, source, forward, reverse, work, out, false)
+}
+
+/// Like [`meson_correlators`], with extra packed layouts to limit scratch.
+/// On AVX2/FMA with four or more participating threads, try compact banks
+/// for even sides 512 through 1536. Above 1024, keep at most six dense
+/// source projections live alongside the dense sinks. The extra passes
+/// can take longer. Use fresh scratch to see the memory benefit.
+///
+/// This is a preference, not a hard limit. Unsupported layouts and range
+/// failures can still require the full workspace. Same panics and output
+/// convention as [`meson_correlators`].
+pub fn meson_correlators_low_memory(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forward: &[[f64; 2]], reverse: &[[f64; 2]],
+                         work: &mut Vec<[f64; 2]>, out: &mut [[f64; 2]]) {
+    table(n, sink, source, forward, reverse, work, out, true)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn table(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forward: &[[f64; 2]], reverse: &[[f64; 2]],
+                         work: &mut Vec<[f64; 2]>, out: &mut [[f64; 2]], low_memory: bool) {
+    #[cfg(not(target_arch = "x86_64"))]
+    let _ = low_memory;
     use MesonOp::{Cross, Diagonal, Paired};
     assert!(n > 0 && n % 2 == 0, "meson_correlators: n = {n} must be even and positive");
     let (h, nn, (s, t)) = (n / 2, n.checked_mul(n).expect("n * n overflows"), (sink.len(), source.len()));
@@ -936,7 +957,7 @@ pub fn meson_correlators(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>],
     #[cfg(target_arch = "x86_64")]
     let (threads, avx) = (crate::pool::threads(), crate::has_avx2_fma());
     #[cfg(target_arch = "x86_64")]
-    let guard = (256..=768).contains(&h) && avx; // shared by both thresholds
+    let guard = avx && if low_memory { (256..=768).contains(&h) } else { (256..=512).contains(&h) && h % 8 == 0 };
     #[cfg(target_arch = "x86_64")]
     let wide = threads >= FAST_THREADS && guard;
     #[cfg(target_arch = "x86_64")]

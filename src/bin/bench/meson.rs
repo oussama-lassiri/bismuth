@@ -1,10 +1,10 @@
 //! Repeat a 21 x 21 table with reproducible data or an exported configuration.
-use bismuth::complex::{meson_correlators, MesonOp};
+use bismuth::complex::{meson_correlators_low_memory, MesonOp};
 use std::io::{BufReader, Read, Write};
 use std::time::Instant;
 
 pub(super) fn run(args: &[String]) {
-    run_with(args, meson_correlators)
+    run_with(args, meson_correlators_low_memory)
 }
 
 type Z = [f64; 2];

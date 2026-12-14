@@ -1,5 +1,5 @@
 use bismuth::{
-    complex::{meson_correlators, MesonOp::Diagonal},
+    complex::{meson_correlators, meson_correlators_low_memory, MesonOp::Diagonal},
     solve_f64_ir,
 };
 
@@ -20,6 +20,9 @@ fn imaginary_trace_can_be_wrong_without_being_zero() {
         for (a, b) in [(&f, &r), (&r, &f)] {
             meson_correlators(n, &ops, &ops, a, b, &mut vec![], &mut out);
             assert_eq!(out[0], [0., 1.], "n={n}");
+            out.fill([f64::NAN; 2]);
+            meson_correlators_low_memory(n, &ops, &ops, a, b, &mut vec![], &mut out);
+            assert_eq!(out[0], [0., 1.], "compact n={n}");
         }
     }
 }
