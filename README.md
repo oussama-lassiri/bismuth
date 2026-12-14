@@ -111,7 +111,7 @@ Pivots and failure indices are zero-based. Complex values use interleaved `[real
 
 `complex::meson_correlators` retains the previous layout selection. `complex::meson_correlators_low_memory` accepts the same arguments and tries a smaller working set for uneven and larger problems. It can trade speed for memory. Where the packed path applies, the latter streams at most six dense source operators at a time above side 1,024. Range and layout fallback can require full scratch. Start with an empty scratch vector when testing memory.
 
-Both paths re-evaluate suspected cancellations for diagonal pairs with an exact dot product of the rounded weighted values. This screen can miss cases. It gives no general accuracy guarantee for arbitrary dense projections. See [table replay instructions](comparisons/README.md#replaying-a-physics-table).
+Both paths check whether the matrices prove that the entire table is real. If the reverse is the adjoint of the forward in the same metric that makes all operators self-adjoint (identity or opposite signs on the two halves), finite outputs receive an exact imaginary zero. No tolerance is used to establish this identity. Diagonal pairs still re-evaluate suspected cancellations in all other components with an exact dot product of the rounded weighted values. This screen can miss cases. It gives no general accuracy guarantee for arbitrary dense projections. See [table replay instructions](comparisons/README.md#replaying-a-physics-table).
 
 ## Build and verify
 

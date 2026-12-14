@@ -27,7 +27,7 @@ The review branch is based on `astra-interim` at `0267ec7`. [Original 80 compari
 - **Next.** Profile one-worker f64 general and transposed products with separate packing, arithmetic and writeback costs. Compare both exact and non-integer inputs and a fresh hidden cohort. Keep neighboring shapes, short f32 reductions and nonzero β as controls. For solves, instrument correction count and time in factorization versus residual evaluation on rotation and multiple-RHS systems. Reuse starts from different inputs and must remain separate.
 - **Unmeasured.** The original i9-14900KF, native Arm, GPU, sustained parallel callers, full preparation and memory costs, non-synthetic end-to-end tables, and many shapes, layouts and precisions remain open. Triangular solves, Cholesky, pivoting, inversion and refinement need direct external coverage beyond existing correctness tests. The larger draft still requires ticket-level review and the original acceptance process.
 
-## Competitor inventory · revision 4, 14 December 2026
+## Competitor inventory · revision 5, 14 December 2026
 
 The [triangular comparison](tri/inputs.sha256) adds in-place faer and OxiBLAS, five native matrix builds and four vector builds. Record exact versions with every experiment. Historical binaries are identified in [the original manifest](evidence/separate.sha256) and [the SYRK manifest](syrk/inputs.sha256). [Vector builds](vector/inputs.sha256) include Eigen and two dynamic OpenBLAS targets. A source revision listed below is a research reference, not evidence that the implementation ran.
 
@@ -43,6 +43,9 @@ The [triangular comparison](tri/inputs.sha256) adds in-place faer and OxiBLAS, f
 | [LIBXSMM](https://github.com/libxsmm/libxsmm/tree/e8e5655aef993e4f160ed6917411b6969cdfaf07) | `e8e5655` | New candidate for small fixed-shape and batch-reduce products. Report initialization, first dispatch and steady state separately. |
 | [faer-fast](https://docs.rs/faer-fast/0.24.401/faer/linalg/triangular_solve/fn.solve_unit_lower_triangular_in_place.html) | 0.24.401 | Separate candidate with in-place triangular APIs. Check provenance and measure independently of faer. |
 | [nalgebra](https://docs.rs/nalgebra/0.35.0/nalgebra/base/struct.Matrix.html) | 0.35.0 | Pending strided solve tests. Verify implicit-diagonal and singular behavior before timing. |
+| [openQCD](https://luscher.web.cern.ch/luscher/openQCD/index.html) | 2.4.3 | Match boundary conditions, field, RHS, residual definition, threads and projection. Keep deflation setup and reuse separate. |
+| [QUDA](https://github.com/lattice/quda/tree/8a9f5ead73763dcb37e95d2d44422c79d84efd8b) | source 8a9f5ea | Native GPU control still missing. Measure solve and projection separately, including transfers and initialization. |
+| [EasyDistillation](https://github.com/IHEP-LQCD/EasyDistillation/tree/f74bf7de5ebb3ae94107c147339f66c5552cf240) | source f74bf7d | Candidate end-to-end control. Verify operator convention, basis, normalization and CPU/GPU backend before timing. |
 | Platform libraries | Versions pending native hardware | Check Accelerate on Apple, Arm Performance Libraries on Arm, AOCL on AMD, cuBLAS and cuSOLVER on NVIDIA, rocBLAS and rocSOLVER on AMD GPUs. Include transfers and resident workloads separately. |
 
 No competitor is counted as beaten because an adapter, library version, device or reference dataset was missing.
