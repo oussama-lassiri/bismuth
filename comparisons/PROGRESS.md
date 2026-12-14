@@ -1,8 +1,30 @@
 # Performance work and open comparisons
 
+## 14 December 2026 · Shared exact trace tiles and projection failures
+
+[Results, raw samples and proofs](em1/DIGITS.md) for #2 at
+9dcb75b0bbc9c9061cbc7ed542be4ccc2bc49c14. The numerical source at e4fd7cb
+passed 104 release tests and 8,192 independent integer comparisons. A further
+benchmark preflight passed. No frozen changes or merges. On four EPYC CPUs
+the perturbed synthetic 800 took 665–857 ms vs 2,036–2,208 ms at a2abe38.
+All 441 passed. BLIS or oneMKL still led each order. Six tables took
+3.09–3.64 s and still fail 2/2646. Size 340 has another proven error floor.
+The partial trace test misses cancellation inside the operator product.
+Row norms helped on [new adversarial inputs](em1/digit-unseen.csv). Keep
+the alternate estimates separate as they can change protected components.
+
+Next isolate operator application and trace costs at e4fd7cb, test dense
+multi-path cancellation, and repeat ambiguous 416 and 1300 results on quiet
+physical cores. The CPU v3 pilot passed only a local one-core smoke test.
+Obtain the native GPU files and repeat with the original build, temperature
+records, complexity and hardware gates. The 4525.449 vs 95.638 ms report
+remains unreproduced. [Solver, deflation](em1/SOLVERS.md), [GPU, QUDA](em1/GPU.md),
+real ensembles, full operators, Arm, Hopper, distributed work and the broader
+[competitor matrix](em1/RIVALS.md) remain open. No comparative acceptance.
+
 ## 14 December 2026 · Dirac residuals and BUW validation
 
-[Latest report evidence](em1/README.md) covers #2 a2abe38, #3 54fbd45 and
+[Previous combined tests](em1/README.md) covers #2 a2abe38, #3 54fbd45 and
 #4 8306d74 together. [105 release tests](em1/integrated-scale.log) passed.
 [Tiny right-hand sides](em1/SOLVERS.md) now give finite residuals in all 60
 cases and 36 meet tolerance, up from 12. The earlier speed and memory results

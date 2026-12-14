@@ -1,0 +1,25 @@
+set -eu
+cd ../digit
+export CARGO_BUILD_JOBS=2
+taskset -c 5-6 cargo test --release --locked --offline --bin bench_openblas
+taskset -c 5-6 cargo build --release --locked --offline --bin bench_openblas
+python3 -B - <<'PY'
+from pathlib import Path
+import subprocess,re,hashlib
+p=Path('target/release/bench_openblas')
+print('sha256',hashlib.sha256(p.read_bytes()).hexdigest())
+symbols=set()
+for f in Path("src").rglob("*.rs"):
+    symbols.update(re.findall(r'fn (bismuth_ukr_[A-Za-z0-9_]+)',f.read_text()))
+asm=subprocess.check_output(['objdump','-d','-M','intel','--no-show-raw-insn','-C',p],text=True)
+blocks=re.split(r'(?m)^(?=[0-9a-f]+ <.*>:$)',asm)
+spill=re.compile(r'([xyz]mm[0-9]+.*\[(rsp|rbp)|\[(rsp|rbp)[^\]]*\].*[xyz]mm[0-9]+)')
+errors=[]
+for s in sorted(symbols):
+    hits=[b for b in blocks if re.search(s+r'([^A-Za-z0-9_]|$)',b.split('\n')[0])]
+    bad=[line for h in hits for line in h.splitlines() if spill.search(line)]
+    print(s,len(hits),'instances',len(bad),'stack references')
+    if not hits or bad:errors.append((s,bad[:4]))
+assert not errors,errors
+print(len(symbols),'kernel names passed the local symbol and spill inspection')
+PY

@@ -1,0 +1,6 @@
+set -eu
+mkdir -p paths/norm
+sed 's/rows\[i\]=rows\[i\].max(mag(\&col\[i\]));/rows[i]+=mag(\&col[i]);/' paths/adaptive/bench_openblas.rs >paths/norm/bench_openblas.rs
+grep -Fq 'rows[i]+=mag(' paths/norm/bench_openblas.rs
+taskset -c 6 rustc --edition 2021 -O -C codegen-units=1 -C llvm-args=-align-all-functions=6 -C target-feature=+avx2,+fma --cfg interleaved --extern bismuth=paths/libbismuth.rlib paths/norm/bench_openblas.rs -o paths/norm/bench_openblas
+sed -e 's@paths/bench_openblas@paths/norm/bench_openblas@' -e "s/^sparse={/sparse={'plateau':47*2.**-49+2.**-4,/" digitpathsrun.py |taskset -c 0 python3 -B - path-norm 4096 >digit-row.csv

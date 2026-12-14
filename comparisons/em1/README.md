@@ -1,6 +1,16 @@
 # Knechtli Em1 investigation · 14 December 2026
 
-## Current review heads
+## Latest exact trace review
+
+[New measurements, proofs, limitations and BUW pilot](DIGITS.md) for
+[draft #2](https://github.com/oussama-lassiri/bismuth/pull/2) at
+9dcb75b0bbc9c9061cbc7ed542be4ccc2bc49c14 supersede the timing sections
+below. The perturbed synthetic 800 case passed all 441 checks and still
+took 1.30–1.56 times as long as the fastest qualifying rival per order.
+The six-table run retains two strict misses. Estimates from compensated
+reprojection are separate diagnostic outputs. No change to protected values.
+
+## Previous review heads
 
 - [Exact cancellation](https://github.com/oussama-lassiri/bismuth/pull/2) at a2abe3897666962c395d8613ec0f252960e29bbf
 - [Conjugate panels](https://github.com/oussama-lassiri/bismuth/pull/3) at 54fbd4528fcec3031f43ef49d1504ea54a563485
@@ -22,7 +32,7 @@ the results below for it. No hardware gate, complexity acceptance or merge.
 - [Original attribution and first draft](TABLES.md), [Dirac and deflation](SOLVERS.md)
 - [CPU projection and GPU traffic](PROJECTION.md)
 
-## Updated verifier
+## Earlier verifier
 
 [Draft #2](https://github.com/oussama-lassiri/bismuth/pull/2) at
 a2abe3897666962c395d8613ec0f252960e29bbf keeps the same trigger inequalities
@@ -120,7 +130,7 @@ finite products with integer masks. Other cases still take the original decoder.
 [Checks](normal-check.log) passed. Every captured Bismuth output matched the
 previous bytes. The trigger-heavy [paired and perturbed cases](normal.csv)
 improved in both orders. The [six-table trial](long.csv) took 9.84 and 8.60 s
-vs 11.82 and 11.29 for the current draft. The same two misses still apply.
+vs 11.82 and 11.29 for a2abe38. The same two misses still apply.
 
 [Four new holdouts](fresh.csv) from [fresh.py](fresh.py) all passed for the
 three Bismuth builds. At 260, 324 and 516 the new path was faster than the
@@ -131,7 +141,7 @@ then the median across processes. At 1300 the [four further orders](control-repe
 gave 1960 vs 1817 ms and the trial lost three times. This control normally
 runs no exact rechecks. Separate compilation on another core and changing
 load are confounders. Do not attribute that difference to marginal exponent
-costs. Keep the current head until the control has been independently repeated
+costs. That experiment remains excluded until the control has been independently repeated
 with equivalent code placement, quiet cores and the same original gate.
 
 The names original, combined and normal denote ffa60e1, a2abe38 and this

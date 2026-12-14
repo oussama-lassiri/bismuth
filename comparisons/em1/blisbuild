@@ -1,0 +1,3 @@
+set -eu
+python3 -B blisadapter.py
+taskset -c 7 rustc --edition 2021 -O -C codegen-units=1 -C llvm-args=-align-all-functions=6 --extern bismuth=original/libbismuth.rlib vendor3/bench_openblas.rs -o vendor3/bench_openblas

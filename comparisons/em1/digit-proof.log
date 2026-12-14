@@ -1,0 +1,22 @@
+warning: field `e` is never read
+ --> check6/proof.rs:4:22
+  |
+4 | struct TraceDigits { e: i32, d: [i64; 4] }
+  |        -----------   ^
+  |        |
+  |        field in this struct
+  |
+  = note: `TraceDigits` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+  = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `terms` is never used
+ --> check6/proof.rs:6:8
+  |
+5 | impl TraceDigits {
+  | ---------------- method in this implementation
+6 |     fn terms(&self) -> impl Iterator<Item=(f64,f64)> + '_ {
+  |        ^^^^^
+
+warning: 2 warnings emitted
+
+8192 real or imaginary exact integer comparisons passed

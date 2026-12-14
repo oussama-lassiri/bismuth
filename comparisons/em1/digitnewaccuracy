@@ -1,0 +1,8 @@
+set -eu
+mkdir new-alt
+for spec in '256 584117' '340 2394441' '416 706033' '532 2468977'; do
+ set -- $spec
+ taskset -c 1-4 protected/alternate/bench_openblas tables --data "$2" --kind single --n "$1" --nev "$(($1/4))" --engine bismuth --reps 1 --limit 4096 --capture "new-alt/$2.bin" >"new-alt/$2.log" 2>&1
+ cmp "new-alt/$2.bin" "digit-fresh/$2.0.dig6.bin"
+done
+taskset -c 5 python3 -B digitnewscore.py >digit-exact.csv

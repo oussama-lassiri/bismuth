@@ -1,0 +1,14 @@
+set -eu
+export OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_THREADING_LAYER=GNU MKL_DYNAMIC=FALSE MKL_INTERFACE_LAYER=LP64
+unset BLIS_NUM_THREADS
+for suite in primary batch control; do
+ case "$suite" in
+ primary) spec='perturbed/800/4/2/all';;
+ batch) spec='751388/800/2/1/all';;
+ control) spec='control/1300/2/1/all';;
+ esac
+ date -u; cat /proc/loadavg
+ taskset -c 0 python3 -B digistrun "digit-$suite" dig6 "$spec" >"digit-$suite.csv"
+ wc -l "digit-$suite.csv"
+ date -u
+done

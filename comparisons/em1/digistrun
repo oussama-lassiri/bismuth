@@ -1,0 +1,48 @@
+"""Compare complete table calls in new processes. Four CPU IDs, matched per job."""
+from pathlib import Path
+import csv, subprocess, re, hashlib, os, sys
+import numpy as np
+from finalscore import load,errors
+dest=Path(sys.argv[1])
+dest.mkdir()
+tag=sys.argv[2]
+os.environ['KB_BLIS']=os.environ['BLIS_DIR']+'/libblis.so.4'
+def one(case,n,r,engine,reps):
+    f=dest/f'{case}.{r}.{engine}'
+    vendor='-' in engine
+    exe='vendor3/bench_openblas' if vendor else f'{engine}/table/bench_openblas'
+    k='batch6' if case=='751388' else 'single'
+    raw=Path(str(f)+'.bin')
+    args=['taskset','-c','1-4',exe,'tables','--engine',engine if vendor else 'bismuth','--data',case,'--n',str(n),'--nev',str(200 if case=='control' else n//4),'--kind',k,'--reps',str(reps),'--capture',raw]
+    with open(str(f)+'.log','x') as out:
+        subprocess.run(args,stdout=out,stderr=subprocess.STDOUT,check=True)
+    s=Path(str(f)+'.log').read_text()
+    assert re.search(r'\b(?:pool|worker)_threads=4\b',s)
+    def val(key):return re.findall(r'\b'+key+r'=([\d.]+)',s)[-1]
+    if vendor:assert val('vendor_threads')==('1' if engine.endswith('-outer') else '4')
+    x=raw.read_bytes()
+    if not vendor:
+        if case in ['perturbed','paired','378751','607321','751388','control']:
+            assert x==Path(f'combined-results/{case}.0.combined.bin').read_bytes(),case
+        prev=dest/f'{case}.baseline'
+        if not prev.exists():prev.write_bytes(x)
+        assert prev.read_bytes()==x,(case,engine)
+    got=np.frombuffer(x,'<c16')
+    assert got.size==len(want)
+    w.writerow([case,n,r,engine,val('median_ms'),re.search(r'samples=\[(.*?)\]',s)[1],val('vmhwm_before_compute_mib'),val('vmhwm_mib'),len(got),*errors(got,want),hashlib.sha256(x).hexdigest()])
+    sys.stdout.flush()
+w=csv.writer(sys.stdout,lineterminator='\n')
+w.writerow('case,n,pass,engine,ms,samples,input_hwm_mib,peak_mib,entries,max_abs,max_rel,worst,count_gt_1e-12,indices,output_sha256'.split(','))
+vendors=['blis-outer','ob-inner','mkl-outer','ob-outer','blis-inner','mkl-inner']
+for spec in sys.argv[3:]:
+    case,nn,rounds,reps,kind=spec.split('/')
+    n=int(nn)
+    count=6 if case=='751388' else 1
+    want=np.concatenate([load(case,t) for t in range(count)])
+    tags=['combined',*vendors[:3],tag,*vendors[3:]]
+    if kind=='new':tags.insert(3,'original')
+    if kind=='pair':tags=['combined',tag]
+    for r in range(int(rounds)):
+        order=tags[r//2*3:]+tags[:r//2*3]
+        if r%2:order=order[::-1]
+        for engine in order:one(case,n,r,engine,int(reps))

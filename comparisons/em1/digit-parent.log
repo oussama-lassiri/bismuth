@@ -1,0 +1,39 @@
+   Compiling bismuth v0.0.0 (digit)
+    Finished `release` profile [optimized + debuginfo] target(s) in 11.25s
+     Running unittests src/bin/bench_openblas.rs (target/release/build/bismuth/6eae5faf8c783560/out/bench_openblas-6eae5faf8c783560)
+
+running 1 test
+test parent_trace_check ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling bismuth v0.0.0 (digit)
+    Finished `release` profile [optimized + debuginfo] target(s) in 13.79s
+sha256 84b956a9a0eb2b257a1fa163bc03c3388fcfefadd2bb6b30f6f1ec004f58b95b
+bismuth_ukr_c64_2x1_sub 1 instances 0 stack references
+bismuth_ukr_c64_4x1_join 1 instances 0 stack references
+bismuth_ukr_c64_4x1_split 1 instances 0 stack references
+bismuth_ukr_c64_4x2_sub 1 instances 0 stack references
+bismuth_ukr_clover_f32_w8 1 instances 0 stack references
+bismuth_ukr_clover_f64_w4 1 instances 0 stack references
+bismuth_ukr_dslash_f32_w8 1 instances 0 stack references
+bismuth_ukr_dslash_f64_w4 1 instances 0 stack references
+bismuth_ukr_f32_16x3 1 instances 0 stack references
+bismuth_ukr_f32_16x4_direct 2 instances 0 stack references
+bismuth_ukr_f32_16x6 1 instances 0 stack references
+bismuth_ukr_f32_16x6_direct 1 instances 0 stack references
+bismuth_ukr_f32_32x3_update 1 instances 0 stack references
+bismuth_ukr_f32_8x6 1 instances 0 stack references
+bismuth_ukr_f32_8x8_sub 4 instances 0 stack references
+bismuth_ukr_f32_8x8_transpose 1 instances 0 stack references
+bismuth_ukr_f64_4x1_trace 2 instances 0 stack references
+bismuth_ukr_f64_4x6 1 instances 0 stack references
+bismuth_ukr_f64_4x8_emit 1 instances 0 stack references
+bismuth_ukr_f64_8x3 1 instances 0 stack references
+bismuth_ukr_f64_8x4_direct 2 instances 0 stack references
+bismuth_ukr_f64_8x4_sub 4 instances 0 stack references
+bismuth_ukr_f64_8x6 1 instances 0 stack references
+bismuth_ukr_f64_8x6_direct 1 instances 0 stack references
+bismuth_ukr_f64_8x6_history 1 instances 0 stack references
+bismuth_ukr_gemv 2 instances 0 stack references
+26 kernel names passed the local symbol and spill inspection

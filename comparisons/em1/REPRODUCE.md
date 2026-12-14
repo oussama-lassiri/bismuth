@@ -227,3 +227,62 @@ python3 -B bridgecheck.py synthetic-check/for-cpu > bridgecheck.csv
 
 These files are artificial. Keep this directory separate from native results.
 The output depends on extended complex precision and the little-endian layout.
+
+## Exact vector trace and three vendors
+
+Keep the previous combined build at a2abe38, original build at ffa60e1,
+[adapter](adapter.py), inputs, archived captures and extended references as
+above. Copy this directory's comparison scripts to verify. Use sibling
+directory digit for #2 at 9dcb75b0bbc9c9061cbc7ed542be4ccc2bc49c14. Its
+numerical code is identical to e4fd7cb. Commands below use a four-core
+allocation on 1–4 with a separate controller and no other benchmark running.
+Adapt literal CPU IDs in all scripts to the actual allocation. The BLIS
+adapter targets Debian x86-64 BLIS 2.1 pthread with LP64 CBLAS and 64-bit
+dim_t. Supply that file as KB_BLIS. Use the same oneMKL GNU LP64 settings as
+the original run. No vendor library is linked to the production code.
+
+```sh
+cd digit
+bash ../verify/tablebuild dig6 6
+cargo test --release --locked --offline
+cd ../verify
+export OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 OMP_NUM_THREADS=1
+export MKL_DYNAMIC=FALSE MKL_THREADING_LAYER=GNU MKL_INTERFACE_LAYER=LP64
+export PYTHONPATH=../work/comparisons/meson
+bash checkparent
+bash blisbuild
+taskset -c 6 python3 -B digitproof.py ../digit/src/complex.rs check6
+taskset -c 6 python3 -B digseeds.py
+taskset -c 0 python3 -B digistrun digit-fresh dig6 584117/256/2/3/new 2394441/340/2/3/new 706033/416/2/3/new 2468977/532/2/3/new >digit-fresh.csv
+bash digitseries >digitseries.log
+python3 -B digitreport.py digit-primary.csv digit-batch.csv digit-control.csv digit-fresh.csv
+```
+
+With the earlier protected/alternate build from reprojectrun, run
+`bash digitnewaccuracy`, then `python3 -B digitinside.py >digit-inside.csv`
+and `python3 -B digitbound.py >digit-bound.csv`. The latter reads the earlier
+alternate-results, new-alt and inside directories. See [the report](DIGITS.md)
+for eligibility, exact checks and limitations. The [build hashes](digit-build.sha256)
+and [new input hashes](digit-inputs.sha256) supplement the previous manifests.
+Compiler path or module changes may affect binary hashes. Re-check the actual
+vendor path and runtime getters rather than relying on the fixed 24-thread label.
+
+For BLIS set BLIS_DIR to the directory containing libblis.so.4 as well.
+After the above tests, run the following in verify with the same environment.
+Keep output paths fresh. The last three programs compare new estimates while
+asserting that the captured bytes are unchanged. The separate estimates
+never qualify the ordinary outputs for the strict timing gate.
+
+```sh
+export KB_BLIS="$BLIS_DIR/libblis.so.4"
+bash digitrepeat >digitrepeat.log
+python3 -B digitweak.py >digit-moderate.csv
+python3 -B digitcrowd.py >digit-crowd.csv
+python3 -B digitplateau.py >digit-plateau.csv
+python3 -B digitweakbound.py >digit-threshold.csv
+bash digitpathbuild
+taskset -c 0 python3 -B digitpathsrun.py path-4096 4096 >digit-alternate.csv
+bash digitadaptiverun
+bash digitnormrun
+taskset -c 0 python3 -B digitunseen.py >digit-unseen.csv
+```

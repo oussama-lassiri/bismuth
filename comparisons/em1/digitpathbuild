@@ -1,0 +1,5 @@
+set -eu
+python3 -B digitpath.py
+opts=(--edition 2021 -O -C codegen-units=1 -C llvm-args=-align-all-functions=6)
+taskset -c 6 rustc "${opts[@]}" --crate-type rlib --crate-name bismuth paths/src/lib.rs -o paths/libbismuth.rlib
+taskset -c 6 rustc "${opts[@]}" -C target-feature=+avx2,+fma --cfg interleaved --extern bismuth=paths/libbismuth.rlib paths/bench_openblas.rs -o paths/bench_openblas

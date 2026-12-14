@@ -1,0 +1,6 @@
+set -eu
+python3 -B digitadaptive.py
+taskset -c 6 rustc --edition 2021 -O -C codegen-units=1 -C llvm-args=-align-all-functions=6 -C target-feature=+avx2,+fma --cfg interleaved --extern bismuth=paths/libbismuth.rlib paths/adaptive/bench_openblas.rs -o paths/adaptive/bench_openblas
+sed 's@paths/bench_openblas@paths/adaptive/bench_openblas@' digitpathsrun.py |taskset -c 0 python3 -B - path-adapt 4096 >digit-adaptive.csv
+# A further adversarial case after the first 21 tables.
+sed -e 's@paths/bench_openblas@paths/adaptive/bench_openblas@' -e "s/^sparse=.*/sparse={'plateau':47*2.**-49+2.**-4}/" -e 's/^inputs={p.stem:.*/inputs={}/' digitpathsrun.py |taskset -c 0 python3 -B - path-flat 4096 >digit-flat.csv

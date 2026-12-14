@@ -8,7 +8,8 @@ measured here or that it is the newest build on every platform.
 |---|---|---|
 | [Intel oneMKL](https://www.intel.com/content/www/us/en/developer/tools/oneapi/onemkl.html) 2026.2.2 | LP64 GNU, two CPU table schedules and projections | Retest vendor threading, reusable preparation and full configurations on i9 and BUW |
 | [OpenBLAS](https://github.com/OpenMathLib/OpenBLAS/releases) | 0.3.29 pthread, dynamic Cooperlake dispatch, two schedules and projections | Match report 0.3.34 and check native AMD/Intel targets |
-| [BLIS](https://github.com/flame/blis/releases) | Debian 2.1-1 pthread, projections | Both table schedules and native core choices, AOCL-BLIS on AMD |
+| [BLIS](https://github.com/flame/blis/releases) | Debian 2.1-1 pthread, projections and [both table schedules](DIGITS.md) | Native core choices and AOCL-BLIS on AMD |
+| [ExBLAS ExDOT](https://github.com/riakymch/exblas/tree/856130ebcfe906f519a623d57d1359e744e29042) 856130e | Source comparison for exact reduction only | Match product range, rounding and exceptional behavior before testing the primitive and whole-table substitution |
 | [faer](https://docs.rs/crate/faer/0.24.4) 0.24.4, [OxiBLAS](https://docs.rs/crate/oxiblas/0.2.4) 0.2.4 | Historical results only | Native complex projection and full tables including packing, output ordering, thread budgets and memory |
 | [openQCD](https://luscher.web.cern.ch/luscher/openQCD/index.html) 2.4.3 | Same-source SAP-GCR and a smaller deflation trial | Ns=28 and full RHS counts with setup and reuse on ample RAM |
 | [DD-αAMG multiple RHS](https://arxiv.org/abs/2601.05816) | Literature only | Pin code and compare Wilson operator and solver separately, batched work and coarse space on x86 and Arm |
