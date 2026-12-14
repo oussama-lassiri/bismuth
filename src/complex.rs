@@ -893,7 +893,10 @@ fn trace_with(s: usize, t: usize, len: usize, u: &[[f64; 2]], w: &[[f64; 2]], ld
 /// every pair is one dot over the `n^2` trace index in chunks of at most 4096 elements,
 /// summed in increasing chunk order. Floating-point results can differ from a single continuous dot.
 ///
-/// Diagonal pairs screen both components for cancellation, including nonzero
+/// If R = G F† G exactly and both operators are self-adjoint with respect
+/// to G (identity or opposite signs on the two halves), the mathematical
+/// trace is real. We may return its exact imaginary zero in this case.
+/// Otherwise diagonal pairs screen both components for cancellation, including nonzero
 /// results. Suspect components use an exact dot of the rounded weighted entries.
 /// This is a heuristic screen, not an error bound for arbitrary projections.
 ///
@@ -1005,6 +1008,25 @@ fn table(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forward: &[[f64
     #[cfg(feature = "meson-profile")]
     profile::checkpoint("fold and correction");
 }
+// If R = G F† G and A† = G A G, B† = G B G, cyclicity gives
+// Tr(A F B R) = Tr((G A) (F B G F†)). Both factors are Hermitian,
+// hence the trace is real. Test exact equalities, never a tolerance.
+fn real_trace(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], f: &[[f64; 2]], r: &[[f64; 2]]) -> bool {
+    let h = n / 2;
+    let adjoint = |a: &[[f64; 2]], b: &[[f64; 2]], side, same, other| {
+        a.chunks_exact(side).enumerate().all(|(j, col)| col.iter().enumerate().all(|(i, &[x, y])| {
+            let sign: f64 = if (i < h) == (j < h) { same } else { other };
+            x.is_finite() && y.is_finite() && b[i*side+j] == [sign*x, -sign*y]
+        }))
+    };
+    [-1., 1.].into_iter().any(|g| adjoint(f, r, n, 1., g) &&
+        sink.iter().chain(source).all(|op| match op {
+            MesonOp::Diagonal(d) => d.iter().all(|v| v.is_finite()),
+            MesonOp::Paired(a) => adjoint(a, a, h, 1., 1.),
+            MesonOp::Cross(a) => adjoint(a, a, h, -g, -g),
+        }))
+}
+
 // A zero-only test misses cancellation that leaves the wrong nonzero value.
 // Screen relative to the inputs, since both parts of the result can be tiny.
 // Use a loose scale for 3M, chunk reductions and the final fold. False positives
@@ -1012,6 +1034,12 @@ fn table(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forward: &[[f64
 fn repair_diagonal(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forward: &[[f64; 2]], reverse: &[[f64; 2]],
                    out: &mut [[f64; 2]]) {
     use MesonOp::Diagonal;
+    let real = real_trace(n, sink, source, forward, reverse);
+    if real {
+        for z in out.iter_mut() {
+            if z[0].is_finite() && z[1].is_finite() { z[1] = 0.; }
+        }
+    }
     let diag = |op: &MesonOp<'_>| matches!(op, Diagonal(_));
     if !sink.iter().any(diag) || !source.iter().any(diag) { return }
     let peak = |a: &[[f64; 2]]| a.iter().fold([0f64; 2], |[r, i], z| [r.max(z[0].abs()), i.max(z[1].abs())]);
@@ -1026,7 +1054,7 @@ fn repair_diagonal(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forwa
         let limit = (fr.max(fi) * magnitude(d)) * (rr.max(ri) * magnitude(e)) * allowance;
         for (part, value) in o.iter_mut().enumerate() {
             if value.abs() > limit { continue }
-            if part == 1 && fi == 0. && ri == 0. { continue }
+            if part == 1 && (real || (fi == 0. && ri == 0.)) { continue }
             let terms = forward.chunks_exact(n).zip(e).enumerate().flat_map(|(j, (col, &weight))| {
                 col.iter().zip(d).zip(reverse.chunks_exact(n)).flat_map(move |((&z, &scale), row)| {
                     let [a, b] = z.map(|v| scale * v);
