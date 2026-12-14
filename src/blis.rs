@@ -144,6 +144,8 @@ pub(crate) fn syrk_f64(lower: bool, tr: bool, n: usize, k: usize, alpha: f64, a:
 /// Single-precision [`syrk_f64`].
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn syrk_f32(lower: bool, tr: bool, n: usize, k: usize, alpha: f32, a: &[f32], lda: usize, beta: f32, c: &mut [f32], ldc: usize) -> bool {
+    // Short reductions do too little work to amortize 16-row packed edges.
+    if n < 256 && k < 128 && beta == 0.0 { return false; }
     if !syrk_ok(n, k, alpha == 0.0, beta != 0.0) { return false; }
     gemm::<f32, 16, 6, 512>(f32::mul_add, bismuth_ukr_f32_16x6, bismuth_ukr_f32_16x4_direct::<false>, bismuth_ukr_f32_16x4_direct::<true>, bismuth_ukr_f32_16x6_direct, &BUF32, &SHB32, Some(lower), None, tr, !tr, n, n, k, alpha, a, lda, a, lda, beta, c, ldc);
     true
@@ -151,8 +153,8 @@ pub(crate) fn syrk_f32(lower: bool, tr: bool, n: usize, k: usize, alpha: f32, a:
 /// SYRK uses the packed path in both drivers because ta != tb.
 fn syrk_ok(n: usize, k: usize, alpha_zero: bool, update: bool) -> bool {
     !alpha_zero && k > 0 && ((n >= 256 && n.saturating_mul(n).saturating_mul(k) >= 1 << 24)
-        // A single K panel can cover the triangle without repeated packing
-        // in recursive subproducts. Keep parallel and accumulating calls unchanged.
+        // A single K panel can cover the triangle without further subdivision
+        // of the diagonal blocks. Keep parallel and accumulating calls unchanged.
         || (!update && (96..256).contains(&n) && k <= 384 && n*n*k >= 1 << 20 && crate::pool::threads() == 1)
         || (update && n >= 192 && crate::pool::threads() == 1))
         && std::ptr::eq(ops(), &AVX2_FMA)
