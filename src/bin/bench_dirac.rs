@@ -297,7 +297,7 @@ fn read_vm_hwm_mib() -> f64 {
     0.0
 }
 
-fn bench_distill(dims: [usize; 4], n_ev: usize, m0: f64, gpu: Option<&GpuLib>) {
+fn bench_distill(dims: [usize; 4], n_ev: usize, m0: f64, run_cpu: bool, gpu: Option<&GpuLib>) {
     use bismuth::dirac::distill::{build_perambulator_slice, perambulator_g5_error, DistillationBasis};
     let lat = Lattice::new(dims);
     let gf = GaugeField::thermalized(lat.clone(), 5.8, 8, 0xd157);
@@ -306,14 +306,17 @@ fn bench_distill(dims: [usize; 4], n_ev: usize, m0: f64, gpu: Option<&GpuLib>) {
     let total_rhs = 4 * n_ev;
     println!("\n=== END-TO-END DISTILLATION PERAMBULATOR {:?} n_ev={n_ev} ({total_rhs} RHS/slice) m0={m0:+.2} ===", dims);
 
-    let t0 = Instant::now();
-    let tau_cpu = build_perambulator_slice(&op, &basis, 0, 16, |bs| {
-        let (xs, st) = solve_mrhs_bicgstab(&op, bs, 1e-10, 600);
-        assert!(st.converged);
-        xs
-    });
-    let cpu_ms = t0.elapsed().as_secs_f64() * 1e3;
-    println!("  CPU 24c mRHS-16 + ZGEMM proj : {:8.1} ms total ({:6.2} ms/RHS) | VmHWM={:.1} MiB", cpu_ms, cpu_ms / total_rhs as f64, read_vm_hwm_mib());
+    let (tau_cpu, cpu_ms) = if run_cpu {
+        let t0 = Instant::now();
+        let tau = build_perambulator_slice(&op, &basis, 0, 16, |bs| {
+            let (xs, st) = solve_mrhs_bicgstab(&op, bs, 1e-10, 600);
+            assert!(st.converged);
+            xs
+        });
+        let ms = t0.elapsed().as_secs_f64() * 1e3;
+        println!("  CPU 24c mRHS-16 + ZGEMM proj : {:8.1} ms total ({:6.2} ms/RHS) | VmHWM={:.1} MiB", ms, ms / total_rhs as f64, read_vm_hwm_mib());
+        (Some(tau), ms)
+    } else { (None, 0.0) };
 
     if let Some(gpu) = gpu {
         let ctx = unsafe { gpu.make_ctx(&op) };
@@ -334,7 +337,9 @@ fn bench_distill(dims: [usize; 4], n_ev: usize, m0: f64, gpu: Option<&GpuLib>) {
             };
             let g5_err = perambulator_g5_error(&slice_c64(&h_tau0, 1), &slice_c64(&h_tau1, 0), n_ev);
             let mut diff = 0.0f64;
-            for (a, b) in tau_cpu[1].iter().zip(slice_c64(&h_tau0, 1)) { diff = diff.max((a[0]-b[0]).hypot(a[1]-b[1])); }
+            if let Some(ref tc) = tau_cpu {
+                for (a, b) in tc[1].iter().zip(slice_c64(&h_tau0, 1)) { diff = diff.max((a[0]-b[0]).hypot(a[1]-b[1])); }
+            }
             println!("  RTX 5080 On-GPU Distill (cold): {:7.1} ms ({:5.2} ms/RHS, {:5.1}x vs CPU) | res={mres0:.2e}", ms0, ms0 / total_rhs as f64, cpu_ms / ms0);
             println!("  RTX 5080 On-GPU Distill (warm): {:7.1} ms ({:5.2} ms/RHS, {:5.1}x vs CPU) | g5_err={g5_err:.2e} | cpu_vs_gpu={diff:.2e} | res={mres1:.2e} | VmHWM={:.1} MiB",
                      ms1, ms1 / total_rhs as f64, cpu_ms / ms1, read_vm_hwm_mib());
@@ -383,12 +388,23 @@ fn main() {
     if args.iter().any(|a| a == "--stream-em1") {
         let g = gpu.as_ref().expect("libdirac_gpu.so required");
         let tol = if args.iter().any(|a| a == "--tol12") { 1e-12 } else { 1e-10 };
-        bench_stream_em1(0.15, "CHARM", tol, g);
+        let light = args.iter().any(|a| a == "--light");
+        bench_stream_em1(if light { -0.33 } else { 0.15 }, if light { "LIGHT" } else { "CHARM" }, tol, g);
+        return;
+    }
+    if args.iter().any(|a| a == "--em1-light") {
+        let tol = if args.iter().any(|a| a == "--tol12") { 1e-12 } else { 1e-10 };
+        bench_solvers([48, 24, 24, 24], -0.33, "LIGHT Em1 48x24^3", tol, false, gpu.as_ref());
+        return;
+    }
+    if args.iter().any(|a| a == "--distill-em1") {
+        let light = args.iter().any(|a| a == "--light");
+        bench_distill([48, 24, 24, 24], 16, if light { -0.33 } else { 0.15 }, false, gpu.as_ref());
         return;
     }
     if args.iter().any(|a| a == "--distill") {
-        bench_distill([16, 8, 8, 8], 16, 0.15, gpu.as_ref());
-        bench_distill([32, 16, 16, 16], 16, 0.15, gpu.as_ref());
+        bench_distill([16, 8, 8, 8], 16, 0.15, true, gpu.as_ref());
+        bench_distill([32, 16, 16, 16], 16, 0.15, true, gpu.as_ref());
         return;
     }
     if args.iter().any(|a| a == "--solvers") {
