@@ -89,6 +89,8 @@ fn jacobi(n: usize, a: &[f64], b: &[f64]) -> Option<(Vec<f64>, f64, SolvePath)> 
 /// whose residual verifies. Panics when `a` or `b` is shorter than packed, or the sizes overflow `usize`.
 /// A zero-column solve checks finite inputs but performs no factorization.
 /// For a nonempty RHS, an inconclusive f32 rank check triggers f64 LU.
+/// With multiple right-hand sides, each column must also satisfy the acceptance
+/// limit on its own. The returned number is still the whole-matrix residual.
 pub fn solve_f64_ir(n: usize, nrhs: usize, a: &[f64], b: &[f64]) -> Result<(Vec<f64>, f64, bool), usize> {
     solve(n,nrhs,a,b,false)
 }
@@ -235,6 +237,25 @@ fn solve(n: usize, nrhs: usize, a: &[f64], b: &[f64], inverse: bool) -> Result<(
                 });
             } else {
                 if inverse && it == 0 { set_diagonal(n,r); }
+                if !inverse && nrhs > 1 {
+                    // Keep the shared LU and one batched triangular solve. A single
+                    // global scale can erase a perfectly solvable small column.
+                    let mut scales = Vec::with_capacity(nrhs);
+                    let mut rhs = Vec::with_capacity(r.len());
+                    for col in r.chunks_exact(n) {
+                        let top = ninf(col, n, 1);
+                        if !top.is_finite() { return false }
+                        let scale = if top == 0. { 1. } else { top };
+                        scales.push(scale);
+                        // Division also works when 1 / scale would overflow.
+                        rhs.extend(col.iter().map(|&v| (v / scale) as f32));
+                    }
+                    getrs_f32(NoTrans, n, nrhs, &a32, n, &ipiv, &mut rhs, n);
+                    for ((dst, src), s) in r.chunks_exact_mut(n).zip(rhs.chunks_exact(n)).zip(scales) {
+                        for (v, &y) in dst.iter_mut().zip(src) { *v = y as f64 * s; }
+                    }
+                    return r.iter().all(|v| v.is_finite())
+                }
                 let s = r.iter().fold(0.0f64, |m, v| m.max(v.abs()));
                 let mut r32 = vec![0.0f32; r.len()];
                 if !(s > 0.0 && s.is_finite()) || !down(r, 1.0 / s, &mut r32) { return false }
@@ -397,7 +418,7 @@ fn set_diagonal(n: usize, r: &mut [f64]) {
 #[allow(clippy::too_many_arguments)]
 fn refine(n: usize, nrhs: usize, a: &[f64], b: &[f64], na: f64, nb: f64, x: &mut Vec<f64>,
           inverse: bool, solve: &mut dyn FnMut(&mut [f64], usize, f64) -> bool) -> Option<f64> {
-    let (mut r, mut best, mut prev) = (vec![0.0; x.len()], None::<(Vec<f64>, f64)>, f64::INFINITY);
+    let (mut r, mut best, mut prev) = (vec![0.0; x.len()], None::<(Vec<f64>, f64, f64)>, f64::INFINITY);
     for it in 0..=CORRECTIONS + 1 {
         let nx = if it == 0 { 0. } else { ninf(x, n, nrhs) };
         if !nx.is_finite() { break }
@@ -428,12 +449,39 @@ fn refine(n: usize, nrhs: usize, a: &[f64], b: &[f64], na: f64, nb: f64, x: &mut
             (num/m) / ((na/m)*nx + nb/m)
         };
         if !res.is_finite() { break }
-        if (!inverse || num < 1.) && best.as_ref().is_none_or(|(_, b)| res < *b) {
-            if res <= TARGET { return Some(res); } // already in x
-            if res <= 1e-13 * (n as f64).sqrt() { best = Some((x.clone(), res)) }
+        // A whole-matrix backward error can be tiny even with 100% error in
+        // a smaller column. Use the worst score to stop, retry and select the
+        // best iterate. Preserve the documented global score for the caller.
+        let mut score = res;
+        if !inverse && nrhs > 1 && it > 0 {
+            for ((bc, xc), rc) in b.chunks_exact(n).zip(x.chunks_exact(n)).zip(r.chunks_exact_mut(n)) {
+                let (bn, xn, rn) = (ninf(bc, n, 1), ninf(xc, n, 1), ninf(rc, n, 1));
+                let d = na * xn + bn;
+                let rel = if !tiny && d > 0. && d < n as f64 * f64::MIN_POSITIVE {
+                    // A normal companion column prevented the matrix-wide
+                    // subnormal check. Re-evaluate only this column at scale.
+                    let sx: Vec<_> = xc.iter().map(|v| s * v).collect();
+                    for (dst, v) in rc.iter_mut().zip(bc) { *dst = s * v; }
+                    gemm_f64(ColMajor, NoTrans, NoTrans, n, 1, n, -1., a, n, &sx, n, 1., rc, n);
+                    let check = ninf(rc, n, 1) / (na * (s * xn) + s * bn);
+                    for v in rc { *v /= s; }
+                    check
+                } else if rn == 0. { 0. } else if d.is_finite() {
+                    if tiny { rn / (na * (s * xn) + s * bn) } else { rn / d }
+                } else {
+                    let m = na.max(bn);
+                    (rn / m) / ((na / m) * xn + bn / m)
+                };
+                if !rel.is_finite() { return None }
+                score = score.max(rel);
+            }
         }
-        if res <= TARGET || it == CORRECTIONS + 1 || res > 0.5 * prev || !solve(&mut r, it, num) { break }
-        prev = res;
+        if (!inverse || num < 1.) && best.as_ref().is_none_or(|(_, _, old)| score < *old) {
+            if score <= TARGET { return Some(res); }
+            if score <= 1e-13 * (n as f64).sqrt() { best = Some((x.clone(), res, score)) }
+        }
+        if score <= TARGET || it == CORRECTIONS + 1 || score > 0.5 * prev || !solve(&mut r, it, num) { break }
+        prev = score;
         if tiny { r.iter_mut().for_each(|v| *v /= s); }
         if !inverse {
             x.iter_mut().zip(&r).for_each(|(x, d)| *x += d);
@@ -444,7 +492,7 @@ fn refine(n: usize, nrhs: usize, a: &[f64], b: &[f64], na: f64, nb: f64, x: &mut
             });
         }
     }
-    let (bx, res) = best?;
+    let (bx, res, _) = best?;
     *x = bx;
     Some(res)
 }

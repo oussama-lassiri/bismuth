@@ -835,9 +835,9 @@ fn trace_with(s: usize, t: usize, len: usize, u: &[[f64; 2]], w: &[[f64; 2]], ld
 /// every pair is one dot over the `n^2` trace index in chunks of at most 4096 elements,
 /// summed in increasing chunk order. Floating-point results can differ from a single continuous dot.
 ///
-/// For diagonal pairs with a zero imaginary result, a lost component in a propagator sum triggers a check.
-/// The check sums imaginary products of the rounded weighted entries exactly. Other entries still have the
-/// componentwise rounding limits of three-product complex multiplication.
+/// Diagonal pairs screen both components for cancellation, including nonzero
+/// results. Suspect components use an exact dot of the rounded weighted entries.
+/// This is a heuristic screen, not an error bound for arbitrary projections.
 ///
 /// `work` is caller-owned scratch, grown only (never shrunk) to at most `(sink.len() + source.len()) * n^2 + ceil(n^2 / 4096) *
 /// sink.len() * source.len()` elements (16 bytes each); when the fast path below generates `ds` leading sink and `dt` leading
@@ -902,28 +902,37 @@ pub fn meson_correlators(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>],
         zgemm(Layout::ColMajor, CTranspose::Trans, CTranspose::NoTrans, s, t, len, [1., 0.], &u[c0..], nn, &w[c0..], nn, [0.; 2], p, s);
     });
     fold(parts, out);
-    restore_cancelled_imag(n, sink, source, forward, reverse, out);
+    repair_diagonal(n, sink, source, forward, reverse, out);
 }
-/// MC11 (private) narrow repair after `fold`: a Diagonal x Diagonal entry with imaginary part exactly zero and a finite real part
-/// can hide a nonzero imaginary trace, because the 3M plane sum `p3 - p1 - p2` swallows a component `b` of `F` or `R` next to
-/// `a != 0` when `a + b == a` or `== b`. Only if such a component exists (one scan per call, after a cheap zero-imaginary
-/// check) is that imaginary trace recomputed exactly with `inverse_dot` (the negative sum, as `fold` stores) over the original
-/// rounded products `U.re W.im` and `U.im W.re`. A finite nonzero result replaces it; real parts, zero signs and nonfinite slots stay.
-fn restore_cancelled_imag(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forward: &[[f64; 2]], reverse: &[[f64; 2]],
-                          out: &mut [[f64; 2]]) {
+// A zero-only test misses cancellation that leaves the wrong nonzero value.
+// Screen relative to the inputs, since both parts of the result can be tiny.
+// Use a loose scale for 3M, chunk reductions and the final fold. False positives
+// cost an exact dot but cannot change a well-conditioned input into a lost term.
+fn repair_diagonal(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forward: &[[f64; 2]], reverse: &[[f64; 2]],
+                   out: &mut [[f64; 2]]) {
     use MesonOp::Diagonal;
-    let zero = |o: &[f64; 2]| o[1] == 0. && o[0].is_finite();
-    let swallowed = |m: &[[f64; 2]]| m.iter().any(|&[a, b]| a != 0. && b != 0. && a.is_finite() && b.is_finite() && { let c = a + b; c == a || c == b });
-    if !out.iter().any(zero) || !(swallowed(forward) || swallowed(reverse)) { return }
-    for (x, o) in out.iter_mut().enumerate().filter(|(_, o)| zero(o)) {
+    let diag = |op: &MesonOp<'_>| matches!(op, Diagonal(_));
+    if !sink.iter().any(diag) || !source.iter().any(diag) { return }
+    let peak = |a: &[[f64; 2]]| a.iter().fold([0f64; 2], |[r, i], z| [r.max(z[0].abs()), i.max(z[1].abs())]);
+    let ([fr, fi], [rr, ri]) = (peak(forward), peak(reverse));
+    let magnitude = |d: &[f64]| d.iter().fold(0f64, |m, v| m.max(v.abs()));
+    let allowance = 8. * f64::EPSILON * (CHUNK + forward.len().div_ceil(CHUNK)) as f64 * forward.len() as f64;
+    for (x, o) in out.iter_mut().enumerate() {
         let (Diagonal(d), Diagonal(e)) = (sink[x % sink.len()], source[x / sink.len()]) else { continue };
-        let terms = (0..n * n).flat_map(|k| {
-            let (row, col, f, r) = (k % n, k / n, forward[k], reverse[k % n * n + k / n]); // U = d[row] F[k], W = e[col] R[k % n * n + k / n]
-            let (u, w) = ([d[row] * f[0], d[row] * f[1]], [e[col] * r[0], e[col] * r[1]]);
-            [(u[0], w[1]), (u[1], w[0])]
-        });
-        let im = crate::cholesky::inverse_dot(terms, 1.0);
-        if im.is_finite() && im != 0. { o[1] = im }
+        if !o[0].is_finite() || !o[1].is_finite() { continue }
+        let limit = (fr.max(fi) * magnitude(d)) * (rr.max(ri) * magnitude(e)) * allowance;
+        for (part, value) in o.iter_mut().enumerate() {
+            if value.abs() > limit { continue }
+            if part == 1 && fi == 0. && ri == 0. { continue }
+            let terms = (0..n*n).flat_map(|k| {
+                let (i, j) = (k % n, k / n);
+                let [a, b] = forward[k].map(|v| d[i] * v);
+                let [c, f] = reverse[i*n+j].map(|v| e[j] * v);
+                if part == 0 { [(a, c), (-b, f)] } else { [(a, f), (b, c)] }
+            });
+            let corrected = crate::cholesky::inverse_dot(terms, 1.);
+            if corrected.is_finite() && corrected != *value { *value = corrected; }
+        }
     }
 }
 fn grow_meson(work: &mut Vec<[f64; 2]>, need: usize) {
@@ -962,7 +971,7 @@ fn meson_compact(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forward
     });
     if declined.into_inner() { return false } // joined above: the caller reruns the stored path
     fold(parts, out);
-    restore_cancelled_imag(n, sink, source, forward, reverse, out);
+    repair_diagonal(n, sink, source, forward, reverse, out);
     true
 }
 
@@ -1411,7 +1420,7 @@ fn cancelled_imag_is_restored_for_diagonal_pairs() {
         meson_correlators(n, &sink[..2], &source, &f, &r, &mut vec![], &mut out); // Diagonal pairs only: ordinary fold path
         assert_eq!(out.iter().map(|o| o[1]).collect::<Vec<_>>(), [-4., -8., 0., 0.], "reverse = {reverse}");
         let mut dg = [[0., -0.], [f64::NAN, 0.], [1., 0.]]; // helper alone, sinks a, b, Paired: -0 is a zero, NaN real and Paired stay
-        restore_cancelled_imag(n, &sink, &source[..1], &f, &r, &mut dg);
+        repair_diagonal(n, &sink, &source[..1], &f, &r, &mut dg);
         assert_eq!((dg[0][1], dg[1][1].to_bits(), dg[2][1]), (-4., 0, 0.));
     }
 }
