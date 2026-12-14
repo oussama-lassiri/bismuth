@@ -30,7 +30,50 @@ type Real<T> = fn(Layout, Transpose, Transpose, usize, usize, usize, T, &[T], us
 #[allow(clippy::too_many_arguments)]
 pub fn zgemm(layout: Layout, transa: CTranspose, transb: CTranspose, m: usize, n: usize, k: usize, alpha: [f64; 2],
              a: &[[f64; 2]], lda: usize, b: &[[f64; 2]], ldb: usize, beta: [f64; 2], c: &mut [[f64; 2]], ldc: usize) {
+    #[cfg(target_arch="x86_64")]
+    if layout == Layout::ColMajor && transa == CTranspose::ConjTrans && transb == CTranspose::NoTrans
+        && (32..=TILE).contains(&m) && (1..=4).contains(&n) && k > TILE && alpha == [1.,0.] && beta == [0.;2] && crate::has_avx2_fma() {
+        crate::check(layout, Transpose::Trans, Transpose::NoTrans, m,n,k,a.len(),lda,b.len(),ldb,c.len(),ldc);
+        if project(m,n,k,a,lda,b,ldb,c,ldc) { return }
+    }
     gemm3m(crate::gemm_f64, &S64, [f64::MAX / 8.0, k as f64], 0, None, layout, transa, transb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
+}
+/// Stream tall left columns from the caller. Only the narrow operand is packed.
+/// Scratch is private until all range checks pass, including the last tile.
+#[cfg(target_arch="x86_64")]
+#[allow(clippy::too_many_arguments)]
+fn project(m: usize, n: usize, k: usize, a: &[[f64;2]], lda: usize, b: &[[f64;2]], ldb: usize,
+           c: &mut [[f64;2]], ldc: usize) -> bool {
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+    let mut rows = vec![[[0.;2];4];m];
+    let mut pack = vec![[[0.;4];3];TILE];
+    let bad = AtomicBool::new(false);
+    for start in (0..k).step_by(TILE) {
+        let len = TILE.min(k-start);
+        let kb = len.div_ceil(len.div_ceil(384));
+        for j in 0..n { for (entry, &[r,d]) in pack[..len].iter_mut().zip(&b[j*ldb+start..]) {
+            if !(r.abs() <= 1e135 && d.abs() <= 1e135) { return false }
+            [entry[0][j],entry[1][j],entry[2][j]] = [r,d,r+d];
+        }}
+        each(crate::pool::threads() > 1, rows.chunks_mut(3), |q, dst| {
+            let base = (3*q).min(m-3);
+            let col = &a[base*lda+start..];
+            let mut ok = true;
+            for i in 0..3 { for &x in col[i*lda..][..len].as_flattened() { ok &= x.abs() <= 1e135; } }
+            if !ok { bad.store(true,Relaxed); return }
+            let mut sums = [[[0.;4];3];3];
+            for (p,depth) in pack[..len].chunks(kb).enumerate() {
+                // SAFETY: AVX2/FMA detected, base..base+3 and all depth entries validated.
+                unsafe { bismuth_ukr_c64_3x4_projection(&col[p*kb..],lda,depth,&mut sums); }
+            }
+            for (row,[x,y,z]) in dst.iter_mut().zip(&sums[3*q-base..]) {
+                for j in 0..n { row[j][0] += x[j]-y[j]; row[j][1] += z[j]-x[j]-y[j]; }
+            }
+        });
+        if bad.load(Relaxed) { return false }
+    }
+    for j in 0..n { for i in 0..m { c[j*ldc+i] = rows[i][j]; } }
+    true
 }
 /// Three columns of A against four lanes of packed B. Match the packed f64
 /// driver's balanced 384-deep blocks, including the final short block.
