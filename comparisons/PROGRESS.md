@@ -1,5 +1,14 @@
 # Performance work and open comparisons
 
+## 14 December 2026 · Rejected operator-panel regrouping
+
+[Raw samples and decision](em1/PANEL.md). GP=1 lost all four 1300 orders.
+GP=4 improved three 1300 orders but lost one, then lost three of four orders
+on an unseen size-800 profile input. All captures were byte-identical and both
+tested sources passed 61 release tests. Reject both variants and keep GP=2.
+No production source, original Em1 timing, vendor ranking or hardware gate
+changed.
+
 ## 14 December 2026 · Recovering December benchmark inputs
 
 [Hashes, checks and extraction instructions](em1/RECOVERY.md). Both gauge
