@@ -126,14 +126,16 @@ fn compare(th: &str, n: usize, a: Vec<f64>, kind: Option<&str>) {
     }
 }
 
-fn measure<T>(solve: impl Fn() -> T) -> (Stats, T) {
+fn measure<T: PartialEq>(solve: impl Fn() -> T) -> (Stats, T) {
     wait_idle();
-    drop(solve()); // warmup
+    let expected = solve(); // warmup
     let sample = || {
         let (c,t) = (cpu_secs(),Instant::now());
         let result = black_box(solve());
         let elapsed = t.elapsed().as_secs_f64();
-        ((elapsed,(cpu_secs()-c)/elapsed),result)
+        let stats = (elapsed,(cpu_secs()-c)/elapsed);
+        verify_repeat(&result, &expected);
+        (stats,result)
     };
     let mut times = [sample().0,sample().0,(0.,0.)];
     let (last,result) = sample();

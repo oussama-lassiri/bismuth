@@ -2,17 +2,22 @@
 use super::*;
 pub(super) type Stats = (f64, f64);
 
-pub(super) fn timed<T: Copy>(input: &[T], mut call: impl FnMut(&mut [T])) -> (Vec<T>, Stats) {
+pub(super) fn timed<T: Copy + PartialEq>(input: &[T], mut call: impl FnMut(&mut [T])) -> (Vec<T>, Stats) {
     wait_idle();
     let mut out = input.to_vec();
     call(&mut out);
+    let expected = out.clone();
     let mut sample = || {
         out.copy_from_slice(input);
         let (cpu, start) = (cpu_secs(), Instant::now());
         call(black_box(&mut out));
         black_box(&out);
         let seconds = start.elapsed().as_secs_f64();
-        (seconds, (cpu_secs() - cpu) / seconds)
+        let stats = (seconds, (cpu_secs() - cpu) / seconds);
+        // The independent residual test on the returned buffer must apply to
+        // every timed result. Reject even an isolated discrepancy.
+        verify_repeat(&out, &expected);
+        stats
     };
     let mut samples = [sample(), sample(), sample()];
     samples.sort_by(|a,b| a.0.total_cmp(&b.0));
@@ -86,4 +91,20 @@ pub(super) fn lu(th: &str, n: usize) {
     let (b,bt) = timed(&a, |x| bismuth::getrf_f64(n,n,x,n,&mut bp).unwrap());
     let op: Vec<_> = op.iter().map(|&x| (x-1) as usize).collect();
     report("getrf",n,"f64",th,ot,bt,[lu_err(n,&a,o,&op,&[]),lu_err(n,&a,b,&bp,&[])],50.*n as f64*f64::EPSILON);
+}
+
+pub(super) fn verify_repeat<T: PartialEq>(actual: &T, expected: &T) {
+    assert!(actual == expected, "output or solver path changed between samples");
+}
+
+#[test]
+#[should_panic(expected = "between samples")]
+fn catches_wrong_first_result() {
+    for value in [2., 1., 1.] { verify_repeat(&vec![value], &vec![1.]); }
+}
+
+#[test]
+#[should_panic(expected = "between samples")]
+fn catches_method_changes_with_identical_values() {
+    verify_repeat(&(vec![1.], 0., true), &(vec![1.], 0., false));
 }
