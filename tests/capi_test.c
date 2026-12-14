@@ -55,6 +55,19 @@ int main(void) {
     double zA[8] = {2, 1, 0, 0, 1, 0, 3, -1}, zW[8];
     zgetrf_(&n, &n, zA, &lda, ipiv, &info); assert(info == 0);
     zgetri_(&n, zA, &lda, ipiv, zW, &lwork, &info); assert(info == 0 && fabs(zA[0] - 0.4) < 1e-12 && fabs(zA[1] + 0.2) < 1e-12);
+    // 3b. D24a: float32 LU/Cholesky + zgesv_ + Netlib INFO / NRHS=0 / singular untouched B
+    float sA[4] = {4, 2, 1, 3}, sB[2] = {5, 5}, sWq = 0, sW[4], sS[4] = {4, 2, 1, 3}, sR[2] = {5, 5}, sP[4] = {4, 2, 2, 5}, sPb[2] = {6, 7};
+    int lwq = -1, nr0 = 0; char nt = 'N';
+    sgesv_(&n, &nrhs, sA, &lda, ipiv, sB, &lda, &info); assert(info == 0 && fabsf(sB[0] - 1.0f) < 1e-5f && fabsf(sB[1] - 1.0f) < 1e-5f);
+    sgetri_(&n, sA, &lda, ipiv, &sWq, &lwq, &info); assert(info == 0 && sWq >= 2.0f);
+    sgetri_(&n, sA, &lda, ipiv, sW, &lwork, &info); assert(info == 0 && fabsf(sA[0] - 0.3f) < 1e-5f && fabsf(sA[1] + 0.2f) < 1e-5f);
+    sgetrf_(&n, &n, sS, &lda, ipiv, &info); assert(info == 0); sgetrs_(&nt, &n, &nrhs, sS, &lda, ipiv, sR, &lda, &info); assert(info == 0 && fabsf(sR[0] - 1.0f) < 1e-5f);
+    spotrf_(&lo, &n, sP, &lda, &info); assert(info == 0); spotrs_(&lo, &n, &nrhs, sP, &lda, sPb, &lda, &info); assert(info == 0 && fabsf(sPb[0] - 1.0f) < 1e-5f);
+    spotri_(&lo, &n, sP, &lda, &info); assert(info == 0 && fabsf(sP[0] - 5.0f/16.0f) < 1e-5f);
+    double zG[8] = {2, 1, 0, 0, 1, 0, 3, -1}, zB[4] = {3, 1, 3, -1}, z0A[8] = {1, 0, 2, 0, 2, 0, 4, 0}, z0B[4] = {7, 8, 9, 10}, zF[8] = {2, 1, 0, 0, 1, 0, 3, -1};
+    zgesv_(&n, &nrhs, zG, &lda, ipiv, zB, &lda, &info); assert(info == 0 && fabs(zB[0] - 1.0) < 1e-12 && fabs(zB[2] - 1.0) < 1e-12);
+    zgesv_(&n, &nrhs, z0A, &lda, ipiv, z0B, &lda, &info); assert(info == 2 && z0B[0] == 7.0 && z0B[3] == 10.0);
+    int *uip = malloc(2 * sizeof(int)); zgesv_(&n, &nr0, zF, &lda, uip, NULL, &lda, &info); assert(info == 0 && uip[0] >= 1 && uip[1] >= 1); free(uip);
     // 4. Sol audit repros: alpha==0 scaling, malloc uninit beta==0, WORK(1), bad ipiv, dpotrf bad lda
     double z7 = 7.0; cblas_dgemm(CblasColMajor, CblasNoTrans, CblasNoTrans, 1, 1, 1, 0.0, NULL, 1, NULL, 1, 2.0, &z7, 1); assert(fabs(z7 - 14.0) < 1e-12);
     z7 = 7.0; cblas_dsyrk(CblasColMajor, CblasLower, CblasNoTrans, 1, 1, 0.0, NULL, 1, 2.0, &z7, 1); assert(fabs(z7 - 14.0) < 1e-12);
