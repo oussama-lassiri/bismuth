@@ -220,22 +220,25 @@ The review branch is based on `astra-interim` at `0267ec7`. [Original 80 compari
 - **Next.** Profile one-worker f64 general and transposed products with separate packing, arithmetic and writeback costs. Compare both exact and non-integer inputs and a fresh hidden cohort. Keep neighboring shapes, short f32 reductions and nonzero β as controls. For solves, instrument correction count and time in factorization versus residual evaluation on rotation and multiple-RHS systems. Reuse starts from different inputs and must remain separate.
 - **Unmeasured.** The original i9-14900KF, native Arm, GPU, sustained parallel callers, full preparation and memory costs, non-synthetic end-to-end tables, and many shapes, layouts and precisions remain open. Triangular solves, Cholesky, pivoting, inversion and refinement need direct external coverage beyond existing correctness tests. The larger draft still requires ticket-level review and the original acceptance process.
 
-## Competitor inventory · revision 7, 15 December 2026
+## Competitor inventory · revision 8, 15 December 2026
 
 The [triangular comparison](tri/inputs.sha256) adds in-place faer and OxiBLAS, five native matrix builds and four vector builds. Record exact versions with every experiment. Historical binaries are identified in [the original manifest](evidence/separate.sha256) and [the SYRK manifest](syrk/inputs.sha256). [Vector builds](vector/inputs.sha256) include Eigen and two dynamic OpenBLAS targets. A source revision listed below is a research reference, not evidence that the implementation ran.
 
 | Implementation | Version or pinned source | Status and next comparison |
 |---|---|---|
-| Intel oneMKL | 2026.2.2 GNU LP64 | Measured for products, solves, batches, synthetic table, f32/f64 SYRK and row products. Test another CPU family. |
+| [Intel oneMKL](https://www.intel.com/content/www/us/en/developer/articles/release-notes/onemkl/2026.html) | 2026.2.2 GNU LP64 | Measured for products, solves, batches, synthetic table, f32/f64 SYRK and row products. Test another CPU family. |
 | [OpenBLAS](https://github.com/OpenMathLib/OpenBLAS/releases) | 0.3.34 Haswell CBLAS, 0.3.29 LAPACK, 0.3.29 Cooperlake and 0.3.34.481.6 SkylakeX and 0.3.30 SciPy LP64 SkylakeX | [0.3.30 six-worker tables](em1/TABLE_STREAM_20261215.md) include both threading modes. 0.3.34 is the latest official release observed 15 Dec. It fixes concurrent level-3 races and adds thresholds for GETRS, LASWP, LAUUM, TRTRS and ZTRTRI; refresh concurrency and LAPACK cells on that exact build. |
-| BLIS | 1.1 and 2.1 pthread | Product, symmetric, row and 2.1 narrow projection controls. Keep application-level batches separate. |
-| faer | 0.24.4 | Sequential Rust controls. Strided triangular views measured. Add explicit parallel budgets. |
+| [BLIS](https://github.com/flame/blis/releases) | 1.1 and 2.1 pthread | Product, symmetric, row and 2.1 narrow projection controls. Keep application-level batches separate. |
+| [faer](https://docs.rs/crate/faer/0.24.4) | 0.24.4 | Sequential Rust controls. Strided triangular views measured. Add explicit parallel budgets. |
 | [OxiBLAS](https://github.com/cool-japan/oxiblas) | 0.2.4 | Sequential Rust controls and strided triangular solves measured in both precisions. Its released x86 AVX2/FMA GEMM candidate requires an opt-in cfg and lacks native x86 timing; parallel calls use the ambient Rayon pool, so future cells must pin a private pool and record the cfg. |
 | [BLASFEO](https://github.com/giaf/blasfeo/tree/1fe2654d7a1c645b8c0bca4c20c4cc32267c2212) | `1fe2654` | Also measured bundled 0.1.4.2 generic column-major BLAS. Add a native tuned build. Charge conversion costs for panel-major input and measure reuse separately. |
 | [Eigen](https://libeigen.gitlab.io/news/eigen_5.0.1_released/) | 5.0.1 | Native one-thread vector views measured. Add dynamic matrix and triangular solve controls. |
 | [LIBXSMM](https://github.com/libxsmm/libxsmm/tree/e8e5655aef993e4f160ed6917411b6969cdfaf07) | `e8e5655` | New candidate for small fixed-shape and batch-reduce products. Report initialization, first dispatch and steady state separately. |
 | [faer-fast](https://docs.rs/faer-fast/0.24.401/faer/linalg/triangular_solve/fn.solve_unit_lower_triangular_in_place.html) | 0.24.401 | Separate candidate with in-place triangular APIs. Check provenance and measure independently of faer. |
 | [nalgebra](https://docs.rs/nalgebra/0.35.0/nalgebra/base/struct.Matrix.html) | 0.35.0 | Pending strided solve tests. Verify implicit-diagonal and singular behavior before timing. |
+| [QPhiX](https://github.com/JeffersonLab/qphix/tree/81cf9a936bfc2bf9202f1fd0f7654da5d4fc48a3) | `81cf9a93` | Xeon Wilson–clover candidate. Adapt the clover operator and solver separately, verify boundaries and count field conversion and packing. No local timing. |
+| [Grid](https://github.com/paboyle/Grid/tree/3232b438f2cf729e515c185e2dbf29d7cc276bb7) | `3232b438` | Compare native AVX2 and AVX-512 builds with identical masses, lattice decomposition, true residual and RHS. Include data redistribution. |
+| [Grid Python Toolkit](https://github.com/lehner/gpt/tree/e538631ca6e2b701ff1b11b34e8afbd5512e11af) | `e538631c` | Application and measurement layer. Check the compatible Grid revision independently and keep Python setup and MPI placement visible. Do not count as a second independent Grid kernel. |
 | [openQCD](https://luscher.web.cern.ch/luscher/openQCD/index.html) | 2.4.3 | Match boundary conditions, field, RHS, residual definition, threads and projection. Keep deflation setup and reuse separate. |
 | [DD-αAMG multiple RHS](https://arxiv.org/abs/2601.05816) | arXiv 2601.05816 | CPU and Arm candidate. Compare Wilson-Dirac evaluation and whole solves with matched even-odd preconditioning and budget. |
 | [QUDA](https://github.com/lattice/quda/tree/8a9f5ead73763dcb37e95d2d44422c79d84efd8b) | source 8a9f5ea, [release v1.1.0](https://github.com/lattice/quda/releases/tag/v1.1.0) | Test the tagged release and development snapshot separately. Native GPU control still missing. Measure solve and projection separately, including transfers and initialization. |
@@ -988,3 +991,15 @@ diagnostic only. Try general residual projection and independent holdouts.
 Do not change the verifier or tune to those indices. OneMKL on the original
 seven blocks, genuine ensemble, current upstream rivals, thermal evidence,
 native GPU, Arm and distributed runs are still open.
+
+## 15 December 2026 · GPU basis lookahead, host validation only
+
+[Reproduction, source hashes and device gaps](em1/GPU.md). The optional
+comparison generator overlaps the next upload with the current sink's work
+when at least three slots fit but the whole basis does not. Its four-slot
+model retains 2204 uploads for 50 batches, equal to the existing grouped
+schedule. The generated CPU ordering checks passed 178880 schedules. A
+deliberate slot alias was rejected. The original scatter and capacity tests
+passed. There is no CUDA build or native timing for this variant. Recheck
+FP64 residuals, convergence, all output bytes, memory, overlap and clocks on
+the actual device before comparison to grouped, original and QUDA.
