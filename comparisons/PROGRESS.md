@@ -1179,3 +1179,21 @@ not eliminated, at n=1216. Next target that remaining cell. Original seven
 matrices, oneMKL replay, physical i9 thermal gate, genuine ensemble, deflated
 openQCD, QUDA, native Arm/Hopper, distributed and full-configuration evidence
 remain open. No merge.
+
+
+## 15 December 2026 · Runtime AVX-512 trace kernel
+
+[Draft #19](https://github.com/oussama-lassiri/bismuth/pull/19) at
+`e416608f8ae7bfa5ddbfbaac39d604818f96b088` changes one dispatch call.
+[Build, raw timings and rejected 16x6 route](em1/TRACE_AVX512_20261215.md).
+The existing bitwise-equivalent AVX-512 8x6 kernel now handles final trace
+tiles where available; AVX2 remains the fallback. All 83 checks passed and
+n=800, n=1216, n=1300 and batch6 captures stayed byte-identical.
+
+Against #18, dense n=1300 improved 4.0% in 4/4 pairs and n=1216 improved
+2.6% in 6/8. Sparse n=800 split 2-2 with 0.15% median difference. The batch
+was noisy and gets no speed claim. OpenBLAS still won 5/6 n=1216 pairs at a
+2.4% median lead while using about 332 MiB more peak memory. A wider 16x6
+kernel lost 3/4 and is rejected. This is synthetic evidence, not an Em1 result.
+The physical i9 gate and every previously listed external evidence gap remain
+open. No merge.
