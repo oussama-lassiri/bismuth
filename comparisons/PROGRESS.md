@@ -730,3 +730,81 @@ missing. Matched openQCD 2.4.3 DFL timing, QUDA on matched GPU hardware,
 thermal telemetry, full operator configurations, native Arm/Hopper and
 distributed runs also remain open. No system setting was changed.
 
+## 15 December 2026 · Related Cross/Paired projection sharing drafted
+
+Draft [#13](https://github.com/oussama-lassiri/bismuth/pull/13) at
+`e65410f7961260b261f4708f6e236c45857116c5` is stacked on exact #12
+`38567d3621e9324a45296a5328d98fcf885c626d`. The reconstructed #12
+source blobs were matched before editing. The one-file change detects an exact
+`Cross(Hc) = +/-i * Paired(Hp)` relation, computes the Paired projection once
+through #12's established path and derives Cross with component sign/swap
+operations. Unrelated matrices use the ordinary #12 route. The final trace,
+fold and exact cancellation verifier are unchanged; no dependency, public
+signature, frozen file or vendor production linkage changed.
+
+The relation is not invented from timing data: the regenerated t16/t24 operator
+provenance independently checks `Cross + i*Paired == 0`. The source-form
+conjugate transpose produces the opposite quarter turn. The implementation
+checks the supplied matrix entries at runtime and does not assume this layout
+for arbitrary banks.
+
+A first inlined version forced four-product arithmetic for a linked pair. It
+kept the same structured output as the final design and improved the target,
+but perturbed the old unrelated n=800 control by about 2.6% in the initial
+aggregate. That implementation was discarded. The retained second attempt
+isolates relation handling from `meson_fast`; its 78 additions and two
+deletions remain within the 120-line ticket cap. 63/63 single-process release
+tests passed, including a complete related-pair projection test.
+
+Rust 1.100.1, x86-64, nine available Xeon 8573C workers, one codegen unit,
+64-byte function alignment, fresh `bench_openblas` processes and alternating
+order were used. Exact SHA-256 values:
+
+- #12 rlib:
+  `3ab9d222f76beabfc261a54719ea2a550f50728746e2f7823df82b98199c2da5`
+- #12 harness:
+  `2bab55238966260fc3d762a024ad9061939270292773f090851521a1466b1685`
+- #13 rlib:
+  `2c9e8f0415913eb6204aa336b3461df00e35a9b87ad82b138d25ef132da3dd2d`
+- #13 harness:
+  `ae4c284f6bb30e4a03481c73f66f2476e87e053aa3b4125a51bfe79d594d6f27`
+- source file:
+  #12 `64108b5d...ca3837`, #13 `57fe22c0...44c394`
+
+The closest new n=800 structured control combines saved synthetic profile
+propagators with regenerated t16/t24 operator banks. It is intentionally not
+called an Em1 input. Its propagator SHA-256 values are
+`bd40ba18...21c72` and `3671b936...d6a`; operator hashes are
+`78b65e27...c72`, `e0fdd452...b7e7`, `78b65e27...c72` and
+`1951e44b...efb7`.
+
+Four reversed-order process medians were:
+
+- #12: 442.155, 370.927, 383.982 and 373.062 ms
+- #13: 298.222, 269.699, 257.999 and 268.592 ms
+
+Every pair improved by 27.3--32.8%. Median-of-process-medians fell from
+378.522 to 269.146 ms (28.9%); arithmetic means fell from 392.532 to
+273.628 ms (30.3%). Peak RSS stayed 403.4--403.8 MiB. Parent output SHA-256
+was `2469cf72...a83d`; candidate was `5d0b883d...a564f`.
+The route changes the rounding of 245/441 entries; maximum difference from #12
+was 1.422e-14. Six independent extended-precision entries had relative errors
+at most 6.54e-15. An all-entry independent complex128 check found the same
+three near-cancellation limitations in both builds; it is supporting evidence,
+not a replacement for the missing strict original-data reference.
+
+The unrelated profile n=800, unseen n=512/n=640 and generated n=1300 controls
+kept #12 output bytes exactly, including `20ca9e39...949395` and
+`f5c51457...856c37`. Their timings changed sign with order and remain
+unresolved under the existing 5% all-ratios rule. For n=1300, seven
+process-median medians were 864.903 ms (#12) and 875.032 ms (#13), a 1.2%
+difference; no win or confirmed regression is claimed. Memory was unchanged.
+
+This is a material structured-operator development win, not an Em1 or
+competitor win. Original report-stage propagator/perambulator blocks, their
+authenticated ensemble identifier, the six-table replay, independent all-entry
+strict reference, oneMKL/OpenBLAS/BLIS isolation, accepted i9/24-thread
+binaries, thermal telemetry, CPU openQCD DFL, matched QUDA, native Arm/Hopper
+and distributed runs remain open. PR #13 is draft and must not be merged
+independently of #12.
+
