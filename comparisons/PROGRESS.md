@@ -1197,3 +1197,11 @@ was noisy and gets no speed claim. OpenBLAS still won 5/6 n=1216 pairs at a
 kernel lost 3/4 and is rejected. This is synthetic evidence, not an Em1 result.
 The physical i9 gate and every previously listed external evidence gap remain
 open. No merge.
+
+
+### n=1300 competitor correction
+
+A later six-pair #19 versus OpenBLAS replay favored OpenBLAS in all six.
+Medians were 1168.577 and 1121.444 ms, respectively, a 4.2% rival lead.
+Peak RSS was about 1052 versus 1429 MiB. This supersedes the earlier local
+n=1300 tie. Both n=1216 and n=1300 dense competitor cells remain open.

@@ -25,6 +25,12 @@ openblas,n1216,3,958.216,933.363,false
 openblas,n1216,4,937.834,923.524,false
 openblas,n1216,5,945.281,917.215,false
 openblas,n1216,6,931.229,935.284,true
+openblas,n1300,1,1244.236,1122.659,false
+openblas,n1300,2,1199.792,1107.842,false
+openblas,n1300,3,1128.100,1120.229,false
+openblas,n1300,4,1187.998,1168.254,false
+openblas,n1300,5,1149.156,1107.965,false
+openblas,n1300,6,1143.653,1124.412,false
 rejected_16x6,n1216,1,990.260,999.871,true
 rejected_16x6,n1216,2,991.967,973.137,false
 rejected_16x6,n1216,3,1175.635,1012.546,false
