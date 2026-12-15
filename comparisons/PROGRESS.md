@@ -462,3 +462,51 @@ rebuilt from its four GitHub source blobs and all 62 release tests passed.
 
 No original Em1, oneMKL, openQCD, QUDA, Arm, Hopper or distributed conclusion
 changes from these synthetic dense controls.
+
+
+## 15 December 2026 · Complex-f64 branch coverage and exact Em1-control repeats
+
+Exact source heads: #9 `2aa034cc9a73d766e7a141920dec8b03efe8418b`;
+#10 `147b780c83745359bae73c89bfcd9e1efeb54363`. Both were reconstructed
+from GitHub blobs before building. Rust 1.100.1, one codegen unit, function
+alignment 64. Rlib SHA-256: parent
+`b7b1018a3e5d2d4b782353c9bd8a2037eafc410155a0e33190b76a25098c6fdc`;
+candidate
+`f2fc36d51bafce79cdf9688b050b8a06be2998e18c4b1dc243dd234a88cd71fb`.
+
+- **Complex contract coverage.** A separate diagnostic exercised all 18
+  row/column-major and N/T/conjugate-transpose combinations with padded leading
+  dimensions and nontrivial complex alpha/beta. Candidate hashes matched #9 bit
+  for bit. Independent scalar samples stayed within 1.07e-14 absolute error on
+  the large cases.
+- **Clean one-core gains.** Four fresh reversed-order processes per revision
+  gave parent/candidate medians of 164.770/116.945 ms at 1024 cubed (29.0%
+  lower), 8.352/6.600 ms at uneven 257x509x385 C/T (21.0%), 7.333/6.420 ms
+  for row-major 1024x32x768 N/C (12.5%), and 13.133/9.995 ms at
+  128x1024x513 T/C (23.9%). Nine-worker diagnostic samples changed sign with
+  order, so no parallel general-zgemm claim is accepted.
+- **Confirmed moderate-NN gap.** Combining two independent eight-process sets
+  at 512 cubed gave 20.255 ms for #9 and 20.880 ms for #10 (3.1% slower).
+  Several neighboring moderate NN cells also lost, while every tested
+  transpose-heavy cell and NN cells from 592-640 cubed won. A narrow
+  size/shape gate was rejected because it would discard verified gains in
+  general real and complex products. The gap stays open.
+- **Official `bench_openblas` repeats.** Exact harness binaries were
+  `4f98e96340f09e019d041b238c688c1ae1592ebd5ecf6acf46d513de413297d6`
+  (parent) and
+  `3e294b73793b6fba74412a4102441acae3fd4c27b4f2a155684c4c4f6b29213b`
+  (candidate). With nine available workers and four reversed fresh processes
+  per revision, n=800 single fell 377.865 -> 332.250 ms (12.1%), the six-table
+  batch 2509.764 -> 2075.248 ms (17.3%), and generated n=1300
+  1235.840 -> 1078.024 ms (12.8%). All full captures were byte-identical:
+  `20ca9e39...949395`, `53033654...65b3fa`, and
+  `f5c51457...856c37`. Peak RSS changed by at most 0.3 MiB.
+- **Raw evidence.** Local captures and all retained diagnostic timings are
+  under `results/pr10-zgemm`, including exact build identifiers and process
+  orders. No source change followed from this run; #10 remains at `147b780`.
+
+The official repeats used recovered substituted/generated controls. They do
+not answer the original Em1 case and do not compare oneMKL. Temperature and
+throttle counters, original propagators, the accepted 24-core host, genuine
+ensemble, openQCD/deflation, QUDA, native Arm/Hopper and distributed evidence
+remain open.
