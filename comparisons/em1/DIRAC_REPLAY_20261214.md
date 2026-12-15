@@ -14,8 +14,13 @@ reproducible controls. They are not a genuine Em1 ensemble.
   `f2736cc9425793a64b160228dd1995d5d3eaef9e156f6c137e0e0b66af478421`.
 - The openQCD 2.4.3 adapter SHA-256 is
   `af990e018aca2e460ad8c188b519075aec6d9550eaea8106c99d2009747b0657`.
-- The matched deflation input SHA-256 is
+- The [deflation template](trials/openqcd-dfl-open.in) has `nsrc 16` and SHA-256
   `976baab006d14ee291407ee50083ad5ca88910e6baa7b348d5bedbb541e995a2`.
+  The actual four-source `ms4.in` used for these archived outputs has SHA-256
+  `0694aa65c354116010d509993a5256d317c45bbd38a30a929fbe8624f2f6d4ed`.
+  On 15 December a full diff found only the local directory paths and
+  `nsrc 4` changed. The run log also specifies four sources. Set the count
+  explicitly when reproducing this cell. Different local paths change the hash.
 - Field SHA-256 is
   `7711efebac1c035f0261c306aad4b69e225ff6e2c2693e54d37d0e5cbe9b9515`.
   Four-source SHA-256 is
