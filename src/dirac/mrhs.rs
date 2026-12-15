@@ -232,11 +232,6 @@ fn check_op_invariants(op: &DiracOp) {
     assert!(op.lat.fwd.len() == v && op.lat.bwd.len() == v && op.t_wrap.len() == v);
     assert!(op.links12_f32.len() == v * 4 && op.links12_f64.len() == v * 4);
     assert!(op.clover_f32.len() == v && op.clover_inv_f32.len() == v && op.clover_f64.len() == v && op.clover_inv_f64.len() == v);
-    for id in 0..v {
-        for mu in 0..4 {
-            assert!(op.lat.fwd[id][mu] < h && op.lat.bwd[id][mu] < h, "corrupt lattice neighbor index");
-        }
-    }
 }
 
 /// (q0_sp, q1_sp, pmode0, pmode1, rmode0, rmode1) for (mu, plus).
@@ -309,6 +304,7 @@ impl DiracOp {
                     for mu in 0..4 {
                         let nf = self.lat.fwd[id][mu];
                         let nb = self.lat.bwd[id][mu];
+                        assert!(nf < half && nb < half, "corrupt lattice neighbor index");
                         let sf = if (wrap & 4) != 0 || (mu == 0 && (wrap & 8) != 0) { 0.0f32 } else if mu == 0 && (wrap & 1) != 0 { 0.5f32 } else { -0.5f32 };
                         let sb = if (wrap & 4) != 0 || (mu == 0 && (wrap & 16) != 0) { 0.0f32 } else if mu == 0 && (wrap & 2) != 0 { 0.5f32 } else { -0.5f32 };
                         let uf = prep_u_f32(&self.links12_f32[id * 4 + mu], false, sf);
@@ -377,6 +373,7 @@ impl DiracOp {
                     for mu in 0..4 {
                         let nf = self.lat.fwd[id][mu];
                         let nb = self.lat.bwd[id][mu];
+                        assert!(nf < half && nb < half, "corrupt lattice neighbor index");
                         let sf = if (wrap & 4) != 0 || (mu == 0 && (wrap & 8) != 0) { 0.0f64 } else if mu == 0 && (wrap & 1) != 0 { 0.5f64 } else { -0.5f64 };
                         let sb = if (wrap & 4) != 0 || (mu == 0 && (wrap & 16) != 0) { 0.0f64 } else if mu == 0 && (wrap & 2) != 0 { 0.5f64 } else { -0.5f64 };
                         let uf = prep_u_f64(&self.links12_f64[id * 4 + mu], false, sf);
@@ -452,6 +449,7 @@ impl DiracOp {
                     let id = base_out + s;
                     let wrap = self.t_wrap[id];
                     let (fwd_s, bwd_s) = (self.lat.fwd[id], self.lat.bwd[id]);
+                    assert!(fwd_s.into_iter().chain(bwd_s).all(|n| n < half), "corrupt lattice neighbor index");
                     for mu in 0..4 {
                         let sf = if (wrap & 4) != 0 || (mu == 0 && (wrap & 8) != 0) { 0.0f32 } else if mu == 0 && (wrap & 1) != 0 { 0.5f32 } else { -0.5f32 };
                         let sb = if (wrap & 4) != 0 || (mu == 0 && (wrap & 16) != 0) { 0.0f32 } else if mu == 0 && (wrap & 2) != 0 { 0.5f32 } else { -0.5f32 };
@@ -521,6 +519,7 @@ impl DiracOp {
                     for mu in 0..4 {
                         let nf = self.lat.fwd[id][mu];
                         let nb = self.lat.bwd[id][mu];
+                        assert!(nf < half && nb < half, "corrupt lattice neighbor index");
                         let sf = if (wrap & 4) != 0 || (mu == 0 && (wrap & 8) != 0) { 0.0f32 } else if mu == 0 && (wrap & 1) != 0 { 0.5f32 } else { -0.5f32 };
                         let sb = if (wrap & 4) != 0 || (mu == 0 && (wrap & 16) != 0) { 0.0f32 } else if mu == 0 && (wrap & 2) != 0 { 0.5f32 } else { -0.5f32 };
                         let uf = prep_u_f32(&self.links12_f32[id * 4 + mu], false, sf);
@@ -600,4 +599,22 @@ fn clover_single_f32(cl: &CloverF32, x: &[f32; 24]) -> [f32; 24] {
         }
     }
     y
+}
+
+#[test]
+fn fused_hop_rejects_corrupt_live_neighbor_before_pointer_use() {
+    let lat = super::Lattice::new([2, 2, 2, 2]);
+    let gf = super::GaugeField::unit(lat.clone());
+    let mut op = DiracOp::new(&gf, -0.2, 1.769);
+    let h = lat.half;
+    op.lat.fwd[h][0] = h;
+    let (x, mut y, mut tmp) = (
+        MrhsHalf::<f32, 8>::zeros(h),
+        MrhsHalf::<f32, 8>::zeros(h),
+        MrhsHalf::<f32, 8>::zeros(h),
+    );
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        op.apply_schur_f32_w8(&x, &mut y, &mut tmp);
+    }));
+    assert!(failed.is_err());
 }
