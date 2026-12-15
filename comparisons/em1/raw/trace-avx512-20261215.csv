@@ -35,3 +35,7 @@ rejected_16x6,n1216,1,990.260,999.871,true
 rejected_16x6,n1216,2,991.967,973.137,false
 rejected_16x6,n1216,3,1175.635,1012.546,false
 rejected_16x6,n1216,4,1012.208,985.264,false
+rejected_phase_bits,n1216,1,975.601,958.476,false
+rejected_phase_bits,n1216,2,974.309,970.911,false
+rejected_phase_bits,n1216,3,968.142,939.940,false
+rejected_phase_bits,n1216,4,967.791,927.100,false
