@@ -344,3 +344,51 @@ measurements establishes an Em1 result.
   its setup/reuse and end-to-end process lifetime are unresolved. Genuine
   ensemble RHS, all 800 equations, native Arm/Hopper, QUDA and distributed
   comparisons remain open.
+## 15 December 2026 · Packed projection AVX-512 draft
+
+Exact table parent: draft #9 `2aa034cc9a73d766e7a141920dec8b03efe8418b`.
+Follow-up draft [#10](https://github.com/oussama-lassiri/bismuth/pull/10)
+at `7262d52a16bede39d15c8044166f03fbad9258b7`. Rust 1.100.1,
+Intel Xeon Platinum 8573C, nine available workers. The candidate harness
+SHA-256 was
+`b6e9a96c97658e1055c41d672b1334c5ded4e62909d8b523e4eee877c9875b76`.
+
+- **Bottleneck isolated.** On the recovered open-boundary field with four
+  pinned CPUs, the accepted W=4 Schur apply took 123.5–125.7 ms. The two
+  link/hop-only medians contributed about 98 ms; adding both clover actions
+  contributed about 25 ms. This explains why further Krylov reductions and
+  clover-copy changes did not clear the gate.
+- **Rejected f32 link expansion.** Precomputing the reconstructed SU(3) third
+  row passed all 77 release checks and preserved 52 matvecs, three restarts
+  and residuals below 1.74e-11. Two clean four-source pairs were 0.4% and
+  1.0% slower, while peak memory rose from about 5031.7 to 5092.4 MiB.
+  One apparent 8.9% win coincided with a slow parent process and is excluded.
+- **Rejected projection granularity.** Reducing the PR #9 packed projection
+  job from two 8-row panels to one kept the exact n=800 output but lost 8.1%
+  and 5.3% in reversed five-sample process medians. Do not retry GP=1; GP=3
+  was already rejected.
+- **Drafted AVX-512 projection path.** #10 adds a runtime-dispatched f64 8x6
+  AVX-512F microkernel and retains the established AVX2 fallback. Only packed
+  projection uses it; cancellation verification and the final trace path are
+  unchanged. A direct test proved AVX2/AVX-512 bitwise equality at K=1,
+  383, 384 and 385 with beta 0, 1 and -0.5. All 62 source release tests
+  passed.
+- **Correctness and memory.** Captured n=512, 640, 800, 1024 and 1300 single
+  tables and the six-table n=800 batch were byte-identical to #9. The n=800
+  hashes remained `20ca9e39…949395` and `53033654…65b3fa`. Peak memory
+  changed by at most 0.3 MiB. These parent bytes were already independently
+  checked against extended precision below 1e-12.
+- **Development timings.** One final n=800 order was 358.319 ms parent versus
+  311.947 ms candidate (12.9%). The two six-table orders were
+  2073.011/2016.331 and 2126.982/1873.360 ms parent/candidate, a 7.4%
+  aggregate improvement. Fresh single neighbor samples improved 15.3% at
+  n=512, 13.7% at n=640 and 23.1% at n=1024. Do not use these as an Em1 or
+  vendor-ranking claim.
+- **Limits and next gate.** The inputs substitute propagators and lack the
+  original Em1 provenance. The shared host became thermally unstable and
+  exposes no throttle counters; one four-core AVX2 diagnostic drifted from
+  832 to 1452 ms. Run #10, #9, the accepted report binary and correct
+  oneMKL/OpenBLAS/BLIS modes in both orders on the original 24-core gate with
+  authorized inputs, all-entry independent errors and thermal evidence.
+  Native Arm takes the unchanged fallback. GPU/QUDA, genuine ensemble,
+  full-configuration and distributed evidence remain open.
