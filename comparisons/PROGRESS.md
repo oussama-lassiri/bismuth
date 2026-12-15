@@ -510,3 +510,26 @@ not answer the original Em1 case and do not compare oneMKL. Temperature and
 throttle counters, original propagators, the accepted 24-core host, genuine
 ensemble, openQCD/deflation, QUDA, native Arm/Hopper and distributed evidence
 remain open.
+
+
+## 2026-12-15 exact cancellation repair follow-up
+
+### Accepted experiment: AVX-512 exact trace digits
+
+The exact draft #10 source was reconstructed from GitHub and all four changed blobs matched the remote hashes. Phase timing with the official `bench_openblas` harness on the recovered n=800 substitute found 441 cancellation suspects (the imaginary component of every table entry). Steady calls spent about 198–201 ms projecting operators, 21–22 ms tracing, 1–2 ms folding, and 88–90 ms in exact cancellation repair. Thus the exact repair required about 29% of the full call; it was not a harness-only cost.
+
+Draft [#11](https://github.com/oussama-lassiri/bismuth/pull/11), commit `e5ada7d0a0687d55241c94ff905da2b91ed4bcf9`, adds a runtime-dispatched AVX-512F exact trace kernel while retaining the existing AVX2 fallback. It changes only `src/complex.rs` (57 additions, one deletion) and is stacked on exact #10 head `147b780c83745359bae73c89bfcd9e1efeb54363`.
+
+Fresh reversed-process `bench_openblas` gates on the nine-worker Intel Xeon Platinum 8573C:
+
+- recovered n=800 single: parent median of four run-medians 312.50 ms; candidate 298.69 ms, 4.4% lower;
+- recovered n=800 six-table batch: 1887.63 ms versus 1772.02 ms, 6.1% lower;
+- generated n=1300: no cancellation suspect, so the new kernel was not entered. Across eight run-medians per build, medians were 940.49 and 944.65 ms (0.4% apart and order/noise dominated); no speed claim.
+
+All single, batch and n=1300 captures remained byte-identical to #10: `20ca9e39...949395`, `53033654...65b3fa`, and `f5c51457...856c37`. Peak RSS was unchanged within 0.3 MiB. All 62 source tests passed, including mixed exact tiles, cancellation restoration and the compact/full bitwise comparison.
+
+Exact build record: Rust 1.100.1 (`20ddd017`), `-O -C codegen-units=1 -C llvm-args=-align-all-functions=6`; parent harness `3e294b73...9213b`; #11 harness `544f3481...906f`; #11 rlib `31e3c0fa...efbb`.
+
+### Still open
+
+This is not an Em1 result: the authorized original propagators and full configurations are still absent. The 4525 ms versus 95.6 ms oneMKL cell is not closed; even the improved recovered control remains about 299 ms on this different host without a usable local oneMKL runtime. Thermal counters, the original i9 gate, CPU Dirac/openQCD deflation, GPU/QUDA, genuine ensemble data, native Arm/Hopper and distributed comparisons remain outstanding. Next priority is further reducing the ~199 ms projection stage without weakening exact cancellation or the established holdout gates, then rerunning #11 on the authorized BUW inputs and matched vendor stack.
