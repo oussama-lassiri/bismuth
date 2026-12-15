@@ -131,3 +131,63 @@ Private offline package SHA-256 values for this check
 
 - Bismuth-BUW-GPU-check.zip `e7c777cd9ec589baf372f9be79d2e4149fd2c4984335731453727228f2cb7250`
 - Bismuth-BUW-Em1-CPU-v2.zip `6530a707101e70cb3e80779efd1cf59af73182dc2d9ff351fad93d3c86843f40`
+
+## 15 December 2026 · Overlap basis upload with sink projection
+
+[Lookahead generator](prefetch.py) and [host checks](prefetch_check.py).
+This is a separate comparison candidate. It has not been compiled with
+nvcc here or measured on a device. The earlier SM 90 and SM 120 builds
+above apply only to their recorded revisions.
+
+The grouped design streams into a single replaceable slot. When three or more
+slots fit and the full basis does not, this variant pins the source and uses
+two alternating replaceable slots. Reverse the variable part of the scan at
+each batch boundary. That lets both last uploads serve as the first two
+variable projections of the next batch. With 48 time slices and four slots,
+50 batches still require 48 + 49 × 44 = 2204 basis uploads, 292,493,721,600
+bytes. This equals the minimum for that slot count if every batch consumes
+every slice once. The historical code uploaded 325,140,480,000 bytes.
+Neither model measures bus activity.
+
+Enqueue the next upload on a separate nonblocking stream. The next write
+waits for all previous reads of its slot, then the current gather and GEMM
+can run while that different slot is filled. The next gather waits for
+the copy. [CUDA event semantics](https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART__EVENT.html)
+bind each submitted wait to the state captured at submission. Drain both
+streams on cleanup. One or two slots and full residency use the original
+grouped schedule. The solver, precision and residual checks remain unchanged.
+
+On this CPU the extracted loop passed 178,880 schedules with immediate and
+deferred copies, all sources, 1–64 slices and every legal capacity. The existing
+scatter test passed 102,816 layouts, 16,384 capacity checks and the full
+48 × 800 × 800 coordinate test with 50 downloads. Forcing both slots to the
+same address failed the ordering test and the diagnostic header check.
+The host simulation does not establish hardware overlap, device lifetime,
+error handling, convergence, throughput or precision.
+
+Use a separate clean copy of the comparison directory for each variant.
+In the lookahead copy substitute this for the original group generation
+and diagnostics. The directory name keeps the native runner's manifest
+compatible. Keep this variant's results separate from the older grouped run.
+
+```bash
+python3 -B prefetch.py ../em/gpu/dirac_gpu.cu group_trial
+python3 -B prefetch_check.py group_trial
+python3 -B audit_gpu.py ../em/gpu/dirac_gpu.cu audit_base
+python3 -B audit_gpu.py group_trial/dirac_gpu.cu audit_group
+sha256sum group_trial/dirac_gpu.cu group_trial/schedule.hpp group_trial/projection_group.hpp audit_group/dirac_gpu.cu
+```
+
+Expected hashes in that order
+
+```text
+48a3d1e5dca485edbae3ab9b72a1f1e93ddc88de25fd8fa0d5f2483d430bc5ab
+f4a6a9f83331ae3a9d46bc2e5f86c226fec623085bf0556c75b66e91ddb3f74e
+49edab2016084921431aad420ae9883f328cf7504d80260d39ef99fadca6113e
+7406c1c2b332a540cc18a5566c78075479efde4679a8705a610e1153ff3b0e74
+```
+
+Use the native link and paired driver steps above in each clean directory.
+Check device residency, allocation fallback, transfer overlap and clocks on
+the actual device. Repeat against both the previous grouped build and
+QUDA under matched memory, solver and residual conditions before ranking.
