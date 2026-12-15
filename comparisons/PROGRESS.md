@@ -1096,3 +1096,32 @@ limit. Separate plain OpenBLAS from vendor projection and trace followed
 by Bismuth exact verification. Retain all misses on the substituted
 800 single. No original seven blocks, accepted i9, native GPU or genuine
 ensemble. All previous solver, scaling and full-configuration gaps remain.
+
+
+## 15 December 2026 · Bounded exact-cancellation passes
+
+[Draft #16](https://github.com/oussama-lassiri/bismuth/pull/16) at
+`536c76ab6ad5c47fbfc92e47e8a3ce841bb50205` stacks directly on #14.
+[Implementation, 144-process evidence, errors and memory](em1/BOUNDED_PASSES_20261215.md).
+Split active exact-product components into balanced passes when one allocation
+would exceed the unchanged 32 MiB digit bound. Keep sparse cases below one
+AVX2 register per four banks on the scalar path. The source change is 70
+additions and 7 deletions in `src/complex.rs`. All 82 available unit and
+integration checks passed. Every #16 output was byte-identical to #14 and
+every capture passed an independent 1e-12 reference.
+
+Against #14, process medians improved from 305.082 to 222.632 ms at sparse
+n=800, 6242.155 to 1271.863 ms at dense n=1216, 6658.089 to 1551.003 ms at
+dense n=1300 and 1872.590 to 1271.857 ms for the repeated six-table control.
+The last control is synthetic and repeats one table six times. It is not Em1.
+Plain OpenBLAS failed 20 sparse entries and 120 batch entries. OpenBLAS plus
+the same exact repair passed, but #16 was 1.48x faster at sparse n=800 and
+1.73x faster on the repeated batch with about 283 MiB less peak RSS. On dense
+controls plain OpenBLAS passed and remained about 22–29% faster. The correct
+hybrid also remained about 3.6% faster. Keep the overall goal open.
+
+Next table work should remove redundant bank scans or share projection data
+across exact passes without changing rounding, cancellation triggers or the
+memory bound. Original seven matrices, oneMKL replay, physical i9 thermal
+gate, genuine ensemble, deflated openQCD, QUDA, native Arm/Hopper,
+distributed and full-configuration evidence remain open. No merge.
