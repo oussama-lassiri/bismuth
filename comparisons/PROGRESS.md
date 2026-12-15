@@ -1003,3 +1003,17 @@ deliberate slot alias was rejected. The original scatter and capacity tests
 passed. There is no CUDA build or native timing for this variant. Recheck
 FP64 residuals, convergence, all output bytes, memory, overlap and clocks on
 the actual device before comparison to grouped, original and QUDA.
+
+## 15 December 2026 · Four-source Schur checks and CPU trial rejection
+
+[28 processes, hashes, rerun and rejected patches](em1/DIRAC_LANES_20261215.md).
+Stay on #8 at `16dfac88779ddaff8024406a147e4074d10f5f02` for the CPU
+solver experiments. Packing real and imaginary lanes into one AVX2 register
+won all eight exploratory pairs, then lost all four open-boundary pairs in
+the integrated build. All solves reached full residual below 2e-11. Each
+build passed 120 scalar checks. Only the preflight is proposed in
+[draft #15](https://github.com/oussama-lassiri/bismuth/pull/15).
+Draft #14 also passed four cancellation, seven Dirac and six solver integration
+tests. No hardware acceptance. Next isolate deflation setup and reuse on the
+same source bytes and track true residual by source. Keep projection
+refinement separate from the exact rounded-product guarantee.
