@@ -220,7 +220,7 @@ The review branch is based on `astra-interim` at `0267ec7`. [Original 80 compari
 - **Next.** Profile one-worker f64 general and transposed products with separate packing, arithmetic and writeback costs. Compare both exact and non-integer inputs and a fresh hidden cohort. Keep neighboring shapes, short f32 reductions and nonzero β as controls. For solves, instrument correction count and time in factorization versus residual evaluation on rotation and multiple-RHS systems. Reuse starts from different inputs and must remain separate.
 - **Unmeasured.** The original i9-14900KF, native Arm, GPU, sustained parallel callers, full preparation and memory costs, non-synthetic end-to-end tables, and many shapes, layouts and precisions remain open. Triangular solves, Cholesky, pivoting, inversion and refinement need direct external coverage beyond existing correctness tests. The larger draft still requires ticket-level review and the original acceptance process.
 
-## Competitor inventory · revision 10, 15 December 2026
+## Competitor inventory · revision 11, 15 December 2026
 
 The [triangular comparison](tri/inputs.sha256) adds in-place faer and OxiBLAS, five native matrix builds and four vector builds. Record exact versions with every experiment. Historical binaries are identified in [the original manifest](evidence/separate.sha256) and [the SYRK manifest](syrk/inputs.sha256). [Vector builds](vector/inputs.sha256) include Eigen and two dynamic OpenBLAS targets. A source revision listed below is a research reference, not evidence that the implementation ran.
 
@@ -243,6 +243,7 @@ The [triangular comparison](tri/inputs.sha256) adds in-place faer and OxiBLAS, f
 | [openQCD](https://luscher.web.cern.ch/luscher/openQCD/index.html) | 2.4.3 | Match boundary conditions, field, RHS, residual definition, threads and projection. Keep deflation setup and reuse separate. |
 | [DD-αAMG multiple RHS](https://arxiv.org/abs/2601.05816) | arXiv 2601.05816 | CPU and Arm candidate. Compare Wilson-Dirac evaluation and whole solves with matched even-odd preconditioning and budget. |
 | [QUDA](https://github.com/lattice/quda/tree/8a9f5ead73763dcb37e95d2d44422c79d84efd8b) | source 8a9f5ea, [release v1.1.0](https://github.com/lattice/quda/releases/tag/v1.1.0) | Test the tagged release and development snapshot separately. Native GPU control still missing. Measure solve and projection separately, including transfers and initialization. |
+| [ConCorD](https://arxiv.org/abs/2611.36391) | 1.0, paper 2611.36391 | Unmeasured. Test its common subexpression elimination and buffer scheduling against the full connected contraction with identical external perambulators. Pin source before timing. Include planning, device transfers and repeated configurations separately. No solver credit. |
 | [EasyDistillation](https://github.com/IHEP-LQCD/EasyDistillation/tree/f74bf7de5ebb3ae94107c147339f66c5552cf240) | source f74bf7d | Candidate end-to-end control. Verify operator convention, basis, normalization and CPU/GPU backend before timing. |
 | [ExBLAS](https://github.com/riakymch/exblas/tree/856130ebcfe906f519a623d57d1359e744e29042) | `856130eb` | Compare ExDOT on fixed rounded products and square ExGEMM where applicable. Check exact rounding and include real-component decomposition costs. No local run. |
 | [ozIMMU](https://github.com/enp1s0/ozIMMU/tree/08eea9231729d54dbfd92955f2cbfc21ec236856) | `08eea923` | Integer Tensor Core DGEMM candidate. Measure decomposition, memory, final complex recombination and exponent range. Keep emulation separate from native FP64. No GPU run. |
@@ -1060,3 +1061,21 @@ SciPy 0.3.30 took 10.04 and 9.83 ms versus #14 at 38.40 and 33.41 ms.
 Missing thermal counters preclude a verdict. Inventory revision 10
 distinguishes the older CORE2 build. Test small-pool dispatch against
 stored arithmetic. Keep all seven original inputs and the i9 gate open.
+
+## 15 December 2026 · Corrected source order, holdout scaling and v4 review
+
+[152 trial records](em1/STORED_20261215.md) from #14
+a56c9e7f6cc4b1f3ebb069223cd728d20fbb467a. Reject compact dispatch
+below four workers. It changes 343/441 outputs and adds a strict miss at
+800. Restoring the source imaginary product order fixed the discrepancy
+in the stored variant but wider panels lost other cases. Keep the two
+compensated variants out as well. [Pilot log checks](em1/precision/review.py)
+at 18248a85b7fd6abbfd1faa9a59b123c1490ed65b and [17 mutations](em1/precision/test_review.py)
+passed on each ABI. The refreshed v4 pilot hash begins 4b0281bbacf2.
+[144 more processes](em1/WIDTH_20261215.md) checked every entry on two
+new randomized controls. OpenBLAS led both repeats on one and three workers
+at 276 and 388. Six workers split at 276, favor #14 at 388. No thermal
+verdict. Inventory v11 adds ConCorD as an unmeasured planning control.
+Next check computing ordered cancellation norms with the projection that
+owns them. Original seven blocks, real ensemble, physical i9 gate,
+deflated openQCD, QUDA, Arm, Hopper and full configurations remain open.
