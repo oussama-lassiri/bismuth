@@ -548,3 +548,46 @@ All 62 source tests passed. Fresh reversed-process `bench_openblas` gates agains
 The batch host drift was large, so retain the original hardware gate; the direction nevertheless held across the candidate runs and the n=1300 control repeated cleanly. No measurable memory increase was observed. Candidate harness: `b067af12...1c97`; rlib: `8c897dc2...4e36`.
 
 The same evidence limits remain: recovered substitute inputs are not original Em1 data; there is no matched local vendor runtime or thermal telemetry, and no original i9, native Arm/Hopper, GPU/QUDA, distributed or genuine-ensemble result. Do not convert this into an Em1 or oneMKL superiority claim.
+
+## 15 December 2026 · Exact Knechtli report and harness provenance corrected
+
+This section supersedes earlier statements that commits `4c86b70`,
+`e7d156f`, `2934ee7` or the original benchmark harness were unavailable.
+The exact revisions now resolve as
+`4c86b70c92ce08159545c24aeec1f1d946e952dd` (final numerical report base),
+`e7d156fb1db2216328df3bae1c398fda2a09baa4` (report documentation) and
+`2934ee75e57a826ca81c13738778ff6cd2f94c19` (D07b cancellation verifier).
+Current draft #12 is a descendant of `4c86b70`, not a reconstructed sibling.
+
+The archived report harness is `src/bin/bench_knechtli_em1.rs` at
+`a62b6a01031b18a9c609d12f0bdd1cf24fcd830a`. Its source SHA-256 is
+`d8a5cb44986cf893973852d230b9f57ad92840454653e33fe0827ff4aad30dca`.
+It compiles unchanged against draft #12 with Rust 1.100.1 and the established
+release flags; the resulting harness SHA-256 is
+`5aa16005023769de3f1d11d34715267b167e90b343a455c3e405465291b2ccd4`
+and the linked #12 rlib is
+`8c897dc291a598c9e579d66f0b37903cc20189f91bc42831e08c372b6b1f4e36`.
+
+The exact 14 December report records the original n=800 table cell as
+4525.449 ms for Bismuth in one retained round, with 441/441 entries checked,
+while the aggregate report gives 95.6 ms for oneMKL. It also records about
+4514 ms per table for the six-table Bismuth batch and about 251.1 ms for the
+generated n=1300 Bismuth control. The original CPU reached 100 °C and
+throttled, so those timings require a thermal-controlled replay rather than
+direct comparison with the current Xeon development host.
+
+The working `bench_openblas` adaptation differs from the archived harness
+only by adding BLIS loading, post-timing result capture and a generated n=1300
+input command. Its table arithmetic, cancellation and dense checks, timing
+loop and oneMKL/OpenBLAS paths are unchanged.
+
+Recovered December archives contain checksum-matched generated gauge fields,
+regenerated operator banks and the n=1300 control, but not the seven independent
+report-stage propagator/perambulator matrix blocks. They explicitly lack a
+physical-ensemble identifier. Therefore #11/#12 results remain substituted
+controls, not an Em1 replay or a oneMKL win. Exact original table inputs,
+accepted i9/24-thread vendor binaries and thermal telemetry are still required.
+CPU Dirac versus openQCD 2.4.3 with deflation, matched QUDA, genuine ensemble
+data, full configurations, native Arm/Hopper and distributed comparisons also
+remain open.
+
