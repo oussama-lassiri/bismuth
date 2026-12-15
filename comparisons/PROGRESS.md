@@ -397,10 +397,10 @@ SHA-256 was
 ## 15 December 2026 · General packed f64 AVX-512 routing
 
 Draft [#10](https://github.com/oussama-lassiri/bismuth/pull/10) now ends at
-`24a275746415de7990c0da725a941b4c602b30c2`, still stacked on exact-table
+`147b780c83745359bae73c89bfcd9e1efeb54363`, still stacked on exact-table
 draft #9. The new focused commit routes the already bitwise-verified 8x6
 AVX-512F kernel through general packed f64 GEMM, SYRK, Gram and triangular
-cross-products. AVX2 remains the runtime fallback; f32, Arm and the meson final
+cross-products and the custom parallel tiled f64 Cholesky trailing update. AVX2 remains the runtime fallback; f32, Arm and the meson final
 trace path are unchanged.
 
 - **Correctness.** All 62 available release tests passed. Deterministic outputs
@@ -412,7 +412,7 @@ trace path are unchanged.
   and 15.065 versus 12.517 ms at 1536x384x768 (16.9% lower). After an early
   noisy apparent loss, twelve fresh reversed-order processes on
   257x1001x513 averaged 2.965 versus 2.205 ms (25.6% lower).
-- **Rejected adjacent work.** An exact 8-column projection panel lost 2.7% in
+- **Cholesky holdouts.** Four reversed process pairs at n=1024 totalled\n  12.402 ms for the parent and 9.555 ms for the candidate (23.0% lower).\n  At n=1536 they totalled 31.595 versus 24.213 ms (23.4% lower). Factor\n  hashes were bitwise identical at both sizes, and the full Cholesky cancellation\n  and rounding tests passed.\n- **Rejected adjacent work.** An exact 8-column projection panel lost 2.7% in
   the paired n=800 aggregate and was not committed. Routing only the meson
   final trace contraction through AVX-512 changed the paired aggregate by
   0.1%, below noise, and was not committed.
