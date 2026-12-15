@@ -1063,7 +1063,7 @@ fn trace_with(s: usize, t: usize, len: usize, u: &[[f64; 2]], w: &[[f64; 2]], ld
                     let (pa, pb) = (&ap[(q % sp * 3 + c) * 8 * kk..][..8 * kk], &bp[(q / sp * 3 + c) * 6 * kk..][..6 * kk]);
                     // SAFETY: AVX2/FMA detected above. pa holds 8kk and pb 6kk packed doubles (checked slices), and tile[48c..][..48] is
                     // an exclusive 8x6 block with ldc 8. k0 > 0 accumulates onto this part's earlier groups; beta 0 never reads it.
-                    unsafe { crate::ukr::bismuth_ukr_f64_8x6(kk, pa.as_ptr(), pb.as_ptr(), tile[48 * c..][..48].as_mut_ptr(), 8, 1., (k0 > 0) as u8 as f64) }
+                    unsafe { crate::ukr::bismuth_ukr_f64_8x6_auto(kk, pa.as_ptr(), pb.as_ptr(), tile[48 * c..][..48].as_mut_ptr(), 8, 1., (k0 > 0) as u8 as f64) }
                 } }
             }
             for v in tiles.iter_mut() { for e in 0..48 { // this part's planes (p1, p2, p3) join the (re, im) sums, +0 before the first
