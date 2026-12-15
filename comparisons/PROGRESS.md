@@ -808,3 +808,53 @@ binaries, thermal telemetry, CPU openQCD DFL, matched QUDA, native Arm/Hopper
 and distributed runs remain open. PR #13 is draft and must not be merged
 independently of #12.
 
+
+
+## 15 December 2026 · Related-operator six-table control passes
+
+Draft [#13](https://github.com/oussama-lassiri/bismuth/pull/13) remains at
+`e65410f7961260b261f4708f6e236c45857116c5`, stacked on #12
+`38567d3621e9324a45296a5328d98fcf885c626d`. No overlapping source commit
+appeared before this run. Exact `src/complex.rs` SHA-256 values were again
+matched: #12 `64108b5d...ca3837`, #13 `57fe22c0...44c394`. The branch
+sources were reconstructed from GitHub, built with Rust 1.100.1, one codegen
+unit and 64-byte function alignment, and the 63-test candidate suite passed.
+
+The missing six-table development control was exercised with six recovered
+substituted F/R pairs and the regenerated t19--t24 sink/t16 source operator
+banks. This is a structured synthetic mix, not the original Em1 dataset. Each
+fresh process computed and captured all 2,646 complex entries. Four alternating
+pairs with two timed calls per process produced:
+
+- #12: 2151.671, 2441.199, 2132.002, 2125.202 ms
+- #13: 1756.136, 1524.030, 1534.754, 1485.799 ms
+- pairwise reductions: 18.4%, 37.6%, 28.0%, 30.1%
+- median-of-process-medians: 2141.837 -> 1529.392 ms (28.6% lower)
+- arithmetic mean: 2212.519 -> 1575.180 ms (28.8% lower)
+- peak RSS: 845.3--845.5 MiB for both revisions
+
+Every process reproduced stable output hashes: #12
+`e0c6a92d...09711`, #13 `fc218849...6898`. Relation derivation changed
+1,470/2,646 rounded entries; the maximum #12/#13 absolute difference was
+2.846e-14 and the maximum difference scaled by `max(|#12|,1)` was
+1.437e-14. An independent dense complex128 reference checked all 2,646 entries:
+neither build had an entry above the existing 1e-12 scaled-error gate, and the
+worst table error was 3.015e-14. Thirteen selected entries per table, including
+the largest changed entries, were also checked using NumPy extended complex
+arithmetic. Both builds had zero failures; #13's worst scaled error was
+1.310e-14. The ordinary unrelated six-table control remained byte-identical
+between revisions at `53033654...65b3fa`; its one-process timing was noisy
+and is not ranked.
+
+This run's harness source SHA-256 was `fab17b3c...58488`; exact linked #12
+and #13 executable hashes were `46acf26d...65b1` and
+`d4dc6ebd...fa2fad`. The Xeon 8573C host exposed no thermal/throttle
+counters, so hardware acceptance remains blocked. No system setting changed.
+
+**Decision:** keep #13 as a draft. The general six-table structured win now has
+repeatable timing, all-output capture and independent accuracy support. It is
+still not an Em1 or competitor result. The original seven report-stage
+propagator/perambulator blocks and authenticated ensemble identity remain
+missing. The 4525 ms versus 95.6 ms oneMKL cell, original-i9 thermal gate,
+matched openQCD 2.4.3 DFL, QUDA, full configurations, native Arm/Hopper and
+distributed evidence remain open. Do not merge #13 independently of #12.
