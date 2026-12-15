@@ -714,6 +714,44 @@ fn zgemm4m(ta: bool, tb: bool, m: usize, n: usize, k: usize, alpha: f64, a: &[[f
     crate::gemm_f64(Layout::ColMajor, ta_r, tb_r, m, n, k, alpha, &ai, la, &br, lb, 1., &mut ci, m);
     for j in 0..n { for i in 0..m { c[j * ldc + i] = [cr[j * m + i], ci[j * m + i]] } }
 }
+/// Two adjacent 8x6 packed products with shared B broadcasts. Each output
+/// lane traverses K in the same order as two independent 8x6 calls.
+///
+/// # Safety
+/// AVX-512F+FMA. Each A panel holds 8*K doubles, B holds 6*K, and each
+/// destination exposes an 8x6 column-major tile with the supplied stride.
+#[inline(never)]
+#[target_feature(enable = "avx512f,fma")]
+unsafe fn meson_ukr_f64_16x6(k: usize, a0: *const f64, a1: *const f64, b: *const f64,
+                             c0: *mut f64, c1: *mut f64, ldc: usize, beta: f64) {
+    use core::arch::x86_64::*;
+    let (mut x, mut y) = ([_mm512_setzero_pd(); 6], [_mm512_setzero_pd(); 6]);
+    for p in 0..k {
+        // SAFETY: the caller provides two packed 8-row panels and six B
+        // scalars for every K step.
+        unsafe {
+            let (u, v) = (_mm512_loadu_pd(a0.add(8*p)), _mm512_loadu_pd(a1.add(8*p)));
+            for j in 0..6 {
+                let w = _mm512_set1_pd(*b.add(6*p+j));
+                x[j] = _mm512_fmadd_pd(u,w,x[j]);
+                y[j] = _mm512_fmadd_pd(v,w,y[j]);
+            }
+        }
+    }
+    for j in 0..6 {
+        // SAFETY: both destination columns contain eight writable doubles;
+        // beta zero deliberately does not read their previous values.
+        unsafe {
+            let (u, v) = (c0.add(j*ldc), c1.add(j*ldc));
+            if beta == 0. {
+                _mm512_storeu_pd(u,x[j]); _mm512_storeu_pd(v,y[j]);
+            } else {
+                _mm512_storeu_pd(u,_mm512_add_pd(x[j],_mm512_loadu_pd(u)));
+                _mm512_storeu_pd(v,_mm512_add_pd(y[j],_mm512_loadu_pd(v)));
+            }
+        }
+    }
+}
 /// Pack one bank at a time in batches of up to NB non-diagonal operators.
 /// For each depth slab of up to KS and each column slab, share the two
 /// packed propagator halves across the batch. Each job packs up to GP
@@ -805,14 +843,20 @@ fn meson_fast(h: usize, n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], 
                         let (src, a) = if cross { (1 - blk, if blk == 0 { 1. } else { -1. }) } else { (blk, 1.) };
                         let b = &bp[src * spn * 18 * ks..];
                         for jp in 0..spn {
-                            for p in 0..3 { for x in 0..rows { for k0 in (0..ks).step_by(kg) {
-                                let kk = kg.min(ks - k0);
-                                let (pa, pb) = (&ap[(x * 3 + p) * 8 * ks + 8 * k0..][..8 * kk], &b[(jp * 3 + p) * 6 * ks + 6 * k0..][..6 * kk]);
-                                let t = &mut tile[(x * 3 + p) * 48..][..48];
-                                // SAFETY: AVX2/FMA detected by the caller. pa holds 8kk and pb 6kk doubles (checked slices), t is an
-                                // exclusive 8x6 block with ldc 8. k0 > 0 accumulates onto the first group; beta 0 never reads it.
-                                unsafe { crate::ukr::bismuth_ukr_f64_8x6_auto(kk, pa.as_ptr(), pb.as_ptr(), t.as_mut_ptr(), 8, 1., (k0 > 0) as u8 as f64) }
-                            } } }
+                            for p in 0..3 { for k0 in (0..ks).step_by(kg) {
+                                let (kk, pb) = (kg.min(ks - k0), &b[(jp * 3 + p) * 6 * ks + 6 * k0..]);
+                                if rows == 2 && is_x86_feature_detected!("avx512f") {
+                                    let (lo, hi) = tile.split_at_mut(144);
+                                    let (pa0, pa1) = (&ap[p * 8 * ks + 8 * k0..], &ap[(3 + p) * 8 * ks + 8 * k0..]);
+                                    // SAFETY: both A panels have 8*kk entries, B has 6*kk, and the two disjoint tiles are 8x6.
+                                    unsafe { meson_ukr_f64_16x6(kk,pa0.as_ptr(),pa1.as_ptr(),pb.as_ptr(),lo[p*48..].as_mut_ptr(),hi[p*48..].as_mut_ptr(),8,(k0>0) as u8 as f64) }
+                                } else { for x in 0..rows {
+                                    let pa = &ap[(x * 3 + p) * 8 * ks + 8 * k0..];
+                                    let t = &mut tile[(x * 3 + p) * 48..][..48];
+                                    // SAFETY: AVX2/FMA detected by the caller; panels and destination tile have the required bounds.
+                                    unsafe { crate::ukr::bismuth_ukr_f64_8x6_auto(kk,pa.as_ptr(),pb.as_ptr(),t.as_mut_ptr(),8,1.,(k0>0) as u8 as f64) }
+                                } }
+                            } }
                             let cw = 6.min(w - 6 * jp); // the last panel of a slab can hold fewer than 6 real columns
                             for (x, v) in tile.chunks_exact(144).enumerate().take(rows) {
                                 let mr = 8.min(m_g - 8 * x);
