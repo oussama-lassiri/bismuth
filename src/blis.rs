@@ -1,5 +1,5 @@
 //! BLIS 5-loop driver (SPEC.md section 6), generic over f64/f32: packs A and B, feeds one MR x NR micro-kernel tile at a time.
-use crate::ukr::{bismuth_ukr_f32_16x3, bismuth_ukr_f32_16x4_direct, bismuth_ukr_f32_16x6, bismuth_ukr_f32_16x6_direct, bismuth_ukr_f32_8x6, bismuth_ukr_f64_4x6, bismuth_ukr_f64_8x3, bismuth_ukr_f64_8x4_direct, bismuth_ukr_f64_8x6, bismuth_ukr_f64_8x6_direct};
+use crate::ukr::{bismuth_ukr_f32_16x3, bismuth_ukr_f32_16x4_direct, bismuth_ukr_f32_16x6, bismuth_ukr_f32_16x6_direct, bismuth_ukr_f32_8x6, bismuth_ukr_f64_4x6, bismuth_ukr_f64_8x3, bismuth_ukr_f64_8x4_direct, bismuth_ukr_f64_8x6_auto, bismuth_ukr_f64_8x6_direct};
 type Ukr<T> = unsafe fn(usize, *const T, *const T, *mut T, usize, T, T);
 /// Dispatches a partial/edge packed tile to half-height (MR/2 x 6), half-width (MR x 3), or full MR x NR kernel.
 /// # Safety: AVX2+FMA; `ap`/`bp` hold `MR*kc`/`NR*kc`, `dst` covers disjoint `mr x nr` at `ldc` (`beta==0`: C not read).
@@ -200,7 +200,7 @@ pub fn gemm_f32(ta: bool, tb: bool, m: usize, n: usize, k: usize, alpha: f32, a:
 #[allow(clippy::too_many_arguments)]
 fn avx2_f64(ta: bool, tb: bool, m: usize, n: usize, k: usize, alpha: f64, a: &[f64], lda: usize,
             b: &[f64], ldb: usize, beta: f64, c: &mut [f64], ldc: usize) {
-    gemm::<f64, 8, 6, 384>(f64::mul_add, (bismuth_ukr_f64_8x6, bismuth_ukr_f64_4x6, bismuth_ukr_f64_8x3), bismuth_ukr_f64_8x4_direct::<false>, bismuth_ukr_f64_8x4_direct::<true>, bismuth_ukr_f64_8x6_direct, &BUF64, &SHB64, None, None, ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
+    gemm::<f64, 8, 6, 384>(f64::mul_add, (bismuth_ukr_f64_8x6_auto, bismuth_ukr_f64_4x6, bismuth_ukr_f64_8x3), bismuth_ukr_f64_8x4_direct::<false>, bismuth_ukr_f64_8x4_direct::<true>, bismuth_ukr_f64_8x6_direct, &BUF64, &SHB64, None, None, ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
 }
 /// AVX2+FMA f32 backend: 16x6 packed, 16x4 direct (+prefetch), 16x6 direct. Only [`ops`] selects it, after detection.
 #[allow(clippy::too_many_arguments)]
@@ -256,7 +256,7 @@ unsafe fn bismuth_ukr_f32_32x3_update(k: usize, a: *const f32, lda: usize, b: *c
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn syrk_f64(lower: bool, tr: bool, n: usize, k: usize, alpha: f64, a: &[f64], lda: usize, beta: f64, c: &mut [f64], ldc: usize) -> bool {
     if !syrk_ok(n, k, alpha == 0.0, beta != 0.0) { return false; }
-    gemm::<f64, 8, 6, 384>(f64::mul_add, (bismuth_ukr_f64_8x6, bismuth_ukr_f64_4x6, bismuth_ukr_f64_8x3), bismuth_ukr_f64_8x4_direct::<false>, bismuth_ukr_f64_8x4_direct::<true>, bismuth_ukr_f64_8x6_direct, &BUF64, &SHB64, Some(lower), None, tr, !tr, n, n, k, alpha, a, lda, a, lda, beta, c, ldc);
+    gemm::<f64, 8, 6, 384>(f64::mul_add, (bismuth_ukr_f64_8x6_auto, bismuth_ukr_f64_4x6, bismuth_ukr_f64_8x3), bismuth_ukr_f64_8x4_direct::<false>, bismuth_ukr_f64_8x4_direct::<true>, bismuth_ukr_f64_8x6_direct, &BUF64, &SHB64, Some(lower), None, tr, !tr, n, n, k, alpha, a, lda, a, lda, beta, c, ldc);
     true
 }
 /// Single-precision [`syrk_f64`].
@@ -813,7 +813,7 @@ pub(crate) fn upper_f64(layout: crate::Layout, ta: crate::Transpose, tb: crate::
     if !std::ptr::eq(ops(), &AVX2_FMA) {
         return crate::gemm_f64(layout, ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
     }
-    drive::<f64, 8, 6, 384>(f64::mul_add, (bismuth_ukr_f64_8x6, bismuth_ukr_f64_4x6, bismuth_ukr_f64_8x3), bismuth_ukr_f64_8x4_direct::<false>, bismuth_ukr_f64_8x4_direct::<true>, bismuth_ukr_f64_8x6_direct, &BUF64, &SHB64, None, Some(Cut::UpperRight),
+    drive::<f64, 8, 6, 384>(f64::mul_add, (bismuth_ukr_f64_8x6_auto, bismuth_ukr_f64_4x6, bismuth_ukr_f64_8x3), bismuth_ukr_f64_8x4_direct::<false>, bismuth_ukr_f64_8x4_direct::<true>, bismuth_ukr_f64_8x6_direct, &BUF64, &SHB64, None, Some(Cut::UpperRight),
         false, false, m, n, k, 1., a, lda, b, ldb, 0., c, ldc);
 }
 /// W is a dense n by n array, explicitly zero above its lower triangle.
@@ -821,7 +821,7 @@ pub(crate) fn upper_f64(layout: crate::Layout, ta: crate::Transpose, tb: crate::
 pub(crate) fn gram_f64(lower: bool, n: usize, w: &[f64], c: &mut [f64], ldc: usize) -> bool {
     assert!(n>0 && w.len()/n >= n && ldc >= n && c.len() >= n && (c.len()-n)/ldc >= n-1);
     if !std::ptr::eq(ops(), &AVX2_FMA) { return false }
-    gemm::<f64, 8, 6, 384>(f64::mul_add, (bismuth_ukr_f64_8x6, bismuth_ukr_f64_4x6, bismuth_ukr_f64_8x3), bismuth_ukr_f64_8x4_direct::<false>, bismuth_ukr_f64_8x4_direct::<true>, bismuth_ukr_f64_8x6_direct, &BUF64, &SHB64, Some(lower), Some(false),
+    gemm::<f64, 8, 6, 384>(f64::mul_add, (bismuth_ukr_f64_8x6_auto, bismuth_ukr_f64_4x6, bismuth_ukr_f64_8x3), bismuth_ukr_f64_8x4_direct::<false>, bismuth_ukr_f64_8x4_direct::<true>, bismuth_ukr_f64_8x6_direct, &BUF64, &SHB64, Some(lower), Some(false),
         true, false, n, n, n, 1., w, n, w, n, 0., c, ldc);
     true
 }
@@ -836,7 +836,7 @@ pub(crate) fn gram_f32(lower: bool, n: usize, w: &[f32], c: &mut [f32], ldc: usi
 /// The caller checks scaling and provides lower W or transposed storage for L.
 pub(crate) fn cross_f64(l: bool, n1: usize, n2: usize, a: &[f64], lda: usize, w: &mut [f64], ldw: usize) {
     cross(l,n1,n2,a,lda,w,ldw,|left,ta,m,n,k,alpha,a,lda,b,ldb,c,ldc| {
-        gemm::<f64, 8, 6, 384>(f64::mul_add, (bismuth_ukr_f64_8x6, bismuth_ukr_f64_4x6, bismuth_ukr_f64_8x3), bismuth_ukr_f64_8x4_direct::<false>, bismuth_ukr_f64_8x4_direct::<true>, bismuth_ukr_f64_8x6_direct, &BUF64, &SHB64, None, Some(left),
+        gemm::<f64, 8, 6, 384>(f64::mul_add, (bismuth_ukr_f64_8x6_auto, bismuth_ukr_f64_4x6, bismuth_ukr_f64_8x3), bismuth_ukr_f64_8x4_direct::<false>, bismuth_ukr_f64_8x4_direct::<true>, bismuth_ukr_f64_8x6_direct, &BUF64, &SHB64, None, Some(left),
             ta, false, m, n, k, alpha, a, lda, b, ldb, 0., c, ldc);
     });
 }
