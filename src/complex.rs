@@ -887,12 +887,8 @@ fn quarter_turn_relation(a: &[[f64; 2]], b: &[[f64; 2]]) -> i8 {
     else if a.iter().zip(b).all(|(&x, &y)| x == quarter_turn(y, -1)) { -1 }
     else { 0 }
 }
-/// Share a Paired projection with a Cross operator whose dense block is
-/// exactly +/-i times it. Returns None for unrelated banks, leaving the
-/// established meson_fast code and arithmetic untouched.
-fn meson_fast_related(h: usize, n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forward: &[[f64; 2]], reverse: &[[f64; 2]],
-                      ops: &mut [[f64; 2]]) -> Option<bool> {
-    use MesonOp::{Cross, Diagonal, Paired};
+fn quarter_links(sink: &[MesonOp<'_>], source: &[MesonOp<'_>]) -> Vec<(bool, usize, usize, i8)> {
+    use MesonOp::{Cross, Paired};
     let s = sink.len();
     let mut links = vec![];
     for (base, bank) in [(0, sink), (s, source)] {
@@ -904,6 +900,15 @@ fn meson_fast_related(h: usize, n: usize, sink: &[MesonOp<'_>], source: &[MesonO
             } }
         } }
     }
+    links
+}
+/// Share a Paired projection with a Cross operator whose dense block is
+/// exactly +/-i times it. Returns None for unrelated banks, leaving the
+/// established meson_fast code and arithmetic untouched.
+fn meson_fast_related(h: usize, n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forward: &[[f64; 2]], reverse: &[[f64; 2]],
+                      ops: &mut [[f64; 2]]) -> Option<bool> {
+    use MesonOp::Diagonal;
+    let (s, links) = (sink.len(), quarter_links(sink, source));
     if links.is_empty() { return None }
     let (mut ss, mut tt) = (sink.to_vec(), source.to_vec());
     for &(_, q, _, _) in &links {
@@ -938,7 +943,25 @@ fn meson_fast_related(h: usize, n: usize, sink: &[MesonOp<'_>], source: &[MesonO
 fn meson_trace(s: usize, t: usize, len: usize, u: &[[f64; 2]], w: &[[f64; 2]], ld: usize, p: &mut [[f64; 2]]) -> bool {
     trace_with(s, t, len, u, w, ld, p, None, None)
 }
-struct Lead<'a, 'b> { n: usize, c0: usize, sink: &'a [MesonOp<'b>], source: &'a [MesonOp<'b>], forward: &'a [[f64; 2]], reverse: &'a [[f64; 2]] }
+// Dense slots are in sink then source order. A nonzero turn names a virtual
+// Cross block. Swap halves exactly as in meson_fast_related, even when a
+// trace panel starts mid-half or crosses multiple half boundaries.
+fn dense_lane<'a>(n: usize, sunk: bool, (slot, turn): (usize, i8), start: usize,
+                  ops: &'a [[f64; 2]], dst: &'a mut [[f64; 2]]) -> &'a [[f64; 2]] {
+    let a = &ops[slot*n*n..][..n*n];
+    if turn == 0 { return &a[start..][..dst.len()] }
+    let half = if sunk { n/2 } else { n*n/2 };
+    let mut pos = 0;
+    while pos < dst.len() {
+        let x = start + pos;
+        let size = (half - x%half).min(dst.len()-pos);
+        let (from, sign) = if x/half%2 == 0 { (x+half,turn) } else { (x-half,-turn) };
+        for (y, &z) in dst[pos..pos+size].iter_mut().zip(&a[from..from+size]) { *y = quarter_turn(z, sign) }
+        pos += size;
+    }
+    dst
+}
+struct Lead<'a, 'b> { slots: &'a [(usize, i8)], n: usize, c0: usize, sink: &'a [MesonOp<'b>], source: &'a [MesonOp<'b>], forward: &'a [[f64; 2]], reverse: &'a [[f64; 2]] }
 /// Fills lane `k` of `dg` (384 apart) with trace entries `xs..xs + kk` of the block `ops[k]` stores on the dense path, the same
 /// products: `U = d[x % n] F[x]` (`sunk`), `W = d[x / n] R[x % n * n + x / n]`. Runs down one column at a time, one division per call.
 fn diag_lanes(sunk: bool, ops: &[MesonOp<'_>], m: &[[f64; 2]], n: usize, xs: usize, kk: usize, dg: &mut [[f64; 2]]) {
@@ -976,8 +999,15 @@ fn trace_with(s: usize, t: usize, len: usize, u: &[[f64; 2]], w: &[[f64; 2]], ld
                 let (kk, x0) = (kg.min(kp - k0), part + k0);
                 for (q, pan) in bp[..18 * kk * tp].chunks_mut(18 * kk).enumerate() { // panel q, plane c, (l, j) at 6 * (c * kk + l) + j
                     if let Some(e) = lead.filter(|_| 6 * q < dt) { diag_lanes(false, &e.source[6 * q..dt.min(6 * q + 6)], e.reverse, e.n, e.c0 + x0, kk, dg) }
-                    let ln: [&[[f64; 2]]; 6] = std::array::from_fn(|j| if 6 * q + j < dt { &dg[384 * j..][..kk] }
-                        else if 6 * q + j < t { &w[x0 + ld * (6 * q + j - dt)..][..kk] } else { &Z[..kk] });
+                    let mut lanes = dg.chunks_mut(384);
+                    let ln: [&[[f64; 2]]; 6] = std::array::from_fn(|j| {
+                        let p = 6 * q + j;
+                        if let Some(e) = lead {
+                            let tmp = &mut lanes.next().unwrap()[..kk];
+                            if p < dt { tmp } else if p >= t { &Z[..kk] }
+                            else { dense_lane(e.n, false, e.slots[s - ds + p - dt], e.c0 + x0, w, tmp) }
+                        } else if p < t { &w[x0 + ld * p..][..kk] } else { &Z[..kk] }
+                    });
                     let (re, rest) = pan.as_chunks_mut::<6>().0.split_at_mut(kk);
                     let (im, sum) = rest.split_at_mut(kk);
                     for (l, ((re, im), sum)) in re.iter_mut().zip(&mut *im).zip(sum).enumerate() {
@@ -994,8 +1024,15 @@ fn trace_with(s: usize, t: usize, len: usize, u: &[[f64; 2]], w: &[[f64; 2]], ld
                 }
                 for (q, pan) in ap[..24 * kk * sp].chunks_mut(24 * kk).enumerate() { // panel q, plane c, (l, i) at 8 * (c * kk + l) + i
                     if let Some(e) = lead.filter(|_| 8 * q < ds) { diag_lanes(true, &e.sink[8 * q..ds.min(8 * q + 8)], e.forward, e.n, e.c0 + x0, kk, dg) }
-                    let ln: [&[[f64; 2]]; 8] = std::array::from_fn(|i| if 8 * q + i < ds { &dg[384 * i..][..kk] }
-                        else if 8 * q + i < s { &u[x0 + ld * (8 * q + i - ds)..][..kk] } else { &Z[..kk] });
+                    let mut lanes = dg.chunks_mut(384);
+                    let ln: [&[[f64; 2]]; 8] = std::array::from_fn(|i| {
+                        let p = 8 * q + i;
+                        if let Some(e) = lead {
+                            let tmp = &mut lanes.next().unwrap()[..kk];
+                            if p < ds { tmp } else if p >= s { &Z[..kk] }
+                            else { dense_lane(e.n, true, e.slots[p - ds], e.c0 + x0, u, tmp) }
+                        } else if p < s { &u[x0 + ld * p..][..kk] } else { &Z[..kk] }
+                    });
                     let (re, rest) = pan.as_chunks_mut::<8>().0.split_at_mut(kk);
                     let (im, sum) = rest.split_at_mut(kk);
                     for (l, ((re, im), sum)) in re.iter_mut().zip(&mut *im).zip(sum).enumerate() {
@@ -1122,7 +1159,7 @@ pub fn meson_correlators(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>],
     let norms: Vec<[f64; 4]> = ops.chunks(nn).map(|b| b.iter().fold([0.; 4], |mut m, &[r, i]| {
         let (ar, ai) = (r.abs(), i.abs()); m[0] += ar; m[1] = fmax(m[1], ar); m[2] += ai; m[3] = fmax(m[3], ai); m
     })).collect();
-    verify_cancelled(n, sink, source, forward, reverse, ops, 0, 0, &norms, out);
+    verify_cancelled(n, sink, source, forward, reverse, ops, &[], 0, 0, &norms, out);
 }
 const TRACE_TILE: usize = 768; // 1536 products, each digit contribution <= 2^52 in magnitude
 fn trace_bounds(a: &[[f64; 2]]) -> (i32,i32) {
@@ -1292,7 +1329,7 @@ fn mixed_trace_tiles_match_original_products() {
     let f = &ops[nn..2*nn];
     let r = &ops[3*nn..];
     let mut out = [[-0.,0.];9];
-    verify_cancelled(n,&bank,&bank,f,r,&ops,1,1,&[[1e12;4];6],&mut out);
+    verify_cancelled(n,&bank,&bank,f,r,&ops,&[],1,1,&[[1e12;4];6],&mut out);
     for (x,o) in out.iter().enumerate() {
         let (i,j) = (x%3,x/3);
         for k in 0..2 {
@@ -1312,7 +1349,7 @@ fn mixed_trace_tiles_match_original_products() {
 /// over the 4M-safe `U_i, W_j` (on-the-fly for leading compact `Diagonal` ops, stored in `ops` for all others).
 #[allow(clippy::too_many_arguments)]
 fn verify_cancelled(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forward: &[[f64; 2]], reverse: &[[f64; 2]],
-                    ops: &[[f64; 2]], ds: usize, dt: usize, norms: &[[f64; 4]], out: &mut [[f64; 2]]) {
+                    ops: &[[f64; 2]], slots: &[(usize, i8)], ds: usize, dt: usize, norms: &[[f64; 4]], out: &mut [[f64; 2]]) {
     let (s, nn) = (sink.len(), n * n);
     let get = |sunk: bool, idx: usize, col: usize, row: usize| -> [f64; 2] {
         let k = col*n+row;
@@ -1321,7 +1358,8 @@ fn verify_cancelled(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forw
             let MesonOp::Diagonal(d) = op else { unreachable!() };
             let (x, w) = if sunk { (forward[k], d[row]) } else { (reverse[row*n+col], d[col]) };
             [w * x[0], w * x[1]]
-        } else { ops[(base + idx - lead) * nn + k] }
+        } else if slots.is_empty() { ops[(base + idx - lead) * nn + k] }
+        else { dense_lane(n, sunk, slots[base + idx - lead], k, ops, &mut [[0.;2]])[0] }
     };
     // Decide from the unmodified table. Number only components that need an
     // exact result. Small, sparse or unusually large banks can still stream.
@@ -1372,12 +1410,19 @@ fn verify_cancelled(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forw
                     *v = get(p < ds, idx, r/n, r%n);
                 }
             }
+            let mut turns = vec![[0.; 2]; slots.iter().filter(|v| v.1 != 0).count()*len];
+            let mut buffers = turns.chunks_mut(len);
+            let mut virtuals = [&[][..]; 64];
+            for (p, &slot) in slots.iter().enumerate() {
+                if slot.1 != 0 { virtuals[p] = dense_lane(n, p < s-ds, slot, start, ops, buffers.next().unwrap()) }
+            }
             let block = |p: usize| {
                 if p < ds { &diag[p*len..][..len] }
                 else if (s..s+dt).contains(&p) { &diag[(ds+p-s)*len..][..len] }
                 else {
                     let offset = if p < s { p-ds } else { p-ds-dt };
-                    &ops[offset*nn+start..][..len]
+                    let (idx, turn) = slots.get(offset).copied().unwrap_or((offset, 0));
+                    if turn != 0 { virtuals[offset] } else { &ops[idx*nn+start..][..len] }
                 }
             };
             let mut bounds = [(0,0); 64];
@@ -1461,21 +1506,30 @@ fn meson_compact(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forward
     let (nn, s, t, ds, dt) = (n * n, sink.len(), source.len(), lead(sink), lead(source));
     if !((8..=32).contains(&s) && (8..=32).contains(&t) && (1..=8).contains(&ds) && (1..=8).contains(&dt) && ds < s && dt < t
         && !sink[ds..].iter().chain(&source[dt..]).any(|op| matches!(op, Diagonal(_)))) { return false }
-    let (ops, pairs, declined, norms) = ((s - ds + t - dt) * nn, s * t, AtomicBool::new(false), Mutex::new(vec![[0.; 4]; s + t]));
+    let (a,b) = (&sink[ds..], &source[dt..]);
+    let links = quarter_links(a,b);
+    let mut slots = vec![(0, 0); a.len()+b.len()];
+    let mut packed = Vec::with_capacity(slots.len()-links.len());
+    for (p, &op) in a.iter().chain(b).enumerate() {
+        if links.iter().any(|&(_,q,_,_)| q == p) { continue }
+        slots[p].0 = packed.len();
+        packed.push(op);
+    }
+    let split = a.len() - links.iter().filter(|v| v.0).count();
+    for (_,q,r,turn) in links { slots[q] = (slots[r].0, turn) }
+    let (ops, pairs, declined, norms) = (packed.len() * nn, s * t, AtomicBool::new(false), Mutex::new(vec![[0.; 4]; s + t]));
     let need = ops + nn.div_ceil(CHUNK) * pairs; // below the checked dense size
     grow_meson(work, need);
     let (ops, parts) = work[..need].split_at_mut(ops);
-    if !meson_fast_related(n / 2, n, &sink[ds..], &source[dt..], forward, reverse, ops)
-        .unwrap_or_else(|| meson_fast(n / 2, n, &sink[ds..], &source[dt..], forward, reverse, ops)) { return false }
-    let (u, w) = (&*ops).split_at((s - ds) * nn);
+    if !meson_fast(n / 2, n, &packed[..split], &packed[split..], forward, reverse, ops) { return false }
     each(true, parts.chunks_mut(pairs), |q, p| {
         let c0 = q * CHUNK;
-        let e = Lead { n, c0, sink: &sink[..ds], source: &source[..dt], forward, reverse };
-        if !trace_with(s, t, CHUNK.min(nn - c0), &u[c0..], &w[c0..], nn, p, Some(&e), Some(&norms)) { declined.store(true, Relaxed) }
+        let e = Lead { slots: &slots, n, c0, sink: &sink[..ds], source: &source[..dt], forward, reverse };
+        if !trace_with(s, t, CHUNK.min(nn - c0), ops, ops, nn, p, Some(&e), Some(&norms)) { declined.store(true, Relaxed) }
     });
     if declined.into_inner() { return false } // joined above: the caller reruns the stored path
     fold(parts, out);
-    verify_cancelled(n, sink, source, forward, reverse, ops, ds, dt, &norms.into_inner().unwrap(), out);
+    verify_cancelled(n, sink, source, forward, reverse, ops, &slots, ds, dt, &norms.into_inner().unwrap(), out);
     true
 }
 
@@ -1902,6 +1956,23 @@ fn meson_trace_matches_zgemm_bitwise() {
         zgemm(ColMajor, Trans, NoTrans, 8, 8, CHUNK.min(nn - c0), [1., 0.], &uw[c0..], nn, &uw[8 * nn + c0..], nn, [0.; 2], &mut want, 8);
         assert!(same(p, &want), "chunk {q}");
     });
+}
+#[test]
+fn compact_related_matches_stored_cancellation() {
+    use MesonOp::{Cross, Diagonal, Paired};
+    if !(is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")) { return }
+    let (n, h) = (130, 65); // odd half, multiple swaps per panel, short final chunk
+    let (d, p, c, f) = ([1.; 130], vec![[1., 1.]; h*h], vec![[-1., 1.]; h*h], vec![[1., 0.]; n*n]);
+    let mut ops = [Diagonal(&d); 8];
+    ops[6] = Paired(&p);
+    ops[7] = Cross(&c);
+    let mut scratch = vec![];
+    let mut got = [[0.; 2]; 64];
+    assert!(meson_compact(n, &ops, &ops, &f, &f, &mut scratch, &mut got));
+    assert_eq!(scratch.len(), 2*n*n + (n*n).div_ceil(CHUNK)*64);
+    let want = Mutex::new([[0.; 2]; 64]);
+    crate::pool::run(1, &|| meson_correlators(n, &ops, &ops, &f, &f, &mut vec![], &mut *want.lock().unwrap()));
+    assert_eq!(got.map(|v| v.map(f64::to_bits)), want.into_inner().unwrap().map(|v| v.map(f64::to_bits)));
 }
 #[test]
 fn meson_compact_matches_stored_path_bitwise() {
