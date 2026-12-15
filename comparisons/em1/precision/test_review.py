@@ -1,0 +1,65 @@
+"""Run on a v4 four-worker quick smoke return. Mutates only a private copy."""
+import csv
+import json
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+from review import read
+
+
+def test(path):
+    meta = read(path)[0]
+    assert meta['case']=='smoke' and meta['quick'] and len(meta['affinity'])==4 and 'ob' in meta['libs']
+    with tempfile.TemporaryDirectory() as td:
+        folder = Path(td)/'return'
+        shutil.copytree(path,folder)
+
+        def reject(file, alter, why):
+            p = folder/file
+            original = p.read_bytes()
+            try:
+                p.write_text(alter(original.decode()))
+                try:
+                    read(folder)
+                except ValueError as err:
+                    if why not in str(err):
+                        raise
+                    print('rejected', why)
+                else:
+                    raise AssertionError('accepted '+why)
+            finally:
+                p.write_bytes(original)
+
+        for file, before, after, why in [
+            ('0.stream.log','engine=bismuth','engine=ob-outer','log cell mismatch'),
+            ('0.stream.log','pool_threads=4','pool_threads=3','worker budget mismatch'),
+            ('0.ob-inner.log','vendor_threads=4','vendor_threads=1','vendor budget mismatch'),
+            ('0.stream.log','tables=1','tables=6','log tables mismatch'),
+            ('0.stream.log','reps=1','reps=5','log sample count'),
+            ('metadata.json','F_single.bin','F_other.bin','missing input digest'),
+            ('metadata.json','a56c9e7f','00000000','draft revision mismatch'),
+            ('metadata.json','build/profile/','build/prior/','invalid binary record'),
+            ('metadata.json','generated control','unspecified','source label mismatch')
+        ]:
+            reject(file,lambda s:s.replace(before,after),why)
+        reject('0.stream.log',lambda s:s+'\n'+s,'duplicate driver result')
+        for key, new, why in [
+            ('median_ms','0.001','log timing mismatch'), ('peak_mib','0.01','log peak mismatch'),
+            ('process_sec','0.000001','wall time shorter'), ('worst','441','worst entry mismatch'),
+            ('max_rel','1','maximum error mismatch'), ('max_abs','1','maximum error mismatch')
+        ]:
+            def edit(s):
+                rows=list(csv.reader(s.splitlines()))
+                rows[1][rows[0].index(key)]=new
+                return ''.join(','.join(row)+'\n' for row in rows)
+            reject('results.csv',edit,why)
+        def overlap(s):
+            rows=[json.loads(line) for line in s.splitlines()]
+            rows[1][3]['time']=rows[0][3]['time']
+            return ''.join(json.dumps(row)+'\n' for row in rows)
+        reject('telemetry.jsonl',overlap,'overlapping processes')
+
+
+if __name__=='__main__':
+    test(Path(sys.argv[1]))
