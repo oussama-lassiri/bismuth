@@ -1125,3 +1125,29 @@ across exact passes without changing rounding, cancellation triggers or the
 memory bound. Original seven matrices, oneMKL replay, physical i9 thermal
 gate, genuine ensemble, deflated openQCD, QUDA, native Arm/Hopper,
 distributed and full-configuration evidence remain open. No merge.
+
+
+## 15 December 2026 · Compact exact trace digits
+
+[Draft #17](https://github.com/oussama-lassiri/bismuth/pull/17) at
+`431f2888619c6c3444a956b4c5e0f30fe3159c35` stacks directly on #16.
+[Build, 52 process records, errors and memory](em1/COMPACT_DIGITS_20261215.md).
+Store the four unchanged 64-bit trace digits separately from a signed 16-bit
+exponent. This removes six alignment bytes per tile record and reduces dense
+n=1216 and n=1300 from three full-bank exact passes to two under the unchanged
+32 MiB digit budget. One file changes by 22 additions and 15 deletions.
+
+All 82 available checks passed. Every n=800, n=1216, n=1300 and 2646-entry
+batch capture was byte-identical to #16 and passed an independent 1e-12
+extended reference. Against #16, dense n=1216 improved 8.1% with 4/4 paired
+wins and n=1300 improved 5.3% with 3/4 wins. Sparse n=800 and the repeated
+batch split orders and are unresolved, not wins.
+
+Eight additional n=1300 pairs against OpenBLAS 0.3.30 plus the same exact
+repair split 4-4. Median process times were 1498.621 ms for #17 and 1516.697
+ms for the hybrid. This removes the prior confirmed 3.6% hybrid lead on this
+replay but establishes no winner. #17 used about 377 MiB less peak RSS. Plain
+OpenBLAS still has a confirmed dense advantage. Next target that projection
+path while keeping production vendor-independent. Original seven matrices,
+oneMKL, physical i9 thermal gate, genuine ensemble, deflated openQCD, QUDA,
+native Arm/Hopper, distributed and full-configuration evidence remain open.
