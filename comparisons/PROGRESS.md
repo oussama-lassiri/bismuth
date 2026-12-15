@@ -220,13 +220,14 @@ The review branch is based on `astra-interim` at `0267ec7`. [Original 80 compari
 - **Next.** Profile one-worker f64 general and transposed products with separate packing, arithmetic and writeback costs. Compare both exact and non-integer inputs and a fresh hidden cohort. Keep neighboring shapes, short f32 reductions and nonzero β as controls. For solves, instrument correction count and time in factorization versus residual evaluation on rotation and multiple-RHS systems. Reuse starts from different inputs and must remain separate.
 - **Unmeasured.** The original i9-14900KF, native Arm, GPU, sustained parallel callers, full preparation and memory costs, non-synthetic end-to-end tables, and many shapes, layouts and precisions remain open. Triangular solves, Cholesky, pivoting, inversion and refinement need direct external coverage beyond existing correctness tests. The larger draft still requires ticket-level review and the original acceptance process.
 
-## Competitor inventory · revision 9, 15 December 2026
+## Competitor inventory · revision 10, 15 December 2026
 
 The [triangular comparison](tri/inputs.sha256) adds in-place faer and OxiBLAS, five native matrix builds and four vector builds. Record exact versions with every experiment. Historical binaries are identified in [the original manifest](evidence/separate.sha256) and [the SYRK manifest](syrk/inputs.sha256). [Vector builds](vector/inputs.sha256) include Eigen and two dynamic OpenBLAS targets. A source revision listed below is a research reference, not evidence that the implementation ran.
 
 | Implementation | Version or pinned source | Status and next comparison |
 |---|---|---|
 | [Intel oneMKL](https://www.intel.com/content/www/us/en/developer/articles/release-notes/onemkl/2026.html) | 2026.2.2 GNU LP64 | Measured for products, solves, batches, synthetic table, f32/f64 SYRK and row products. Test another CPU family. |
+| OpenBLAS (CasADi) | 0.3.24 LP64 CORE2 | [Pilot smoke checks](em1/precision/BUW_TESTS.md) only. Compare current native builds separately. |
 | [OpenBLAS](https://github.com/OpenMathLib/OpenBLAS/releases) | 0.3.34 Haswell CBLAS, 0.3.29 LAPACK, 0.3.29 Cooperlake and 0.3.34.481.6 SkylakeX and 0.3.30 SciPy LP64 SkylakeX | [0.3.30 six-worker tables](em1/TABLE_STREAM_20261215.md) include both threading modes. 0.3.34 is the latest official release observed 15 Dec. It fixes concurrent level-3 races and adds thresholds for GETRS, LASWP, LAUUM, TRTRS and ZTRTRI; refresh concurrency and LAPACK cells on that exact build. |
 | [BLIS](https://github.com/flame/blis/releases) | 1.1 and 2.1 pthread | Product, symmetric, row and 2.1 narrow projection controls. Keep application-level batches separate. |
 | [faer](https://docs.rs/crate/faer/0.24.4) | 0.24.4 | Sequential Rust controls. Strided triangular views measured. Add explicit parallel budgets. |
@@ -1048,3 +1049,14 @@ tests but split orders on every cell. Single 317.775 to 316.614 ms, six
 identical. Retain neither trial. Continue from #14. Next test improved
 production packing across multiple jobs, without changing projection or
 verification arithmetic. Keep the BUW pilot separate from these screens.
+
+## 15 December 2026 · Offline CPU pilot v4
+
+[Installer and reviewer](em1/precision/BUW.md) at fc76d8b8037ff81711553b09ea643d222a1e820f
+extend 3.1 with #13, #14 and an independent compensated path.
+[Two LP64 builds](em1/precision/BUW_TESTS.md) passed 160 generated n=160
+process checks and the tools rejected 12 invalid cases. On one worker
+SciPy 0.3.30 took 10.04 and 9.83 ms versus #14 at 38.40 and 33.41 ms.
+Missing thermal counters preclude a verdict. Inventory revision 10
+distinguishes the older CORE2 build. Test small-pool dispatch against
+stored arithmetic. Keep all seven original inputs and the i9 gate open.
