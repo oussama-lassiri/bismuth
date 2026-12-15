@@ -533,3 +533,18 @@ Exact build record: Rust 1.100.1 (`20ddd017`), `-O -C codegen-units=1 -C llvm-ar
 ### Still open
 
 This is not an Em1 result: the authorized original propagators and full configurations are still absent. The 4525 ms versus 95.6 ms oneMKL cell is not closed; even the improved recovered control remains about 299 ms on this different host without a usable local oneMKL runtime. Thermal counters, the original i9 gate, CPU Dirac/openQCD deflation, GPU/QUDA, genuine ensemble data, native Arm/Hopper and distributed comparisons remain outstanding. Next priority is further reducing the ~199 ms projection stage without weakening exact cancellation or the established holdout gates, then rerunning #11 on the authorized BUW inputs and matched vendor stack.
+
+
+### Accepted follow-up: fused AVX-512 projection panels
+
+Draft [#12](https://github.com/oussama-lassiri/bismuth/pull/12), commit `38567d3621e9324a45296a5328d98fcf885c626d`, is stacked on #11. It fuses two adjacent 8x6 AVX-512 projection products so both A panels reuse each packed B broadcast. Each output lane retains the established K order; partial groups and non-AVX-512 machines retain the existing 8x6 fallback. The focused diff is one file, 52 additions and 8 deletions.
+
+All 62 source tests passed. Fresh reversed-process `bench_openblas` gates against exact #11 produced byte-identical single, batch and n=1300 captures:
+
+- recovered n=800 single: median of four run-medians 320.91 ms versus 282.61 ms, 11.9% lower;
+- recovered n=800 six-table batch: 2438.00 ms versus 2006.01 ms, 17.7% lower;
+- generated n=1300: 963.40 ms versus 862.21 ms, 10.5% lower.
+
+The batch host drift was large, so retain the original hardware gate; the direction nevertheless held across the candidate runs and the n=1300 control repeated cleanly. No measurable memory increase was observed. Candidate harness: `b067af12...1c97`; rlib: `8c897dc2...4e36`.
+
+The same evidence limits remain: recovered substitute inputs are not original Em1 data; there is no matched local vendor runtime or thermal telemetry, and no original i9, native Arm/Hopper, GPU/QUDA, distributed or genuine-ensemble result. Do not convert this into an Em1 or oneMKL superiority claim.
