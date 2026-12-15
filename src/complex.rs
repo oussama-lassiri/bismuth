@@ -684,7 +684,7 @@ fn meson_fast_4m_job(ap: &[f64], bp: &[f64], spn: usize, ks: usize, kg: usize, r
                         let kk = kg.min(ks - k0);
                         let (pa, pb) = (&ap[(x * 3 + pa_p) * 8 * ks + 8 * k0..][..8 * kk], &b[(jp * 3 + pb_p) * 6 * ks + 6 * k0..][..6 * kk]);
                         // SAFETY: AVX2/FMA detected; pa has 8kk, pb 6kk doubles; tile[x*96+slot..][..48] is an exclusive 8x6 tile.
-                        unsafe { crate::ukr::bismuth_ukr_f64_8x6(kk, pa.as_ptr(), pb.as_ptr(), tile[x * 96 + slot..].as_mut_ptr(), 8, al, (!(first0 && k0 == 0)) as u8 as f64) }
+                        unsafe { crate::ukr::bismuth_ukr_f64_8x6_auto(kk, pa.as_ptr(), pb.as_ptr(), tile[x * 96 + slot..].as_mut_ptr(), 8, al, (!(first0 && k0 == 0)) as u8 as f64) }
                     }
                 }
             }
@@ -811,7 +811,7 @@ fn meson_fast(h: usize, n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], 
                                 let t = &mut tile[(x * 3 + p) * 48..][..48];
                                 // SAFETY: AVX2/FMA detected by the caller. pa holds 8kk and pb 6kk doubles (checked slices), t is an
                                 // exclusive 8x6 block with ldc 8. k0 > 0 accumulates onto the first group; beta 0 never reads it.
-                                unsafe { crate::ukr::bismuth_ukr_f64_8x6(kk, pa.as_ptr(), pb.as_ptr(), t.as_mut_ptr(), 8, 1., (k0 > 0) as u8 as f64) }
+                                unsafe { crate::ukr::bismuth_ukr_f64_8x6_auto(kk, pa.as_ptr(), pb.as_ptr(), t.as_mut_ptr(), 8, 1., (k0 > 0) as u8 as f64) }
                             } } }
                             let cw = 6.min(w - 6 * jp); // the last panel of a slab can hold fewer than 6 real columns
                             for (x, v) in tile.chunks_exact(144).enumerate().take(rows) {

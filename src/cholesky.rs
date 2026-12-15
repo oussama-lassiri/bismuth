@@ -102,7 +102,7 @@ fn potrf_tiled_f64(uplo: Uplo, n: usize, a: &mut [f64], lda: usize) -> Option<Re
                             for jr in (0..rj6).step_by(6) { for ir in (0..ri8).step_by(8) {
                                 if i == j && ir + 8 <= jr { continue }
                                 // SAFETY: AVX2+FMA checked; state==k+2 guarantees frozen MR=8 / NR=6 packed panels (k<j => rk=b); tile owns ri8*rj6.
-                                unsafe { crate::ukr::bismuth_ukr_f64_8x6(b, tp.add(pa + ir * b), tp.add(pb + jr * b), tile.as_mut_ptr().add(jr * ri8 + ir), ri8, -1.0, 1.0) }
+                                unsafe { crate::ukr::bismuth_ukr_f64_8x6_auto(b, tp.add(pa + ir * b), tp.add(pb + jr * b), tile.as_mut_ptr().add(jr * ri8 + ir), ri8, -1.0, 1.0) }
                             }}
                             cur += 1;
                         }
