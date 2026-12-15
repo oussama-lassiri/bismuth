@@ -1151,3 +1151,31 @@ OpenBLAS still has a confirmed dense advantage. Next target that projection
 path while keeping production vendor-independent. Original seven matrices,
 oneMKL, physical i9 thermal gate, genuine ensemble, deflated openQCD, QUDA,
 native Arm/Hopper, distributed and full-configuration evidence remain open.
+
+
+## 15 December 2026 · Exact common-phase zero proof
+
+[Draft #18](https://github.com/oussama-lassiri/bismuth/pull/18) at
+`608d7138129393303432072ed56f1ec24562cd77` stacks directly on #17.
+[Build, raw dense samples, errors and memory](em1/PHASE_ZERO_20261215.md).
+While compact trace packing already reads every projected value, retain a
+proof that each bank is exactly `im = re` or `im = -re`. Opposite phases
+make each imaginary product pair exact additive inverses. Skip repair only
+when the computed imaginary result is already zero. Every other component
+keeps the existing screen and exact repair. One file changes by 44 additions
+and 13 deletions.
+
+All 83 checks passed. Every n=800, n=1216, n=1300 and 2646-entry batch capture
+was byte-identical to #17 and passed the independent 1e-12 reference. Against
+#17, dense n=1216 improved 17.1% and n=1300 improved 18.9%, each with 4/4
+paired wins. Sparse n=800 and the repeated batch are unresolved and not
+claimed as wins.
+
+Against correct plain OpenBLAS, n=1300 split 2-2 at 1219.249 versus 1224.304
+ms. n=1216 still favored OpenBLAS in 4/4 pairs at 991.294 versus 1028.347 ms,
+a 3.7% rival lead. #18 used roughly 201-378 MiB less peak RSS. The earlier
+22-29% dense loss is therefore closed to unresolved at n=1300 and reduced,
+not eliminated, at n=1216. Next target that remaining cell. Original seven
+matrices, oneMKL replay, physical i9 thermal gate, genuine ensemble, deflated
+openQCD, QUDA, native Arm/Hopper, distributed and full-configuration evidence
+remain open. No merge.
