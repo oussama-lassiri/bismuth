@@ -1110,6 +1110,59 @@ unsafe fn bismuth_ukr_f64_4x1_trace<const WIDE:bool>(a: &[[f64;2]], b: &[[f64;2]
     TraceDigits { e, d: [sum(x,center(e)),y,z,t] }
 }
 
+/// AVX-512 form of the exact trace tile. Integer lane reduction is modulo
+/// 2^64, so combining eight rather than four lanes preserves the exact digits.
+///
+/// # Safety
+/// AVX-512F+FMA, nearest rounding. Equal lengths divisible by four and the
+/// same exponent bounds as [`bismuth_ukr_f64_4x1_trace`].
+#[inline(never)]
+#[target_feature(enable = "avx512f,fma")]
+unsafe fn bismuth_ukr_f64_8x1_trace<const WIDE:bool>(a: &[[f64;2]], b: &[[f64;2]], e: i32, imag: bool) -> TraceDigits {
+    use core::arch::x86_64::*;
+    let center = |p: i32| (((p + 1023) as i64) << 52) + (1 << 51);
+    let bias = |p: i32| _mm512_set1_pd(f64::from_bits(center(p) as u64));
+    let (h,m,l) = (bias(e), bias(e-52), bias(e-104));
+    let (mut x,mut y,mut z) = (_mm512_setzero_si512(),_mm512_setzero_si512(),_mm512_setzero_si512());
+    let mut bottom = _mm512_setzero_si512();
+    let last = bias(e-156);
+    for (u,w) in a.chunks_exact(4).zip(b.chunks_exact(4)) {
+        // SAFETY: four adjacent complex entries hold eight doubles each.
+        let (s,t) = unsafe { (_mm512_loadu_pd(u.as_ptr().cast()), _mm512_loadu_pd(w.as_ptr().cast())) };
+        let t = if imag { _mm512_permute_pd::<0x55>(t) } else {
+            let signs = _mm512_set_epi64(i64::MIN,0,i64::MIN,0,i64::MIN,0,i64::MIN,0);
+            _mm512_castsi512_pd(_mm512_xor_si512(_mm512_castpd_si512(t),signs))
+        };
+        let p = _mm512_mul_pd(s,t);
+        let q = _mm512_fmsub_pd(s,t,p);
+        let hi = _mm512_add_pd(h,p);
+        let r = _mm512_sub_pd(p,_mm512_sub_pd(hi,h));
+        let a1 = _mm512_add_pd(m,r);
+        let a2 = _mm512_add_pd(m,q);
+        let rem = _mm512_sub_pd(q,_mm512_sub_pd(a2,m));
+        let lo = _mm512_add_pd(l,rem);
+        if WIDE {
+            let lo1 = _mm512_add_pd(l,_mm512_sub_pd(r,_mm512_sub_pd(a1,m)));
+            let tail = _mm512_add_pd(last,_mm512_sub_pd(rem,_mm512_sub_pd(lo,l)));
+            z = _mm512_add_epi64(z,_mm512_castpd_si512(lo1));
+            bottom = _mm512_add_epi64(bottom,_mm512_castpd_si512(tail));
+        }
+        x = _mm512_add_epi64(x,_mm512_castpd_si512(hi));
+        y = _mm512_add_epi64(y,_mm512_add_epi64(_mm512_castpd_si512(a1),_mm512_castpd_si512(a2)));
+        z = _mm512_add_epi64(z,_mm512_castpd_si512(lo));
+    }
+    let sum = |v: __m512i, c: i64| {
+        // SAFETY: eight integer lanes; addition is deliberately wrapping.
+        let lanes = unsafe { core::mem::transmute::<__m512i,[i64;8]>(v) };
+        let total = lanes.into_iter().fold(0i64,i64::wrapping_add);
+        total.wrapping_sub(c.wrapping_mul(2*a.len() as i64))
+    };
+    let y = sum(y,center(e-52).wrapping_mul(2));
+    let z = sum(z,center(e-104).wrapping_mul(if WIDE {2} else {1}));
+    let t = if WIDE { sum(bottom,center(e-156)) } else { 0 };
+    TraceDigits { e, d: [sum(x,center(e)),y,z,t] }
+}
+
 #[test]
 fn trace_bounds_distinguish_zero_and_subnormal() {
     assert_eq!(trace_bounds(&[[-0., 0.]]), (0,0));
@@ -1239,7 +1292,10 @@ fn verify_cancelled(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forw
                     // SAFETY: AVX2/FMA detected. Equal even lengths since n
                     // and TRACE_TILE are even. Bounds checked above.
                     *z = unsafe {
-                        if e-a-c <= 52 { bismuth_ukr_f64_4x1_trace::<false>(block(i),block(j),e,k==1) }
+                        if is_x86_feature_detected!("avx512f") {
+                            if e-a-c <= 52 { bismuth_ukr_f64_8x1_trace::<false>(block(i),block(j),e,k==1) }
+                            else { bismuth_ukr_f64_8x1_trace::<true>(block(i),block(j),e,k==1) }
+                        } else if e-a-c <= 52 { bismuth_ukr_f64_4x1_trace::<false>(block(i),block(j),e,k==1) }
                         else { bismuth_ukr_f64_4x1_trace::<true>(block(i),block(j),e,k==1) }
                     };
                 } else { z.e = i32::MAX }
