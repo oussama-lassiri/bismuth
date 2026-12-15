@@ -858,3 +858,57 @@ propagator/perambulator blocks and authenticated ensemble identity remain
 missing. The 4525 ms versus 95.6 ms oneMKL cell, original-i9 thermal gate,
 matched openQCD 2.4.3 DFL, QUDA, full configurations, native Arm/Hopper and
 distributed evidence remain open. Do not merge #13 independently of #12.
+
+
+## 15 December 2026 · Rejected Dirac Krylov reduction fusion
+
+Exact production parent remained draft [#8](https://github.com/oussama-lassiri/bismuth/pull/8)
+`16dfac88779ddaff8024406a147e4074d10f5f02`; its `src/dirac/solver.rs`
+SHA-256 was `18bba5b8...af50b`. No overlapping Dirac branch or source commit
+appeared before this experiment. Rust 1.100.1 (`20ddd017`, LLVM 23.1.5)
+built the exact PR #8 library at `58390ef2...59dda` and recovered
+`bench_openblas` at `7e00c434...1594`. The harness source was
+`4e81eadc...199ce8a`.
+
+Two strikes tested the same general hypothesis: remove full Krylov-vector
+memory passes without changing the Schur operator, public API, convergence
+threshold or two-source dispatch.
+
+1. The first 24-addition/4-deletion trial fused the s- and r-norm reductions
+   into existing vector updates. Patch/source SHA-256 values were
+   `4583dbc2...97dfb3` and `8336efa4...0c8bd`; its library/executable hashes
+   were `6a1338d6...a662d` and `59c00b5c...7821f`. All 60 tests passed.
+   Four alternating fresh-process pairs gave PR #8 solve times
+   21.5823/19.2205/19.1622/18.6901 s and trial times
+   19.8920/19.5529/18.7199/19.3295 s. The trial won only two pairs; its
+   median was 19.4412 versus 19.1914 s (1.30% slower), despite a 1.48%
+   arithmetic-mean improvement. This is unstable, not a win.
+2. The cumulative 59-addition/6-deletion trial also combined `dot(t,s)` and
+   `norm2(t)` into one traversal. Patch/source SHA-256 values were
+   `bab4e3c7...79376b` and `f46db4fd...782564`; library, executable and
+   test hashes were `97f437a7...73f00`, `197c09a3...a25f` and
+   `cc2456c1...675a`. All 60 tests passed. A baseline-first pair measured
+   17.7189 versus 18.2913 s (trial 3.23% slower and 53 versus 52 iterations).
+   The reverse-order pair measured 17.9243 versus 17.5943 s (trial 1.84%
+   faster). Across the two pairs the trial median was 17.9428 versus
+   17.8216 s, 0.68% slower.
+
+Every run used four pinned CPU workers, four deterministic sourced RHS, fresh
+processes and the recovered `bench_openblas` path. Input SHA-256 values were
+`7711efeb...9515` for the generated open-boundary field and
+`f6431ffa...edd5` for all four RHS. Independent residuals stayed at or below
+1.925e-11 and peak RSS stayed 5031.6--5031.8 MiB. The host exposed no usable
+thermal/throttle counters and no system setting changed.
+
+**Decision:** reject both trials and keep #8 unchanged. The second strike did
+not produce a repeatable advantage and changed reduction order enough to add an
+iteration once. Do not retry reduction fusion without a materially different
+mechanism. This is generated-field evidence without an authenticated Wuppertal
+ensemble ID and is not an Em1 result. The recorded openQCD 2.4.3 DFL timer
+remains faster at 4.23 s/source; its approximately 113 s fresh-process setup,
+reuse crossover and aggregate-rank memory must remain separate from steady
+state. Genuine ensemble inputs, all 800 equations, matched plain/DFL
+interleaving, QUDA, original-i9 thermal gate, native Arm/Hopper and distributed
+evidence remain open. Next CPU work should profile the accepted #8 binary on
+the original gate and test a reusable packed gauge/clover representation only
+with setup, amortization, accuracy and peak memory reported separately.
