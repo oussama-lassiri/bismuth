@@ -591,3 +591,41 @@ CPU Dirac versus openQCD 2.4.3 with deflation, matched QUDA, genuine ensemble
 data, full configurations, native Arm/Hopper and distributed comparisons also
 remain open.
 
+## 15 December 2026 · Three post-#12 micro-paths rejected
+
+Exact parent: draft #12 `38567d3621e9324a45296a5328d98fcf885c626d`.
+The four remote source blobs were reconstructed and the 62 release tests passed
+before each experiment. Rust 1.100.1, one codegen unit, function alignment 64,
+nine available Xeon 8573C workers. All timings used fresh `bench_openblas`
+processes with reversed orders. No source was retained and no new performance
+PR was opened.
+
+Profiling the recovered n=800 substitute counted 441 imaginary cancellation
+repairs. Its 834 exact tiles issued 377,780 vector trace calls per table:
+318,289 narrow-range and 49,491 wide-range. This confirms exact repair remains
+material, but the following mechanisms did not pass the holdouts.
+
+- **Shared-right two-result exact kernel rejected.** It reused one source load
+  across two narrow AVX-512 trace results. All outputs retained
+  `20ca9e39...949395`, but four process medians were 302.931 ms versus
+  299.812 ms for #12 (1.0% slower). Peak RSS was also slightly higher.
+- **1024-entry exact tiles rejected.** The signed-digit proof allows at most
+  2048 contributions below 2^52, reducing tile and bounds-scan count by 25%.
+  Across eight process medians per build, #12 was 300.855 ms and the candidate
+  298.919 ms (0.6% lower). The six-table medians were 1827.451 and
+  1824.291 ms (0.2% lower), while sampled RSS rose about 0.4–0.6 MiB.
+  This is below a meaningful acceptance threshold.
+- **Two-step projection-loop unroll rejected.** It preserved K order and the
+  exact n=800 hash, and initially reduced four n=800 process medians from
+  292.435 to 288.900 ms (1.2%). The generated n=1300 control reversed:
+  897.720 ms for #12 versus 904.857 ms (0.8% slower), with identical
+  `f5c51457...856c37` output. Do not trade the control for the profile case.
+
+The six-table hash remained `53033654...65b3fa`. These are substituted and
+generated controls, not original Em1 inputs. Do not retry paired narrow trace,
+larger exact tiles or explicit two-step projection unrolling without a
+materially different dataflow. The next table optimization must target a
+shared cause beyond call scheduling, such as reducing packed projection traffic
+without changing GP or K order. Original i9/vendor/thermal replay and the
+missing report-stage matrix blocks remain the acceptance blockers.
+
