@@ -629,3 +629,51 @@ shared cause beyond call scheduling, such as reducing packed projection traffic
 without changing GP or K order. Original i9/vendor/thermal replay and the
 missing report-stage matrix blocks remain the acceptance blockers.
 
+
+
+## 15 December 2026 · Projection cost split and two shared-load designs rejected
+
+Exact parent: draft #12 `38567d3621e9324a45296a5328d98fcf885c626d`.
+The four source blobs were reconstructed again; the release build used Rust
+1.100.1, one codegen unit and 64-byte function alignment. The 62 single-process
+release tests passed. The retained n=800 substitute output remained byte exact
+at `20ca9e39198c2f4534e14d187e4196ca21b297070b617e92433b40e25d949395`.
+No source change was retained and no performance PR was opened.
+
+Diagnostic-only timers split the second warmed n=800 projection pass into
+1.677 ms wall time for packed propagators, 92.076 ms summed worker time for
+operator packing, 1344.460 ms summed worker time in the real-product kernel and
+116.418 ms summed worker time for reconstruction/store. The counters perturb
+absolute time, but the split identifies the packed 16x6 arithmetic kernel—not
+B packing—as the dominant target. The warm pass used nine available Xeon 8573C
+workers. This is a substituted control, not an original Em1 measurement.
+
+Two materially different shared-load implementations preserved the exact bytes
+but failed alternating fresh-process comparisons:
+
+- **Adjacent 16x6 output-panel fusion rejected.** A new 16x12 AVX-512 kernel
+  reused both packed A vectors across two column panels while preserving every
+  output's K order. Across three interleaved rounds, #12's median was 418.490 ms
+  and the candidate's was 430.026 ms (2.8% slower). The 24 live accumulators
+  increased register pressure enough to erase the traffic reduction.
+- **Paired real/imaginary exact trace rejected.** One AVX-512 pass reused both
+  complex input loads for a cancelled entry's real and imaginary signed-digit
+  traces, while retaining each component's lane operations and reduction order.
+  Its three-round median was 421.383 ms versus 418.490 ms for #12 (0.7% slower).
+  The extra live exact accumulators did not reduce end-to-end time.
+- **Inner feature-check hoist rejected.** Moving AVX-512 detection outside the
+  panel loops changed no arithmetic. Four reversed-order rounds were very noisy,
+  but the candidate median was 330.456 ms versus 302.693 ms for #12 (9.2%
+  slower). Code-layout sensitivity dominates the removed checks; do not retain
+  or retry this isolated edit.
+
+The host showed substantial round-to-round variation (roughly 281–437 ms), so
+none of these numbers support a performance claim. Their direction and failure
+to meet the existing >=3% acceptance rule are sufficient to reject them. Do
+not retry 16x12 panel fusion, paired real/imag exact traces or isolated feature
+check hoisting without a different register/dataflow design. The next attainable
+CPU table work should reduce the 16x6 kernel's live-state or arithmetic count
+while preserving 3M grouping and exact K order, or move to an under-tested
+family. Original report matrices, accepted i9 vendor binaries and telemetry,
+CPU openQCD deflation, matched QUDA, genuine ensemble data, native Arm/Hopper
+and distributed runs remain open.
