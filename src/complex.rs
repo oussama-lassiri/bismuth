@@ -876,6 +876,59 @@ fn meson_fast(h: usize, n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], 
     }
     !bad.into_inner()
 }
+
+#[inline(always)]
+fn quarter_turn([r, i]: [f64; 2], turn: i8) -> [f64; 2] {
+    if turn > 0 { [-i, r] } else { [i, -r] }
+}
+fn quarter_turn_relation(a: &[[f64; 2]], b: &[[f64; 2]]) -> i8 {
+    if a.len() != b.len() { return 0 }
+    if a.iter().zip(b).all(|(&x, &y)| x == quarter_turn(y, 1)) { 1 }
+    else if a.iter().zip(b).all(|(&x, &y)| x == quarter_turn(y, -1)) { -1 }
+    else { 0 }
+}
+/// Share a Paired projection with a Cross operator whose dense block is
+/// exactly +/-i times it. Returns None for unrelated banks, leaving the
+/// established meson_fast code and arithmetic untouched.
+fn meson_fast_related(h: usize, n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forward: &[[f64; 2]], reverse: &[[f64; 2]],
+                      ops: &mut [[f64; 2]]) -> Option<bool> {
+    use MesonOp::{Cross, Diagonal, Paired};
+    let s = sink.len();
+    let mut links = vec![];
+    for (base, bank) in [(0, sink), (s, source)] {
+        for (ci, c) in bank.iter().enumerate() { if let Cross(hc) = *c {
+            for (pi, p) in bank.iter().enumerate() { if let Paired(hp) = *p {
+                if links.iter().any(|&(_, _, q, _)| q == base + pi) { continue }
+                let turn = quarter_turn_relation(hc, hp);
+                if turn != 0 { links.push((base == 0, base + ci, base + pi, turn)); break }
+            } }
+        } }
+    }
+    if links.is_empty() { return None }
+    let (mut ss, mut tt) = (sink.to_vec(), source.to_vec());
+    for &(_, q, _, _) in &links {
+        if q < s { ss[q] = Diagonal(&[]) } else { tt[q - s] = Diagonal(&[]) }
+    }
+    if !meson_fast(h, n, &ss, &tt, forward, reverse, ops) { return Some(false) }
+    let nn = n * n;
+    for (sunk, cq, pq, turn) in links {
+        let (cross, pair): (&mut [[f64; 2]], &[[f64; 2]]) = if cq < pq {
+            let (lo, hi) = ops.split_at_mut(pq * nn);
+            (&mut lo[cq * nn..][..nn], &hi[..nn])
+        } else {
+            let (lo, hi) = ops.split_at_mut(cq * nn);
+            (&mut hi[..nn], &lo[pq * nn..][..nn])
+        };
+        if sunk { for (c, p) in cross.chunks_mut(n).zip(pair.chunks(n)) {
+            let (ct, cb) = c.split_at_mut(h); let (pt, pb) = p.split_at(h);
+            for i in 0..h { ct[i] = quarter_turn(pb[i], turn); cb[i] = quarter_turn(pt[i], -turn) }
+        } } else {
+            let (ct, cb) = cross.split_at_mut(n*h); let (pt, pb) = pair.split_at(n*h);
+            for i in 0..n*h { ct[i] = quarter_turn(pb[i], turn); cb[i] = quarter_turn(pt[i], -turn) }
+        }
+    }
+    Some(true)
+}
 /// MC3 (private) trace product `p[i + s * j] = sum over x < len of u[x + ld * i] * w[x + ld * j]`, bit for bit the serial Trans/NoTrans
 /// [`zgemm`] (alpha 1, beta 0) on finite data: K in TILE parts, in each the real driver's balanced K groups (at most 384), 3M planes of
 /// 8-row (U) and 6-column (W) panels packed straight from the banks, absent lanes zero, private 8 x 6 tiles kept across the groups
@@ -1035,7 +1088,8 @@ pub fn meson_correlators(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>],
     let (ops, parts) = work[..need].split_at_mut(ops);
     let big = s.saturating_add(t).saturating_mul(nn) >= 1 << 14; // below this the pool costs more than it saves
     // MC2b: pack eligible banks. A range miss reruns the general path.
-    let fast = wide && s >= 8 && t >= 8 && meson_fast(h, n, sink, source, forward, reverse, ops);
+    let fast = wide && s >= 8 && t >= 8 && meson_fast_related(h, n, sink, source, forward, reverse, ops)
+        .unwrap_or_else(|| meson_fast(h, n, sink, source, forward, reverse, ops));
     let use4m_gen = !fast && (imbal_slice(forward) || imbal_slice(reverse)
         || sink.iter().chain(source).any(|op| match *op { Paired(m) | Cross(m) => imbal_slice(m), Diagonal(_) => false }));
     each(big, ops.chunks_mut(nn), |q, dst| { // sink blocks U_i = A F, then source blocks W_j = (B R)^T, in place
@@ -1411,7 +1465,8 @@ fn meson_compact(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forward
     let need = ops + nn.div_ceil(CHUNK) * pairs; // below the checked dense size
     grow_meson(work, need);
     let (ops, parts) = work[..need].split_at_mut(ops);
-    if !meson_fast(n / 2, n, &sink[ds..], &source[dt..], forward, reverse, ops) { return false }
+    if !meson_fast_related(n / 2, n, &sink[ds..], &source[dt..], forward, reverse, ops)
+        .unwrap_or_else(|| meson_fast(n / 2, n, &sink[ds..], &source[dt..], forward, reverse, ops)) { return false }
     let (u, w) = (&*ops).split_at((s - ds) * nn);
     each(true, parts.chunks_mut(pairs), |q, p| {
         let c0 = q * CHUNK;
@@ -1788,6 +1843,27 @@ fn meson_fast_stage_matches_zgemm_bitwise() {
     let (mut big, mut nan) = (f.clone(), m[0].clone()); (big[7][0], nan[5][1]) = (2e100, f64::NAN);
     assert!(!meson_fast(h, n, &sink, &source, &big, &r, &mut got)); // bank out of range
     assert!(!meson_fast(h, n, &[Paired(&nan), Diagonal(&d), Cross(&m[1])], &source, &f, &r, &mut got)); // operator out of range
+}
+#[test]
+fn meson_fast_shares_exact_quarter_turn_pairs() {
+    use MesonOp::{Cross, Paired};
+    if !(is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")) { return }
+    let (h, n, nn) = (64, 128, 16384);
+    let fill = |len: usize, k: usize| -> Vec<[f64; 2]> { (0..len).map(|i|
+        [((7*i + k) % 31) as f64 / 17., ((11*i + 3*k) % 29) as f64 / -19.]).collect() };
+    let (f, r, p) = (fill(nn, 1), fill(nn, 2), fill(h*h, 3));
+    let c: Vec<_> = p.iter().copied().map(|z| quarter_turn(z, -1)).collect();
+    let (sink, source) = ([Cross(&c), Paired(&p)], [Cross(&c), Paired(&p)]);
+    let mut got = vec![[f64::NAN; 2]; 4*nn];
+    assert_eq!(meson_fast_related(h, n, &sink, &source, &f, &r, &mut got), Some(true));
+    for (sunk, a, b) in [(true, 0, 1), (false, 2, 3)] {
+        let (cross, pair) = (&got[a*nn..][..nn], &got[b*nn..][..nn]);
+        if sunk { for (x, y) in cross.chunks(n).zip(pair.chunks(n)) { for i in 0..h {
+            assert_eq!(x[i], quarter_turn(y[h+i], -1)); assert_eq!(x[h+i], quarter_turn(y[i], 1));
+        } } } else { for i in 0..n*h {
+            assert_eq!(cross[i], quarter_turn(pair[n*h+i], -1)); assert_eq!(cross[n*h+i], quarter_turn(pair[i], 1));
+        } }
+    }
 }
 #[test]
 fn meson_trace_matches_zgemm_bitwise() {
