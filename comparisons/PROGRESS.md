@@ -1079,3 +1079,20 @@ verdict. Inventory v11 adds ConCorD as an unmeasured planning control.
 Next check computing ordered cancellation norms with the projection that
 owns them. Original seven blocks, real ensemble, physical i9 gate,
 deflated openQCD, QUDA, Arm, Hopper and full configurations remain open.
+
+## 15 December 2026 · Ordered scans rejected, exact verification in progress
+
+[320 norm processes and patches](em1/NORMS_20261215.md) at
+5f22337875ef7cb0fc8df768b210cfa51dc55970. Early scans lost all four
+1-worker 388 pairs. Post-trace scans improved the 3-worker batch by
+6.9% but lost five of six 6-worker singles on a bypassed path. Keep
+neither change. The [inventory](em1/RIVALS.md) at
+dbdabfcbfbdf27979a16b81e5df7e48b27cfb857 adds AWE as an unmeasured
+precision alternative and consolidates CPU and solver controls.
+
+Resume from #14 a56c9e7f6cc4b1f3ebb069223cd728d20fbb467a. Investigate
+sparse and over-budget exact checks without relaxing the 32 MiB digit
+limit. Separate plain OpenBLAS from vendor projection and trace followed
+by Bismuth exact verification. Retain all misses on the substituted
+800 single. No original seven blocks, accepted i9, native GPU or genuine
+ensemble. All previous solver, scaling and full-configuration gaps remain.
