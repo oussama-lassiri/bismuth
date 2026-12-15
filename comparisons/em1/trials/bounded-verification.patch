@@ -1,0 +1,130 @@
+--- a/src/complex.rs
++++ b/src/complex.rs
+@@ -1093,5 +1093,5 @@
+ /// views and worker buffers are separate from `work`.
+ ///
+-/// For many triggered components the vector check may also reserve up to
++/// When a component triggers, the vector check may also reserve up to
+ /// 32 MiB for shared partial sums. Each worker can regenerate up to 16
+ /// diagonal blocks of 768 complex values (192 KiB) at a time.
+@@ -1363,5 +1363,5 @@
+     };
+     // Decide from the unmodified table. Number only components that need an
+-    // exact result. Small, sparse or unusually large banks can still stream.
++    // exact result. Small tables or unusually large banks can still stream.
+     let suspect = |x: usize, o: [f64; 2]| {
+         let (i, j) = (x % s, x / s);
+@@ -1375,6 +1375,4 @@
+     let mut active = Vec::new();
+     let banks = s + source.len();
+-    let mut parts: Vec<TraceDigits> = Vec::new();
+-    let mut index = Vec::new();
+     if nn >= CHUNK && banks <= 64 && is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") {
+         for (x, &o) in out.iter().enumerate() {
+@@ -1385,12 +1383,39 @@
+         if active.is_empty() { return }
+     }
+-    let count = active.len();
++    // Never allocate beyond the digit budget. Divide the already-decided
++    // components into balanced, disjoint passes sharing one allocation.
+     let tiles = nn.div_ceil(TRACE_TILE);
+-    // Bound extra storage even when the caller supplied a large bank.
+-    if count >= banks && count * tiles <= (32 << 20) / std::mem::size_of::<TraceDigits>()
+-        && parts.try_reserve_exact(count * tiles).is_ok() {
++    let capacity = (32 << 20) / std::mem::size_of::<TraceDigits>() / tiles;
++    let mut parts = Vec::new();
++    if !active.is_empty() && capacity != 0 {
++        let width = active.len().div_ceil(active.len().div_ceil(capacity));
++        if parts.try_reserve_exact(width * tiles).is_ok() {
++            parts.resize(width * tiles, TraceDigits::default());
++            for group in active.chunks(width) {
++                repair_group(n, s, banks, ops, slots, ds, dt, get, suspect, group, &mut parts[..group.len()*tiles], out);
++            }
++            return;
++        }
++    }
++    repair_group(n, s, banks, ops, slots, ds, dt, get, suspect, &[], &mut [], out);
++}
++
++#[allow(clippy::too_many_arguments)]
++fn repair_group(n: usize, s: usize, banks: usize, ops: &[[f64; 2]], slots: &[(usize,i8)], ds: usize, dt: usize,
++                get: impl Fn(bool,usize,usize,usize) -> [f64;2] + Sync,
++                suspect: impl Fn(usize,[f64;2]) -> [bool;2] + Sync,
++                active: &[(usize,usize)], parts: &mut [TraceDigits], out: &mut [[f64; 2]]) {
++    let (nn,count) = (n*n,active.len());
++    let mut index = Vec::new();
++    if count != 0 {
+         index.resize(out.len(), [usize::MAX; 2]);
+-        for (p, &(x,k)) in active.iter().enumerate() { index[x][k] = p; }
+-        parts.resize(count * tiles, TraceDigits::default());
++        // A single cancelled component may need just two of the banks.
++        // Mark operands in the original (including diagonal) order.
++        let mut used = [false; 64];
++        for (p, &(x,k)) in active.iter().enumerate() {
++            index[x][k] = p;
++            used[x % s] = true;
++            used[s + x / s] = true;
++        }
+         each(true, parts.chunks_mut(count), |q, slot| {
+             // Check each participating thread. Never change its rounding mode.
+@@ -1406,4 +1431,5 @@
+             for (p,d) in diag.chunks_mut(len).enumerate() {
+                 let idx = if p < ds { p } else { p - ds };
++                if !used[if p < ds { idx } else { s + idx }] { continue }
+                 for (k,v) in d.iter_mut().enumerate() {
+                     let r = start+k;
+@@ -1415,5 +1441,5 @@
+             let mut virtuals = [&[][..]; 64];
+             for (p, &slot) in slots.iter().enumerate() {
+-                if slot.1 != 0 { virtuals[p] = dense_lane(n, p < s-ds, slot, start, ops, buffers.next().unwrap()) }
++                if slot.1 != 0 && used[p + ds + if p < s-ds { 0 } else { dt }] { virtuals[p] = dense_lane(n, p < s-ds, slot, start, ops, buffers.next().unwrap()) }
+             }
+             let block = |p: usize| {
+@@ -1427,6 +1453,6 @@
+             };
+             let mut bounds = [(0,0); 64];
+-            for (p,b) in bounds.iter_mut().enumerate().take(banks) { *b = trace_bounds(block(p)); }
+-            for (z, &(x,k)) in slot.iter_mut().zip(&active) {
++            for (p,b) in bounds.iter_mut().enumerate().take(banks) { if used[p] { *b = trace_bounds(block(p)); } }
++            for (z, &(x,k)) in slot.iter_mut().zip(active) {
+                 let (i,j) = (x%s, s+x/s);
+                 let ((a,b),(c,d)) = (bounds[i],bounds[j]);
+@@ -1959,4 +1985,38 @@
+ }
+ #[test]
++fn sparse_table_check_matches_scalar_products() {
++    // One active component, one short final tile, both orientations of a
++    // virtual quarter turn and a subnormal tile that must use raw products.
++    let n: usize = 66;
++    let nn = n*n;
++    let d = [1.; 66];
++    let h = vec![[1., 0.]; nn/4];
++    let bank = [MesonOp::Diagonal(&d), MesonOp::Paired(&h), MesonOp::Cross(&h)];
++    let slots = [(0, 0), (0, 1), (1, 0), (1, -1)];
++    let mut ops: Vec<_> = (0..2*nn).map(|p| [((p*7%101) as f64 - 50.)/31., ((p*17%89) as f64 - 44.)/13.]).collect();
++    ops[nn-3][1] = f64::from_bits(1);
++    let (f, r) = ops.split_at(nn);
++    let mut expanded = vec![[0.; 2]; 6*nn];
++    for p in 0..nn {
++        expanded[p] = f[p];
++        expanded[nn+p] = f[p];
++        expanded[2*nn+p] = quarter_turn(f[p/n*n+(p+n/2)%n], if p%n < n/2 { 1 } else { -1 });
++        expanded[3*nn+p] = r[p%n*n+p/n];
++        expanded[4*nn+p] = r[p];
++        expanded[5*nn+p] = quarter_turn(r[(p+nn/2)%nn], if p < nn/2 { -1 } else { 1 });
++    }
++    for x in 0..9 { for k in 0..2 {
++        let mut out = [[1.; 2]; 9];
++        out[x][k] = 0.;
++        let mut want = out;
++        want[x][k] = crate::cholesky::table_dot(nn, (0..nn).flat_map(|p| {
++            let (a,b) = (expanded[x%3*nn+p], expanded[(3+x/3)*nn+p]);
++            [(a[0], b[k]), (if k == 0 { -a[1] } else { a[1] }, b[1-k])]
++        }));
++        verify_cancelled(n, &bank, &bank, f, r, &ops, &slots, 1, 1, &[[1.; 4]; 6], &mut out);
++        assert_eq!(out.map(|z| z.map(f64::to_bits)), want.map(|z| z.map(f64::to_bits)));
++    } }
++}
++#[test]
+ fn compact_related_matches_stored_cancellation() {
+     use MesonOp::{Cross, Diagonal, Paired};
