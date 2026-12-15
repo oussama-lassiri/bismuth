@@ -1035,3 +1035,16 @@ the default exact verifier. Next measure how often a conservative error
 bound can avoid full recomputation. Original seven blocks and hardware
 gate still open. Inventory revision 9 adds ExBLAS and ozIMMU as unmeasured
 precision controls.
+
+## 15 December 2026 · Projection retries and integer trace experiment
+
+[Retrospective bounds on all nine tables](em1/precision/SCREEN.md) used
+#13's stored rounded matrices. Even measured error norms implicated all
+28 dense operators on the single, and 1191 of 2646 entries in the batch.
+Reject whole-operator retries driven by this test. [AVX-512 IFMA trials](em1/IFMA_20261215.md)
+on #14 failed too. The first spilled, the second passed all 65 release
+tests but split orders on every cell. Single 317.775 to 316.614 ms, six
+1805.337 to 1825.578 ms, peak up 4.7 and 5.1 MiB. All captures bitwise
+identical. Retain neither trial. Continue from #14. Next test improved
+production packing across multiple jobs, without changing projection or
+verification arithmetic. Keep the BUW pilot separate from these screens.
