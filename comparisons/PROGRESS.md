@@ -912,3 +912,53 @@ interleaving, QUDA, original-i9 thermal gate, native Arm/Hopper and distributed
 evidence remain open. Next CPU work should profile the accepted #8 binary on
 the original gate and test a reusable packed gauge/clover representation only
 with setup, amortization, accuracy and peak memory reported separately.
+
+
+## 15 December 2026 · Original report revision recovered and scoped
+
+GitHub now resolves all three requested historical revisions exactly:
+
+- `2934ee75e57a826ca81c13738778ff6cd2f94c19` is D07b, the
+  `src/complex.rs` cancellation change.
+- `4c86b70c92ce08159545c24aeec1f1d946e952dd` is 45 commits after D07b.
+- `e7d156fb1db2216328df3bae1c398fda2a09baa4` is exactly one documentation
+  commit after `4c86b70`; the comparison reports no library-code change.
+- main is two commits after `e7d156f`, and commit
+  `ebfb9938b95e6f03e7b5f2b44a2fc8a52c86226e` added
+  `KNECHTLI_BENCH.md`.
+
+The report's exact source is therefore identifiable. Eight key 4c86b70 Git
+blobs were checked against the recovered unversioned `dirac-trial` snapshot.
+`src/dirac/gauge.rs`, `src/dirac/op.rs`, `gpu/dirac_gpu.cu`,
+`gpu/meson_gpu.cu`, `src/capi.rs` and `Cargo.toml` match exactly.
+`src/complex.rs` and `src/dirac/solver.rs` do not: recovered blob IDs
+`8de72735...` and `6366b4b0...` differ from exact 4c86b70 IDs
+`94172ae8...` and `7aa508c8...`. The unversioned snapshot must not be used
+as an exact 4c86b70 build for those files.
+
+The report itself closes an ambiguity but not the evidence gap. It says the
+895-line `bench_knechtli_em1` harness, runner, raw logs, binary checksums and
+3.4 GiB data folder lived outside the repository at
+`/home/oussama/bismuth-knechtli-em1`. They are not on the current host or
+GitHub branch. It also explicitly says that run set aside the frozen
+`bench_openblas` rule. Under the current task, its numbers are historical
+evidence and cannot be accepted as a fresh gate result until reproduced through
+`bench_openblas`.
+
+The two 382,205,976-byte fields available here do match the report hashes:
+periodic `1a0286f2...8cb84` and open `7711efeb...9515`. They are generated
+48x24^3 fields, not authenticated Wuppertal Em1 configurations. The report also
+states that its 200 vectors/time were random orthonormal vectors rather than
+the paper's Laplacian eigenvectors, its operators were only pattern-matched,
+and its 1,300 inputs were random. The exact seven 800x800 Stage-1 perambulator
+blocks, 42 operator banks, `results/inputs.sha256`, raw logs and harness are
+still absent. Thus the 4525 versus 95.6 ms cell and six-table batch remain
+unreproducible here despite recovering the source commit.
+
+**Decision:** use the exact GitHub 4c86b70 tree, not the recovered snapshot, for
+historical A/B work; retain PR #13 only as a structured synthetic-control
+improvement. Do not call either an Em1 fix. A valid rerun still requires the
+external harness/data archive to be adapted to `bench_openblas`, or a new
+authorized scientific dataset whose provenance is checked independently
+rather than against the December generated-field fingerprints. No third party
+was contacted.
