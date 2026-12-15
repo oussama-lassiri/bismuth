@@ -677,3 +677,55 @@ while preserving 3M grouping and exact K order, or move to an under-tested
 family. Original report matrices, accepted i9 vendor binaries and telemetry,
 CPU openQCD deflation, matched QUDA, genuine ensemble data, native Arm/Hopper
 and distributed runs remain open.
+
+## 15 December 2026 · W=4 Krylov search-direction SIMD rejected
+
+Exact production parent: draft #8
+`16dfac88779ddaff8024406a147e4074d10f5f02` (the accepted four-source
+CPU Dirac path). Remote `solver.rs` and `mrhs.rs` blobs were matched before
+the experiment. The candidate changed only `src/dirac/solver.rs` (35 added
+lines): a W=4-only AVX2 search-direction update used when all four lanes are
+active. The Schur operator, f64 coefficient evaluation, scalar operation order,
+two-source path, partial-lane path and public interfaces were unchanged. It was
+built with Rust 1.100.1, `-O -C codegen-units=1` and
+`-C llvm-args=-align-all-functions=6`; 60 standalone release tests passed for
+both builds.
+
+The exact production-parent rlib SHA-256 was
+`58390ef223a81c37db46750d6105fdef4c0463003dd6271065cb9b4a5c859dda`;
+its matched `bench_openblas` harness was
+`1ca43eac865732dd0506250eb554c1890bf5b73d7f1f04963d8209de6b47bb63`.
+Candidate hashes were
+`c2de0af2af3d04bb039a0a59253ade904d74ba5e202e80d72be128ab634a99b3`
+and
+`2a5c7d931ab8a1b8d277c37193428ab05b079a7bff55fb130021ebf25a8054fe`.
+The generated open-boundary field and four-source RHS prefix used SHA-256
+`7711efebac1c035f0261c306aad4b69e225ff6e2c2693e54d37d0e5cbe9b9515`
+and
+`56c3b618438947753668374461efc82ec69ba3414a75d73b25dffd6ee5543dca`.
+This remains a deterministic generated control without ensemble provenance,
+not an Em1 replay.
+
+Three alternating fresh-process four-core `bench_openblas matched` pairs
+used the complete Schur solve and independent full-operator residual check.
+Production-parent times were 17199.8, 17804.2 and 16905.4 ms; candidate times
+were 17076.7, 17241.7 and 17087.2 ms. Means were 17303.1 versus 17135.2 ms
+(0.97% candidate improvement), and medians were 17199.8 versus 17087.2 ms
+(0.65%). Pairwise candidate changes were +0.72%, +3.16% and -1.08%; the last
+pair reversed. Every run used 52 matvecs and three reliable restarts. Checked
+relative residuals were 1.59e-11--1.74e-11 and peak RSS was
+5030.2--5030.4 MiB.
+
+**Decision:** reject. The whole-solve result is below the existing >=3% gate
+and is not directionally stable. No source was retained and no performance PR
+was opened. Do not retry the isolated W=4 search-direction SIMD pass; it is too
+small a fraction of the solve. The next CPU Dirac experiment must remove a
+shared operator/Krylov memory pass without regressing the protected two-source
+path. The two-source path was deliberately unreachable from this candidate but
+was not separately timed in this run.
+
+The original Em1 report-stage matrices and genuine ensemble identifier remain
+missing. Matched openQCD 2.4.3 DFL timing, QUDA on matched GPU hardware,
+thermal telemetry, full operator configurations, native Arm/Hopper and
+distributed runs also remain open. No system setting was changed.
+
