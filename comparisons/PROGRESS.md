@@ -905,9 +905,9 @@ not produce a repeatable advantage and changed reduction order enough to add an
 iteration once. Do not retry reduction fusion without a materially different
 mechanism. This is generated-field evidence without an authenticated Wuppertal
 ensemble ID and is not an Em1 result. The recorded openQCD 2.4.3 DFL timer
-remains faster at 4.23 s/source; its approximately 113 s fresh-process setup,
-reuse crossover and aggregate-rank memory must remain separate from steady
-state. Genuine ensemble inputs, all 800 equations, matched plain/DFL
+remains faster at 4.23 s/source. The 113 s is the whole process, including
+18.2 s of solves and exports. The remaining roughly 94 s includes both setup
+and process overhead. Separate that from steady state and aggregate-rank memory. Genuine ensemble inputs, all 800 equations, matched plain/DFL
 interleaving, QUDA, original-i9 thermal gate, native Arm/Hopper and distributed
 evidence remain open. Next CPU work should profile the accepted #8 binary on
 the original gate and test a reusable packed gauge/clover representation only
@@ -936,29 +936,29 @@ blobs were checked against the recovered unversioned `dirac-trial` snapshot.
 `94172ae8...` and `7aa508c8...`. The unversioned snapshot must not be used
 as an exact 4c86b70 build for those files.
 
-The report itself closes an ambiguity but not the evidence gap. It says the
-895-line `bench_knechtli_em1` harness, runner, raw logs, binary checksums and
-3.4 GiB data folder lived outside the repository at
-`/home/oussama/bismuth-knechtli-em1`. They are not on the current host or
-GitHub branch. It also explicitly says that run set aside the frozen
-`bench_openblas` rule. Under the current task, its numbers are historical
-evidence and cannot be accepted as a fresh gate result until reproduced through
-`bench_openblas`.
+**Archive correction, 15 December.** The original working directory is
+absent here, but the [benchmark archive](https://github.com/oussama-lassiri/bismuth/tree/a62b6a01031b18a9c609d12f0bdd1cf24fcd830a/bench/knechtli_em1)
+does include the runner, raw logs, checksums and council review. Its
+[original harness](https://github.com/oussama-lassiri/bismuth/blob/a62b6a01031b18a9c609d12f0bdd1cf24fcd830a/src/bin/bench_knechtli_em1.rs)
+hashes to `d8a5cb44986cf893973852d230b9f57ad92840454653e33fe0827ff4aad30dca`,
+matching `results/artifacts.sha256`. That manifest names executables, scripts
+and libraries. `results/inputs.sha256` has the two gauge hashes and openQCD
+archive only. Neither authenticates the missing matrix files. The original
+run used its own executable. Keep those results historical and use only
+`bench_openblas` for fresh timing.
 
 The two 382,205,976-byte fields available here do match the report hashes:
 periodic `1a0286f2...8cb84` and open `7711efeb...9515`. They are generated
 48x24^3 fields, not authenticated Wuppertal Em1 configurations. The report also
 states that its 200 vectors/time were random orthonormal vectors rather than
 the paper's Laplacian eigenvectors, its operators were only pattern-matched,
-and its 1,300 inputs were random. The exact seven 800x800 Stage-1 perambulator
-blocks, 42 operator banks, `results/inputs.sha256`, raw logs and harness are
-still absent. Thus the 4525 versus 95.6 ms cell and six-table batch remain
-unreproducible here despite recovering the source commit.
+and its 1,300 inputs were random. The original seven 800x800 Stage-1 perambulator
+blocks remain missing. Regenerating operators from the harness is possible,
+but their original file hashes are not in either manifest. The reported
+4525 versus 95.6 ms and six-table batch remain unreproduced.
 
-**Decision:** use the exact GitHub 4c86b70 tree, not the recovered snapshot, for
-historical A/B work; retain PR #13 only as a structured synthetic-control
-improvement. Do not call either an Em1 fix. A valid rerun still requires the
-external harness/data archive to be adapted to `bench_openblas`, or a new
-authorized scientific dataset whose provenance is checked independently
-rather than against the December generated-field fingerprints. No third party
-was contacted.
+**Decision.** Use 4c86b70 from GitHub for historical A/B work. Keep PR #13
+in the structured control category. The archived scripts refer to another
+host and are not the current gate. Recover or regenerate all seven blocks
+with verified provenance, then run through `bench_openblas`. Independently
+check authorized ensemble data against its own provenance.
