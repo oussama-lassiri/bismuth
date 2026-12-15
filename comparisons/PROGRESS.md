@@ -1205,3 +1205,47 @@ A later six-pair #19 versus OpenBLAS replay favored OpenBLAS in all six.
 Medians were 1168.577 and 1121.444 ms, respectively, a 4.2% rival lead.
 Peak RSS was about 1052 versus 1429 MiB. This supersedes the earlier local
 n=1300 tie. Both n=1216 and n=1300 dense competitor cells remain open.
+
+
+## 16 December 2026 · Inline Dirac neighbor validation
+
+[Draft #20](https://github.com/oussama-lassiri/bismuth/pull/20) at
+`6f28501f9457e63107948b4ac8443eb3e5eed726` stacks directly on #19.
+The fused f32 W=8, f64 W=4, batched f32 and single-RHS f32 traversals no
+longer scan every lattice neighbor in a separate validation pass. Structural
+sizes remain checked before execution and each already-loaded live neighbor
+is range-checked before any raw pointer is formed. A corruption regression
+proves an index equal to `half` still panics before pointer use.
+
+All 84 available checks passed: 67 library, 4 cancellation, 7 Dirac and 6
+solver checks. On a synthetic unit-gauge `[16,16,8,8]` lattice with six
+pinned Xeon Platinum 8573C CPUs, three warmups and 31 f32 W=8 Schur
+applications per fresh process, the candidate won 6/8 alternating pairs.
+The median of process medians moved from 2.977248 to 2.775479 ms (6.8%).
+Checksums matched in every process. The VM was noisy, including two large
+baseline outliers, so this is a draft result pending a quiet physical-host
+gate, varied volumes, rough/genuine gauge data and end-to-end solver timing.
+It is not an openQCD, QUDA or Em1 comparison.
+
+Exact local build information: Rust 1.100.1, edition 2021,
+`-O -C codegen-units=1 -C llvm-args=-align-all-functions=6`;
+`src/dirac/mrhs.rs` SHA-256
+`9be7b42cae52422e179c0b311526166f94cb8715947ff6d5a896c5f138200d1a`,
+rlib SHA-256
+`b6271af1f0af24e8fe4c1086ba00fd59de9a3107e2667508d6521175000479f7`,
+and local Schur harness SHA-256
+`41ac01872f3b848e1bad7d8f7dc187ff2b5cf2e7d591786de0adc8b591ca4bed`.
+
+Two trace-kernel experiments were rejected and production restored to #19.
+Unrolling the AVX-512 8x6 K loop by two kept every n=1216 capture at
+`e93ea2c14ac37657cb15ceaaddcb8b6a8b1c902d8e4c855813975235fc160a6d`
+but won only 1/4 pairs; median process time regressed from 1136.771 to
+1164.304 ms. Removing the AVX-512 software prefetch also kept identical
+captures but won 1/4; medians regressed from 1141.164 to 1153.560 ms. Do not
+repeat either approach on this host without new evidence.
+
+The overall goal remains open. Next attainable work is the physical replay of
+#20 and matched end-to-end Dirac solver profiling. Deflated openQCD 2.4.3,
+genuine ensembles, original seven Em1 matrices, oneMKL, QUDA, GPU basis
+traffic and projection, native Arm/Hopper, distributed scaling, thermal
+records and full operator/configuration coverage remain unresolved. No merge.
