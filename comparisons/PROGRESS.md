@@ -289,3 +289,58 @@ transplanting its projection kernel into PR #9; 61 tests passed and bytes stayed
 identical, but the control regressed from 390.514 to 407.786 ms. Next run PR #9,
 the accepted binary and every correct vendor mode on the original 24-core gate
 with the authorized propagators, direct repair counts and thermal evidence.
+## 15 December 2026 · W=4 CPU Dirac traffic experiments rejected
+
+Exact production parent: PR #8 `16dfac88779ddaff8024406a147e4074d10f5f02`
+stacked on PR #7. Rust 1.100.1, four pinned CPUs (`taskset -c 1-4`),
+recovered `Em1Opn_n1` gauge field, charm parameters, 200 eigenvectors,
+source time 16 and fresh processes. The four-source RHS SHA-256 was
+`f6431ffa6f4c6b8e7a8019cc47068af03ebaff0f7097652e89bba27f9f2aedd5`.
+It is a generated control without ensemble/source provenance, so none of these
+measurements establishes an Em1 result.
+
+- **Fused solver reductions rejected.** Combining `dot(t,s)` with
+  `norm(t)` preserved 52 matvecs, three restarts and the strict independent
+  residual, and improved three four-source pairs by 16.6%, 4.2% and 12.4%.
+  It nevertheless regressed the unseen two-source control by 2.0%.
+  Fusing the residual update with its norm regressed that control by 2.9%.
+  Both variants passed all 77 available release checks; neither is retained.
+- **Direct W=4 second-hop output narrowly missed the gate.** It removes an
+  intermediate half-lattice copy without changing arithmetic. The exact final
+  binary SHA-256 was
+  `d41f6de18ee55d34412a37a7a1689aa91b2e5b5a27e658937627a9d2738dc56b`.
+  Three alternating four-source pairs were 20189.0/20848.2,
+  20264.6/20347.7 and 22009.8/22912.1 ms (candidate/parent): all three process
+  pairs were retained, but the arithmetic-mean improvement was only 2.56% and
+  the median improvement 2.8%, below the preserved 3% acceptance rule.
+  Two periodic four-source pairs disagreed in sign and were neutral in
+  aggregate. The original 77 checks passed and a new bitwise W=4-versus-W=8
+  regression check passed for open and antiperiodic boundaries. Chunk sizes
+  32 and 128 were respectively 4.25% and 1.35% slower than 64.
+- **Copy-free clover and specialized second hop rejected.** Passing the
+  second-hop field separately into the clover kernel was bitwise-equivalent
+  but neutral across three pairs. A dedicated branch-free W=4 second-hop
+  kernel also passed the focused bitwise boundary check; its binary SHA-256
+  was
+  `2acc490ce2f1eec05c9bfe3b234415d8ec9afd93d7393c0a94bf26861988f75c`.
+  The first two parent samples were thermally/host contaminated
+  (29.029 and 26.978 s versus a stable 21.2–21.3 s candidate). Fresh reversed
+  pairs settled at +0.65%, -0.95% and +0.98% candidate deltas, so the apparent
+  large win disappeared. Peak memory remained about 5031.6 MiB and every clean
+  run retained 52 matvecs, three restarts and an independent residual below
+  1.71e-11.
+- **Decision.** No source change is promoted from this search. The accepted
+  PR #8 W=4 result and original hardware gate remain intact. Do not retry
+  split reductions, direct-output chunk 32/128, separate-pointer clover or a
+  dedicated second-hop body without a materially different memory mechanism.
+  Thermal counters were unavailable, which is why contaminated pairs were
+  excluded rather than used as a claim.
+- **Next.** Profile the accepted W=4 binary on the original gate to separate
+  gauge-link traffic, clover traffic and Krylov-vector bandwidth. Test a
+  reusable packed-link/clover representation only if setup, amortization and
+  peak memory are reported separately. Interleave the unchanged PR #8 binary
+  with openQCD 2.4.3 plain and DFL on identical sourced RHS, preserving
+  full-operator residuals. The recorded DFL solve timer remains faster, while
+  its setup/reuse and end-to-end process lifetime are unresolved. Genuine
+  ensemble RHS, all 800 equations, native Arm/Hopper, QUDA and distributed
+  comparisons remain open.
