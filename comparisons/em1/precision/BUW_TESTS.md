@@ -2,6 +2,12 @@
 
 [Run notes](BUW.md) · [offline extension](buw.py) · [reviewer](review.py)
 
+**Current v4 package.** See the [reviewer update and replacement hashes](../STORED_20261215.md#private-cpu-pilot-v4-update).
+The distributed archive SHA-256 is now 4b0281bbacf2ffadde823a282fed98d7c6cacf637ae43f5cab4bde7ac034537c.
+All hashes below refer to the first validation. The drivers and numerical
+sources are unchanged. Recheck a four-worker quick OpenBLAS smoke with
+`python3 test_review.py smoke/return` beside the current review.py.
+
 Private distribution. No original matrix blocks, vendor libraries or executables in
 the kit. The revision is fixed at #13 e65410f7961260b261f4708f6e236c45857116c5
 and #14 a56c9e7f6cc4b1f3ebb069223cd728d20fbb467a. All comparisons below
