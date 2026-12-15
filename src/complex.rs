@@ -941,7 +941,7 @@ fn meson_fast_related(h: usize, n: usize, sink: &[MesonOp<'_>], source: &[MesonO
 /// off its shape (AVX2/FMA, s and t in 8..=32, len in 256..=CHUNK) or if a component read is NaN or above 1e145 in magnitude: accepted
 /// plane products stay below 4e290 * 4096 < MAX / 8, where zgemm takes this route too. Scratch is S64, released before returning.
 fn meson_trace(s: usize, t: usize, len: usize, u: &[[f64; 2]], w: &[[f64; 2]], ld: usize, p: &mut [[f64; 2]]) -> bool {
-    trace_with(s, t, len, u, w, ld, p, None, None)
+    trace_with(s, t, len, u, w, ld, p, None, None, None)
 }
 // Dense slots are in sink then source order. A nonzero turn names a virtual
 // Cross block. Swap halves exactly as in meson_fast_related, even when a
@@ -979,12 +979,13 @@ fn diag_lanes(sunk: bool, ops: &[MesonOp<'_>], m: &[[f64; 2]], n: usize, xs: usi
 }
 /// With a leading diagonal group, `u` and `w` begin at the first stored operator. Every sum keeps its original order.
 #[allow(clippy::too_many_arguments)]
-fn trace_with(s: usize, t: usize, len: usize, u: &[[f64; 2]], w: &[[f64; 2]], ld: usize, p: &mut [[f64; 2]], lead: Option<&Lead>, norms: Option<&Mutex<Vec<[f64; 4]>>>) -> bool {
+fn trace_with(s: usize, t: usize, len: usize, u: &[[f64; 2]], w: &[[f64; 2]], ld: usize, p: &mut [[f64; 2]], lead: Option<&Lead>,
+              norms: Option<&Mutex<Vec<[f64; 4]>>>, phases: Option<&Mutex<Vec<u8>>>) -> bool {
     static Z: [[f64; 2]; 384] = [[0.; 2]; 384]; // what the lanes past the last operator read
     let min_len = if lead.is_some() { 1 } else { 256 };
     if !((8..=32).contains(&s) && (8..=32).contains(&t) && (min_len..=CHUNK).contains(&len)
         && is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")) { return false }
-    let (sp, tp, (ds, dt), mut loc) = (s.div_ceil(8), t.div_ceil(6), lead.map_or((0, 0), |e| (e.sink.len(), e.source.len())), [[0f64; 4]; 64]);
+    let (sp, tp, (ds, dt), mut loc, mut phase) = (s.div_ceil(8), t.div_ceil(6), lead.map_or((0, 0), |e| (e.sink.len(), e.source.len())), [[0f64; 4]; 64], [3u8; 64]);
     S64.with_borrow_mut(|sc| {
         let need = 1152 * (8 * sp + 6 * tp) + 240 * sp * tp + if lead.is_some() { 6144 } else { 0 }; // one K group of U and W planes, per tile 3 planes and (re, im) sums, 8 lanes
         if sc.len() < need { sc.resize(need, 0.) }
@@ -1012,7 +1013,12 @@ fn trace_with(s: usize, t: usize, len: usize, u: &[[f64; 2]], w: &[[f64; 2]], ld
                     let (im, sum) = rest.split_at_mut(kk);
                     for (l, ((re, im), sum)) in re.iter_mut().zip(&mut *im).zip(sum).enumerate() {
                         let v: [[f64; 2]; 6] = std::array::from_fn(|j| ln[j][l]);
-                        for j in 0..6 { ok &= (v[j][0].abs() <= 1e145) & (v[j][1].abs() <= 1e145); (re[j], im[j], sum[j]) = (v[j][0], v[j][1], v[j][0] + v[j][1]) }
+                        for j in 0..6 {
+                            ok &= (v[j][0].abs() <= 1e145) & (v[j][1].abs() <= 1e145);
+                            (re[j], im[j], sum[j]) = (v[j][0], v[j][1], v[j][0] + v[j][1]);
+                            let p = s + 6*q+j;
+                            if phases.is_some() && 6*q+j < t && phase[p] != 0 { phase[p] &= (v[j][1] == v[j][0]) as u8 | ((v[j][1] == -v[j][0]) as u8) << 1; }
+                        }
                     }
                     if norms.is_some() {
                         let (mut rl, mut rm, mut il, mut im_) = ([0f64; 6], [0f64; 6], [0f64; 6], [0f64; 6]);
@@ -1037,7 +1043,12 @@ fn trace_with(s: usize, t: usize, len: usize, u: &[[f64; 2]], w: &[[f64; 2]], ld
                     let (im, sum) = rest.split_at_mut(kk);
                     for (l, ((re, im), sum)) in re.iter_mut().zip(&mut *im).zip(sum).enumerate() {
                         let v: [[f64; 2]; 8] = std::array::from_fn(|i| ln[i][l]);
-                        for i in 0..8 { ok &= (v[i][0].abs() <= 1e145) & (v[i][1].abs() <= 1e145); (re[i], im[i], sum[i]) = (v[i][0], v[i][1], v[i][0] + v[i][1]) }
+                        for i in 0..8 {
+                            ok &= (v[i][0].abs() <= 1e145) & (v[i][1].abs() <= 1e145);
+                            (re[i], im[i], sum[i]) = (v[i][0], v[i][1], v[i][0] + v[i][1]);
+                            let p = 8*q+i;
+                            if phases.is_some() && p < s && phase[p] != 0 { phase[p] &= (v[i][1] == v[i][0]) as u8 | ((v[i][1] == -v[i][0]) as u8) << 1; }
+                        }
                     }
                     if norms.is_some() {
                         let (mut rl, mut rm, mut il, mut im_) = ([0f64; 8], [0f64; 8], [0f64; 8], [0f64; 8]);
@@ -1065,6 +1076,7 @@ fn trace_with(s: usize, t: usize, len: usize, u: &[[f64; 2]], w: &[[f64; 2]], ld
             *o = if len > TILE { [0. + (1. * v[144 + e] - 0. * v[192 + e]), 0. + (1. * v[192 + e] + 0. * v[144 + e])] } else { [v[144 + e], v[192 + e]] };
         }
         if let Some(nm) = norms { let mut g = nm.lock().unwrap(); for (d, a) in g.iter_mut().zip(&loc[..s + t]) { d[0] += a[0]; d[1] = fmax(d[1], a[1]); d[2] += a[2]; d[3] = fmax(d[3], a[3]); } }
+        if let Some(ph) = phases { for (d, a) in ph.lock().unwrap().iter_mut().zip(phase) { *d &= a; } }
         true
     })
 }
@@ -1159,7 +1171,7 @@ pub fn meson_correlators(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>],
     let norms: Vec<[f64; 4]> = ops.chunks(nn).map(|b| b.iter().fold([0.; 4], |mut m, &[r, i]| {
         let (ar, ai) = (r.abs(), i.abs()); m[0] += ar; m[1] = fmax(m[1], ar); m[2] += ai; m[3] = fmax(m[3], ai); m
     })).collect();
-    verify_cancelled(n, sink, source, forward, reverse, ops, &[], 0, 0, &norms, out);
+    verify_cancelled(n, sink, source, forward, reverse, ops, &[], 0, 0, &norms, None, out);
 }
 const TRACE_TILE: usize = 768; // 1536 products, each digit contribution <= 2^52 in magnitude
 fn trace_bounds(a: &[[f64; 2]]) -> (i32,i32) {
@@ -1308,6 +1320,21 @@ fn trace_bounds_distinguish_zero_and_subnormal() {
 }
 
 #[test]
+fn opposite_exact_phases_skip_only_zero_imaginary_repairs() {
+    let d = [1., 1.];
+    let bank = [MesonOp::Diagonal(&d)];
+    let forward = [[1., 1.]; 4];
+    let norms = [[4., 1., 4., 1.]; 2];
+    let mut out = [[100., -0.]];
+    let opposite = [[1., -1.]; 4];
+    verify_cancelled(2, &bank, &bank, &forward, &opposite, &[], &[], 1, 1, &norms, Some(&[1, 2]), &mut out);
+    assert_eq!(out[0][1].to_bits(), (-0f64).to_bits());
+    let same = [[1., 1.]; 4];
+    verify_cancelled(2, &bank, &bank, &forward, &same, &[], &[], 1, 1, &norms, Some(&[1, 1]), &mut out);
+    assert_eq!(out[0][1], -8.);
+}
+
+#[test]
 fn mixed_trace_tiles_match_original_products() {
     // Uneven final tile, both compact diagonals, both components, subnormal,
     // a range miss, and a narrow/wide transition. Force both checks with
@@ -1329,7 +1356,7 @@ fn mixed_trace_tiles_match_original_products() {
     let f = &ops[nn..2*nn];
     let r = &ops[3*nn..];
     let mut out = [[-0.,0.];9];
-    verify_cancelled(n,&bank,&bank,f,r,&ops,&[],1,1,&[[1e12;4];6],&mut out);
+    verify_cancelled(n,&bank,&bank,f,r,&ops,&[],1,1,&[[1e12;4];6],None,&mut out);
     for (x,o) in out.iter().enumerate() {
         let (i,j) = (x%3,x/3);
         for k in 0..2 {
@@ -1349,7 +1376,7 @@ fn mixed_trace_tiles_match_original_products() {
 /// over the 4M-safe `U_i, W_j` (on-the-fly for leading compact `Diagonal` ops, stored in `ops` for all others).
 #[allow(clippy::too_many_arguments)]
 fn verify_cancelled(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forward: &[[f64; 2]], reverse: &[[f64; 2]],
-                    ops: &[[f64; 2]], slots: &[(usize, i8)], ds: usize, dt: usize, norms: &[[f64; 4]], out: &mut [[f64; 2]]) {
+                    ops: &[[f64; 2]], slots: &[(usize, i8)], ds: usize, dt: usize, norms: &[[f64; 4]], phases: Option<&[u8]>, out: &mut [[f64; 2]]) {
     let (s, nn) = (sink.len(), n * n);
     let get = |sunk: bool, idx: usize, col: usize, row: usize| -> [f64; 2] {
         let k = col*n+row;
@@ -1369,8 +1396,12 @@ fn verify_cancelled(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forw
         let bre = (url * wrm).min(urm * wrl) + (uil * wim).min(uim * wil);
         let bim = (url * wim).min(urm * wil) + (uil * wrm).min(uim * wrl);
         let b3 = fmax(bre, bim);
+        let phase_zero = o[1] == 0. && phases.is_some_and(|p| {
+            let (a, b) = (p[i], p[s + j]);
+            a & 1 != 0 && b & 2 != 0 || a & 2 != 0 && b & 1 != 0
+        });
         [o[0].is_finite() && bre > 0. && o[0].abs() <= 1e-11 * bre,
-         o[1].is_finite() && bim > 0. && (o[1].abs() <= 1e-11 * bim || o[1].abs() <= 1e-11 * b3)]
+         !phase_zero && o[1].is_finite() && bim > 0. && (o[1].abs() <= 1e-11 * bim || o[1].abs() <= 1e-11 * b3)]
     };
     let mut active = Vec::new();
     let banks = s + source.len();
@@ -1549,7 +1580,7 @@ fn meson_compact(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forward
     }
     let split = a.len() - links.iter().filter(|v| v.0).count();
     for (_,q,r,turn) in links { slots[q] = (slots[r].0, turn) }
-    let (ops, pairs, declined, norms) = (packed.len() * nn, s * t, AtomicBool::new(false), Mutex::new(vec![[0.; 4]; s + t]));
+    let (ops, pairs, declined, norms, phases) = (packed.len() * nn, s * t, AtomicBool::new(false), Mutex::new(vec![[0.; 4]; s + t]), Mutex::new(vec![3; s + t]));
     let need = ops + nn.div_ceil(CHUNK) * pairs; // below the checked dense size
     grow_meson(work, need);
     let (ops, parts) = work[..need].split_at_mut(ops);
@@ -1557,11 +1588,11 @@ fn meson_compact(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forward
     each(true, parts.chunks_mut(pairs), |q, p| {
         let c0 = q * CHUNK;
         let e = Lead { slots: &slots, n, c0, sink: &sink[..ds], source: &source[..dt], forward, reverse };
-        if !trace_with(s, t, CHUNK.min(nn - c0), ops, ops, nn, p, Some(&e), Some(&norms)) { declined.store(true, Relaxed) }
+        if !trace_with(s, t, CHUNK.min(nn - c0), ops, ops, nn, p, Some(&e), Some(&norms), Some(&phases)) { declined.store(true, Relaxed) }
     });
     if declined.into_inner() { return false } // joined above: the caller reruns the stored path
     fold(parts, out);
-    verify_cancelled(n, sink, source, forward, reverse, ops, &slots, ds, dt, &norms.into_inner().unwrap(), out);
+    verify_cancelled(n, sink, source, forward, reverse, ops, &slots, ds, dt, &norms.into_inner().unwrap(), Some(&phases.into_inner().unwrap()), out);
     true
 }
 
@@ -2023,7 +2054,7 @@ fn sparse_table_check_matches_scalar_products() {
                 [(a[0], b[k]), (if k == 0 { -a[1] } else { a[1] }, b[1 - k])]
             }));
         }
-        verify_cancelled(n, &bank, &bank, f, r, &ops, &slots, 1, 1, &[[1.; 4]; 6], &mut out);
+        verify_cancelled(n, &bank, &bank, f, r, &ops, &slots, 1, 1, &[[1.; 4]; 6], None, &mut out);
         assert_eq!(out.map(|z| z.map(f64::to_bits)), want.map(|z| z.map(f64::to_bits)));
     }}
 }
