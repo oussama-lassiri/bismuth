@@ -1180,8 +1180,8 @@ fn trace_bounds(a: &[[f64; 2]]) -> (i32,i32) {
 #[derive(Clone, Copy, Default)]
 struct TraceDigits { e: i32, d: [i64; 4] }
 impl TraceDigits {
-    fn terms(&self) -> impl Iterator<Item=(f64,f64)> + '_ {
-        self.d.iter().enumerate().flat_map(|(k, &v)| {
+    fn terms(self) -> impl Iterator<Item=(f64,f64)> {
+        self.d.into_iter().enumerate().flat_map(move |(k, v)| {
             let p = self.e - 52 * (k as i32 + 1);
             let pow = |b: i32| f64::from_bits(((b + 1023) as u64) << 52);
             [(v as u32 as f64, pow(p)), ((v >> 32) as f64, pow(p + 32))]
@@ -1383,7 +1383,7 @@ fn verify_cancelled(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forw
         if active.is_empty() { return }
     }
     let tiles = nn.div_ceil(TRACE_TILE);
-    let capacity = (32 << 20) / std::mem::size_of::<TraceDigits>() / tiles;
+    let capacity = (32 << 20) / (std::mem::size_of::<[i64; 4]>() + std::mem::size_of::<i16>()) / tiles;
     let threshold = banks.div_ceil(4);
     if active.len() < threshold || capacity == 0 {
         each(nn >= CHUNK && out.len() > 1 && crate::pool::threads() > 1, out.iter_mut(), |x, o| {
@@ -1401,22 +1401,26 @@ fn verify_cancelled(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forw
         });
         return
     }
-    let mut parts: Vec<TraceDigits> = Vec::new();
+    let mut parts: Vec<[i64; 4]> = Vec::new();
+    let mut exponents: Vec<i16> = Vec::new();
     let mut index = Vec::new();
     let mut repair_group = |active: &[(usize, usize)]| {
     let count = active.len();
     index.clear();
     parts.clear();
-    if count != 0 && parts.try_reserve_exact(count * tiles).is_ok() {
+    exponents.clear();
+    if count != 0 && parts.try_reserve_exact(count * tiles).is_ok()
+        && exponents.try_reserve_exact(count * tiles).is_ok() {
         index.resize(out.len(), [usize::MAX; 2]);
         for (p, &(x,k)) in active.iter().enumerate() { index[x][k] = p; }
-        parts.resize(count * tiles, TraceDigits::default());
-        each(true, parts.chunks_mut(count), |q, slot| {
+        parts.resize(count * tiles, [0; 4]);
+        exponents.resize(count * tiles, i16::MAX);
+        each(true, parts.chunks_mut(count).zip(exponents.chunks_mut(count)), |q, (slot, exponents)| {
             // Check each participating thread. Never change its rounding mode.
             #[allow(deprecated)]
             // SAFETY: x86-64 always supports reading MXCSR.
             if unsafe { core::arch::x86_64::_mm_getcsr() } & 0x6000 != 0 {
-                for z in slot { z.e = i32::MAX; }
+                exponents.fill(i16::MAX);
                 return;
             }
             let start = q * TRACE_TILE;
@@ -1446,21 +1450,23 @@ fn verify_cancelled(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forw
             };
             let mut bounds = [(0,0); 64];
             for (p,b) in bounds.iter_mut().enumerate().take(banks) { *b = trace_bounds(block(p)); }
-            for (z, &(x,k)) in slot.iter_mut().zip(active) {
+            for ((z, exponent), &(x,k)) in slot.iter_mut().zip(exponents).zip(active) {
                 let (i,j) = (x%s, s+x/s);
                 let ((a,b),(c,d)) = (bounds[i],bounds[j]);
                 let e = b+d+4;
                 if (-800..=900).contains(&e) && e-a-c <= 104 {
                     // SAFETY: AVX2/FMA detected. Equal even lengths since n
                     // and TRACE_TILE are even. Bounds checked above.
-                    *z = unsafe {
+                    let value = unsafe {
                         if is_x86_feature_detected!("avx512f") {
                             if e-a-c <= 52 { bismuth_ukr_f64_8x1_trace::<false>(block(i),block(j),e,k==1) }
                             else { bismuth_ukr_f64_8x1_trace::<true>(block(i),block(j),e,k==1) }
                         } else if e-a-c <= 52 { bismuth_ukr_f64_4x1_trace::<false>(block(i),block(j),e,k==1) }
                         else { bismuth_ukr_f64_4x1_trace::<true>(block(i),block(j),e,k==1) }
                     };
-                } else { z.e = i32::MAX }
+                    *z = value.d;
+                    *exponent = value.e as i16;
+                }
             }
         });
     }
@@ -1478,12 +1484,13 @@ fn verify_cancelled(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forw
                 crate::cholesky::table_dot(nn, terms)
             } else {
                 let pos = index[x][k];
-                let terms = parts.chunks(count).enumerate().flat_map(|(q,chunk)| {
-                    let z = &chunk[pos];
+                let terms = parts.chunks(count).zip(exponents.chunks(count)).enumerate().flat_map(|(q,(chunk,exponents))| {
+                    let (z, exponent) = (&chunk[pos], exponents[pos]);
                     let start = q*TRACE_TILE;
-                    let raw = if z.e == i32::MAX { TRACE_TILE.min(nn-start) } else { 0 };
+                    let raw = if exponent == i16::MAX { TRACE_TILE.min(nn-start) } else { 0 };
                     let entries = (start..start+raw).flat_map(|r| products(r/n,r%n));
-                    entries.chain((raw==0).then_some(z).into_iter().flat_map(TraceDigits::terms))
+                    let digits = TraceDigits { e: exponent as i32, d: *z };
+                    entries.chain((raw==0).then_some(digits).into_iter().flat_map(TraceDigits::terms))
                 });
                 crate::cholesky::table_dot(nn, terms)
             };
