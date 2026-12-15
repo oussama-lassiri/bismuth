@@ -699,12 +699,13 @@ Candidate hashes were
 `c2de0af2af3d04bb039a0a59253ade904d74ba5e202e80d72be128ab634a99b3`
 and
 `2a5c7d931ab8a1b8d277c37193428ab05b079a7bff55fb130021ebf25a8054fe`.
-The generated open-boundary field and four-source RHS prefix used SHA-256
+The generated open-boundary field and saved first-source RHS used SHA-256
 `7711efebac1c035f0261c306aad4b69e225ff6e2c2693e54d37d0e5cbe9b9515`
 and
 `56c3b618438947753668374461efc82ec69ba3414a75d73b25dffd6ee5543dca`.
-This remains a deterministic generated control without ensemble provenance,
-not an Em1 replay.
+The matched harness generated four deterministic source columns and verified the
+saved first source against that prefix. This remains a deterministic generated
+control without ensemble provenance, not an Em1 replay.
 
 Three alternating fresh-process four-core `bench_openblas matched` pairs
 used the complete Schur solve and independent full-operator residual check.
