@@ -1,0 +1,100 @@
+--- a/matched-sap.rs
++++ b/matched-sap.rs
+@@ -966,9 +966,12 @@
+         return;
+     }
++    let required = a.f("tolerance");
++    assert!(required > 0. && required <= 1e-10 && required.is_finite());
++    println!("CHECK required={required:.12e}");
+     let t0 = Instant::now();
+     let mode = a.get("mode","solve");
+     let (xs, st) = if mode == "single" {
+         assert_eq!(nrhs,1);
+-        let (x,s)=bismuth::dirac::solver::solve_single_bicgstab(&op,&bs[0],TOL,MAX_ITERS as usize);
++        let (x,s)=bismuth::dirac::solver::solve_single_bicgstab(&op,&bs[0],required,MAX_ITERS as usize);
+         (vec![x],s)
+     } else if mode == "sap" {
+@@ -977,5 +980,5 @@
+         let mut all = SolveStats { outer_restarts: 0, inner_matvecs: 0, max_true_rel_res: 0.0, converged: true };
+         for b in &bs {
+-            let (x, s) = solve_fgmres_precond(&op, b, 16, TOL, MAX_ITERS as usize,
++            let (x, s) = solve_fgmres_precond(&op, b, 16, required, MAX_ITERS as usize,
+                 |r, z| mg.precondition_schur_vcycle(&op, r, z));
+             xs.push(x);
+@@ -986,13 +989,73 @@
+         }
+         (xs, all)
+-    } else {solve_mrhs_bicgstab(&op,&bs,TOL,MAX_ITERS as usize)};
++    } else {solve_mrhs_bicgstab(&op,&bs,required,MAX_ITERS as usize)};
+     let solve_ms = ms(t0);
+     assert!(st.converged, "CPU mRHS did not converge: {st:?}");
+     let mut res_ind = 0f64;
+-    for r in 0..nrhs { res_ind = res_ind.max(true_rel_residual(&op, &xs[r], &bs[r])); }
++    for r in 0..nrhs {
++        let rr = true_rel_residual(&op, &xs[r], &bs[r]);
++        println!("RESULT bismuth rhs={r} true_rel_res={rr:.12e}");
++        assert!(rr.is_finite() && rr <= required);
++        res_ind = res_ind.max(rr);
++    }
+     println!("RESULT what=cpu_solve bc={bcs} quark={quark} nrhs={nrhs} solve_ms={solve_ms:.1} ms_per_rhs={:.2} iters={} restarts={} solver_res={:.3e} independent_res={res_ind:.3e}",
+              solve_ms / nrhs as f64, st.inner_matvecs, st.outer_restarts, st.max_true_rel_res);
+     println!("RESULT hwm_mib={:.1}",vmhwm_mib());
+-    assert!(res_ind <= TOL);
++    assert!(res_ind <= required);
++    if a.get("mode","solve") == "compare" {
++        for r in 0..nrhs {
++            let path=format!("{}.s{}",a.s("prop"),r);
++            let raw = std::fs::read(path).unwrap();
++            assert_eq!(raw.len(),28+vol*192);
++            for (p,v) in [48,24,24,24,0].into_iter().enumerate(){
++                assert_eq!(i32::from_le_bytes(raw[p*4..p*4+4].try_into().unwrap()),v);
++            }
++            let mut x = vec![[[[0.0;2];3];4];vol];
++            for (ix,spinor) in raw[28..].chunks_exact(192).enumerate() {
++                let v=&mut x[lat.eo_of_lex[ix]];
++                for (j,a) in spinor.chunks_exact(8).enumerate() {
++                    v[j/6][j/2%3][j%2]=f64::from_le_bytes(a.try_into().unwrap());
++                }
++            }
++            let rr=true_rel_residual(&op,&x,&bs[r]);
++            println!("RESULT openQCD rhs={r} true_rel_res={rr:.12e}");
++            assert!(rr.is_finite() && rr <= TOL);
++            let mut norm = 0f64;
++            let mut error = 0f64;
++            for (&a,&b) in x.iter().flatten().flatten().flatten().zip(xs[r].iter().flatten().flatten().flatten()) {
++                assert!(a.is_finite() && b.is_finite());
++                error = error.hypot(a-b);
++                norm = norm.hypot(a);
++            }
++            assert!(norm.is_finite() && norm > 0. && error.is_finite());
++            println!("RESULT vector rhs={r} dfl_norm={norm:.15e} gap={error:.15e} relative={:.15e}",error/norm);
++            // Report both complex projections, including small far-slice values.
++            // These are cross-solver differences, not errors against a true solution.
++            for t in [16usize,24] {
++                let mut v = vec![[0.;2];nrow*4];
++                basis_slice(t,nrow,4,&mut v);
++                for sp in 0..4 { for (k,col) in v.chunks(nrow).enumerate() {
++                    let project = |sol: &[Spinor]| {
++                        let (mut sum,mut corr) = ([0f64;2],[0f64;2]);
++                        for (i,&[a,b]) in col.iter().enumerate() {
++                            let [c,d] = sol[lat.eo_of_lex[t*v3+i/3]][sp][i%3];
++                            for (lane,p) in [a*c+b*d,a*d-b*c].into_iter().enumerate() {
++                                let y = p-corr[lane];
++                                let z = sum[lane]+y;
++                                corr[lane] = (z-sum[lane])-y;
++                                sum[lane] = z;
++                            }
++                        }
++                        assert!(sum.into_iter().all(f64::is_finite));
++                        sum
++                    };
++                    let ([a,b],[c,d])=(project(&x),project(&xs[r]));
++                    println!("PROJECTION rhs={r} t={t} spin={sp} mode={k} dfl_re={a:.17e} dfl_im={b:.17e} bis_re={c:.17e} bis_im={d:.17e}");
++                } }
++            }
++        }
++        return;
++    }
++
+ }
+ fn main() {
