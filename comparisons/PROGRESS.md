@@ -227,10 +227,10 @@ The [triangular comparison](tri/inputs.sha256) adds in-place faer and OxiBLAS, f
 | Implementation | Version or pinned source | Status and next comparison |
 |---|---|---|
 | Intel oneMKL | 2026.2.2 GNU LP64 | Measured for products, solves, batches, synthetic table, f32/f64 SYRK and row products. Test another CPU family. |
-| OpenBLAS | 0.3.34 Haswell CBLAS, 0.3.29 LAPACK, 0.3.29 Cooperlake and 0.3.34.481.6 SkylakeX | Both dynamic targets measured separately on row products. Test matched LAPACK builds. |
+| [OpenBLAS](https://github.com/OpenMathLib/OpenBLAS/releases) | 0.3.34 Haswell CBLAS, 0.3.29 LAPACK, 0.3.29 Cooperlake and 0.3.34.481.6 SkylakeX | 0.3.34 is the latest official release observed 15 Dec. It fixes concurrent level-3 races and adds thresholds for GETRS, LASWP, LAUUM, TRTRS and ZTRTRI; refresh concurrency and LAPACK cells on that exact build. |
 | BLIS | 1.1 and 2.1 pthread | Product, symmetric, row and 2.1 narrow projection controls. Keep application-level batches separate. |
 | faer | 0.24.4 | Sequential Rust controls. Strided triangular views measured. Add explicit parallel budgets. |
-| OxiBLAS | 0.2.4 | Sequential Rust controls. Strided triangular solves measured in both precisions. |
+| [OxiBLAS](https://github.com/cool-japan/oxiblas) | 0.2.4 | Sequential Rust controls and strided triangular solves measured in both precisions. Its released x86 AVX2/FMA GEMM candidate requires an opt-in cfg and lacks native x86 timing; parallel calls use the ambient Rayon pool, so future cells must pin a private pool and record the cfg. |
 | [BLASFEO](https://github.com/giaf/blasfeo/tree/1fe2654d7a1c645b8c0bca4c20c4cc32267c2212) | `1fe2654` | Also measured bundled 0.1.4.2 generic column-major BLAS. Add a native tuned build. Charge conversion costs for panel-major input and measure reuse separately. |
 | [Eigen](https://libeigen.gitlab.io/news/eigen_5.0.1_released/) | 5.0.1 | Native one-thread vector views measured. Add dynamic matrix and triangular solve controls. |
 | [LIBXSMM](https://github.com/libxsmm/libxsmm/tree/e8e5655aef993e4f160ed6917411b6969cdfaf07) | `e8e5655` | New candidate for small fixed-shape and batch-reduce products. Report initialization, first dispatch and steady state separately. |
@@ -425,3 +425,40 @@ trace path are unchanged.
   development comparisons, not competitor wins. The original Em1 inputs,
   accepted 24-core hardware gate, fresh vendor cells, genuine ensemble,
   native Arm/Hopper, QUDA and distributed evidence all remain open.
+
+
+## 15 December 2026 · Pivoted LU and inverse AVX-512 holdouts
+
+Current candidate: draft [#10](https://github.com/oussama-lassiri/bismuth/pull/10)
+`147b780c83745359bae73c89bfcd9e1efeb54363`; exact parent: #9
+`2aa034cc9a73d766e7a141920dec8b03efe8418b`. Rust 1.100.1, one
+codegen unit, function alignment 64, Xeon Platinum 8573C. The exact branch was
+rebuilt from its four GitHub source blobs and all 62 release tests passed.
+
+- **New pivoted holdout passed.** A deterministic dense n=1152 matrix forced
+  1,146 row exchanges. Candidate factors and pivots matched the parent bit for
+  bit. Sixty-four independently reconstructed P*A versus L*U entries had
+  relative residual at most 9.0e-15. All four fresh pairs improved on one pinned
+  core: parent/candidate process means 36.221/31.983 ms (11.7%). All four also
+  improved on nine workers: 18.711/16.747 ms (10.5%).
+- **n=1024 is thermally unresolved in parallel.** Four one-core LU process
+  medians were 27.729 ms for the parent and 24.600 ms for #10 (11.3% lower).
+  One-core inverse medians were 48.156 and 42.039 ms (12.7% lower), with exact
+  parent hashes. Nine-worker LU and inverse results changed sign with order and
+  showed large within-process outliers; no parallel claim is accepted.
+- **Inverse accuracy scope.** Sampled A*A^-1 entries matched the parent bitwise.
+  The n=1024 maximum sampled absolute residual was 1.39e-12. This is diagnostic,
+  not a substitute for the full independent inverse residual suite.
+- **Rejected dispatches.** A K<=384 AVX2 gate discarded the clean one-core gain
+  and did not stabilize nine-worker timing. A LU-only AVX2 wrapper also remained
+  sensitive to code layout and lost its three-way median. Neither is committed.
+  Keep #10 unchanged and rerun LU/inverse with temperature and throttle counters
+  on the acceptance host.
+- **Rival refresh.** OpenBLAS 0.3.34 is the current official release and includes
+  concurrency fixes plus new LAPACK threading thresholds relevant to this
+  family. OxiBLAS 0.2.4's x86 AVX2/FMA GEMM candidate is opt-in and its parallel
+  API uses an ambient Rayon pool. Record both controls explicitly in future
+  matched builds; neither runtime is installed on this host.
+
+No original Em1, oneMKL, openQCD, QUDA, Arm, Hopper or distributed conclusion
+changes from these synthetic dense controls.
