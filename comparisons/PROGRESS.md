@@ -220,14 +220,14 @@ The review branch is based on `astra-interim` at `0267ec7`. [Original 80 compari
 - **Next.** Profile one-worker f64 general and transposed products with separate packing, arithmetic and writeback costs. Compare both exact and non-integer inputs and a fresh hidden cohort. Keep neighboring shapes, short f32 reductions and nonzero β as controls. For solves, instrument correction count and time in factorization versus residual evaluation on rotation and multiple-RHS systems. Reuse starts from different inputs and must remain separate.
 - **Unmeasured.** The original i9-14900KF, native Arm, GPU, sustained parallel callers, full preparation and memory costs, non-synthetic end-to-end tables, and many shapes, layouts and precisions remain open. Triangular solves, Cholesky, pivoting, inversion and refinement need direct external coverage beyond existing correctness tests. The larger draft still requires ticket-level review and the original acceptance process.
 
-## Competitor inventory · revision 6, 14 December 2026
+## Competitor inventory · revision 7, 15 December 2026
 
 The [triangular comparison](tri/inputs.sha256) adds in-place faer and OxiBLAS, five native matrix builds and four vector builds. Record exact versions with every experiment. Historical binaries are identified in [the original manifest](evidence/separate.sha256) and [the SYRK manifest](syrk/inputs.sha256). [Vector builds](vector/inputs.sha256) include Eigen and two dynamic OpenBLAS targets. A source revision listed below is a research reference, not evidence that the implementation ran.
 
 | Implementation | Version or pinned source | Status and next comparison |
 |---|---|---|
 | Intel oneMKL | 2026.2.2 GNU LP64 | Measured for products, solves, batches, synthetic table, f32/f64 SYRK and row products. Test another CPU family. |
-| [OpenBLAS](https://github.com/OpenMathLib/OpenBLAS/releases) | 0.3.34 Haswell CBLAS, 0.3.29 LAPACK, 0.3.29 Cooperlake and 0.3.34.481.6 SkylakeX | 0.3.34 is the latest official release observed 15 Dec. It fixes concurrent level-3 races and adds thresholds for GETRS, LASWP, LAUUM, TRTRS and ZTRTRI; refresh concurrency and LAPACK cells on that exact build. |
+| [OpenBLAS](https://github.com/OpenMathLib/OpenBLAS/releases) | 0.3.34 Haswell CBLAS, 0.3.29 LAPACK, 0.3.29 Cooperlake and 0.3.34.481.6 SkylakeX and 0.3.30 SciPy LP64 SkylakeX | [0.3.30 six-worker tables](em1/TABLE_STREAM_20261215.md) include both threading modes. 0.3.34 is the latest official release observed 15 Dec. It fixes concurrent level-3 races and adds thresholds for GETRS, LASWP, LAUUM, TRTRS and ZTRTRI; refresh concurrency and LAPACK cells on that exact build. |
 | BLIS | 1.1 and 2.1 pthread | Product, symmetric, row and 2.1 narrow projection controls. Keep application-level batches separate. |
 | faer | 0.24.4 | Sequential Rust controls. Strided triangular views measured. Add explicit parallel budgets. |
 | [OxiBLAS](https://github.com/cool-japan/oxiblas) | 0.2.4 | Sequential Rust controls and strided triangular solves measured in both precisions. Its released x86 AVX2/FMA GEMM candidate requires an opt-in cfg and lacks native x86 timing; parallel calls use the ambient Rayon pool, so future cells must pin a private pool and record the cfg. |
@@ -238,7 +238,7 @@ The [triangular comparison](tri/inputs.sha256) adds in-place faer and OxiBLAS, f
 | [nalgebra](https://docs.rs/nalgebra/0.35.0/nalgebra/base/struct.Matrix.html) | 0.35.0 | Pending strided solve tests. Verify implicit-diagonal and singular behavior before timing. |
 | [openQCD](https://luscher.web.cern.ch/luscher/openQCD/index.html) | 2.4.3 | Match boundary conditions, field, RHS, residual definition, threads and projection. Keep deflation setup and reuse separate. |
 | [DD-αAMG multiple RHS](https://arxiv.org/abs/2601.05816) | arXiv 2601.05816 | CPU and Arm candidate. Compare Wilson-Dirac evaluation and whole solves with matched even-odd preconditioning and budget. |
-| [QUDA](https://github.com/lattice/quda/tree/8a9f5ead73763dcb37e95d2d44422c79d84efd8b) | source 8a9f5ea | Native GPU control still missing. Measure solve and projection separately, including transfers and initialization. |
+| [QUDA](https://github.com/lattice/quda/tree/8a9f5ead73763dcb37e95d2d44422c79d84efd8b) | source 8a9f5ea, [release v1.1.0](https://github.com/lattice/quda/releases/tag/v1.1.0) | Test the tagged release and development snapshot separately. Native GPU control still missing. Measure solve and projection separately, including transfers and initialization. |
 | [EasyDistillation](https://github.com/IHEP-LQCD/EasyDistillation/tree/f74bf7de5ebb3ae94107c147339f66c5552cf240) | source f74bf7d | Candidate end-to-end control. Verify operator convention, basis, normalization and CPU/GPU backend before timing. |
 | Platform libraries | Versions pending native hardware | Check Accelerate on Apple, Arm Performance Libraries on Arm, AOCL on AMD, cuBLAS and cuSOLVER on NVIDIA, rocBLAS and rocSOLVER on AMD GPUs. Include transfers and resident workloads separately. |
 
@@ -962,3 +962,29 @@ in the structured control category. The archived scripts refer to another
 host and are not the current gate. Recover or regenerate all seven blocks
 with verified provenance, then run through `bench_openblas`. Independently
 check authorized ensemble data against its own provenance.
+
+## 15 December 2026 · Related projection storage and accuracy
+
+[Draft #14](https://github.com/oussama-lassiri/bismuth/pull/14) at
+`a56c9e7f6cc4b1f3ebb069223cd728d20fbb467a` stacks only on exact #13
+`e65410f7961260b261f4708f6e236c45857116c5`.
+[Build, inputs, rejected parallel copy, raw timings and errors](em1/TABLE_STREAM_20261215.md).
+All 64 release tests passed. The new implementation streams related dense
+blocks into trace and verification tiles. Every tested table still agrees
+bitwise with #13. Six-CPU development medians for the substituted n=800
+single and six fell from 317.89 to 302.52 ms and 1907.28 to 1735.98 ms.
+Peak memory fell by about 136 MiB each. All eight paired medians improved.
+The 1300 control, unrelated profile and partial matches had mixed timings.
+No original-host acceptance.
+
+In separate direct fresh processes, OpenBLAS 0.3.30 outer threading won all
+four batch pairs at 1385.25 versus 1689.26 ms, using 990.5 versus 707.8 MiB.
+The [checker](em1/check_tables.py) passed all 2646 entries for both. In the
+single case both engines and #13 missed strict 1e-12 relative error at indices
+139, 427 and 428 despite passing the combined test. An exact dot on #13's
+stored projections still missed all three. Rounding extended projections with
+eight extra bits then tracing in extended precision passed those three in a
+diagnostic only. Try general residual projection and independent holdouts.
+Do not change the verifier or tune to those indices. OneMKL on the original
+seven blocks, genuine ensemble, current upstream rivals, thermal evidence,
+native GPU, Arm and distributed runs are still open.
