@@ -392,3 +392,36 @@ SHA-256 was
   authorized inputs, all-entry independent errors and thermal evidence.
   Native Arm takes the unchanged fallback. GPU/QUDA, genuine ensemble,
   full-configuration and distributed evidence remain open.
+
+
+## 15 December 2026 · General packed f64 AVX-512 routing
+
+Draft [#10](https://github.com/oussama-lassiri/bismuth/pull/10) now ends at
+`24a275746415de7990c0da725a941b4c602b30c2`, still stacked on exact-table
+draft #9. The new focused commit routes the already bitwise-verified 8x6
+AVX-512F kernel through general packed f64 GEMM, SYRK, Gram and triangular
+cross-products. AVX2 remains the runtime fallback; f32, Arm and the meson final
+trace path are unchanged.
+
+- **Correctness.** All 62 available release tests passed. Deterministic outputs
+  matched the projection-only parent bit for bit on 1024x1024x1024,
+  1536x384x768 and irregular 257x1001x513 products. The direct kernel test
+  continues to cover K=1, 383, 384 and 385 with beta 0, 1 and -0.5.
+- **Development timings.** Two reversed process orders totalled 29.619 ms for
+  the AVX2 parent versus 23.574 ms for AVX-512 at 1024 cubed (20.4% lower),
+  and 15.065 versus 12.517 ms at 1536x384x768 (16.9% lower). After an early
+  noisy apparent loss, twelve fresh reversed-order processes on
+  257x1001x513 averaged 2.965 versus 2.205 ms (25.6% lower).
+- **Rejected adjacent work.** An exact 8-column projection panel lost 2.7% in
+  the paired n=800 aggregate and was not committed. Routing only the meson
+  final trace contraction through AVX-512 changed the paired aggregate by
+  0.1%, below noise, and was not committed.
+- **Build record.** Rust 1.100.1, one codegen unit, function alignment 64,
+  nine pinned available CPUs on Xeon 8573C. The local candidate rlib SHA-256
+  was `306b393b226ee0e0d80ee34ef615ee573c5309a3264722d93f43c612e3956571`.
+  Raw local captures are under `results/pr10-global`.
+- **Limits.** No oneMKL, OpenBLAS or BLIS runtime was usable on this host, and
+  thermal counters are unavailable. These are Bismuth AVX2-versus-AVX-512
+  development comparisons, not competitor wins. The original Em1 inputs,
+  accepted 24-core hardware gate, fresh vendor cells, genuine ensemble,
+  native Arm/Hopper, QUDA and distributed evidence all remain open.
