@@ -303,6 +303,25 @@ fn main() {
         let op = bismuth::dirac::op::DiracOp::new(&gf, 0.1, 1.0);
         let (x32, mut y32, mut t32) = (bismuth::dirac::mrhs::MrhsHalf::<f32, 8>::zeros(8), bismuth::dirac::mrhs::MrhsHalf::<f32, 8>::zeros(8), bismuth::dirac::mrhs::MrhsHalf::<f32, 8>::zeros(8));
         op.apply_schur_f32_w8(black_box(&x32), &mut y32, &mut t32);
+        // Verify the four-RHS Schur path against the same sites in the eight-lane path.
+        // Include both real and imaginary inputs and check the odd-site workspace too.
+        let mut x4 = bismuth::dirac::mrhs::MrhsHalf::<f32, 4>::zeros(8);
+        let mut y4 = bismuth::dirac::mrhs::MrhsHalf::<f32, 4>::zeros(8);
+        let mut t4 = bismuth::dirac::mrhs::MrhsHalf::<f32, 4>::zeros(8);
+        let mut x8 = x32;
+        for (i, (short, full)) in x4.data.chunks_exact_mut(4).zip(x8.data.chunks_exact_mut(8)).enumerate() {
+            for j in 0..4 {
+                short[j] = ((17 * i + 13 * j) % 31) as f32 / 15. - 1.;
+                full[j] = short[j];
+            }
+        }
+        op.apply_schur_f32_w4(black_box(&x4), &mut y4, &mut t4);
+        op.apply_schur_f32_w8(black_box(&x8), &mut y32, &mut t32);
+        for (small, wide) in [(&t4.data, &t32.data), (&y4.data, &y32.data)] {
+            for (short, full) in small.chunks_exact(4).zip(wide.chunks_exact(8)) {
+                for j in 0..4 { assert_eq!(short[j].to_bits(), full[j].to_bits()); }
+            }
+        }
         let (x64, mut y64, mut t64) = (bismuth::dirac::mrhs::MrhsHalf::<f64, 4>::zeros(8), bismuth::dirac::mrhs::MrhsHalf::<f64, 4>::zeros(8), bismuth::dirac::mrhs::MrhsHalf::<f64, 4>::zeros(8));
         op.apply_schur_f64_w4(black_box(&x64), &mut y64, &mut t64);
         black_box((y32.data[0], y64.data[0]));
