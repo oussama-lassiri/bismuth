@@ -79,3 +79,23 @@ report inputs or a verified matching ensemble download.
 lists EPYC 7452 compute nodes and EPYC 7763 with A100 on GPU nodes.
 Verify model, allocation, NUMA placement and software versions in each result.
 An A100 run leaves Hopper open. A different BUW machine needs its own record.
+
+## Revision 12 · solver, contraction and precision controls, 15 December 2026
+
+This consolidates the additions referenced in the progress log. Source pins
+are lookup targets. Measure independently on the same operator and allocation.
+
+| Candidate | Pin or source | Required comparison |
+|---|---|---|
+| QPhiX | [81cf9a9](https://github.com/JeffersonLab/qphix/tree/81cf9a936bfc2bf9202f1fd0f7654da5d4fc48a3) | CPU Wilson–clover throughput, then solver with identical boundaries, setup, source count and independently measured full residual. Verify boundary support first. |
+| Grid and GPT | [Grid 3232b43](https://github.com/paboyle/Grid/tree/3232b438f2cf729e515c185e2dbf29d7cc276bb7) and [GPT e538631](https://github.com/lehner/gpt/tree/e538631ca6e2b701ff1b11b34e8afbd5512e11af) | Record compatible builds and solver, layout conversion, multigrid construction, reuse, halo exchange, FP64 checks and memory per rank. |
+| ConCorD | [arXiv 2611.36391](https://arxiv.org/abs/2611.36391) | Compare planning, common contractions and generated execution with all requested connected traces. Require operator/sign conventions and separate disconnected coverage. Paper-only lead. |
+| OpenBLAS LP64 | [SciPy 0.3.30 SkylakeX](WIDTH_20261215.md), [CasADi 0.3.24 CORE2](precision/BUW_TESTS.md) | These numbers identify the bundled BLAS. Test both thread schedules. Separate plain vendor from vendor plus exact cancellation repair. Recheck on the original 0.3.34 host. |
+| ozIMMU | [08eea92](https://github.com/enp1s0/ozIMMU/tree/08eea9231729d54dbfd92955f2cbfc21ec236856) | Compare splitting, range checks, fallback and recombination with a correctly rounded reference and total GPU time. |
+| Adaptive Weight Encoding | [AWE v1](https://arxiv.org/abs/2609.24519v1) | Exact integer subproducts on FP4 hardware. Count scale selection, packing, full precision reconstruction, transfers and workspace. Do not equate exact integer products with correctly rounded complex traces. Blackwell is a separate hardware cell from Hopper. |
+
+The FP4 work suggests testing weighted decompositions on projection residuals.
+Require proofs for exponent spread, sign, underflow and cancellation, and a
+native implementation before ranking. No GPU or new solver result follows
+from the inventory. The CPU development runs cannot establish the original
+Intel gate or a ranking on Wuppertal hardware.
