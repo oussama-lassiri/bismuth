@@ -220,7 +220,7 @@ The review branch is based on `astra-interim` at `0267ec7`. [Original 80 compari
 - **Next.** Profile one-worker f64 general and transposed products with separate packing, arithmetic and writeback costs. Compare both exact and non-integer inputs and a fresh hidden cohort. Keep neighboring shapes, short f32 reductions and nonzero β as controls. For solves, instrument correction count and time in factorization versus residual evaluation on rotation and multiple-RHS systems. Reuse starts from different inputs and must remain separate.
 - **Unmeasured.** The original i9-14900KF, native Arm, GPU, sustained parallel callers, full preparation and memory costs, non-synthetic end-to-end tables, and many shapes, layouts and precisions remain open. Triangular solves, Cholesky, pivoting, inversion and refinement need direct external coverage beyond existing correctness tests. The larger draft still requires ticket-level review and the original acceptance process.
 
-## Competitor inventory · revision 8, 15 December 2026
+## Competitor inventory · revision 9, 15 December 2026
 
 The [triangular comparison](tri/inputs.sha256) adds in-place faer and OxiBLAS, five native matrix builds and four vector builds. Record exact versions with every experiment. Historical binaries are identified in [the original manifest](evidence/separate.sha256) and [the SYRK manifest](syrk/inputs.sha256). [Vector builds](vector/inputs.sha256) include Eigen and two dynamic OpenBLAS targets. A source revision listed below is a research reference, not evidence that the implementation ran.
 
@@ -243,6 +243,8 @@ The [triangular comparison](tri/inputs.sha256) adds in-place faer and OxiBLAS, f
 | [DD-αAMG multiple RHS](https://arxiv.org/abs/2601.05816) | arXiv 2601.05816 | CPU and Arm candidate. Compare Wilson-Dirac evaluation and whole solves with matched even-odd preconditioning and budget. |
 | [QUDA](https://github.com/lattice/quda/tree/8a9f5ead73763dcb37e95d2d44422c79d84efd8b) | source 8a9f5ea, [release v1.1.0](https://github.com/lattice/quda/releases/tag/v1.1.0) | Test the tagged release and development snapshot separately. Native GPU control still missing. Measure solve and projection separately, including transfers and initialization. |
 | [EasyDistillation](https://github.com/IHEP-LQCD/EasyDistillation/tree/f74bf7de5ebb3ae94107c147339f66c5552cf240) | source f74bf7d | Candidate end-to-end control. Verify operator convention, basis, normalization and CPU/GPU backend before timing. |
+| [ExBLAS](https://github.com/riakymch/exblas/tree/856130ebcfe906f519a623d57d1359e744e29042) | `856130eb` | Compare ExDOT on fixed rounded products and square ExGEMM where applicable. Check exact rounding and include real-component decomposition costs. No local run. |
+| [ozIMMU](https://github.com/enp1s0/ozIMMU/tree/08eea9231729d54dbfd92955f2cbfc21ec236856) | `08eea923` | Integer Tensor Core DGEMM candidate. Measure decomposition, memory, final complex recombination and exponent range. Keep emulation separate from native FP64. No GPU run. |
 | Platform libraries | Versions pending native hardware | Check Accelerate on Apple, Arm Performance Libraries on Arm, AOCL on AMD, cuBLAS and cuSOLVER on NVIDIA, rocBLAS and rocSOLVER on AMD GPUs. Include transfers and resident workloads separately. |
 
 No competitor is counted as beaten because an adapter, library version, device or reference dataset was missing.
@@ -1017,3 +1019,19 @@ Draft #14 also passed four cancellation, seven Dirac and six solver integration
 tests. No hardware acceptance. Next isolate deflation setup and reuse on the
 same source bytes and track true residual by source. Keep projection
 refinement separate from the exact rounded-product guarantee.
+
+## 15 December 2026 · Independent accuracy mode for the BUW table driver
+
+[Reproduce, source, full errors and process records](em1/precision/README.md)
+at `eb44b14a76cbe06d2d9a3f496bb6563d7d49e9da`. No production dispatch
+change. Against an independent split-product reference on the substitute
+single, all 441 entries passed strict 1e-12 relative error with projection
+residuals (worst 1.093e-13). Draft #14 again missed three. All 2646 batch
+entries and 441 generated 1300 entries passed for both builds in both
+orders. Three fresh generated sizes and dense i128 tests also passed.
+The new mode uses less memory but took 1478.5 versus 302.9 ms single,
+11093.3 versus 2056.6 ms six and 11806.8 versus 1032.2 ms control. Keep
+the default exact verifier. Next measure how often a conservative error
+bound can avoid full recomputation. Original seven blocks and hardware
+gate still open. Inventory revision 9 adds ExBLAS and ozIMMU as unmeasured
+precision controls.
