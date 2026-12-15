@@ -2,6 +2,8 @@
 import csv
 import json
 import math
+import re
+import shlex
 import statistics
 import sys
 from pathlib import Path
@@ -12,8 +14,70 @@ def check(ok, why):
         raise ValueError(why)
 
 
+def validate_manifest(meta):
+    case, n = meta['case'], meta['n']
+    check({'smoke':160,'single':800,'batch6':800,'control':1300}.get(case)==n, 'case or dimension mismatch')
+    check(type(meta['quick']) is bool and meta['arch']=='x86_64', 'invalid platform or run mode')
+    check(meta['drafts']=={
+        'related': ["e65410f7961260b261f4708f6e236c45857116c5","25ad0a8e87369816d277dde9b5aa79e39bde72c26459585c620c013f24b0ce91"],
+        'stream': ["a56c9e7f6cc4b1f3ebb069223cd728d20fbb467a","33185266fb89322b6b28edcaa4622aaf7057609b498b2e653b43010d8e9f6a95"]}, 'draft revision mismatch')
+    check((meta['baseline'],meta['prior'],meta['candidate'])==(
+        'ffa60e196a9d2efe38c03b2bb4c71bb7b79269dd', 'a2abe3897666962c395d8613ec0f252960e29bbf',
+        'e4fd7cb7c4373de41f1414f207da250a876625b3'), 'historical revision mismatch')
+    source = 'supplied, provenance requires review' if n==800 else 'generated control'
+    check(meta['source']==source, 'source label mismatch')
+    cpus = meta['affinity']
+    check(all(type(i) is int and i>=0 for i in cpus),'invalid CPU')
+    if len(cpus)>1:
+        check(meta['topology']=='sysfs physical siblings' or
+              (case=='smoke' and meta['quick'] and meta['topology']=='unverified logical CPUs, smoke only'),
+              'unverified topology')
+    check(set(meta['libs']) <= {'ob','mkl','blis'}, 'unknown vendor')
+    ends = [f'b{i}' for i in range(6)] if case=='batch6' else ['gen1300' if n==1300 else 'single']
+    times = ['gA','gB'] if n==1300 else ['t16','t24']
+    if case=='batch6':
+        times.extend(f't{i}' for i in range(19,24))
+    needed = {f'{a}_{b}.bin' for a in ('F','R') for b in ends}
+    needed.update(f'ops_{t}_{k}.bin' for t in times for k in ('diag','h'))
+    check(needed <= set(meta['inputs']), 'missing input digest')
+    for sha in [*meta['inputs'].values(), *meta['libs'].values(), meta['source_manifest']]:
+        check(re.fullmatch('[a-f0-9]{64}',sha), 'invalid manifest digest')
+    builds = set()
+    for line in meta['binaries'].splitlines():
+        m = re.fullmatch(r'[a-f0-9]{64}  build/([a-z]+)/bench_openblas',line)
+        check(m and m[1] not in builds, 'invalid binary record')
+        builds.add(m[1])
+    check(builds=={'candidate','previous','prior','profile','related','stream'}, 'missing binary')
+
+
+def validate_log(path, meta, name, r, ntables, ms, wall, peak):
+    rows = [s for s in path.read_text().splitlines() if s.startswith('RESULT what=tables ')]
+    check(len(rows)==1,'missing or duplicate driver result')
+    fields = [s.split('=',1) for s in shlex.split(rows[0])[1:]]
+    d = dict(fields)
+    check(len(d)==len(fields), 'duplicate log field')
+    vendor = '-' in name
+    engine = name if vendor or name=='compensated' else 'bismuth'
+    check(d['engine']==engine and int(d['n'])==meta['n'] and int(d['round'])==r,'log cell mismatch')
+    check(int(d['tables'])==ntables and d['kind']==('batch6' if ntables==6 else 'single'),'log tables mismatch')
+    reps = 1 if meta['quick'] else 5
+    samples = json.loads(d['samples'])
+    check(isinstance(samples,list) and len(samples)==reps==int(d['reps']),'log sample count')
+    check(all(type(x) in (float,int) and math.isfinite(x) and x>0 for x in samples),'invalid sample')
+    check(min(samples)==float(d['min_ms']) and statistics.median(samples)==float(d['median_ms'])==ms,'log timing mismatch')
+    check(float(d['vmhwm_mib'])==peak and 0<float(d['vmhwm_before_compute_mib'])<=peak,'log peak mismatch')
+    check(wall*1000+0.001*reps>=sum(samples),'wall time shorter than samples')
+    budget = len(meta['affinity'])
+    if vendor:
+        check(int(d['worker_threads'])==budget and int(d['vendor_threads'])==(1 if name.endswith('-outer') else budget),
+              'vendor budget mismatch')
+    else:
+        check(int(d['pool_threads'])==budget,'worker budget mismatch')
+
+
 def read(folder):
     meta = json.loads((folder/'metadata.json').read_text())
+    validate_manifest(meta)
     case = meta['case']
     ntables = 6 if case=='batch6' else 1
     rounds = 2 if meta['quick'] else 4
@@ -25,6 +89,7 @@ def read(folder):
     telemetry = [json.loads(l) for l in (folder/'telemetry.jsonl').read_text().splitlines()]
     check(len(telemetry)==rounds*len(engines),'missing telemetry')
     check(len(set(meta['affinity']))==len(meta['affinity'])>0,'empty or repeated CPU')
+    check(all(a[4]['time'] <= b[3]['time'] for a,b in zip(telemetry,telemetry[1:])), 'overlapping processes')
     seen, timings, hashes, bad, thermal = set(), {}, {}, set(), set()
     with (folder/'results.csv').open() as f:
         for row in csv.DictReader(f):
@@ -44,7 +109,8 @@ def read(folder):
             if row['throttle']!='unchanged' or not a or a!=b:
                 thermal.add(row['throttle'] if row['throttle']!='unchanged' else 'inconsistent')
             check(len(digest)==64 and all(c in '0123456789abcdef' for c in digest),'invalid digest')
-            check((folder/f'{r}.{name}.log').stat().st_size>0,'empty log')
+            if i==0:
+                validate_log(folder/f'{r}.{name}.log',meta,name,r,ntables,ms,wall,peak)
             if hashes.setdefault(name,digest)!=digest:
                 bad.add(name)
             with (folder/f'{r}.{name}.{i}.errors.csv').open() as ef:
@@ -53,6 +119,10 @@ def read(folder):
             failures = [j for j,(_,b) in enumerate(err) if b>1e-12]
             check(len(failures)==int(row['count_gt_1e-12']),'error count mismatch')
             check('+'.join(map(str,failures))==row['bad_indices'],'indices mismatch')
+            worst = int(row['worst'])
+            check(0<=worst<len(err) and err[worst][1]==max(b for a,b in err),'worst entry mismatch')
+            check(all(math.isclose(float(row[key]),max(x[j] for x in err),rel_tol=1e-15)
+                      for j,key in enumerate(('max_abs','max_rel'))),'maximum error mismatch')
             if failures or not all(math.isfinite(a+b) for a,b in err):
                 bad.add(name)
     check(len(seen)==ntables*rounds*len(engines),'missing engine, order or table')
