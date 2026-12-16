@@ -70,16 +70,15 @@ impl Cell {
         acc
     }
     fn clover(&self, input: &Site, out: &mut Site, beta: f32) {
-        // SAFETY: as for Edge, all sites contain 192 floats. Coeff is an
-        // initialized CloverF32 and input and output are disjoint.
-        unsafe {
-            bismuth_ukr_clover_f32_w8(
-                input.as_ptr().cast(),
-                out.as_mut_ptr().cast(),
-                &self.coeff,
-                beta,
-            )
-        }
+        clover(&self.coeff, input, out, beta);
+    }
+}
+
+pub(super) fn clover(coeff: &CloverF32, input: &Site, out: &mut Site, beta: f32) {
+    // SAFETY: as for Edge, all sites contain 192 floats. Coeff is an
+    // initialized CloverF32 and input and output are disjoint.
+    unsafe {
+        bismuth_ukr_clover_f32_w8(input.as_ptr().cast(), out.as_mut_ptr().cast(), coeff, beta)
     }
 }
 pub(super) struct Block {
@@ -93,10 +92,14 @@ pub(super) struct Scratch {
     odd: Field,
     even: Field,
     pub(super) step: Field,
+    pub(super) active: usize,
+    pub(super) elapsed: f64,
 }
 impl Scratch {
     pub(super) fn new(h: usize) -> Self {
         Self {
+            active: 0,
+            elapsed: 0.,
             odd: vec![ZERO; h],
             even: vec![ZERO; h],
             step: vec![ZERO; 2 * h],

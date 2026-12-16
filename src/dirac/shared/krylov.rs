@@ -42,6 +42,7 @@ pub struct Report {
     pub history_used: usize,
     pub fallback: bool,
     pub fallback_matvecs: usize,
+    pub profile: Profile,
     pub local_s: f64,
     pub projection_s: f64,
     pub worst: f64,
@@ -99,6 +100,46 @@ impl<'a> Solver<'a> {
         }
     }
 
+    /// Build a small problem that can be reused for this exact operator.
+    /// Use eight or twelve probes. If requested, seed four with late
+    /// directions from a previously verified solve. A failed request
+    /// leaves the existing preconditioner untouched.
+    pub fn enable_two_grid(&mut self, vectors: usize, seed_from_history: bool) -> bool {
+        let Some(p) = self.patches.as_mut() else {
+            return false;
+        };
+        if !matches!(vectors, 8 | 12) {
+            return false;
+        }
+        let seed = if seed_from_history {
+            let Some(d) = &self.slow else {
+                return false;
+            };
+            Some(d.z.as_slice())
+        } else {
+            None
+        };
+        let Some(g) = coarse::Grid::build(p, vectors, seed) else {
+            return false;
+        };
+        p.grid = Some(g);
+        self.reset();
+        true
+    }
+
+    /// Maximum number of earlier corrections retained within a solve.
+    pub fn set_window(&mut self, width: usize) -> bool {
+        let Some(p) = self.patches.as_mut() else {
+            return false;
+        };
+        if !matches!(width, 2 | 4 | 8) {
+            return false;
+        }
+        p.window = width;
+        true
+    }
+
+    /// Discard previous answers, keeping operator-specific setup.
     pub fn reset(&mut self) {
         self.responses = None;
         self.slow = None;
@@ -127,6 +168,7 @@ impl<'a> Solver<'a> {
             total.history_used += info.history_used;
             total.fallback |= info.fallback;
             total.fallback_matvecs += info.fallback_matvecs;
+            total.profile.merge(info.profile);
             total.local_s += info.local_s;
             total.projection_s += info.projection_s;
             total.worst = total.worst.max(info.worst);
@@ -149,6 +191,7 @@ impl<'a> Solver<'a> {
             return (Vec::new(), Report::failed());
         }
         if let Some(patches) = &mut self.patches {
+            patches.profile = Profile::default();
             let (x, norms, last) = iterate(
                 patches,
                 b,
@@ -158,6 +201,7 @@ impl<'a> Solver<'a> {
                 [&self.responses, &self.slow],
                 &mut info,
             );
+            info.profile = patches.profile;
             info.worst = verify(self.op, &x, b);
             if info.worst <= tol {
                 info.converged = true;
@@ -191,7 +235,7 @@ impl Report {
 }
 
 // Recompute the full defect in f64 after each short inner solve.
-// Only two preceding directions survive within each restart, so both
+// Only a bounded window of preceding directions survive within each restart, so both
 // storage and work per step stay bounded independent of iteration count.
 fn iterate(
     patches: &mut Patches<'_>,
@@ -313,7 +357,7 @@ fn iterate(
                 break;
             }
             w.project(&mut r, &mut delta, cfg.shared, false, false);
-            if basis.len() == 2 {
+            if basis.len() == patches.window {
                 spare.push(basis.pop_front().unwrap());
             }
             basis.push_back(w);

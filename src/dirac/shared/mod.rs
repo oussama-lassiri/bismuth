@@ -16,6 +16,7 @@ use crate::dirac::{
 use crate::pool;
 use std::sync::Mutex;
 mod block;
+mod coarse;
 use block::{Block, Cell, Edge, Scratch};
 mod history;
 mod krylov;
@@ -39,6 +40,39 @@ fn parallel<I: Iterator + Send>(parts: I, f: impl Fn(I::Item) + Sync) {
     })
 }
 
+/// Non-overlapping components of local_s. Remaining local time includes
+/// scratch allocation and input/output copies. Setup is charged separately.
+#[derive(Default, Debug, Clone, Copy)]
+pub struct Profile {
+    pub interior_s: f64,
+    /// Sum over phases of the average and maximum chunk times. The
+    /// difference includes load imbalance, not just scheduler waiting.
+    pub mean_chunk_s: f64,
+    pub max_chunk_s: f64,
+    pub active_blocks: usize,
+    pub peak_blocks: usize,
+    pub exchange_s: f64,
+    pub norm_s: f64,
+    pub transfer_s: f64,
+    pub coarse_s: f64,
+    pub coarse_steps: usize,
+}
+
+impl Profile {
+    fn merge(&mut self, other: Self) {
+        self.interior_s += other.interior_s;
+        self.mean_chunk_s += other.mean_chunk_s;
+        self.max_chunk_s += other.max_chunk_s;
+        self.active_blocks += other.active_blocks;
+        self.peak_blocks += other.peak_blocks;
+        self.exchange_s += other.exchange_s;
+        self.norm_s += other.norm_s;
+        self.transfer_s += other.transfer_s;
+        self.coarse_s += other.coarse_s;
+        self.coarse_steps += other.coarse_steps;
+    }
+}
+
 /// One immutable operator per workspace. The borrow prevents changes to
 /// gauge, mass, boundaries or neighbour indices while the cache is live.
 struct Patches<'a> {
@@ -49,6 +83,9 @@ struct Patches<'a> {
     scratch: Vec<Scratch>,
     width: usize,
     stride: usize,
+    grid: Option<coarse::Grid>,
+    window: usize,
+    profile: Profile,
 }
 impl<'a> Patches<'a> {
     pub fn new(op: &'a DiracOp, shape: [usize; 4]) -> Self {
@@ -156,6 +193,9 @@ impl<'a> Patches<'a> {
             scratch,
             width,
             stride,
+            grid: None,
+            window: 2,
+            profile: Profile::default(),
         }
     }
 
@@ -166,6 +206,7 @@ impl<'a> Patches<'a> {
         let w = self.width;
         let stride = self.stride;
         for color in 0..2 {
+            let start = std::time::Instant::now();
             let parts = self
                 .blocks
                 .chunks(n)
@@ -174,6 +215,8 @@ impl<'a> Patches<'a> {
                 .zip(z.chunks_mut(w * n))
                 .zip(self.face.chunks_mut(stride * n));
             parallel(parts, |((((blocks, work), res), out), face)| {
+                let clock = std::time::Instant::now();
+                work.active = 0;
                 for (j, b) in blocks.iter().enumerate() {
                     if b.color != color {
                         continue;
@@ -190,13 +233,22 @@ impl<'a> Patches<'a> {
                         face[j * stride..j * stride + b.send.len()].fill(ZERO);
                         continue;
                     }
+                    work.active += 1;
                     b.solve(&mut res[span.clone()], &mut out[span], work, iters);
                     for (k, &p) in b.send.iter().enumerate() {
                         face[j * stride + k] = work.step[p];
                     }
                 }
+                work.elapsed = clock.elapsed().as_secs_f64();
             });
-
+            let chunks = &self.scratch[..self.blocks.len().div_ceil(n)];
+            self.profile.active_blocks += chunks.iter().map(|w| w.active).sum::<usize>();
+            self.profile.peak_blocks += chunks.iter().map(|w| w.active).max().unwrap_or(0);
+            self.profile.mean_chunk_s +=
+                chunks.iter().map(|w| w.elapsed).sum::<f64>() / chunks.len() as f64;
+            self.profile.max_chunk_s += chunks.iter().map(|w| w.elapsed).fold(0., f64::max);
+            self.profile.interior_s += start.elapsed().as_secs_f64();
+            let start = std::time::Instant::now();
             let face = &self.face;
             parallel(
                 self.blocks.chunks(n).zip(r.chunks_mut(w * n)),
@@ -208,6 +260,7 @@ impl<'a> Patches<'a> {
                     }
                 },
             );
+            self.profile.exchange_s += start.elapsed().as_secs_f64();
         }
     }
     fn apply(
@@ -225,7 +278,13 @@ impl<'a> Patches<'a> {
         parallel(image.chunks_mut(128).zip(rhs.chunks(128)), |(v, b)| {
             v.copy_from_slice(b)
         });
-        parallel(z.chunks_mut(128), |part| part.fill(ZERO));
+        if let Some(grid) = &self.grid {
+            let mut stats = Profile::default();
+            grid.correct(self, image, z, &mut stats);
+            self.profile.merge(stats);
+        } else {
+            parallel(z.chunks_mut(128), |part| part.fill(ZERO));
+        }
         let mut performed = 0;
         for i in 0..cycles {
             self.sweep(image, z, iters);
@@ -234,7 +293,10 @@ impl<'a> Patches<'a> {
             // sweeps once it already meets every active lane's budget.
             if performed % 2 == 0 && i + 1 < cycles {
                 if let Some(target) = goal {
-                    if vector::norm(image).iter().zip(target).all(|(&v, t)| v <= t) {
+                    let start = std::time::Instant::now();
+                    let norms = vector::norm(image);
+                    self.profile.norm_s += start.elapsed().as_secs_f64();
+                    if norms.iter().zip(target).all(|(&v, t)| v <= t) {
                         break;
                     }
                 }

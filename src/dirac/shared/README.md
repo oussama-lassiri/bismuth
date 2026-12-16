@@ -64,3 +64,45 @@ one generated grid is not a reason to route production jobs automatically.
 
 Run focused tests from the project root:
 `cargo test --release --manifest-path core/Cargo.toml dirac::mrhs::shared -- --test-threads=1`.
+
+## Optional two-level correction for long streams
+
+Use one solver for one fixed operator. This example tests a candidate for
+Light, not an automatic choice for other masses or computers:
+
+```rust
+let cfg = Config {
+    cycles: 4, local_iters: 3, recycle: false, ..Config::default()
+};
+let mut solver = Solver::new(&op, cfg);
+if solver.set_window(4) && solver.enable_two_grid(12, false) {
+    // Reuse the solver across the stream. Include construction in cold time.
+}
+let (answers, report) = solver.solve(inputs, 1e-10);
+assert!(report.converged);
+```
+
+The optional setup smooths 8 or 12 trial vectors on the same regions,
+splits the two spin pairs, and discards dependent columns during two-pass
+orthogonalization. It constructs the projected full operator in batches
+of eight. Each correction approximately solves the small problem for
+eight inputs at once (at most 16 steps), lifts it to the full grid, and
+repairs the remaining error locally. Only the original full equation
+checked on each returned answer can certify convergence.
+
+`set_window` accepts 2 (default), 4 or 8 previous corrections. Each
+additional pair may cost 972 MiB per team at 48×24³. Enabling a grid
+does not change the local pass cap or the window. An unsupported request
+returns false and leaves existing setup intact. With recycling enabled,
+after a verified solve `enable_two_grid(12, true)` can seed four of the
+probes with late corrections; this is a separate experiment. Successful
+setup clears previous answers. `reset()` clears history but retains the
+grid. Construct a new solver to change the operator or disable the grid.
+
+`report.profile` splits local time into small solves, transfers including
+the full image, region work, face exchange and internal norm checks.
+Times are seconds summed over the input tiles. Mean and maximum chunk
+times are parts of region time, not additional costs. Chunk differences
+measure uneven work, not necessarily waiting by a particular thread.
+Costs outside these timers include allocation and copying. Count setup
+and any fallback, and compare the same verified results, not step counts.

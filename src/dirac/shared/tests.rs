@@ -184,3 +184,57 @@ fn multiple_tiles_commit_only_verified_outputs() {
     let (x, tiny) = engine.solve(&b[..1], 1e-10);
     assert!(!tiny.converged && x.is_empty() && tiny.worst > 1e-10);
 }
+
+#[test]
+fn two_grid_checks_cold_seeded_partial_and_retried_answers() {
+    if !has_avx2_fma() {
+        return;
+    }
+    let gf = GaugeField::thermalized(Lattice::new([8, 4, 4, 4]), 5.8, 2, 36);
+    let mut b = vec![vec![[[[0.; 2]; 3]; 4]; gf.lat.vol]; 11];
+    for (i, u) in b.iter_mut().enumerate() {
+        u[66 + i][i % 4][1][0] = match i {
+            0 => 0.,
+            2 => 1e-200,
+            4 => 1e180,
+            _ => 1.,
+        };
+    }
+    b[9] = b[8].clone();
+    for bc in [BoundaryCond::Open, BoundaryCond::AntiPeriodic] {
+        let op = DiracOp::new_with_bc(&gf, 0.5 / 0.13270 - 4., 1.769, bc);
+        let mut solver = Solver::new(
+            &op,
+            Config {
+                cycles: 2,
+                ..Config::default()
+            },
+        );
+        assert!(!solver.enable_two_grid(8, true));
+        assert!(!solver.enable_two_grid(9, false));
+        assert!(!solver.set_window(0));
+        assert!(solver.set_window(4));
+        assert!(solver.enable_two_grid(8, false));
+        let report = check(&op, &b, &mut solver);
+        assert!(
+            report.profile.coarse_steps > 0 && !report.fallback,
+            "{report:?}"
+        );
+        assert!(solver.enable_two_grid(12, true));
+        let report = check(&op, &b[..8], &mut solver);
+        assert!(!report.fallback && report.history_used == 0);
+        solver.reset();
+        assert!(!solver.enable_two_grid(8, true));
+        let mut retry = Solver::new(
+            &op,
+            Config {
+                cycles: 1,
+                max_steps: 1,
+                ..Config::default()
+            },
+        );
+        assert!(retry.enable_two_grid(8, false));
+        let report = check(&op, &b[..4], &mut retry);
+        assert!(report.fallback && report.fallback_matvecs > 0);
+    }
+}
