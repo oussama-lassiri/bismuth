@@ -932,7 +932,7 @@ fn meson_fast(h: usize, n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], 
                     // Keep two adjacent B panels together only in the full two-A-panel AVX-512 job.
                     // The second tile half is unused by every fallback and by a final odd B panel.
                     let mut tile = [0.; GP * 288];
-                    let avx512 = rows == 2 && is_x86_feature_detected!("avx512f");
+                    let avx512 = rows == 2 && spn >= 24 && is_x86_feature_detected!("avx512f");
                     for blk in 0..2 { // Cross swaps the two row blocks and negates the second one
                         let (src, a) = if cross { (1 - blk, if blk == 0 { 1. } else { -1. }) } else { (blk, 1.) };
                         let b = &bp[src * spn * 18 * ks..];
