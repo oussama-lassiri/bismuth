@@ -56,13 +56,16 @@ Run `python3 review.py single-one/return single-two/return` for two
 independent allocations using matching hardware, CPU IDs, input hashes,
 builds and library versions. Review each case separately. This checks the
 per-entry error summaries, orders, thermal records, output stability and
-the #13 versus #14 bitwise requirement. It also hashes every retained raw
-output capture in the parent job directory and requires it to match the
-recorded result digest. A copied return directory without those captures is
-deliberately unresolved; the reviewer never treats self-reported digests as
-raw-output proof. A quick check, a shared timing window, unknown throttling,
-missing captures or different leaders leaves the comparison open. A nonzero
-exit means at least one result failed or evidence was incomplete.
+the #13 versus #14 bitwise requirement. It hashes every retained raw output
+capture in the parent job directory and requires it to match the recorded
+result digest. The runner also retains `reference.npy` beside the captures,
+records its digest in metadata and the reviewer recomputes every absolute and
+relative error from that extended-precision reference. A copied return
+directory without its captures and reference is deliberately unresolved; the
+reviewer never treats self-reported digests or error CSVs as raw-output proof.
+A quick check, a shared timing window, unknown throttling, missing local
+evidence or different leaders leaves the comparison open. A nonzero exit
+means at least one result failed or evidence was incomplete.
 The pilot always records observations before the numerical verdict.
 Never send raw matrices. Review local site and data permissions before
 sharing even the return directory. The supplied case label records only
