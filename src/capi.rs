@@ -396,9 +396,10 @@ fortran_pot!(dpotrf_, f64, potrf_f64); fortran_pot!(dpotri_, f64, potri_f64); fo
 type Trsm<T> = fn(Layout, Side, Uplo, Transpose, Diag, usize, usize, T, &[T], usize, &mut [T], usize);
 type Gemm<T> = fn(Layout, Transpose, Transpose, usize, usize, usize, T, &[T], usize, &[T], usize, T, &mut [T], usize);
 
-/// Solves `A X = B` from a Cholesky factor whose opposite triangle and padding may be uninitialized. Only live
-/// cells are read, through bounded private tiles: solve one diagonal block, then subtract its product from the
-/// rows still to be solved. `b` is packed `n x nrhs`.
+/// Solves `A X = B` from a Cholesky factor whose opposite triangle and padding may be uninitialized, so only live
+/// cells are read. Many right-hand sides: copy the triangle once and run two full TRSMs. Few: go through bounded
+/// private tiles, solving one diagonal block, then subtracting its product from the rows still to be solved.
+/// `b` is packed `n x nrhs`.
 ///
 /// # Safety
 /// The `uplo` triangle at `a` is initialized for stride `lda`, and nothing writes to it during the call.
@@ -420,9 +421,28 @@ unsafe fn potrs_tiled<T>(
         Uplo::Lower => [Transpose::NoTrans, Transpose::Trans],
         Uplo::Upper => [Transpose::Trans, Transpose::NoTrans],
     };
-    // Few right-hand sides: workers take whole tiles. Many: one tile at a time, and GEMM runs in parallel.
-    let by_tile = nrhs < NB;
-    let step = if by_tile { NB } else { 4 * NB };
+    if nrhs >= NB {
+        let mut tri = vec![zero; n * n];
+        // SAFETY: the stored triangle is live, and `tri` is a fresh, initialized buffer of n * n elements.
+        unsafe { copy_cols(a, lda, tri.as_mut_ptr(), n, Some(uplo), n, n) };
+        for trans in passes {
+            trsm(
+                col,
+                Side::Left,
+                uplo,
+                trans,
+                Diag::NonUnit,
+                n,
+                nrhs,
+                one,
+                &tri,
+                n,
+                b,
+                n,
+            );
+        }
+        return;
+    }
     let (mut tri, mut x) = (Vec::new(), Vec::new());
     let spare = Mutex::new(Vec::<(Vec<T>, Vec<T>)>::new()); // tile and product buffers, reused by later blocks
     let a = AtomicPtr::new(a.cast_mut()); // shared base address, only read
@@ -472,11 +492,11 @@ unsafe fn potrs_tiled<T>(
             let work = || {
                 let (mut tile, mut prod) = spare.lock().unwrap().pop().unwrap_or_default();
                 loop {
-                    let row = next.fetch_add(step, Relaxed);
+                    let row = next.fetch_add(NB, Relaxed);
                     if row >= rest.end {
                         break;
                     }
-                    let h = step.min(rest.end - row);
+                    let h = NB.min(rest.end - row);
                     // Stored position and shape of the h x w block of op(A).
                     let (i, j, r, c) = if trans == Transpose::NoTrans {
                         (row, start, h, w)
@@ -526,8 +546,8 @@ unsafe fn potrs_tiled<T>(
                 }
                 spare.lock().unwrap().push((tile, prod));
             };
-            let threads = crate::pool::threads().min(rest.len().div_ceil(step));
-            if by_tile && threads > 1 && rest.len() * w >= 1 << 18 {
+            let threads = crate::pool::threads().min(rest.len().div_ceil(NB));
+            if threads > 1 && rest.len() * w >= 1 << 18 {
                 crate::pool::run(threads, &work);
             } else {
                 work();
