@@ -4161,6 +4161,52 @@ log parser tests passed. No A100 timing or QUDA comparison inferred.
 Local evidence: `~/.t3/scratch/bismuth-coordinator/persistent/two-paths-222248c/`
 contains REPLAY.md, metrics.json, logs, audit.py and pleiades-200.tar.gz.
 
+### Rows 247–248 — Reuse within a source and across analyses (16 December 2026)
+
+**247. GPU basis, 7f696af.** 32 additions, 2 deletions. Architecture gate PASS
+34/34, load 19.38/12.74/8.34; 25 zero-spill CPU kernels. 2048³ f64/f32
+73.97/147.55 GFLOP/s single-thread, 572.51/1032.11 on 24 cores. Main and
+candidate CUDA 12.0 sm_80 + PTX builds: 73 reports each, no spills.
+The new path uses the available device memory after required workspaces,
+leaving 512 MiB spare for lazy allocations. If a large allocation loses a
+race, retry a single slice only for allocation failure. No pointer retained
+between calls. Eight allocation controls passed. On-device allocator probe:
+544,210,944 bytes kept; oversized request fell back to 132,710,400 bytes.
+
+Local RTX 5080, BUW bench_openblas driver with generated 16⁴ gauge (one sweep,
+seed 77), orthonormal point columns, charm, 200 vectors, R=16, all 16 sinks.
+The old 512 MiB cutoff streamed this 600 MiB basis. One pair, new then old:
+source 0 old/new 4.902/4.003 s; source 15 old/new 4.896/4.015 s. Process
+peak 1,734/2,296 MiB. Maximum true residual 3.558e−11, maximum relative
+column difference 1.681e−12 or less across all 1,600 columns. A separate
+2×16³ test (5 vectors, partial batch) checked both source times, including
+forced streaming. Maximum relative column difference vs CPU 1.145e−12.
+Repeats of the same GPU binary also differed in low bits. The CPU reached
+100°C; these are diagnostics, not A100 or 48×24³ timings.
+
+**248. Saved connected tables, 44ca17e.** Architecture gate PASS 210/210
+(+210 including module docs and tests), load 16.40/14.79/9.87; 25 zero-spill
+CPU kernels. 2048³ f64/f32 74.92/138.77 GFLOP/s single-thread and
+510.73/881.41 on 24 cores. BUW v5 bench_openblas, same archived six
+tables, host, CPU IDs 16–23 and four requests per pair as row 246.
+Load 15.51/14.93/10.40, throttle count increased 365. The combined source
+reproduced the six full tables byte for byte. Six records cost 0.216 ms to
+encode and write. Reading, checking expected IDs and checksums, and returning
+936 requested entries cost 0.103 ms first read, 0.099 ms median of 50 warm
+reads. Assumes already checked tables and input IDs; excludes initial input
+hashing and independent certification. A wrong reverse input ID was rejected.
+Both selection and separate recalculation passed 936/936 comparisons to
+extended precision, maximum relative error below 4.71e−13.
+
+Complexity Tax on the targeted repeat analysis: row 246 recomputation 5.059 s,
+fresh control 5.768 s vs 0.000098668 s reuse. At the same nominal trace work
+(936 × 800² × 8), 0.947 effective GFLOP/s previously vs 48,570 effective
+with reuse, above +3%. This measures avoided work, **not** actual arithmetic
+throughput. The earlier unguarded warm gather took only 0.0086 ms but did
+not validate the input identity or checksum. No savings claimed if the full
+table was not needed, or if the application already reuses it. Logs, probes
+and replays are local under `target/rsi/reuse`.
+
 ## Killed hypotheses
 
 - Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.
