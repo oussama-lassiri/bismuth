@@ -2068,3 +2068,32 @@ The rejected-follow-up control is now reproducible from
 `3746ee3c821f39aa249094b58088d49db5b9bcd7`. It includes the random and
 adversarial scalar-FMA oracle plus all three timed modes. No production source
 changed.
+
+
+### 2026-12-16 — rejected projection grouping and prefetch follow-ups
+
+[Standalone controls, exactness and raw decisions](em1/PROJECTION_GROUPING_REJECTED_20261216.md), blob
+`bb6602e92c5cdc859158811fc453d41b30597004`, tested three general continuations without changing production.
+Explicit 24x6 prefetch distances 2/4/8 changed sign with order and working-set
+size and were rejected. Raising projection grouping from two panels to three
+was bitwise exact for every K=1…512 and both beta paths but won every pair in
+only one of six K=384 CPU/beta cells; three cell medians were flat or negative.
+
+A four-panel 32x6 schedule emitted 24 FMAs per K step with no stack reference
+inside the hot loop and matched the independent scalar-FMA oracle bit for bit.
+At K=384 it won 30/36 pairs and all six medians were positive, but two cells
+retained losses and several wins missed the 3% gate. The report-shaped n=800
+projection uses two K=200 passes, not K=384. At K=200 the candidate regressed
+on CPU2 (beta-zero median -8.160%, beta-one -0.153%) and was unstable at other
+boundaries. That exact-depth result overrides the favorable nearby subset.
+Reject GP=3, GP=4, 32x6 projection and explicit prefetch; keep PR #29 exactly
+at `ae836690be2ab4bdee3ec11f2db6b26718e6a99e`.
+
+Reproducible sources: projection grouping blob `24b4760a5c5c613b7ae11ba5b2f0f0253450521b`, prefetch blob
+`a4b197fcbc52ab7380a84b554af3ce5d3235f2a1`. Raw blobs: GP=3 K384 `a43345c41a4ac20cbcafacef643319e75603b924`, GP=4 K384
+`da9791d2a797aca2d55dd78cdd64502103c6899a`, GP=4 K200 `11ffb65bbc9845bc8f8026b7571404acf829d8f0`.
+No Rust build or integrated table result exists on this host. Resume with the
+exact PR #29 Rust 1.100.1/#19/output/`bench_openblas` gate. Original blocks,
+reported oneMKL cell, physical thermal evidence, genuine ensemble,
+openQCD/deflation, QUDA, GPU traffic/projection, Arm/Hopper, distributed and
+full-configuration gaps remain open. No merge or Em1 claim.
