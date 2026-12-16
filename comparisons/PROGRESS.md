@@ -2050,7 +2050,7 @@ It matched all 147,456 random live outputs for K=1…512 and both beta paths,
 plus 6,912 adversarial live outputs covering signed zero, subnormals, exact
 powers, cancellation and the production 1e145 operand bound. The independent
 total is 154,368 bitwise-equal live results. Updated report blob:
-`8c93ab52e041df5e31324fba0e0ff6c805cbe978`. This strengthens correctness
+`394267ddb599a3d383849b08370bbb0212e55f00`. This strengthens correctness
 evidence only; the Rust and full-table gates remain open.
 
 
@@ -2061,3 +2061,10 @@ matrix blocks. Exact-name GitHub and web searches found no public payload.
 [Recovery record](em1/RECOVERY.md), blob
 `f62ec9f5fb3389f42cdcca7b8f07bc3fad334865`. Keep the original-host/backup
 recovery gap open and do not substitute regenerated matrices.
+
+
+The rejected-follow-up control is now reproducible from
+`comparisons/em1/micro/trace_24x6_followups.c`, blob
+`3746ee3c821f39aa249094b58088d49db5b9bcd7`. It includes the random and
+adversarial scalar-FMA oracle plus all three timed modes. No production source
+changed.
