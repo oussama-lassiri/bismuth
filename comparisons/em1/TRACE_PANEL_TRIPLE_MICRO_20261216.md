@@ -82,6 +82,45 @@ A separate mapping check covered every panel count from 1 through 512. Each
 panel was selected exactly once; the only group widths were one, two, and a
 final three. This checks dispatch coverage, not Rust compilation or arithmetic.
 
+## 21x21 prepacked trace-bank holdout
+
+A separate control then exercised the complete kernel bank for the report's
+21-operator shape: three U panels, four six-column W panels (including the
+three-column live tail), three real planes and K=384. It still excludes packing,
+complex folding, cancellation repair and publication, but it tests all twelve
+kernel groups that feed one prepacked 21x21 trace bank instead of one isolated
+group.
+
+All 12 fresh-process exactness cells (two rounds x three logical CPUs x two beta
+values) matched all 1,728 stored doubles bit for bit: 20,736 bit-pattern
+comparisons. Timing again used 12 alternating pairs per cell, now with 2,000
+complete banks per measurement.
+
+| Round | CPU | beta | wins | current median ns/bank | 24x6 median ns/bank | paired median | individual range |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 0 | 0 | 12/12 | 60870.326 | 39620.798 | 36.286% | 21.187%..53.327% |
+| 1 | 0 | 1 | 11/12 | 66059.700 | 46163.973 | 39.304% | -3.758%..54.087% |
+| 1 | 1 | 0 | 12/12 | 49148.849 | 29296.227 | 38.530% | 32.012%..45.696% |
+| 1 | 1 | 1 | 12/12 | 48437.126 | 30295.207 | 35.654% | 19.653%..49.664% |
+| 1 | 2 | 0 | 12/12 | 49370.346 | 31113.142 | 34.408% | 21.542%..66.006% |
+| 1 | 2 | 1 | 12/12 | 47396.179 | 30080.194 | 39.693% | 12.340%..45.399% |
+| 2 | 0 | 0 | 12/12 | 73462.244 | 45277.001 | 38.173% | 20.038%..55.440% |
+| 2 | 0 | 1 | 12/12 | 65845.615 | 37990.884 | 40.999% | 30.272%..56.821% |
+| 2 | 1 | 0 | 12/12 | 45799.052 | 30021.096 | 35.538% | 30.526%..53.733% |
+| 2 | 1 | 1 | 12/12 | 46875.307 | 28721.347 | 39.950% | 31.466%..45.463% |
+| 2 | 2 | 0 | 12/12 | 48053.596 | 29322.413 | 39.063% | 19.049%..51.245% |
+| 2 | 2 | 1 | 12/12 | 51456.405 | 29780.213 | 44.911% | 32.385%..56.837% |
+
+The bank candidate won 143/144 pairs. Its one retained loss was -3.758% in the
+first CPU0/beta1 round; the independent repeat won all 72 pairs. Every cell
+median favored 24x6 by 34.408% to 44.911%.
+
+GCC 14.2 disassembly provides one additional guard against a misleading result:
+the 24x6 hot K loop uses 18 vector FMAs and six B broadcasts with no stack
+reference inside the loop. Its accumulator stores/loads occur only in the
+post-loop epilogue/alias dispatch. This is GCC control-code evidence, not proof
+of Rust/LLVM code generation.
+
 ## Decision and remaining gate
 
 The result is strong enough to keep the general three-panel implementation in
@@ -104,3 +143,7 @@ Reject on any output-byte change or accepted-cell regression.
 - round 2 CPU0: `400a9f544e58b2d59f78342faa42097fdec62ba3eea9fd1991ab0b24dd03ed19`
 - round 2 CPU1: `e8cdfd81f838e32737582b47557e5a79c2582c6ca8a182ba99c25b0e8cd21d77`
 - round 2 CPU2: `b3c76d8efedb850bbf7f7be63e50733cf062118eaaa13cbc592a868071da52a1`
+- 21x21 control source: `b6ca42d7b81438330aa3d26e1be7bbc2cd4bbd1e873638a20a12ff78e7a457f7`
+- 21x21 executable: `bd4368bdd0d42ef0af0f8cb844327c65ce1d5c7813de52a6a3ec4b19530505d5`
+- 21x21 round 1 CPU0/1/2: `2dc079b4e7c853e460405601a4524fe52f2b02df137c0360daac03018058af15`, `b3ab13e07fc99903d95dd9cac571380c58278c2df61919924f6e089785f4328b`, `89e1e0a50c325883bf6e79c120af558cdf3e80ed8c1700047624ad2ce2bdd817`
+- 21x21 round 2 CPU0/1/2: `37dba109f9823666e633480728fc1e54dbc362d20d48f116f9543448f46538f0`, `3d27956a48a836bcef9ea963d5eaa8db684f8a6e657aeaf85589247e513f5395`, `f6297690b912fb111cb225fe99a08004df7662c58f64853a736e4a2a5abe041b`
