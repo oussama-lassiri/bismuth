@@ -178,12 +178,16 @@ executable check and reached QUDA configuration (Eigen, 36 s on wn21250).
 No QUDA build result yet. Separate Bismuth reuse job 23635894 was still
 queued. Do not resubmit either job.
 
-1. `status.txt` only reads scheduler status and log tails. After "openQCD ms4 built"
-   run `paired-cpu.txt` on fugg2. This creates a separate copy of the solver
+1. CPU check 23635940 was submitted and last reported pending (Resources).
+   All three input checksums passed. Do not resubmit. This uses a separate copy of the solver
    that additionally exports eta before timing, plus a Rust driver from
    d10eafb. Validate 16 source/solution pairs for each mass. Preserve
    `pair.*/{charm,light}/prop` and the generated gauge.
-2. After both "PAIRED CHECK PASS" and "BUILD PASS", run `paired-gpu.txt`.
+2. Use `~/.t3/scratch/bismuth-coordinator/persistent/pleiades-23635940/queue-gpu.txt`
+   instead of `paired-gpu.txt` for these job IDs. This waits for both successful
+   jobs, checks "PAIRED CHECK PASS" and "BUILD PASS" and records the new ID
+   in `gpu.id` on submission. Six mock scheduler cases passed locally.
+   No A100 comparison submission confirmed yet.
    It builds against that exact QUDA test target. Same generated gauge, link
    directions, temporal boundary, source numbers, masses and clover coefficient.
    Before setup, QUDA applies the full operator to the first openQCD solution.
