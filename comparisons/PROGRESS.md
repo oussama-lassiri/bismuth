@@ -1249,3 +1249,28 @@ The overall goal remains open. Next attainable work is the physical replay of
 genuine ensembles, original seven Em1 matrices, oneMKL, QUDA, GPU basis
 traffic and projection, native Arm/Hopper, distributed scaling, thermal
 records and full operator/configuration coverage remain unresolved. No merge.
+
+
+### End-to-end correction: inline validation rejected
+
+The end-to-end gate rejects draft #20 despite its favorable synthetic Schur
+micro-control. On a rough thermalized `[8,4,4,4]` field with eight right-hand
+sides, tolerance `1e-12`, 449 matvecs and four restarts, all 16 fresh
+alternating pairs preserved independent residual
+`1.82723721195199058e-13` and solution checksum `c855c7254af093ca`.
+The inline-check candidate won only 7/16; median solve time was 655.616 ms
+versus 579.616 ms for #19, a 13.1% regression. Draft #20 is closed. Do not
+infer solver progress from its 6.8% unit-gauge microbenchmark result.
+
+A branchless single preflight reduction was also tested on the same control.
+It won 9/16 with medians 436.989 versus 448.614 ms, only 2.6%, below the
+unchanged 3% acceptance gate and split under noise. It remains rejected/
+unresolved and was not proposed for production.
+
+A follow-up solver-scoped immutable validation token passed all 84 checks and
+preserved the same iterations, residual and checksum. It also failed the
+end-to-end gate: 7/16 paired wins and medians 426.764 versus 410.825 ms, a
+3.9% regression. Reject this implementation as code-layout-sensitive. The
+next useful work must profile and change the actual Dirac hot path rather
+than relocating validation. These are generated-field controls, not genuine
+Em1 evidence.
