@@ -35,6 +35,11 @@ fn hop_contrib(op: &DiracOp, id: usize, mu: usize, plus: bool, x_nb: &Spinor) ->
     let half = op.lat.half;
     let base_in = (1 - id / half) * half;
     let wrap = op.t_wrap[id];
+    // As in DiracOp::apply_hop, an open time face has no hopping term.
+    let cut = if plus { 16 } else { 8 };
+    if wrap & 4 != 0 || (mu == 0 && wrap & cut != 0) {
+        return [[[0.0; 2]; 3]; 4];
+    }
     let (link_idx, bc) = if !plus {
         (id * 4 + mu, if mu == 0 && (wrap & 1) != 0 { 0.5 } else { -0.5 })
     } else {
@@ -462,5 +467,47 @@ impl TwoGridMg {
         let mut x = vec![[[[0.0; 2]; 3]; 4]; op.lat.vol];
         self.vcycle_full(op, &rhs, &mut x);
         ze.copy_from_slice(&x[..h]);
+    }
+}
+
+#[test]
+fn patch_and_coarse_operators_match_direct_application() {
+    use super::{BoundaryCond, GaugeField};
+
+    let gauge = GaugeField::thermalized(Lattice::new([6, 4, 4, 4]), 5.8, 3, 0x251);
+    for bc in [BoundaryCond::Open, BoundaryCond::AntiPeriodic] {
+        let op = DiracOp::new_with_bc(&gauge, 0.15, 1.769, bc);
+        let mg = TwoGridMg::setup(&op, [2; 4], 2, 1, 0x125);
+        let mut rng = Rng(1234);
+        let coeffs: Vec<_> = (0..mg.cvol * mg.nc)
+            .map(|_| [rng.sym() as f32, rng.sym() as f32])
+            .collect();
+        let mut x = vec![[[[0.0; 2]; 3]; 4]; op.lat.vol];
+        for (c, sites) in mg.blk_sites.iter().enumerate() {
+            for (j, &id) in sites.iter().enumerate() {
+                for (k, basis) in mg.p_basis[c].iter().enumerate() {
+                    let a = coeffs[c * mg.nc + k].map(f64::from);
+                    for (dst, &z) in x[id].iter_mut().flatten().zip(basis[j].iter().flatten()) {
+                        *dst = cadd(*dst, cmul(a, z));
+                    }
+                }
+            }
+        }
+        let mut dx = x.clone();
+        op.apply_full(&x, &mut dx);
+        let mut coarse = vec![[0.0; 2]; coeffs.len()];
+        mg.apply_coarse_f32(1, &coeffs, &mut coarse);
+        for (c, sites) in mg.blk_sites.iter().enumerate() {
+            for (k, basis) in mg.p_basis[c].iter().enumerate() {
+                let mut expected = [0.0; 2];
+                for (v, &id) in basis.iter().zip(sites) {
+                    for (&a, &b) in v.iter().flatten().zip(dx[id].iter().flatten()) {
+                        expected = cadd(expected, cmul(cconj(a), b));
+                    }
+                }
+                let err = csub(coarse[c * mg.nc + k].map(f64::from), expected);
+                assert!(err[0].hypot(err[1]) < 3e-6, "{bc:?} block {c} mode {k}: {err:?}");
+            }
+        }
     }
 }
