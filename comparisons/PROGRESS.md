@@ -1316,3 +1316,49 @@ openQCD or QUDA comparison and does not close the deflation gap. Original
 seven matrix blocks, physical i9 thermal gate, genuine ensemble, oneMKL,
 QUDA, GPU basis traffic/projection, native Arm/Hopper, distributed and full
 operator/configuration evidence remain open. No merge.
+
+
+## 16 December 2026 · Deterministic multi-RHS reductions
+
+[Draft #22](https://github.com/oussama-lassiri/bismuth/pull/22) at
+`843b78f94e4492a6d7adee351e5f0a1988d38f8b` stacks directly on #21.
+Multi-RHS dot products and norms now store one cache-line-separated partial
+per fixed 256-site chunk and combine partials in ascending chunk-index order.
+The prior mutex merged worker-local sums in completion order, so repeated
+larger rough-field solves could follow different iteration paths. Arithmetic
+inside each chunk, convergence rules, the #21 single-chunk path, public APIs
+and table cancellation code are unchanged.
+
+All 84 checks passed: 67 library tests, including a new adversarial four-chunk
+cancellation-order regression, four cancellation tests, seven Dirac tests and
+six solver tests. Repeated half-volume-1024 candidate processes were exact at
+330 matvecs, residual `1.21538509900829136e-13` and checksum
+`9e6f6f39f3bd0560`. Half-volume-2048 processes were exact at 309 matvecs,
+residual `1.97027646242028712e-13` and checksum `244a76f1f8083711`.
+Every measured independent full residual was below `2.1e-13`.
+
+On the same six pinned Xeon Platinum 8573C CPUs, fresh alternating generated
+rough-field processes with eight RHS and tolerance `1e-12` gave:
+
+| Half volume | Candidate wins | #21 median | #22 median | Change |
+|---:|---:|---:|---:|---:|
+| 256 | 9/16 | 345.841 ms | 334.744 ms | 3.2% lower |
+| 512 | 5/8 | 402.990 ms | 396.890 ms | 1.5% lower |
+| 1024 | 11/16 | 522.274 ms | 512.959 ms | 1.8% lower |
+| 2048 | 15/16 | 841.267 ms | 781.964 ms | 7.0% lower |
+
+Only half-volume 2048 clears both the paired-win and 3% local gates. The 256
+median clears 3% but not the paired-win gate; 512 and 1024 remain below the
+claim threshold. The draft is retained because it removes run-to-run solver
+nondeterminism, adds the regression and produced no median loss across this
+measured range. An initial unpadded fixed-index implementation was about 50%
+slower from false sharing and is rejected.
+
+The archived n=800 `bench_openblas` control remained byte-identical across
+#19, #21 and #22 for all 441 complex entries at
+`acd048c16c2ac3fe3e19dcfeb9a5d9dfc2bdcfbf3914b4acc634b4a77cde913f`.
+This is generated-field evidence, not genuine Em1. It does not reproduce the
+reported 4525 versus 95.6 ms oneMKL cell or provide matched openQCD/QUDA
+evidence. The original seven matrices, physical i9 thermal gate, genuine
+ensemble, deflation, GPU basis/projection/convergence, native Arm/Hopper,
+distributed and full configuration/operator gaps remain open. No merge.
