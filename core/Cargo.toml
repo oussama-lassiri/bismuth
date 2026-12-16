@@ -1,0 +1,38 @@
+[package]
+name = "bismuth-core"
+version = "0.0.0"
+edition = "2021"
+publish = false
+build = false
+description = "Bismuth without the vendor validation harness"
+
+[lib]
+name = "bismuth"
+path = "../src/lib.rs"
+crate-type = ["rlib", "cdylib"]
+
+[features]
+capi = []
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("bench"))'] }
+
+[[test]]
+name = "cancellation_torture"
+path = "../tests/cancellation_torture.rs"
+
+[[test]]
+name = "concurrent"
+path = "../tests/concurrent.rs"
+
+[[test]]
+name = "dirac_correctness"
+path = "../tests/dirac_correctness.rs"
+
+[[test]]
+name = "pivot_correctness"
+path = "../tests/pivot_correctness.rs"
+
+[[test]]
+name = "solver_correctness"
+path = "../tests/solver_correctness.rs"
