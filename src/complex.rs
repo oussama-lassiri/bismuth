@@ -753,8 +753,8 @@ unsafe fn meson_ukr_f64_16x6(k: usize, a0: *const f64, a1: *const f64, b: *const
     }
 }
 /// Three adjacent 8x6 packed products with one set of B broadcasts. This is
-/// used only for the final three panels, where a 16x6 call would otherwise
-/// leave one independent 8x6 tail.
+/// used only for the final three panels, replacing three independent 8x6
+/// calls without reintroducing the rejected adjacent-pair trace route.
 ///
 /// # Safety
 /// AVX-512F+FMA. Each A panel holds 8*K doubles, B holds 6*K, and each
@@ -1113,13 +1113,6 @@ fn trace_with(s: usize, t: usize, len: usize, u: &[[f64; 2]], w: &[[f64; 2]], ld
                             // and the shared packed B panel holds 6kk. Each lane keeps the established increasing-K order.
                             unsafe { meson_ukr_f64_24x6(kk, a0.as_ptr(), a1.as_ptr(), a2.as_ptr(), pb.as_ptr(), first[ip][48 * c..].as_mut_ptr(), second[0][48 * c..].as_mut_ptr(), hi[0][48 * c..].as_mut_ptr(), 8, (k0 > 0) as u8 as f64) }
                             ip += 3;
-                        } else if ip + 1 < sp && avx512 {
-                            let (lo, hi) = row.split_at_mut(ip + 1);
-                            let (a0, a1) = (&ap[(ip * 3 + c) * 8 * kk..][..8 * kk], &ap[((ip + 1) * 3 + c) * 8 * kk..][..8 * kk]);
-                            // SAFETY: the two disjoint tiles expose 8x6 blocks, both packed A panels hold 8kk doubles,
-                            // and the shared packed B panel holds 6kk. Each lane keeps the established increasing-K order.
-                            unsafe { meson_ukr_f64_16x6(kk, a0.as_ptr(), a1.as_ptr(), pb.as_ptr(), lo[ip][48 * c..].as_mut_ptr(), hi[0][48 * c..].as_mut_ptr(), 8, (k0 > 0) as u8 as f64) }
-                            ip += 2;
                         } else {
                             let pa = &ap[(ip * 3 + c) * 8 * kk..][..8 * kk];
                             // SAFETY: AVX2/FMA detected above. The packed panels and exclusive 8x6 destination have the required bounds.
