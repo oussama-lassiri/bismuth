@@ -4290,6 +4290,17 @@ directions at t=0↔1 (0.4844) and t=14↔15 (0.4970). Interior t=5→6
 and all five anti-periodic controls matched exactly. This is a helper
 mismatch, not a failure of a row 249 solution. Test in surfaces.rs.
 
+### Row 251 — Open time boundaries in CPU patch and coarse operators
+
+16 December 2026, 3a9f2d4, +47/−0, no frozen changes. Test reproduced
+the open-boundary projection error on main (first coarse component
+−0.38923−0.61972i). Fixed disabled rows and both temporal cuts, verified
+the f32 projected action against P†DP using direct f64 D, for open and
+antiperiodic time on the same odd three-block temporal grid. Locked gate
+PASS 47/120; 102 tests, 25 kernels with zero spills. Load at benchmark
+start 2.46/1.34/1.44. 2048³ f64/f32 Bismuth GFLOP/s 83.55/172.12 (1T),
+804.96/1784.97 (24 physical). Correctness ticket, not a speed claim.
+
 ## Killed hypotheses
 
 - Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.
