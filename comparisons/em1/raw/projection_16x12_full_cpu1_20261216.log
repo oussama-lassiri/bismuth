@@ -1,0 +1,27 @@
+# projection 16x12 exact full n=800 CPU1 targeted repeat
+# 12 alternating-order pairs; 200 schedules/process
+cpu=1 pair=1 mode=candidate iterations=200 ns_per_schedule=1177732.715000 checksum=2942.3079758696222 verify=skipped
+cpu=1 pair=1 mode=baseline iterations=200 ns_per_schedule=1488520.364996 checksum=2942.3079758696222 verify=skipped
+cpu=1 pair=2 mode=baseline iterations=200 ns_per_schedule=1476372.425000 checksum=2942.3079758696222 verify=skipped
+cpu=1 pair=2 mode=candidate iterations=200 ns_per_schedule=1234798.920000 checksum=2942.3079758696222 verify=skipped
+cpu=1 pair=3 mode=candidate iterations=200 ns_per_schedule=1073362.470001 checksum=2942.3079758696222 verify=skipped
+cpu=1 pair=3 mode=baseline iterations=200 ns_per_schedule=1833598.909998 checksum=2942.3079758696222 verify=skipped
+cpu=1 pair=4 mode=baseline iterations=200 ns_per_schedule=1758910.310000 checksum=2942.3079758696222 verify=skipped
+cpu=1 pair=4 mode=candidate iterations=200 ns_per_schedule=1127935.384998 checksum=2942.3079758696222 verify=skipped
+cpu=1 pair=5 mode=candidate iterations=200 ns_per_schedule=1002149.825003 checksum=2942.3079758696222 verify=skipped
+cpu=1 pair=5 mode=baseline iterations=200 ns_per_schedule=1548069.340001 checksum=2942.3079758696222 verify=skipped
+cpu=1 pair=6 mode=baseline iterations=200 ns_per_schedule=2090634.005003 checksum=2942.3079758696222 verify=skipped
+cpu=1 pair=6 mode=candidate iterations=200 ns_per_schedule=1016189.164998 checksum=2942.3079758696222 verify=skipped
+cpu=1 pair=7 mode=candidate iterations=200 ns_per_schedule=1695957.915003 checksum=2942.3079758696222 verify=skipped
+cpu=1 pair=7 mode=baseline iterations=200 ns_per_schedule=1389418.770000 checksum=2942.3079758696222 verify=skipped
+cpu=1 pair=8 mode=baseline iterations=200 ns_per_schedule=1446959.059999 checksum=2942.3079758696222 verify=skipped
+cpu=1 pair=8 mode=candidate iterations=200 ns_per_schedule=1202574.310000 checksum=2942.3079758696222 verify=skipped
+cpu=1 pair=9 mode=candidate iterations=200 ns_per_schedule=1150448.355002 checksum=2942.3079758696222 verify=skipped
+cpu=1 pair=9 mode=baseline iterations=200 ns_per_schedule=1441524.820002 checksum=2942.3079758696222 verify=skipped
+cpu=1 pair=10 mode=baseline iterations=200 ns_per_schedule=1279008.060001 checksum=2942.3079758696222 verify=skipped
+cpu=1 pair=10 mode=candidate iterations=200 ns_per_schedule=985966.265002 checksum=2942.3079758696222 verify=skipped
+cpu=1 pair=11 mode=candidate iterations=200 ns_per_schedule=1068566.169997 checksum=2942.3079758696222 verify=skipped
+cpu=1 pair=11 mode=baseline iterations=200 ns_per_schedule=1388746.520001 checksum=2942.3079758696222 verify=skipped
+cpu=1 pair=12 mode=baseline iterations=200 ns_per_schedule=1372149.415001 checksum=2942.3079758696222 verify=skipped
+cpu=1 pair=12 mode=candidate iterations=200 ns_per_schedule=1160021.945002 checksum=2942.3079758696222 verify=skipped
+

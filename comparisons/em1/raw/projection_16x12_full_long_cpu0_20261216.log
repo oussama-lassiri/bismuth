@@ -1,0 +1,14 @@
+# projection 16x12 exact full long gate CPU0; 6 pairs; 1000 schedules/process
+cpu=0 pair=1 mode=baseline iterations=1000 ns_per_schedule=1727677.483000 checksum=2942.3079758696222 verify=skipped
+cpu=0 pair=1 mode=candidate iterations=1000 ns_per_schedule=958664.744000 checksum=2942.3079758696222 verify=skipped
+cpu=0 pair=2 mode=candidate iterations=1000 ns_per_schedule=1139854.100999 checksum=2942.3079758696222 verify=skipped
+cpu=0 pair=2 mode=baseline iterations=1000 ns_per_schedule=1487795.951000 checksum=2942.3079758696222 verify=skipped
+cpu=0 pair=3 mode=baseline iterations=1000 ns_per_schedule=1212876.624000 checksum=2942.3079758696222 verify=skipped
+cpu=0 pair=3 mode=candidate iterations=1000 ns_per_schedule=953367.305000 checksum=2942.3079758696222 verify=skipped
+cpu=0 pair=4 mode=candidate iterations=1000 ns_per_schedule=1014312.138000 checksum=2942.3079758696222 verify=skipped
+cpu=0 pair=4 mode=baseline iterations=1000 ns_per_schedule=1499158.763000 checksum=2942.3079758696222 verify=skipped
+cpu=0 pair=5 mode=baseline iterations=1000 ns_per_schedule=1190797.282000 checksum=2942.3079758696222 verify=skipped
+cpu=0 pair=5 mode=candidate iterations=1000 ns_per_schedule=965117.361000 checksum=2942.3079758696222 verify=skipped
+cpu=0 pair=6 mode=candidate iterations=1000 ns_per_schedule=986985.889000 checksum=2942.3079758696222 verify=skipped
+cpu=0 pair=6 mode=baseline iterations=1000 ns_per_schedule=1469454.514000 checksum=2942.3079758696222 verify=skipped
+

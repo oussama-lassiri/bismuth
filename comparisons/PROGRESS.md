@@ -2117,3 +2117,12 @@ This accepts the instruction-level exact-depth gate only and keeps production PR
 
 
 The n=1300 tail adds an exact K=200 final-three trace depth (its final 400-entry part is split 200/200). Two reversed-start, fresh-process rounds across CPUs 0/1/2, beta zero/one and one-/12-bank working sets won 144/144 pairs. Cell medians improved 60.033% to 65.195%, the slowest individual paired improvement was 16.687%, and paired checksums matched. The updated exact-depth report now covers K=200/338/340/342, all trace-reduction depths in the current n=800, n=1216 and n=1300 controls. This remains instruction-level evidence only; the Rust, full-table, vendor and original-input gates above are unchanged.
+
+
+### 2026-12-16 — adjacent-B 16x12 projection control
+
+[Standalone source, exact production-shaped schedule and decision](em1/PROJECTION_16X12_FOLLOWUP_20261216.md) tests the orthogonal continuation of retained PR #12: keep two A panels live while processing two adjacent six-column B panels. The named-register hot loop has 24 accumulators and no stack reference. An independent scalar-FMA oracle matched both schedules bit for bit for every K=1…512 and beta path (196,608 live values per schedule).
+
+The full control mirrors one n=800 IC job: KS=400 split 200/200, 134 B panels, three planes, two propagator halves, exact packed strides and beta boundaries. All 77,184 stored doubles matched the retained schedule bit for bit. Short processes had positive medians but retained losses and severe host outliers. The longer 1000-schedule gate won 6/6 on each logical CPU 0/1/2, with median improvements 27.864%, 17.191% and 17.774% and worst pairs +18.952%, +2.620% and +13.974%.
+
+Keep this avenue promising but unaccepted. No Rust compiler is available, and packing, range scans, recombination, publication, scheduling and exact repair are excluded. Do not change production from this micro-control. Resume by implementing a focused draft on the current table line and require all tests, byte-identical n=800/batch/n=1216/n=1300 captures and alternating fresh-process `bench_openblas` gates. Reject any output change or accepted-cell regression. Original inputs, oneMKL/i9, thermal, openQCD/deflation, QUDA, GPU, genuine ensemble, Arm/Hopper, distributed and full-configuration gaps remain open.
