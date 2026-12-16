@@ -6,7 +6,7 @@ import sys
 import tempfile
 import numpy as np
 from pathlib import Path
-from review import compare_errors, load_reference, provenance_pending, read, review, sha
+from review import SOURCE_IDS, compare_errors, load_reference, provenance_pending, read, review, sha
 
 
 def test(path):
@@ -23,6 +23,18 @@ def test(path):
     with tempfile.TemporaryDirectory() as td:
         folder = Path(td)/'return'
         shutil.copytree(path,folder)
+        metadata = folder/'metadata.json'
+        data = json.loads(metadata.read_text())
+        data['source_ids'] = SOURCE_IDS
+        metadata.write_text(json.dumps(data,indent=2))
+        for log in folder.glob('[0-9]*.*.log'):
+            name = log.name.split('.')[1]
+            tag = 'stream' if name=='compensated' else 'previous' if '-' in name else name
+            text = log.read_text()
+            text = text.replace('RESULT what=tables ',
+                                f'RESULT what=tables source_id={SOURCE_IDS[tag]} ')
+            log.write_text(text)
+        assert read(folder)[6]
 
         def reject(file, alter, why):
             p = folder/file
@@ -106,9 +118,16 @@ def test(path):
             ('metadata.json','F_single.bin','F_other.bin','missing input digest'),
             ('metadata.json','a56c9e7f','00000000','draft revision mismatch'),
             ('metadata.json','build/profile/','build/prior/','invalid binary record'),
-            ('metadata.json','generated control','unspecified','source label mismatch')
+            ('metadata.json','generated control','unspecified','source label mismatch'),
+            ('metadata.json','release: 1.100.1','release: 1.100.2','compiler identity mismatch'),
+            ('0.stream.log',SOURCE_IDS['stream'],'0'*64,'binary/source identity mismatch')
         ]:
             reject(file,lambda s:s.replace(before,after),why)
+        def wrong_source_identity(s):
+            data=json.loads(s)
+            data['source_ids']['stream']='0'*64
+            return json.dumps(data,indent=2)
+        reject('metadata.json',wrong_source_identity,'source identity manifest mismatch')
         reject('0.stream.log',lambda s:s+'\n'+s,'duplicate driver result')
         for key, new, why in [
             ('median_ms','0.001','log timing mismatch'), ('peak_mib','0.01','log peak mismatch'),
