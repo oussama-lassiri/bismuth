@@ -1456,3 +1456,33 @@ n=1300 captures byte-for-byte before proposing anything. In parallel, prioritize
 a matched OpenBLAS 0.3.34 build and preserve the original seven-block, oneMKL,
 physical-i9 thermal, deflated-openQCD, QUDA, native Arm/Hopper, distributed and
 full-configuration gaps. The overall goal remains open.
+
+
+
+## 16 December 2026 · CPU telemetry integrity
+
+[Draft #24](https://github.com/oussama-lassiri/bismuth/pull/24) at
+`1ba4afda45cc30d03aa405478f0428c319bc5555` stacks on the PR #1 evidence
+branch and changes only the offline CPU return reviewer and its mutation test.
+The reviewer now validates telemetry shape, timestamps, load averages, sensor
+maps and nonnegative throttle counters before using a return. It independently
+recomputes `unavailable`, `reset`, `increased` or `unchanged` from the
+raw before/after counters and requires the CSV summary to match.
+
+The saved `Bismuth-BUW-CPU-v4-local-evidence.zip` quick return and four-round
+return still pass numerical and structural review. Both remain thermally
+ineligible because the saved host exposed neither temperature sensors nor
+throttle counters; the reviewer reports `thermal=['unavailable']`. The
+existing 17 corruptions and five new load/temperature/throttle/field/assessment
+mutations all fail closed. This fixes evidence integrity only: no numerical
+source, output, timing, threshold or frozen file changed, and there is no Em1
+or speed claim.
+
+Use #24 for the next physical CPU return and require nonempty, unchanged
+throttle counters before ranking. The Rust 1.100.1 build environment is still
+absent, so the adaptive 128/192/256-site Dirac experiment remains uncompiled
+at source SHA-256
+`84d0d6f037165db41de50352bbe92f697ad0dadc37951532ebaff43bc6d8fcf3`.
+Original seven blocks, oneMKL replay, physical-i9 thermal gate, genuine
+ensemble, matched deflated openQCD and QUDA, native Arm/Hopper, distributed
+and full-configuration evidence remain open.
