@@ -1,0 +1,33 @@
+CORRECT k=1 beta=0
+CORRECT k=1 beta=1
+CORRECT k=383 beta=0
+CORRECT k=383 beta=1
+CORRECT k=384 beta=0
+CORRECT k=384 beta=1
+CORRECT k=385 beta=0
+CORRECT k=385 beta=1
+PAIR beta=0 trial=0 order=old-first old_ns=3888.190 fused_ns=2000.064 delta_pct=48.560539
+PAIR beta=0 trial=1 order=fused-first old_ns=4674.221 fused_ns=1686.711 delta_pct=63.914602
+PAIR beta=0 trial=2 order=old-first old_ns=4781.448 fused_ns=1799.241 delta_pct=62.370374
+PAIR beta=0 trial=3 order=fused-first old_ns=4007.638 fused_ns=2324.142 delta_pct=42.007177
+PAIR beta=0 trial=4 order=old-first old_ns=3759.395 fused_ns=1618.894 delta_pct=56.937393
+PAIR beta=0 trial=5 order=fused-first old_ns=4076.830 fused_ns=1501.458 delta_pct=63.170939
+PAIR beta=0 trial=6 order=old-first old_ns=5041.519 fused_ns=1272.889 delta_pct=74.751884
+PAIR beta=0 trial=7 order=fused-first old_ns=4610.401 fused_ns=1333.790 delta_pct=71.069970
+PAIR beta=0 trial=8 order=old-first old_ns=3690.275 fused_ns=1422.090 delta_pct=61.463852
+PAIR beta=0 trial=9 order=fused-first old_ns=5939.083 fused_ns=1440.251 delta_pct=75.749601
+PAIR beta=0 trial=10 order=old-first old_ns=4730.928 fused_ns=1647.746 delta_pct=65.170756
+PAIR beta=0 trial=11 order=fused-first old_ns=3474.734 fused_ns=1318.289 delta_pct=62.060731
+PAIR beta=1 trial=0 order=old-first old_ns=4030.380 fused_ns=1511.176 delta_pct=62.505370
+PAIR beta=1 trial=1 order=fused-first old_ns=5649.777 fused_ns=1638.180 delta_pct=71.004521
+PAIR beta=1 trial=2 order=old-first old_ns=6494.864 fused_ns=1460.498 delta_pct=77.513028
+PAIR beta=1 trial=3 order=fused-first old_ns=4463.943 fused_ns=1486.409 delta_pct=66.701880
+PAIR beta=1 trial=4 order=old-first old_ns=3517.833 fused_ns=1494.094 delta_pct=57.528008
+PAIR beta=1 trial=5 order=fused-first old_ns=4023.096 fused_ns=1437.476 delta_pct=64.269418
+PAIR beta=1 trial=6 order=old-first old_ns=3882.597 fused_ns=1577.324 delta_pct=59.374517
+PAIR beta=1 trial=7 order=fused-first old_ns=3650.264 fused_ns=1711.176 delta_pct=53.121841
+PAIR beta=1 trial=8 order=old-first old_ns=3894.469 fused_ns=1567.525 delta_pct=59.749981
+PAIR beta=1 trial=9 order=fused-first old_ns=4001.754 fused_ns=1524.165 delta_pct=61.912565
+PAIR beta=1 trial=10 order=old-first old_ns=3738.676 fused_ns=1792.066 delta_pct=52.066811
+PAIR beta=1 trial=11 order=fused-first old_ns=3916.536 fused_ns=1531.749 delta_pct=60.890211
+SINK 43100768.14416562
