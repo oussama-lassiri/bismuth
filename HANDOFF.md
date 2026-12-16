@@ -5,6 +5,32 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-16 · Two different jobs at Em1 size
+
+The owner asked for an investigation **without contacting Knechtli**. No outreach.
+No public record or local run log identified the specific 30 days. See BENCHLOG
+row 246 for the two local tests and their limits. These are not percentages of
+the group's job. A 30-to-5 day reduction needs 25 days removed from the elapsed
+schedule, not 25 days of summed work done simultaneously.
+
+- **New results.** The [group's report](https://www.gauss-centre.eu/results/elementaryparticlephysics/matter-anti-matter-annihilation-in-charmonium)
+  identifies 38,400 equation solves per configuration as the most expensive work.
+  [Urrea-Niño, pp. 34–35 and 103](https://elekpub.bib.uni-wuppertal.de/ubwhs/content/titleinfo/7244501/full.pdf#page=115)
+  attributes most of the method's cost to producing the reusable matrices, which
+  includes more than the solves. [Their original study](https://arxiv.org/pdf/2205.11564#page=5)
+  used actual Laplacian eigenvectors and a modified openQCD solver. Neither the
+  random basis nor stock ms4 reproduces that workflow. Test 200 vectors on
+  PLEIADES: row 235's 16-vector case fits the device cache policy, 200 does not.
+- **Saved results.** The [2026 paper, §II](https://arxiv.org/html/2603.20178v1#S2)
+  reuses prior calculations from 4,080 configurations. [§IV, Eq. 9 and Fig. 3](https://arxiv.org/html/2603.20178v1#S4)
+  describes smaller analyses contained in the 21-by-21 table. When all are
+  requested, keep the full checked table before averaging and select its entries.
+  Do not assume the group recomputes them. If only a subset is needed, do not
+  build the full table just to extract it. Match configuration, mass, time pair,
+  both directions, operator definitions/order, conventions and accuracy. A time
+  pair alone was insufficient even in our fixture. The rest of the physics
+  analysis, including disconnected contributions and fitting, is outside it.
+
 ## 2026-12-16 · Em1 field checks and numerical fixes
 
 Coordinator: Astra. Base: main `d10eafb`; changes are local to the ticket branches
@@ -53,7 +79,7 @@ or jobs into a software speedup. Keep the 80/20 split of subsequent performance
 work between reducing algorithmic work and measured non-math costs. Correctness,
 portability and obtaining the actual profile come first.
 
-- **Missing production denominator.** Request redacted timings for the 30 days:
+- **Missing production denominator.** If records of the 30 days become available, check:
   elapsed vs aggregate and queued time, resources, configuration count, HMC vs
   gauge reuse, eigenvectors, solver setup and reuse, solves per mass, projection,
   contractions, analysis and I/O. Capture overlap or wall-clock intervals, not a
@@ -136,8 +162,8 @@ checksum rehearsals, an unsent timing request, and the CPU candidate archive.
 3. The copy of the candidate in the packet lets the same saved CPU inputs be
    used for a separate, repeated d10eafb vs 847fbe8 comparison with no change
    to the user's main checkout. Never relabel the old baseline as the candidate.
-4. Production timings are still absent. There is no configured sender for
-   the email draft. The local interval calculator unions timestamps attributed
+4. Production timings are still absent. Do not send the old email draft.
+   The local interval calculator unions timestamps attributed
    to the same stage, keeps simultaneous stages separate from exclusive time,
    and reports unattributed time. Do not invent timestamps from stage totals.
 

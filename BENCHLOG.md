@@ -4097,6 +4097,70 @@ no change to CUDA sources since the row 230 sm_80/sm_90 scans. Gate load
   linked the GPU library, and rechecked the four charm inputs on CPU.
   These are local compatibility checks, not Slurm results.
 
+### Row 246 — Where the time goes: new and saved Em1 results (16 December 2026)
+
+Diagnostic only, not a merge, speed claim or measurement of the group's 30 days.
+Base 222248c; BUW v5 bench_openblas in a disposable copy with timers and counts.
+i9-14900KF, CPUs 16–23, generated periodic Em1Per_n1, anti-periodic fermions,
+200 random orthonormal vectors per time, not physical eigenvectors. Load at start:
+charm 5.87/3.14/3.32, light 8.08/5.13/4.05, single 3.37/2.43/3.11, batch
+4.06/2.59/3.16. Package throttle counters increased by 119/89/2/12 during
+these processes respectively. Use only for attribution, not cross-host ranking.
+
+**New.** First 16 columns of 800 at source 16, one run per mass, all 48 output
+times. The denominator here is the solve (including its check) plus conversion
+to reusable matrices. It excludes field loading, operator setup, artificial
+basis construction, source creation, the additional audit and file operations.
+
+| Seconds except counts | Charm | Light |
+|---|---:|---:|
+| Solve | 36.400 | 148.011 |
+| Of solve: inner f32 operator | 13.435 | 81.726 |
+| Of solve: inner dots and norms | 4.352 | 26.683 |
+| Of solve: outer f64 operator | 1.652 | 1.500 |
+| Convert solutions to reusable matrices | 8.988 | 8.287 |
+| Solve share of those two steps | 80.2% | 94.7% |
+| Inactive flags / slots at inner operator calls | 76/896 | 245/5,744 |
+
+These are not GPU counts or percentages of elapsed time saved by lane
+replacement. The independent recheck of all 16 outputs took 6.17/6.07 s;
+maximum true relative residual 1.849e−11/2.671e−11. Across 614,400 projected
+entries per mass, worst column relative norm difference from archived GPU
+output was 8.690e−12/6.169e−11. No actual eigenvector or HMC timing.
+
+**Saved.** Single and six-table results passed all 3,087 complex comparisons
+to the independent extended-precision reference (no absolute floor, worst
+7.011e−13 or less). After warmup, two calls: verify_cancelled accounted for
+76.6% single and 74.6% batch. The latter averaged 5.841 s of 7.832 s, with
+2,393 component re-sums per six tables. Loading and preparing those inputs
+took a separate 1.208 s once; not a cold storage test. Keep the checks.
+
+**Reuse control.** Uninstrumented library, same CPUs, load 7.46/6.52/4.85,
+throttle counter unchanged. Six complete tables took 7.696 s once and
+matched the captured bytes. Recomputing one 3×3 and three 7×7 blocks per
+table separately took another 5.059 s. Reading the existing 42,336-byte
+file and selecting the blocks took 0.0086 ms (median of 50 warm reads;
+excludes validation, storage latency on a cluster and downstream analysis).
+Both methods passed 936/936 comparisons to extended precision. 624 values
+differed in low bits between methods, maximum relative difference 3.114e−14.
+Only reuse after matching inputs: single and batch table 5 share the same
+forward bytes and times but use different reverse data. All 441 entries
+differ by more than 1e−12 relative between them; both pass their own reference.
+
+**A100 experiment, prepared only.** At 48×24³ with batches of 16, the
+[GPU routine](gpu/dirac_gpu.cu#L1360) keeps 16 vectors (486 MiB) but not
+17 or 200. At 200, each source time requests 50 × (1 + 48) uploads of
+132,710,400 bytes = 325.14 GB, including the source reload omitted from
+the earlier 318 GB estimate. Keeping all 48 slices for the call would send
+6.37 GB. These are byte counts, not a measured time saving. The private
+probe alternates the existing branches, requires equal bytes and residuals
+≤1e−10, and times both masses. Rust 1.88 and CUDA 12.0 sm_80 compiled locally
+(73 kernel reports, zero spills); mock positive/negative output checks and
+log parser tests passed. No A100 timing or QUDA comparison inferred.
+
+Local evidence: `~/.t3/scratch/bismuth-coordinator/persistent/two-paths-222248c/`
+contains REPLAY.md, metrics.json, logs, audit.py and pleiades-200.tar.gz.
+
 ## Killed hypotheses
 
 - Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.
