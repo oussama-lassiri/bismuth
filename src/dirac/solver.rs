@@ -274,8 +274,10 @@ fn norm2_mrhs(a: &[MrhsHalf<f32, 8>], r_cnt: usize) -> Vec<f64> {
 }
 
 fn par_mrhs_sites<F: Fn(usize, usize) + Sync>(h: usize, f: F) {
-    let chunk = 256usize;
-    let nthr = if h > chunk { pool::threads() } else { 1 };
+    // Retain #21's serial one-slice path at half volume 256 while exposing
+    // enough independent vector work to fill the pool on larger lattices.
+    let chunk = if h <= 256 { 256 } else { 128 };
+    let nthr = if h > 256 { pool::threads() } else { 1 };
     let next = AtomicUsize::new(0);
     pool::run(nthr, &|| {
         loop {
