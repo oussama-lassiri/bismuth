@@ -1500,9 +1500,14 @@ Resume by recovering and hash-verifying the exact seven blocks, then rerun the
 archived binary, last accepted binary and candidates in fresh alternating
 processes through `bench_openblas`. Require unchanged throttle counters,
 independent high-precision output checks, exact cancellation decisions, strict
-batch accuracy and retained raw telemetry. In implementation, prioritize a
-general parallel or fused exact-verification algorithm and validate it on
-randomized and unseen cancellation holdouts before the genuine replay. The
+batch accuracy and retained raw telemetry. The current review line already replaces that serial fallback with parallel
+per-cell repair and exact adjoint-identity handling. On recovered substitute
+inputs, draft #12 records 282.61 ms for n=800 and profiles all 441 retained
+repairs at roughly 171–177 ms projection plus 74–91 ms exact verification.
+That is different-host, substitute-input evidence—not an Em1 result and not
+comparable to the original 95.638 ms oneMKL number. Validate every original
+cancellation decision against `4c86b70`, then reduce the projection and exact
+verification costs without changing output. The
 overall goal remains open; no merge.
 
 ## 16 December 2026 · CPU telemetry integrity
