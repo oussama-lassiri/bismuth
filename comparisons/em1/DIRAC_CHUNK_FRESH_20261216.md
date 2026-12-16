@@ -127,10 +127,41 @@ host is also non-monotonic, so these holdouts are rejection evidence rather
 than a thread-scaling score.
 
 At this same half volume, exact PR27 source blob
-`af099c47ae03e2726fa5c3d82ba7796fdd509f40` predicts a 256-site chunk for
-one and two workers and a 128-site chunk for four and six. That policy directly
-targets the newly exposed budget dependence, but it remains an uncompiled
-scheduler hypothesis rather than measured evidence.
+`77765021ec91e50d7a2b9a64813507a412e0cd67` predicts a 256-site chunk for
+one and two workers and a 128-site chunk for four and six. It now also caps
+site-pass workers to the available jobs: 1/2/4/4 workers for requested budgets
+1/2/4/6. That policy directly targets the newly exposed budget dependence, but
+it remains an uncompiled scheduler hypothesis rather than measured evidence.
+
+## Rejected archived scheduler controls
+
+Three older PR21 binaries differed only in worker selection around fixed
+256-site chunks. Their exact `bench_dirac_scale` SHA-256 values were:
+
+- all requested workers: `555e61b04f931bb2c54496de370b1a04726602af63c48194fdf5dd5dc49b65c0`
+- serial through half volume 512: `34ba7d8c4c694f210fa90f07f5123aee777c499dd027c256703d3ab2c7f95128`
+- workers capped to available jobs: `0a151822c04cdb927c563ca510f5cdebf1cfe9646292915520745061dc546ee6`
+
+The all-worker source passed its retained 83 checks. The capped build retained
+only 66 library checks, and the serial directory retained no standalone tests,
+so neither can be promoted. More importantly, three cyclic fresh-process
+six-CPU runs showed that their mutex reduction order changed the workload:
+
+| Variant | Times ms | Iterations | Checksums |
+|---|---|---|---|
+| serial | 2262.901, 3699.271, 2633.727 | 371 / 371 / 371 | `27f077570be1d0b6` all three |
+| capped jobs | 5130.474, 3168.433, 5471.792 | 375 / 377 / 396 | three different |
+| all workers | 6239.828, 6107.089, 5792.545 | 381 / 394 / 389 | three different |
+
+Every run converged and its reported residual matched an independent residual,
+but capped/all-worker solution checksums also changed each run. Those timings
+compare different iteration paths and are rejected. This confirms that any
+worker-cap experiment must retain PR22's fixed-index reductions. PR27 commit
+`b73b85c54fbe62aeb657fc0fab0313039d1b77fb` therefore caps only independent
+site passes; reduction code and order remain unchanged. Its solver SHA-256 is
+`9e973355c5e709857535a645f04427631d1c207e6f9cc752709b5ad0466872cb`.
+An independent mirror passed 97,799 chunk-optimality, coverage and worker-bound
+checks, but no Rust binary exists yet.
 
 ## Decision and next experiment
 
@@ -138,7 +169,7 @@ PR23 remains accepted only for its previously gated cells. The fresh data
 support preserving its 128-site choice only in the existing six-worker 512
 cell; they reject treating it as a general CPU-budget improvement. Compile
 PR27 head
-`38c8dc5755dbb2d631a822f2266c9d513dc4ba70`, run all 84 correctness checks,
+`b73b85c54fbe62aeb657fc0fab0313039d1b77fb`, run all 84 correctness checks,
 then alternate PR23/PR27 at the same six sizes plus 256 and 1216. Require the
 same iterations, independent residuals and checksums, unchanged n=800/batch6/
 n=1300 table captures, non-increasing throttle counters and both paired wins
