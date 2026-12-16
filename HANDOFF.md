@@ -5,6 +5,98 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-16 · Em1 field checks and numerical fixes
+
+Coordinator: Astra. Base: main `d10eafb`; changes are local to the ticket branches
+and `astra-interim`, not published. See [BENCHLOG.md](BENCHLOG.md) from row 230.
+The frozen gate counts from the merge base with main. Keep each isolated ticket within
+120 changed lines on that base and verify the assembled tree as well. Do not fast-forward
+main to work around the gate. The fixture is a generated 48×24³ gauge and random
+orthonormal sources, **not** measurements on an independent BUW physical ensemble.
+
+### What the inputs actually support
+
+- Recovered both gauge files, openQCD 2.4.3 and the 200-mode charm arrays locally.
+  All seven re-extracted pairs and operator banks matched the staged kit. Reproduce
+  using [BUW run instructions](comparisons/em1/buw5/README.md). Nothing private belongs
+  in Git. Timing logs and binaries are local under `target/rsi`.
+- On the archived six-table test, the requirement for bitwise equality to main conflicts
+  with strict maximum relative error ≤1e−12. Main already misses one complex value
+  (zero-based table 4, entry 234) against a separate extended-precision summation.
+  Neither weakening the tolerance nor setting a small component to zero is a remedy.
+- No local PLEIADES log. The BUW login endpoint was unreachable from this host
+  (IPv6 no route, IPv4 timeout). No A100, QUDA, MPI or EPYC result can be inferred
+  from local code generation. Check job 23634681 before dispatching or tuning on BUW.
+- The separate site checkout is on `docs/verified-core-d10eafb`. The updated source
+  pin, Rust and C installation paths were tested on the named main tree without OpenBLAS.
+  The former dirty-binary chart was remeasured, not relabelled. The CSV, chart and
+  static table use the core release cdylib from d10eafb; no ticket build is included.
+  Reproduction: build Bismuth core with `cargo build --manifest-path core/Cargo.toml
+  --release --features capi --offline --locked`. The unmodified Arena dense runner at
+  `30a33b4` used CPU 4, MKL GNU threading, single-thread BLAS, separate HASWELL
+  OpenBLAS with LAPACK for the three LAPACK calls. Use `dense OP SO 384 384 384 14900 53`,
+  rotate Bismuth/OpenBLAS/oneMKL across three rounds. 81/81 processes passed cold and
+  repeated checks. Site commit `53df20c` verified on 390 px and 1260 px, 45 operation/
+  metric combinations and 27 rows reconciled to CSV and static table at both sizes.
+
+### Queue
+
+- **T1a** (`9ee38ed`): passed the gate and boundary target. The solver now certifies
+  the representable answer, including the case where a finite subnormal source is too
+  small for its rounded solution to meet tolerance. See row 231.
+
+### Section 8: experiments and constraints for the next tickets
+
+- **INT8 emulation.** Tested balanced signed-byte residues with pairwise-coprime moduli
+  <=255, exact i32 dot products and integer CRT reconstruction. For a common binary scale
+  per vector, require modulus product > 2 K max|a| max|b| on the scaled integers.
+  Four normal random dot products per K (NumPy seed 1283): K=800 needed 18–19 moduli,
+  1300 and 2048 also 18–19. Sixteen real components of archived F/R row-column products
+  (indices 0, 5, 39, 740) needed 17–18. Reconstructed integers and rounded results matched
+  direct arbitrary-precision sums. [1,−1,1e−300] · [1,1,1] exhausted this modulus set:
+  fall back instead of truncating. This validates reconstruction, **not** an accelerated
+  GEMM. Measure conversion and recombination too; compare DGEMM with DGEMM, not a 441-cell
+  table. [Ozaki II](https://arxiv.org/abs/2504.08009), [FP8 variant](https://arxiv.org/abs/2603.10634),
+  [fused kernels](https://arxiv.org/abs/2606.25453), [limits](https://arxiv.org/abs/2611.13332).
+- **Block Krylov.** The first 16 projected columns of F_b0, F_b5 and R_single all have
+  numerical rank 16 (smallest / largest singular value 0.689, 0.575, 0.559). This does
+  not establish correlation of Krylov vectors. The benchmark uses random orthonormal
+  sources, not Laplacian modes. Measure block orthogonalization cost, explicitly test duplicate
+  and zero columns and compare true residuals after locking. [Block BiCGStab](https://arxiv.org/abs/1104.0737).
+- **GMRES refinement.** A diagonal 12×12 system with entries 10^(-floor(k i/11)) and
+  exact all-ones solution completed existing f32-factor refinement without falling back
+  for k=4,6,8,10,12. Condition number alone is not a switch. Use stagnation and per-RHS
+  verification, and keep the verified f64 fallback.
+  On a second test with dense random singular vectors (48×48; Q factors of two
+  NumPy normal draws, seed 1283; singular values log-spaced 1 through 10^-k;
+  b=A·ones), main fell back for k=7 through 12. An independent flexible
+  GMRES correction experiment using scaled f32 pivoted LU solves, two passes of
+  Gram–Schmidt, f64 products and explicit residuals took 3/5/8/19/29/56/81
+  steps for k=6…12 at 1e-14 backward error with restart 48. With restart 12
+  and a 60-step cap it missed k≥10. At k=12 even the longer run returned
+  1.53e−2 max solution error vs 5.28e−6 for the current f64 fallback.
+  This is a numerical feasibility test, not a Rust throughput result. [Precision assumptions](https://eprints.maths.manchester.ac.uk/2562/1/paper.pdf).
+- **Mass shifts.** The actual Schur operator contains a mass-dependent odd-site inverse,
+  so it is not simply S(0)+mI. Verify each mass separately; reuse interpolation only after
+  checking setup economics. [MG-LMA](https://doi.org/10.1103/PhysRevD.111.074508) and
+  [wavelet distillation](https://arxiv.org/abs/2610.23207) compare statistical estimators,
+  not bitwise-equivalent replacements for the exact mode.
+- **Wavefront blocking.** On an interior 4⁴ tile, the minimal Manhattan halo for two steps
+  brings its all-parity footprint to 1664 sites (2.44 MiB for 16 RHS f32 spinors alone);
+  four steps take 5136 sites (7.52 MiB). A one-cell halo cannot evaluate every output
+  after two steps. Stream subtiles/RHS or restrict the output interior, and account for halo work.
+- **Low rank.** For the same three matrices the 400×400 upper-right block is full rank
+  at relative cutoff 1e-12; the optimal rank-32 truncations lose 83.3%, 73.5%, 73.6%
+  of the Frobenius norm. Do not select low-rank contraction here. Assess BLR and sketching
+  separately on genuinely compressible systems.
+- **Contraction reuse.** All seven operator banks have seven exact quarter-turn relations
+  each among their 14 dense blocks. This is a more promising reuse rule than assuming
+  Hermiticity. All seven had 0/14 exactly Hermitian or anti-Hermitian blocks. The single
+  reverse differs from gamma5 F† gamma5 at all 640000 entries (max 1.742e-14);
+  the six batch reverses match by construction. Do not zero an imaginary part on tolerance.
+
+---
+
 ## 2026-12-14 · APEX RSI Campaign Complete: On-GPU Distillation (37×), Em1 Streaming (34.7 ms/RHS), Live openQCD 2.4.3 Head-to-Head, 24c `dpotrf`/`zgetrf` vs MKL 2025.3, NumPy `LD_PRELOAD` & Sol Final Audit
 
 Latest verified commit `4c86b70` on `astra-interim` (`main` fast-forwarded to `4c86b70`; `6/6` frozen files match `7b9650e` and `main`; **19 consecutive `<= 118/120` LOC `gate PASS` commits**; **25/25 `bismuth_ukr_*` CPU kernels = 0 spills**; **80/80 `sm_90` CUDA kernels = 0 spills** [73 `dirac_gpu` + 7 `meson_gpu`]). See [APEX_VERDICT.md](APEX_VERDICT.md) for the plain-English summary and full Before-vs-After scoreboard, [DECISIONS.md](DECISIONS.md) (`D19`–`D27`), [META_RETRO.md](META_RETRO.md) (Cycles 1–4), and [BENCHLOG.md](BENCHLOG.md) (Rows `219`–`229`).

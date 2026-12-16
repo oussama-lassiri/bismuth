@@ -3716,6 +3716,70 @@ The coordinator retained `persistent/options325/` with the generator, hashes, de
 | 228 | `039f37a` | D26 | Full-scale Em1 `48×24³` On-GPU Distillation (`--distill-em1`, `N_ev=16`, 64 RHS/slice, 48 sink `cublasZgemm` projections; `42 LOC`): Charm **`2,310.8 ms/slice` (`36.11 ms/RHS`, `1.85 min` / 48 slices, `g5_err=3.17e-11`)**, Light **`7,397.2 ms/slice` (`115.58 ms/RHS`, `5.9 min` / 48 slices, `g5_err=6.24e-11`)**, `VmHWM=4.2 GiB`. |
 | 229 | `8adc873`..`4c86b70` | D27a–c | GPT-6.2 Sol final audit hardening (91 + 59 + 65 LOC): fixed all 6 `[CRITICAL]`s & 8 `[MEDIUM]`s (`mg_coarse_apply_k` barrier, `1e-200` power-of-2 FP64 norm rescale, MG stream drain + open-BC `D_c`, monotonic `diag_k.fetch_max` + `AbortGuard` + delayed `+=A` cancellation + completed-prefix writeback, unwind-safe `for_each_worker`, checked openQCD dims/NaN/SU(3) det, raw-pointer Fortran LAPACK staging & `sgetri` `f32_work_ceil`). `80/80` CUDA + `25/25` CPU kernels 0 spills; `SOL_CUDA_REPRO_PASS`, `SOL_RUST_REPRO_PASS`, `CABI_CONFORMANCE_PASS`, `NUMPY_LD_PRELOAD_PASS`, `GATE PASS`. |
 
+## Em1 CPU and GPU validation · 16 December 2026
+
+**Row 230 — baseline.** Local i9-14900KF, rustc 1.100.1, Linux, main `d10eafb`; start load
+1.29 / 1.23 / 1.24, gate bench 1.68 / 1.33 / 1.27. `GATE PASS (loc=0/120)`, six frozen
+files unchanged, 25 CPU kernels, zero spills. OpenBLAS 0.3.34 HASWELL. At 2048³, Bismuth
+f64/f32 GFLOP/s: 86.12/174.31 (1T), 828.51/1748.59 (24 physical). A single gate is
+not a performance ranking. Offline core 80/80. C conformance passed natively and under
+Memcheck 3.22 with eight allowed logical CPUs, zero errors. With one CPU the conformance
+test expects scratch from a parallel tile path it never runs. CUDA 12.0, g++-12, -O3,
+PTXAS verbose, sm_80 and sm_90 plus compute_90 PTX: 73 Dirac and seven meson entry
+points per architecture, no spill loads/stores. This is compilation, not a GPU run.
+
+**Em1 protocol.** Use the BUW v5 `bench_openblas` from main, compiled as in its build script.
+For local source copies only, label with a local source digest, not a kit build ID. CPU mask
+`0,2,4,6,8,10,12,14,16-31`, no GPU calls for CPU solves. Inputs are the December
+Em1-*scale* fixture, not BUW ensemble data. The two gauge files and openQCD source tar
+matched the archive checksums. Re-extraction from the two 48-block charm arrays, including
+the independently solved reverse for the single and gamma-five reverses for the batch, matched
+all 28 staged files byte for byte. No independently supplied 21-file digest manifest was found.
+
+* `cpu --bc per --quark charm --nrhs 16 --nev 16 --tsrc 16 --gpu 0`: the same first 16
+  source vectors as the 200-mode run, not the same projection or total memory. Three fresh
+  processes; setup and projection outside solve. Diagnostic timers in a throwaway source export
+  from solver entry to allocation of the inner work arrays, then from end of outer loop to
+  stats return. Boundary totals 8509.491 / 8445.223 / 8502.788 ms. Solve 1489.61 / 1483.97 /
+  1495.02 ms per RHS, 56 inner applications, worst true FP64 residual 1.844e-11, median
+  process peak 15475 MiB. One full 200-mode control: 1504.88 ms/RHS, 21064 MiB,
+  1.848e-11; projection of the 16 columns agreed with archived GPU output to 8.701e-12
+  worst column relative norm.
+* Baseline numerical controls: on a 4⁴ thermalized field (5.8, 3, seed 0x68a1, mass 0.15,
+  clover 1.769) with one nonzero at [1][2][0][0], 2^-1074, 1e-315 and 1e-310 each gave
+  NaN for the zero guess and both solvers. Identity with RHS [1, 1e-50, 0] returned
+  [1, 0, 0] with reported error 5e-51.
+
+**Row 231 — T1a, CPU Dirac boundaries and N04.** `9ee38ed`, 2026-12-16,
+gate load 6.87 / 7.49 / 4.76. `GATE PASS (loc=120/120)`, +75/−45, net +30, no
+tax, 25/25 zero spills. 2048³ f64/f32 GFLOP/s 83.82/173.60 (1T),
+613.37/1697.50 (24 physical). Offline core 81/81. No CUDA changes.
+
+* Same 16-source test as row 230. Three fresh charm runs: boundary 1905.816 /
+  1702.242 / 1662.183 ms (4.995×, just below target); solve 1028.55 / 998.54 /
+  998.62 ms per RHS, **1.49×** median. 56 applications, worst residual 1.855e−11.
+  Peak 11405 MiB, saving 4070 MiB by dropping work before allocating the answer as
+  well as removing the duplicate source. A second set, with the Krylov drop timed
+  separately **but still included**: 1539.037 / 1522.792 / 1627.725 ms including
+  80.869 / 81.256 / 85.468 ms to drop; solve 984.89 / 982.27 / 1022.20 ms/RHS.
+  All six boundary samples pooled: median 1644.954 ms (5.17×).
+  One light control 8356.896 → 1604.777 ms boundary, 4688.12 → 4337.96 ms/RHS,
+  361 → 373 applications, true residual 2.171e−11 → 2.224e−11. Live-host clocks
+  and reduction order vary: this is not a three-round light ranking.
+* Zero guess on the three subnormal probes now gives exactly 1. Open boundary
+  identity rows give exactly zero final error at 2^-1074 and 1e-315. For a general
+  thermalized field the returned f64 solution may not have enough significant bits.
+  At 1e−10 tolerance, single and multi correctly reject residuals 1 and 5.27308e−7
+  respectively for the two smallest scales (also verified after independent lifting);
+  both converge at 1e-310 (≤1.90e−11). A pass on the scaled proxy is not sufficient.
+* Paired cold/warm control, same Em1 charm problem. Reused the prepared operator and
+  sources, not the solution, for three further calls in one process. Rechecked every
+  full FP64 residual. First boundary 8402.290 → 1505.001 ms, warm median 8403.096 →
+  1552.189 ms (**5.41×**, including the drop). First complete solve 1440.75 → 971.95
+  ms/RHS, warm median 1440.25 → 990.51 (**1.45×**), worst residual 1.849e−11 →
+  1.977e−11. This clears the 5× boundary goal, not a 5× full solve. No claim of
+  throttle-free operation: package reached 100 °C in some trials.
+
 ## Killed hypotheses
 
 - Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.
