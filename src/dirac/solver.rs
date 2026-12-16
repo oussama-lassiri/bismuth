@@ -273,11 +273,18 @@ fn norm2_mrhs(a: &[MrhsHalf<f32, 8>], r_cnt: usize) -> Vec<f64> {
     sum
 }
 
+#[inline]
+fn mrhs_site_chunk(h: usize, nthr: usize) -> usize {
+    if h <= 256 || nthr <= 1 { return 256 }
+    // Keep SIMD-friendly 64-site granularity.  Rounding the ideal per-worker
+    // share to the nearest multiple avoids both fixed-128 over-fragmentation
+    // on large lattices and fixed-256 pool underfill on mid-sized lattices.
+    h.div_ceil(nthr).saturating_add(32).div_euclid(64).saturating_mul(64).clamp(128, 256)
+}
+
 fn par_mrhs_sites<F: Fn(usize, usize) + Sync>(h: usize, f: F) {
-    // Retain #21's serial one-slice path at half volume 256 while exposing
-    // enough independent vector work to fill the pool on larger lattices.
-    let chunk = if h <= 256 { 256 } else { 128 };
     let nthr = if h > 256 { pool::threads() } else { 1 };
+    let chunk = mrhs_site_chunk(h, nthr);
     let next = AtomicUsize::new(0);
     pool::run(nthr, &|| {
         loop {
@@ -577,6 +584,26 @@ fn mrhs_dot_reduces_chunks_in_fixed_index_order() {
         assert_eq!(got[0][0].to_bits(), 1.0f64.to_bits());
         assert_eq!(got[0][1].to_bits(), 0.0f64.to_bits());
     }
+}
+
+#[test]
+fn mrhs_site_chunks_balance_six_way_work_without_small_case_regression() {
+    for (h, expected_chunk, expected_jobs) in [
+        (256usize, 256usize, 1usize),
+        (512, 128, 4),
+        (768, 128, 6),
+        (1024, 192, 6),
+        (1216, 192, 7),
+        (1536, 256, 6),
+        (2048, 256, 8),
+    ] {
+        let chunk = mrhs_site_chunk(h, 6);
+        assert_eq!(chunk, expected_chunk, "half volume {h}");
+        assert_eq!(h.div_ceil(chunk), expected_jobs, "half volume {h}");
+        assert_eq!(chunk % 64, 0);
+        assert!((128..=256).contains(&chunk));
+    }
+    assert_eq!(mrhs_site_chunk(4096, 1), 256);
 }
 
 /// Right-preconditioned FGMRES(m) on the even-odd Schur complement with FP64 MGS2 Gram.
