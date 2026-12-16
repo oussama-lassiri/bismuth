@@ -1705,3 +1705,26 @@ The Rust test contains the same exhaustive policy assertions, but has not run
 because Rust 1.100.1 is still unavailable. This is a more precise scheduler
 hypothesis, not a timing result; all correctness, table-invariance and fresh
 alternating-process acceptance gates remain open.
+
+
+### PR #28 compile-time source gate
+
+A second attestation audit found that staging-time source hashes alone left a
+window for a file to change before compilation while retaining the injected
+identity constant. PR #28 now closes that window at head
+`684052ad8f22139c52e45f7e65341951b3a0efbf`. Staging writes
+`BUILD_SOURCES.sha256` over all 117 Rust files after identity injection;
+`build.sh` verifies it immediately before rustc runs; metadata records its
+digest; and the reviewer pins the exact expected value
+`dcae38222f9fd2f7cb0a9bbd933184790efcf7d0db84e5d45e5db07ffd3315cf`.
+Older returns missing either source-map or compile-time-manifest attestation
+remain readable but unresolved.
+
+The exact current blobs are `buw.py`
+`c617e5191c9774d1fc1b43d56ea14c4bb062fd94`, `review.py`
+`b7e9ed0479983e903a273d7d2a0d446eb0ba5e63`, `test_review.py`
+`874a10ead72a887a1657d93eae1849f0257a9d6d` and `BUW.md`
+`7ad464fc900e18363fad5f0330899dcbcde38c86`. All were fetched back
+byte-for-byte. Python syntax checks and 29 fail-closed mutation cases passed,
+including changed compile-source manifest. This is still evidence plumbing,
+not a performance or Em1 claim.
