@@ -58,11 +58,12 @@ builds and library versions. Review each case separately. This checks the
 per-entry error summaries, orders, thermal records, output stability and
 the #13 versus #14 bitwise requirement. It hashes every retained raw output
 capture in the parent job directory and requires it to match the recorded
-result digest. The runner also retains `reference.npy` beside the captures,
-records its digest in metadata and the reviewer recomputes every absolute and
-relative error from that extended-precision reference. A copied return
-directory without its captures and reference is deliberately unresolved; the
-reviewer never treats self-reported digests or error CSVs as raw-output proof.
+result digest. The runner also retains a deterministic 36-digit
+`reference.csv` beside the captures, records its digest in metadata and the
+reviewer recomputes every absolute and relative error from that
+extended-precision reference. A copied return directory without its captures
+and reference is deliberately unresolved; the reviewer never treats
+self-reported digests or error CSVs as raw-output proof.
 A quick check, a shared timing window, unknown throttling, missing local
 evidence or different leaders leaves the comparison open. A nonzero exit
 means at least one result failed or evidence was incomplete.
