@@ -1985,3 +1985,38 @@ Updated report blob: `a103f45ab261e478d956f17fecc37f3bf9dfa84d`;
 five-panel source blob: `8b8ef410a2756fa6d97fdf7aa37fbba2013c44f1`.
 All six raw logs are linked from the report. Exact Rust/full-table acceptance
 and all original-data/hardware/competitor gaps remain open.
+
+### 2026-12-16 — PR #29 historical-route correction and retained final-three path
+
+The durable ledger exposed an important conflict: an adjacent 16x6 trace route
+had already lost three of four full n=1216 pairs and was rejected on 15
+December. The initial #29 pair checkpoint repeated that route. Favorable
+instruction-level controls do not overturn the earlier full-table rejection.
+The pair dispatch has therefore been removed rather than carried forward.
+
+Exact retained #29 head `ae836690be2ab4bdee3ec11f2db6b26718e6a99e`
+uses 24x6 only when exactly three panels remain. Every other panel keeps #19's
+8x6 route. Pushed `src/complex.rs` blob:
+`42461137f523d60e18d8f52615df23df315dbbd9`; SHA-256:
+`df5c928ef1a76e7c217dfa0f47083ef5af4732caa1bce6ff932c3b13653e0b11`.
+A dispatch mirror passed all panel counts 1 through 512, selecting every panel
+exactly once. The regression matrix includes `(21,21,2048)` for the retained
+three-panel route.
+
+Fresh controls were rerun against exact #19, not the rejected pair staging
+route. Across two rounds on logical CPUs 0/1/2, the three-panel 21x21 bank and
+five-panel offset holdout matched all 55,296 stored outputs bit for bit.
+The report-shaped three-panel bank won 144/144 alternating pairs, with every
+cell median 57.928%–63.816% lower. The five-panel bank won 143/144; the
+retained loss was -6.297% in round one, the repeat won 72/72, and every cell
+median was 31.769%–42.595% lower. Report blob:
+`0ec5b29b4eb9d6ca87df8e2ec72ae7a62ec0b74d`; retained control source blob:
+`9ca21e0d2d8e8302cc8bf088f5b4dc25aa4f231f`; all six raw logs are linked
+from the report.
+
+This correction keeps the earlier negative evidence authoritative. The new
+route remains source-only and prepacked-micro-only until exact Rust 1.100.1
+builds pass all #19 checks, output bytes and alternating `bench_openblas`
+full-table gates. Original matrices, matched oneMKL, physical thermal, genuine
+ensemble, openQCD/deflation, QUDA, GPU basis/projection, Arm/Hopper,
+distributed and full-configuration gaps remain open. No merge or Em1 claim.
