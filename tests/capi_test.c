@@ -16,6 +16,39 @@ static void *nested_worker(void *arg) {
     return NULL;
 }
 
+// dpotrs_ across the 256-row tile boundary. The factor is 2*I plus one 0.25 entry coupling the
+// first and last rows, so every operation is exact and solutions can be compared with ==.
+static double tile_solution(int i, int j) { return 1 + (i + 3 * j) % 7; }
+
+static void check_dpotrs_tile_boundary(char uplo, int nrhs) {
+    int n = 257, last = n - 1, lda = n + 2, ldb = n + 3, info = -99;
+    double *a = malloc((size_t)lda * n * sizeof(double));
+    double *b = malloc((size_t)ldb * nrhs * sizeof(double));
+    assert(a != NULL && b != NULL);
+    for (int j = 0; j < n; j++) {
+        for (int i = 0; i < lda; i++) {
+            int stored = i < n && (uplo == 'L' ? i >= j : i <= j);
+            a[i + j * lda] = !stored ? NAN : i == j ? 2.0 : 0.0;
+        }
+    }
+    a[uplo == 'L' ? last : last * lda] = 0.25;
+    for (int j = 0; j < nrhs; j++) {
+        double *col = b + j * ldb;
+        for (int i = 0; i < ldb; i++)
+            col[i] = i < n ? 4.0 * tile_solution(i, j) : 99.0;
+        col[0] += 0.5 * tile_solution(last, j);
+        col[last] += 0.5 * tile_solution(0, j) + 0.0625 * tile_solution(last, j);
+    }
+    dpotrs_(&uplo, &n, &nrhs, a, &lda, b, &ldb, &info);
+    assert(info == 0);
+    for (int j = 0; j < nrhs; j++) {
+        for (int i = 0; i < ldb; i++)
+            assert(b[i + j * ldb] == (i < n ? tile_solution(i, j) : 99.0));
+    }
+    free(a);
+    free(b);
+}
+
 int main(void) {
     // 1. CBLAS dgemm/sgemm: beta==0 NaN immunity, non-minimal ldc, zero-dim quick return, A==C aliasing
     double a[4] = {1, 3, 2, 4}, b[4] = {5, 7, 6, 8}, c[6] = {NAN, NAN, 99, NAN, NAN, 99};
@@ -73,6 +106,11 @@ int main(void) {
     swb = -1.0f; sgetri_(&n0, NULL, &lw_one, NULL, &swb, &lw_one, &info); assert(info == 0 && swb == 1.0f);
     float *up = malloc(10 * sizeof(float)); int pld = 5; up[0] = 4.0f; up[1] = 2.0f; up[6] = 5.0f; // uninit upper & pad
     spotrf_(&lo, &n, up, &pld, &info); assert(info == 0 && fabsf(up[0] - 2.0f) < 1e-5f && fabsf(up[6] - 2.0f) < 1e-5f); free(up);
+    // 3c. dpotrs_ with n = 257: narrow and tile-wide RHS, both stored triangles
+    check_dpotrs_tile_boundary('L', 3);
+    check_dpotrs_tile_boundary('U', 3);
+    check_dpotrs_tile_boundary('L', 256);
+    check_dpotrs_tile_boundary('U', 256);
     // 4. Sol audit repros: alpha==0 scaling, malloc uninit beta==0, WORK(1), bad ipiv, dpotrf bad lda
     double z7 = 7.0; cblas_dgemm(CblasColMajor, CblasNoTrans, CblasNoTrans, 1, 1, 1, 0.0, NULL, 1, NULL, 1, 2.0, &z7, 1); assert(fabs(z7 - 14.0) < 1e-12);
     z7 = 7.0; cblas_dsyrk(CblasColMajor, CblasLower, CblasNoTrans, 1, 1, 0.0, NULL, 1, 2.0, &z7, 1); assert(fabs(z7 - 14.0) < 1e-12);
