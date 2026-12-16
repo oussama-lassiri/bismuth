@@ -1742,3 +1742,39 @@ beta fixed in 13.1.2, so the Hopper matrix now requires exact patch identity
 and concurrent-load correctness rather than accepting an unqualified CUDA 13
 run. CUDA 13.0 Update 2 opens refreshed Hopper SYRK/HERK cells. These are
 test-scope changes only; no rival timing or ranking changed.
+
+
+## 16 December 2026 · Fresh fixed-chunk Dirac replay
+
+[Raw fresh-process evidence](em1/DIRAC_CHUNK_FRESH_20261216.md), blob
+`7d175728681d3b5766caac9fd02a7b0da46567d0`, compares the exact #22 and
+#23 Dirac binaries on six pinned CPUs. Two reversed-order process pairs at each
+size reproduced identical iterations, independent full residuals and solution
+checksums between builds. #23 cleared the 3% paired-win gate in both orders at
+half volumes 512 (+10.040%, +9.880%) and 1024 (+6.008%, +18.179%). Results at
+768, 1536 and 4096 changed sign with order; 2048 improved only 1.056% in one
+pair. Those cells remain unresolved, and median-of-two values are not accepted
+scores.
+
+The same exact #22/#23 binaries were also run through `bench_openblas` on one
+generated n=1300 dataset. All four fresh-process 441-entry captures were
+byte-identical at
+`f5c51457d71b9022b2b20f809492b336d681c4aa87bc3aa605bb2a0916856c37`.
+This establishes table-output invariance across the Dirac-only source change,
+not a table-speed ranking.
+
+The host exposed no usable temperature or throttle counters. None of these
+fresh timings is an accepted hardware result. They support preserving #23's
+128-site policy at 512 and 1024 but do not validate one fixed chunk across the
+range. Draft #27 therefore remains a source-only scheduler hypothesis at exact
+head `38c8dc5755dbb2d631a822f2266c9d513dc4ba70`; no PR27 binary or timing
+exists.
+
+Resume by compiling that exact head with Rust 1.100.1, running all 84 checks,
+replaying n=800, six-table and n=1300 output invariance, and alternating #23
+against #27 at 256/512/768/1024/1216/1536/2048/4096. Require matching
+iterations, independent residuals and checksums, unchanged table captures,
+non-increasing throttle counters and both paired wins above 3%. The original
+seven blocks, genuine Em1 ensemble, reported oneMKL cell, physical thermal
+gate, matched deflated openQCD/QUDA, native Arm/Hopper, distributed and full
+operator/configuration gaps remain open. No merge or Em1 claim.
