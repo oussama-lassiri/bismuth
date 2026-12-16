@@ -65,6 +65,18 @@ For n=800, this creates a large serial exact-verification tail over 640,000 elem
 
 The dominant loss is therefore not the shared 42-product multiplication stage alone. It is the exact cancellation verification path and its poor parallel utilization. This explains the shape of the gap; it does not yet fix it.
 
+## Current candidate status
+
+The current review line has already replaced the original serial all-pair fallback; this audit does not propose reintroducing it.
+
+- `dc03c00e48ccb8dc95a998c1af504c7a55d511e6` distributes independent diagonal exact corrections across the caller's existing pool while preserving each cell's dot order.
+- `c8affa09f0931c59bbf283390f4b3eb8439d6b02` proves a mathematically real trace only when the reverse propagator and both operator banks satisfy their adjoint identities **exactly**, then returns exact imaginary zero. A one-bit violation is covered by regression tests.
+- Draft [#12](https://github.com/oussama-lassiri/bismuth/pull/12) at `38567d3621e9324a45296a5328d98fcf885c626d` further reduces projection traffic without changing output-lane K order. Its archived harness compiles unchanged against that candidate.
+
+On the recovered substitute n=800 control—not the original seven blocks—#12 recorded 282.61 ms versus its 320.91 ms parent, with all 441 entries byte-identical. A later exact-repair profile kept all 441 repairs and measured roughly 171–177 ms for projection, 23–30 ms for trace, 1.1–1.2 ms for fold and 74–91 ms for exact verification. This is about fifteen times below the original 4525 ms Bismuth headline, but it is from a different host and substitute inputs and therefore cannot be divided by the original 95.638 ms oneMKL number.
+
+The implementation direction is credible: it removes the confirmed serial scan pattern and retains exact-cancellation tests. It is not yet a verified Em1 fix. The original blocks are needed to establish that their exact adjoint identities select the intended real-trace path and that every one of their 441 cancellation decisions matches `4c86b70`. Even on the substitute, projection remains the largest cost and exact verification alone approaches the original oneMKL total, so a vendor-parity claim would be premature.
+
 ## n=1300 generated control
 
 The generated no-cancellation n=1300 control recorded 251.094 ms for Bismuth and 338.376 ms for oneMKL outer24x1, both with zero strict no-floor failures. This is useful evidence that the catastrophic n=800 behavior is cancellation-path-specific. It is synthetic and is **not evidence of an Em1 fix**.
@@ -76,7 +88,7 @@ The generated no-cancellation n=1300 control recorded 251.094 ms for Bismuth and
 3. Require unchanged package-throttle counters for every accepted round; cool and rerun rather than filtering until a convenient result appears.
 4. Preserve all 441 outputs and exact cancellation decisions, and compare them against an independent high-precision reference.
 5. Repair the six-table strict no-floor failures before accepting batch performance.
-6. Replace the serial exact-verification tail with a general parallel or fused algorithm, then test randomized and unseen holdouts as well as the genuine Em1 blocks.
+6. Validate the existing parallel/identity-based replacement against `4c86b70` on the genuine blocks, then reduce its projection and exact-verification costs without changing any cancellation decision.
 7. Record allocation, preparation, peak memory, thread budget, and raw per-round telemetry for Bismuth and the fastest correct rival.
 
 No claim of Em1 superiority or resolution is supported by the archived evidence.
