@@ -117,3 +117,15 @@ Verifier binary SHA-256:
 `795dde71fe7662dc7506ad8556506b3714763a3a41f24fcbfc039390924e7ad7`.
 Final objdump SHA-256:
 `00ac071b2c92987c628f5d4e1626aba3f3fc69d5dda41f9bc62d97f132baf1d5f`.
+
+
+Reproduction source: [`micro/trace_24x6_followups.c`](micro/trace_24x6_followups.c),
+blob `3746ee3c821f39aa249094b58088d49db5b9bcd7`. Compile with:
+
+```sh
+gcc -O3 -march=native -Wall -Wextra -Werror \
+  comparisons/em1/micro/trace_24x6_followups.c -lm -o trace_24x6_followups
+taskset -c 0 ./trace_24x6_followups separate 100000
+taskset -c 0 ./trace_24x6_followups derived 100000
+taskset -c 0 ./trace_24x6_followups unrolled2 100000
+```
