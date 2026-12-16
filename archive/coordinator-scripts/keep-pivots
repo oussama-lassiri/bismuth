@@ -1,0 +1,6 @@
+#!/bin/bash
+set -eu
+d=$(dirname "$(realpath "$0")")
+git apply --index "$d/iter/real-pivots.patch"
+"$d/verify" pivots
+"$d/accept" pivots 'fix: validate LU pivots before mutating the right-hand side' 'GETRS rejects invalid swaps before touching any RHS or padding. Includes a regression case for a pivot equal to n.'

@@ -1,0 +1,16 @@
+#!/bin/bash
+set -eu
+d=$(dirname "$(realpath "$0")")
+cd "$d/iter/panels"
+limited(){ nice -n 19 taskset -c 24-31 "$@"; }
+for kind in pivot solver; do
+  f=$d/next/tests/${kind}_correctness.rs
+  if [[ $kind = pivot ]]; then
+    sed '/^        zgetrs(tr, n, nrhs, .*;$/a\        if nrhs == 5 { x[0][0] = f64::NAN; }' "$f" > bad_pivot.rs
+  else
+    sed '/^    let (x, res, fb) = /a\    let res = res - f64::INFINITY;' "$f" > bad_solver.rs
+  fi
+  limited rustc --edition 2021 --test -O --extern bismuth=libbismuth.rlib "bad_$kind.rs"
+  if limited ./bad_$kind > "bad_$kind.log" 2>&1; then exit 1;fi
+  grep 'test result: FAILED' "bad_$kind.log"
+done

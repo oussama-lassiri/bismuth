@@ -1,0 +1,6 @@
+1300 Current ms 373.879 per round 370.551 377.618 373.879 first 428.43
+1300 mkl ms 325.726 per round 325.726 318.25 327.322 first 549.66
+1300 ob ms 354.139 per round 342.095 354.139 356.903 first 567.33
+1300 mkl3 ms 423.667 per round 423.667 420.075 436.382 first 649.49
+1300 ob3 ms 407.21 per round 403.25 407.21 410.895 first 635.82
+1300 Bismuth change in elapsed time vs [('mkl', 14.78), ('ob', 5.57)]

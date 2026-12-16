@@ -1,0 +1,17 @@
+#!/usr/bin/env python3
+from pathlib import Path
+import sys
+d=Path(__file__).parent/'iter'
+def read(tag):
+ data={}
+ for l in (d/(tag+'.rows')).read_text().splitlines():
+  if not l.startswith('ROW\t'):continue
+  _,cat,n,t,th,ob,bi,x,e,oc,bc=l.split('\t')
+  data[cat,n,t]=[float(v) for v in (ob,bi,e,oc,bc.split()[0])]
+ return data
+a,b=map(read,sys.argv[1:3])
+for k in a:
+ if k not in b:continue
+ if len(sys.argv)>3 and k[0] not in sys.argv[3:]:continue
+ o,p,_,u,v=a[k];x,y,e,h,g=b[k]
+ print(' '.join(k),f'{p:.3f} -> {y:.3f} ms  {100*(p/y-1):+.1f}%  OB {o:.3f} -> {x:.3f} ms  residual {e:.2e}  active {v:.1f} -> {g:.1f}')

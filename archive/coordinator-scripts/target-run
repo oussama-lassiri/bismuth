@@ -1,0 +1,14 @@
+#!/bin/bash
+set -eu
+d=$(dirname "$(realpath "$0")")
+tag=$1
+shift
+log=$d/iter/$tag
+export OPENBLAS_NUM_THREADS=24
+export BISMUTH_LAPACK_LIB=$HOME/.local/opt/openblas-0.3.34-lapack/lib/libopenblas.so
+"$d/quiet.sh" 0 900 > "$log.load"
+git rev-parse HEAD >> "$log.load"
+exe=${BENCH_EXE:-target/release/bench_dominance}
+sha256sum "$exe" >> "$log.load"
+"$exe" --suite 24c "$@" > "$log.rows" 2> "$log.err" || { tail -6 "$log.err"; exit 1; }
+grep '^ROW' "$log.rows" | awk -F'\t' '{print $2,$3,$4,"OB",$6,"BI",$7,"ms,",$8"x, residual",$9}'

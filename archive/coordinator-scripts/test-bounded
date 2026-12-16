@@ -1,0 +1,20 @@
+#!/bin/bash
+set -eu
+d=$(dirname "$(realpath "$0")")
+dir="$d/iter/tiles"
+mkdir -p "$dir"
+cp -r src "$dir/"
+cp /tmp/claude-1001/*6d637c*/a6a*/*pad/tcap/tests/complex_correctness.rs "$dir/tcap.rs"
+cp tests/complex_correctness.rs "$dir/t13.rs"
+cd "$dir"
+limited(){ nice -n 19 taskset -c 24-31 "$@"; }
+export OPENBLAS_NUM_THREADS=1
+lib="$HOME/.local/opt/openblas-0.3.34/lib"
+for t in tcap t13; do
+ cp "$d/next/complex-bounded.rs" src/complex.rs
+ if [[ $t == t13 ]]; then sed -i 's/const TILE: usize = 2048;/const TILE: usize = 13;/' src/complex.rs; fi
+ limited rustc -O --edition 2021 --crate-name bismuth --cfg 'feature="bench"' --crate-type rlib src/lib.rs -o libbismuth.rlib
+ limited rustc -O --edition 2021 --test --cfg 'feature="bench"' --extern bismuth=libbismuth.rlib "$t.rs" -L native="$lib" -l openblas -o "$t"
+ LD_LIBRARY_PATH="$lib" limited "./$t" > "$t.log" 2>&1 || { tail -12 "$t.log"; exit 1; }
+ grep 'test result' "$t.log"
+done

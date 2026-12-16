@@ -1,0 +1,14 @@
+#!/bin/bash
+set -eu
+d=$(dirname "$(realpath "$0")")
+i=$d/iter
+if grep -q 'Mutex, TryLockError' src/blis.rs; then
+ sed 's/}, Mutex};/}, Mutex, TryLockError};/;s/}, Mutex, OnceLock};/}, Mutex, OnceLock, TryLockError};/' "$i/D1.patch" > "$i/D1-adapted.patch"
+ git apply --index "$i/D1-adapted.patch"
+else git apply --index "$i/D1.patch"; fi
+"$d/fallback-check" > "$i/dispatch-fallback" 2>&1 & testpid=$!
+nice -n 19 taskset -c 24-31 env CARGO_BUILD_JOBS=3 OPENBLAS_LIB_DIR=$HOME/.local/opt/openblas-0.3.34/lib cargo test --release --no-run > "$i/dispatch-prebuild" 2>&1
+wait "$testpid" || { tail -10 "$i/dispatch-fallback"; exit 1; }
+tail -2 "$i/dispatch-fallback"
+"$d/verify" D1 mt
+"$d/arch-verify"

@@ -1,0 +1,6 @@
+#!/bin/bash
+set -eu
+d=$(dirname "$(realpath "$0")")
+cd "$d/next"
+export LD_LIBRARY_PATH=$HOME/.local/opt/openblas-0.3.34/lib
+rustc --edition 2021 --cfg 'feature="bench"' --extern bismuth=libbismuth.rlib -L "$LD_LIBRARY_PATH" -l openblas -C opt-level=2 "src/bin/$1.rs" -o "$1"

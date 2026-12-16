@@ -1,0 +1,8 @@
+set -eu
+d=$(dirname "$(realpath "$0")")
+cd "$d/next"
+rustc --edition 2021 --test src/lib.rs -C opt-level=2 -o irguards
+./irguards
+rustc --edition 2021 --crate-name bismuth --crate-type rlib -C opt-level=3 --cfg 'feature="bench"' src/lib.rs -o libbismuth.rlib
+rustc --edition 2021 --test --extern bismuth=libbismuth.rlib -O irtests.rs -o irtests
+./irtests --nocapture

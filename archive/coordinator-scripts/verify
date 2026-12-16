@@ -1,0 +1,18 @@
+#!/bin/bash
+set -eu
+d=$(dirname "$(realpath "$0")")
+tag=$1
+export OPENBLAS_LIB_DIR=$HOME/.local/opt/openblas-0.3.34/lib
+export CARGO_BUILD_JOBS=4
+[ "$(git rev-parse HEAD)" = "$(git rev-parse main)" ]
+git diff --cached --check
+git diff --cached > "$d/iter/$tag.review"
+nice -n 19 taskset -c 24-31 cargo test --release --no-run > "$d/iter/$tag.build" 2>&1 || { tail -18 "$d/iter/$tag.build"; exit 1; }
+log="$d/iter/$tag.out"
+"$d/quiet.sh" 1 900 > "$log"
+rc=0
+if [[ ${2:-} == mt ]]; then "$d/gate_mt.sh" "$tag" >> "$log" 2>&1 || rc=$?; else scripts/gate.sh >> "$log" 2>&1 || rc=$?; fi
+echo "gate exit=$rc" >> "$log"
+cp target/gate/test.log "$d/iter/$tag.test"
+grep -E 'quiet.sh|GATE|gate exit' "$log" | tail -4
+exit "$rc"

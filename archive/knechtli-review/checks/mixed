@@ -1,0 +1,5 @@
+device verified all 6 directions, 3 rounds, median ms 150.931
+cpu1 verified all 6 directions, 3 rounds, median ms 129.477
+cpu2 verified all 6 directions, 3 rounds, median ms 137.874
+intel1 verified all 6 directions, 3 rounds, median ms 143.831
+open1 verified all 6 directions, 3 rounds, median ms 152.287

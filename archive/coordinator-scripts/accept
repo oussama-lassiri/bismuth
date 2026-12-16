@@ -1,0 +1,38 @@
+#!/usr/bin/env python3
+from pathlib import Path
+import subprocess as s, re, sys, datetime as dt
+tag,title,notes=sys.argv[1:]
+def git(*args):
+ return s.check_output(['git',*args]).decode().strip()
+i=Path(__file__).resolve().parent/'iter'
+assert git('branch','--show-current')=='astra-interim' and git('rev-parse','main')==git('rev-parse','HEAD')
+assert not git('diff','--name-only') and not git('ls-files','--others','--exclude-standard')
+assert (i/(tag+'.review')).read_bytes()==s.check_output(['git','diff','--cached'])
+raw=(i/(tag+'.out')).read_text()
+assert 'GATE PASS' in raw and raw.endswith('gate exit=0\n')
+load=re.search(r'load=(\S+)',raw)[1]
+loc=re.search(r'loc=(\d+/120)',raw)[1]
+bench=(i/(tag+'-bench1.log')).read_text() if (i/(tag+'-bench1.log')).exists() else raw
+data=[l.split('|') for l in bench.splitlines() if l.startswith('| Large (1T)') and '2048x2048x2048' in l]
+assert len(data)==2
+speed=' / '.join(x[6].strip() for x in data)
+p=Path('BENCHLOG.md')
+log=p.read_text()
+num=int(re.findall('## Row ([0-9]+)',log)[-1])+1
+tree=git('write-tree')[:10]
+entry=f"""## Row {num} ({tag}) {title.split(': ',1)[-1]}
+
+{dt.date.today()} · {tag} on {git('rev-parse','--short','HEAD')} · tested tree `{tree}` · load {load} · gate PASS {loc}.
+Gate control, 2048³ 1T f64 / f32 in GFLOP/s — {speed}. {notes}
+
+"""
+if (i/(tag+'.killed')).exists():
+ log=log.replace('## Killed hypotheses','## Killed hypotheses\n\n'+(i/(tag+'.killed')).read_text().rstrip())
+p.write_text(log.replace('## Killed hypotheses',entry+'## Killed hypotheses'))
+git('add','BENCHLOG.md')
+if tag in ('B3c','C1a') or (i/(tag+'.checkpoint')).exists():
+ s.check_call(['python3',str(i.parent/'record'),tag])
+ git('add','HANDOFF.md')
+git('commit','-qm',title+' ('+tag+')','-m',f'Verified tree {tree}, gate {loc}, BENCHLOG row {num}.')
+git('branch','-f','main','HEAD')
+print(git('log','-1','--oneline'))

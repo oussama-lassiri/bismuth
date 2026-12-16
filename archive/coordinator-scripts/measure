@@ -1,0 +1,14 @@
+#!/bin/bash
+set -eu
+d=$(dirname "$(realpath "$0")")
+tag=$1
+shift
+log=$d/iter/$tag
+export OPENBLAS_NUM_THREADS=1
+export BISMUTH_LAPACK_LIB=$HOME/.local/opt/openblas-0.3.34-lapack/lib/libopenblas.so
+"$d/quiet.sh" 0 900 > "$log.load"
+git rev-parse HEAD >> "$log.load"
+sha256sum target/release/bench_dominance >> "$log.load"
+target/release/bench_dominance "$@" > "$log.rows" 2> "$log.err" || { tail -7 "$log.err"; exit 1; }
+"$d/quiet.sh" 2 120 >> "$log.load" || true
+echo "$tag rows=$(grep -c '^| [a-z]' "$log.rows") warnings=$(grep -c 'WARNING' "$log.err")"

@@ -1,0 +1,14 @@
+#!/bin/bash
+set -eu
+d=$(dirname "$(realpath "$0")")
+i=$d/iter
+test "$(grep -c 'test result: ok' "$i/bounded-validation")" = 2
+echo 'The new solver and pivot tests reject a planted non-finite error. Ill-conditioned f64 solve and inverse trigger fallback and both reach 1e-14 independently checked residuals. The complex product now bounds plane scratch by tiling and defers scaling to the end of long reductions. The panel experiments are recorded as rejected. Next verify concurrent packing, dispatch, and full medians.' > "$d/checkpoint"
+touch "$i/B2final.checkpoint"
+"$d/accept" B2final 'fix: bound complex GEMM workspace and scale each output once' 'Plane length capped at 9 × 2048² scalars, with one extra tile of unscaled complex sums for longer reductions. Both precisions passed the 13-wide forced tiling sweep and 145 real boundary cases each against OpenBLAS. MAX times two cancelling partial sums now gives zero. Workspace safety change, no speed claim.'
+cp target/release/bench_dominance "$i/bench-before-concurrent"
+"$d/measure" concurrent-old nested nested1
+git apply --index "$i/B1last.patch"
+"$d/verify" B1last
+"$d/measure" concurrent-new nested nested1
+grep '^| nested' "$i"/concurrent-{old,new}.rows | cut -d: -f2-

@@ -1,0 +1,29 @@
+from pathlib import Path
+import sys
+r=Path(__file__).parent/'next/src/bin'
+s=(r/'withgroups.rs').read_text()
+s=s.replace('mod groups;', 'mod groups;\nmod lapack;').replace(',"nested1"]',',"nested1","getrf"]').replace('fn rows(cat: &str, th: &str) { match cat {', '''fn rows(cat: &str, th: &str) {
+    if is_lapack(cat) {
+        if !th.starts_with("8 ") {
+            for n in [1024,2048,4096] { match cat {
+                "getrf" => lapack::lu(th,n),
+                _ => unreachable!(),
+            } }
+        }
+        return
+    }
+    match cat {''')
+s=s.replace('pub fn run() {','fn is_lapack(cat: &str) -> bool { matches!(cat, "getrf") }\npub fn run() {')
+s=s.replace('        pin_all_threads(&cpus);\n        return cats', '''        if cats.iter().any(|c| is_lapack(c)) {
+            let lap = Lib::lapack();
+            // SAFETY: single application thread before any timed calls or user workers.
+            unsafe { lap.set_threads(ob) }
+            println!("LAPACK reference = {} ({} threads)", lap.path(), ob);
+        }
+        pin_all_threads(&cpus);
+        return cats''')
+s=s.replace('Max rel err (vs OB)','Max relative error or residual')
+(r/'withlu.rs').write_text(s)
+for module,cat,fun in [('real','solve','solves'),('spd','chol','run'),('pivot','pivot','run'),('z','zlu','run')]:
+ s=s.replace('mod lapack;',f'mod lapack;\nmod {module};').replace(',"getrf"]',f',"{cat}","getrf"]').replace('matches!(cat, ',f'matches!(cat, "{cat}" | ').replace('                _ => unreachable!(),',f'                "{cat}" => {module}::{fun}(th,n),\n                _ => unreachable!(),')
+ (r/f'with{module}.rs').write_text(s)

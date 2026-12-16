@@ -1,0 +1,6 @@
+set -eu
+d=$(dirname "$(realpath "$0")")
+cd "$d/next"
+rustc --edition 2021 --crate-name bismuth --crate-type rlib -C opt-level=3 --cfg 'feature="bench"' src/lib.rs -o libbismuth.rlib
+rustc --edition 2021 --extern bismuth=libbismuth.rlib -O testinverse.rs -o testinverse
+./testinverse > "$d/iter/C1b-probes" 2>&1

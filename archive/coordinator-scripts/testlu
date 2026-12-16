@@ -1,0 +1,7 @@
+set -eu
+d=$(dirname "$(realpath "$0")")
+cd "$d/next"
+export LD_LIBRARY_PATH=$HOME/.local/opt/openblas-0.3.34-lapack/lib
+rustc --edition 2021 --crate-name bismuth --crate-type rlib -C opt-level=3 src/lib.rs -o libbismuth.rlib
+rustc --edition 2021 --extern bismuth=libbismuth.rlib -L "$LD_LIBRARY_PATH" -O lucheck.rs -o lucheck
+OPENBLAS_NUM_THREADS=1 ./lucheck edges > "$d/iter/C1a-fixed-edges" 2>&1

@@ -1,0 +1,28 @@
+#!/bin/bash
+set -eu
+d=$(dirname "$(realpath "$0")")
+dir="$d/iter/reference"
+mkdir -p "$dir"
+export OPENBLAS_NUM_THREADS=1
+for suffix in '' -lapack; do
+ lib="$HOME/.local/opt/openblas-0.3.34$suffix/lib"
+ LD_LIBRARY_PATH=$lib ldd target/release/bench_openblas | grep -F "$lib/libopenblas.so.0" > "$dir/lib$suffix"
+done
+for pass in 1 2 3; do
+ for suffix in '' -lapack; do
+  lib="$HOME/.local/opt/openblas-0.3.34$suffix/lib"
+  out="$dir/probe$suffix-$pass"
+  "$d/quiet.sh" 0 600 > "$out"
+  LD_LIBRARY_PATH=$lib target/release/bench_openblas large-24t >> "$out"
+ done
+done
+python3 - "$dir" <<'PY'
+from pathlib import Path
+import statistics as st,sys
+for s in ('','-lapack'):
+ print('blas'+s)
+ for prec in ['f64','f32']:
+  nums=[float(l.split('|')[5]) for p in Path(sys.argv[1]).glob('probe'+s+'-?') for l in p.read_text().splitlines() if '2048x2048' in l and prec in l]
+  assert len(nums)==3
+  print(prec, nums, st.median(nums))
+PY

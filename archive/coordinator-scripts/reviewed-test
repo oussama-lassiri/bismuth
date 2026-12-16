@@ -1,0 +1,17 @@
+#!/bin/bash
+set -eu
+d=$(dirname "$(realpath "$0")")
+r=$d/next; i=$d/iter
+for item in "$@"; do
+ case "$item" in
+ B3e) f=level3_correctness; title="cover SYRK triangles and both batch interfaces" ;;
+ Ctest) f=lapack_correctness; title="verify LU factors, solves and inverses" ;;
+ Cother) f=solver_correctness; title="check Cholesky and both refinement routes" ;;
+ Cztest) f=pivot_correctness; title="exercise complex solves and rook pivots" ;;
+ *) exit 2 ;;
+ esac
+ cp "$r/tests/$f.rs" tests/
+ git add "tests/$f.rs"
+ "$d/verify" "$item"
+ "$d/accept" "$item" "test: $title" "Numerical regression suite in tests/$f.rs. No change to production code."
+done

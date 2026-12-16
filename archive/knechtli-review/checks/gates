@@ -1,0 +1,18 @@
+Local 4ac2cad251 58	57	src/complex.rs quiet.sh: 15:44:20 load=1.51 busy_cpus=0 [] 89 tests 17 spill checks
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.30 | 85.60 | 112.2% | 83.7% | 93.9% | 91.2 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 167.17 | 174.97 | 104.7% | 91.6% | 95.9% | 182.4 |
+GATE PASS (loc=550/664, logs in /home/oussama/.t3/scratch/2026-12-11-paste-this-into-astra-inside-fa2e4ae1/target/gate)
+Large (1T)               2048x2048x2048  f64 n=3 OB    76.30 BI    86.00  112.7%
+Large (1T)               2048x2048x2048  f32 n=3 OB   166.91 BI   174.96  104.8%
+Wide 5b311dc419 8	4	src/complex.rs quiet.sh: 15:56:22 load=1.86 busy_cpus=0 [] 89 tests 17 spill checks
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.27 | 86.17 | 113.0% | 83.6% | 94.5% | 91.2 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 166.89 | 175.00 | 104.9% | 91.5% | 95.9% | 182.4 |
+GATE PASS (loc=554/562, logs in /home/oussama/.t3/scratch/2026-12-11-paste-this-into-astra-inside-fa2e4ae1/target/gate)
+Large (1T)               2048x2048x2048  f64 n=3 OB    76.27 BI    86.17  113.0%
+Large (1T)               2048x2048x2048  f32 n=3 OB   167.01 BI   174.80  104.7%
+Exact deab2ef1bb 46	0	src/complex.rs quiet.sh: 16:04:57 load=2.69 busy_cpus=0 [] 90 tests 17 spill checks
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.20 | 86.07 | 113.0% | 83.6% | 94.4% | 91.2 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 167.23 | 175.03 | 104.7% | 91.7% | 96.0% | 182.4 |
+GATE PASS (loc=600/600, logs in /home/oussama/.t3/scratch/2026-12-11-paste-this-into-astra-inside-fa2e4ae1/target/gate)
+Large (1T)               2048x2048x2048  f64 n=3 OB    76.26 BI    86.04  112.8%
+Large (1T)               2048x2048x2048  f32 n=3 OB   167.06 BI   175.03  104.8%

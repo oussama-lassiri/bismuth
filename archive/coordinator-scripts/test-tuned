@@ -1,0 +1,11 @@
+#!/bin/bash
+set -eu
+d=$(dirname "$(realpath "$0")")
+cd "$d/iter/panels"
+cp "$d/next/chol-tuned.rs" src/cholesky.rs
+limited(){ nice -n 19 taskset -c 24-31 "$@"; }
+limited rustc --edition 2021 --crate-name bismuth --crate-type rlib -O src/lib.rs
+sed 's/1, 33, 517, 1023, 1025, 1543, 2049/2047, 2048, 2049, 3073/' cholcheck.rs >tuned.rs
+limited rustc --edition 2021 -O --extern bismuth=libbismuth.rlib tuned.rs
+limited ./tuned >tuned.log 2>&1
+tail -3 tuned.log

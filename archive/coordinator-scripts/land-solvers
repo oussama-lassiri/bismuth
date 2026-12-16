@@ -1,0 +1,49 @@
+#!/bin/bash
+set -eu
+d=$(dirname "$(realpath "$0")")
+r=$d/next; i=$d/iter
+component(){
+ cp "$r/src/$1.rs" src/
+ sed -i "/^mod blis;/i pub mod $1;\npub use $1::{$2};" src/lib.rs
+ git add "src/$1.rs" src/lib.rs
+}
+bench(){
+ cp "$r/src/bin/bench/$1.rs" src/bin/bench/
+ cp "$r/src/bin/with$2.rs" src/bin/bench_dominance.rs
+ git add src/bin
+}
+land(){
+ "$d/verify" "$1"
+ "$d/accept" "$@"
+}
+case "${1:-C4}" in
+C4)
+git diff --cached --quiet -- src/refine.rs && component refine 'solve_f64_ir, invert_f64_ir' || true
+touch "$i/C4.checkpoint"
+cat > "$d/checkpoint" <<'TXT'
+Real LU and Cholesky, their inverses, and iterative refinement are integrated. The IR check now rescales an overflowing
+denominator. First runs on condition numbers about 100 and 1e10 passed the residual target, using the fallback on
+the latter. Next are real LAPACK timing rows and the complex/pivoted systems. The batch comparison uses a loop on
+the reference side, so its CPU utilization is naturally low. Nested calls can lose against single-thread OpenBLAS.
+TXT
+land C4 'feat: residual-verified mixed-precision solve and inversion' 'First implementation. Up to five corrections through single-precision factors, then a verified f64 fallback. Condition numbers near 100 and 1e10 exercised both paths. A singular matrix rounded nonsingular in f32 requires the unscaled inverse residual guard. Both that probe and a 1e308 system pass.'
+;&
+Clu)
+bench lapack lu
+land Clu 'bench: measure partial-pivot LU and reconstruct both factors' 'The LAPACK copy is loaded separately and pinned. Destructive input resets are outside the three timed calls. Both outputs must reconstruct the original matrix within 50 n eps.'
+;&
+Creal)
+bench real real
+touch "$i/Creal.checkpoint"
+cat > "$d/checkpoint" <<'TXT'
+The benchmark now separates GETRI on precomputed factors from full inverse and verified IR. Solver correctness
+uses independent products through linked OpenBLAS. Next are Cholesky comparisons, rook LU and complex solves.
+Large host-load variation and low parallel utilization are tracked separately.
+TXT
+land Creal 'bench: separate pure f64 and verified mixed-precision solves and inverses' 'Pure factorization plus inverse supplies the end-to-end IR baseline. GETRI alone starts from the same existing factors for each library. Residuals are computed from the untouched system.'
+;&
+Cspd)
+bench spd spd
+land Cspd 'bench: verify and time Cholesky factorization and inversion' 'Both libraries see the same symmetric diagonally dominant system and the same input factor for POTRI. Residuals include reconstruction of the symmetric result.'
+;;
+esac

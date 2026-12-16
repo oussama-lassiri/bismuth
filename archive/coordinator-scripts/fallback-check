@@ -1,0 +1,19 @@
+#!/bin/bash
+set -eu
+d=$(dirname "$(realpath "$0")")
+dir="$d/iter/arch"
+mkdir -p "$dir"
+cp -r src "$dir/"
+sed -i 's/if is_x86_feature_detected!("avx2") \&\& is_x86_feature_detected!("fma")/if false/' "$dir/src/blis.rs"
+grep -qF 'if false { &AVX2_FMA } else { &REFERENCE }' "$dir/src/blis.rs"
+limited(){ nice -n 19 taskset -c 24-31 "$@"; }
+export OPENBLAS_NUM_THREADS=1
+lib="$HOME/.local/opt/openblas-0.3.34/lib"
+limited rustc -O --edition 2021 --crate-name bismuth --crate-type rlib "$dir/src/lib.rs" -o "$dir/libbismuth.rlib"
+for t in correctness direct; do
+ limited rustc -O --edition 2021 --test --extern bismuth="$dir/libbismuth.rlib" "tests/$t.rs" -L native="$lib" -l openblas -o "$dir/fallback-$t"
+ LD_LIBRARY_PATH="$lib" limited "$dir/fallback-$t" > "$dir/fallback-$t.log" 2>&1
+ grep 'test result' "$dir/fallback-$t.log"
+done
+limited rustc -O --edition 2021 --extern bismuth="$dir/libbismuth.rlib" "$dir/transpose.rs" -o "$dir/fallback-transpose"
+limited "$dir/fallback-transpose"

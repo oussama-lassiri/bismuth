@@ -1,0 +1,10 @@
+#!/bin/bash
+set -eu
+d=$(dirname "$(realpath "$0")")
+cd "$d/next"
+export LD_LIBRARY_PATH=$HOME/.local/opt/openblas-0.3.34/lib
+test -e libbismuth.rlib
+for f in audit validate; do
+rustc --edition 2021 --extern bismuth=libbismuth.rlib -L "$LD_LIBRARY_PATH" -O $f.rs -o $f
+OPENBLAS_NUM_THREADS=1 ./$f > "$d/iter/B3b-fix-$f.log" 2>&1
+done

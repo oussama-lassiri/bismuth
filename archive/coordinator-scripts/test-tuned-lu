@@ -1,0 +1,11 @@
+#!/bin/bash
+set -eu
+d=$(dirname "$(realpath "$0")")
+cp src/{lu,pool,cholesky}.rs "$d/iter/panels/src/"
+cd "$d/iter/panels"
+limited(){ nice -n 19 taskset -c 24-31 "$@"; }
+limited rustc --edition 2021 --crate-name bismuth --crate-type rlib -O src/lib.rs
+sed '/("1088",/a\        ("above", 2049, 2049, 3, None, false), ("above tall", 2304, 2056, 4, Some(1277), false), ("above wide", 2056, 2304, 0, None, false),' lucheck.rs >tuned_lu.rs
+limited rustc --edition 2021 -O --extern bismuth=libbismuth.rlib tuned_lu.rs
+limited ./tuned_lu >tuned-lu.log 2>&1
+grep 'above' tuned-lu.log

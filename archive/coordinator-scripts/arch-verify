@@ -1,0 +1,10 @@
+#!/bin/bash
+set -eu
+d=$(dirname "$(realpath "$0")")
+dir="$d/iter/arch"
+mkdir -p "$dir"
+nice -n 19 taskset -c 24-31 cargo asm --lib --asm --intel --no-color --everything --target-dir "$dir/artifacts" > "$dir/all.dis" 2> "$dir/err"
+grep -E 'bismuth_ukr_|blis::avx2_' "$dir/all.dis" | head -8
+nm -C target/release/bench_openblas | grep -E 'bismuth_ukr_|blis::avx2_' > "$dir/names"
+cp target/gate/kernel-bismuth_ukr_f*.dis "$dir/"
+sha256sum target/release/bench_openblas > "$dir/sha256"

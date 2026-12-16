@@ -1,0 +1,4 @@
+#!/bin/bash
+set -eu
+d=$(dirname "$(realpath "$0")")
+"$d/accept" SY-cut 'perf: distribute moderate symmetric updates across the pool' 'Trial 1 at 2048² f64 / f32 improved from 29.892 / 14.932 to 16.107 / 8.457 ms on 24 cores, but slowed 4096² by 12% / 8%. Trial 2 confines column strips to n≥256, k≥64 and n²k below 2³⁵. Medians of three, 2048² 16.811 / 8.443 ms (+77.8% / +76.9% throughput), OpenBLAS 16.562 / 8.178 ms. At 4096² 123.040 / 63.059 ms vs old 123.404 / 62.745. Old path kept there. The 992-case review sweep per precision passed. See syrk-old, syrk-strip and syrk-cut in the evidence directory.'

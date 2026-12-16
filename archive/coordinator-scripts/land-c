@@ -1,0 +1,51 @@
+#!/bin/bash
+set -eu
+d=$(dirname "$(realpath "$0")")
+r=$d/next; i=$d/iter
+case "${1:-B0b}" in
+B0b)
+"$d/accept" B0b 'bench: compare matched OpenBLAS and Rust calls in isolated suites' 'The timing frame rejects nonfinite output, checks results after timing, and flags low utilization. Separate children set affinity and the OpenBLAS thread count. NaN injection and incorrect accumulation failed. No runtime library changes.'
+;&
+C1b)
+cp "$r/src/lu.rs" src/
+sed -i 's/pub use lu::{gesv/pub use lu::{getri_f32, getri_f64, gesv/' src/lib.rs
+git add src/lu.rs src/lib.rs
+"$d/verify" C1b
+touch "$i/C1b.checkpoint"
+cat > "$d/checkpoint" <<'TXT'
+Real LU inverse uses blocked triangular inversion and a right-to-left solve. All 168 inverse cases pass with the
+last column trimmed to minimum length. Added scaled-leaf handling. The comparison frame is in place. Next are
+Cholesky, category measurements and solver residuals. Main risks remain serial panel work and memory traffic.
+The two OpenBLAS builds on 24 cores had 2048³ f64 medians 568.19 and 565.83 GFLOP/s, with large run variation.
+TXT
+"$d/accept" C1b 'feat: invert partial-pivot LU with recursive triangular inversion' 'First getri implementation. Audit caught a rightmost block split beyond minimum storage. After the fix, 84 cases per precision including padding trimmed after the last column reached at most 4.69e-5 and 6.84e-4 of tolerance. The 1e-300 / 1e100 / 1e200 leaf probe and the reciprocal scaling case passed.'
+;&
+C3a)
+cp "$r/src/cholesky.rs" src/
+sed -i '/^mod blis;/i pub mod cholesky;\npub use cholesky::{potrf_f32, potrf_f64, potri_f32, potri_f64, potrs_f32, potrs_f64};' src/lib.rs
+git add src/cholesky.rs src/lib.rs
+"$d/verify" C3a
+"$d/accept" C3a 'feat: factor, solve and invert positive definite systems' 'New Cholesky family. Verified both triangles, padded buffers, reconstruction, solve and inverse in both precisions through 257, including invalid pivots. Uses one square temporary for inversion.'
+;&
+Blevel)
+mkdir -p src/bin/bench
+cp "$r/src/bin/bench/level.rs" src/bin/bench/
+cp "$r/src/bin/withlevel.rs" src/bin/bench_dominance.rs
+git add src/bin
+"$d/verify" Blevel
+touch "$i/Blevel.checkpoint"
+cat > "$d/checkpoint" <<'TXT'
+Real LU and Cholesky are available for both precisions. The comparison binary now covers complex, triangular
+and symmetric operations. Next are batched and nested rows, permanent residual suites and LAPACK comparisons.
+The biggest unquantified costs are moving complex planes and forming explicit inverses.
+TXT
+"$d/accept" Blevel 'bench: check complex GEMM, TRSM and SYRK at one and 24 cores' 'Test-only extension. Symmetric products start with poison in the active triangle. Triangular solves include identical RHS resets in both timings.'
+;&
+Bgroup)
+cp "$r/src/bin/bench/groups.rs" src/bin/bench/
+cp "$r/src/bin/withgroups.rs" src/bin/bench_dominance.rs
+git add src/bin
+"$d/verify" Bgroup
+"$d/accept" Bgroup 'bench: compare batches and concurrent callers' 'Tests only. The nested1 comparison runs the OpenBLAS loop at one thread per caller, with the same CPU set and caller count as the normal nested suite. Thread launch is inside both clocks.'
+;;
+esac

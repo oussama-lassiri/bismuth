@@ -1,0 +1,36 @@
+#!/bin/bash
+set -eu
+d=$(dirname "$(realpath "$0")")
+i="$d/iter"
+case "${1:-B3b}" in
+B3b)
+"$d/accept" B3b 'feat: recursive symmetric rank-k updates in both precisions' 'SYRK uses our GEMM for each off-diagonal rectangle. A new operation with no earlier performance row. The independent 480-case sweep per precision passed. Applied alpha within GEMM after the reviewer found overflow, and skip the beta=1 no-op after validation. The sparse k=513 probe now equals OpenBLAS exactly. Signaling NaNs keep their bits. As with GEMM, Rust still requires valid input storage when alpha is zero.'
+;&
+B2b)
+git apply --index "$i/B2b.save"
+sed -i '5c#![cfg(feature = "bench")]' tests/complex_correctness.rs
+git add tests/complex_correctness.rs
+"$d/verify" B2b-final
+"$d/accept" B2b-final 'test: compare complex products with the linked OpenBLAS' 'The loader keeps the linked BLAS under --as-needed. Both precision suites cover 722 cases including all conjugation combinations and extreme inputs. Sign, plane-swap and fallback mutations failed. Test-only change.'
+;&
+B3c)
+cp "$d/next/tests/level3_correctness.rs" tests/
+git add tests/level3_correctness.rs
+"$d/verify" B3c
+"$d/accept" B3c 'test: check both triangular solves against OpenBLAS' '962 TRSM cases across all flags and layouts. Order, unit-diagonal and wrong-triangle mutations failed in both precisions. Tightened the ill-conditioned residual guard to four times the OpenBLAS residual plus four squared epsilons. Test only.'
+;&
+B3d)
+git apply --index "$i/B3d.diff"
+sed -i '/^pub fn trsm_f64/i /// Splitting right-hand sides across threads can change GEMM summation order and last-bit rounding.' src/level3.rs
+git add src/level3.rs
+"$d/verify" B3d
+"$d/accept" B3d 'perf: solve independent right-hand sides in parallel' '384 configurations, maximum residuals 1.3e-15 and 1.7e-7. Splitting changes the NN GEMM choice and rounding in 60 of 192 parallel cases. Accuracy is governed by residuals. Scratch timings excluded. Compare via the dedicated benchmark.'
+;&
+C1a)
+cp "$d/next/src/lu.rs" src/
+sed -i '/^mod blis;/i pub mod lu;\npub use lu::{gesv_f32, gesv_f64, getrf_f32, getrf_f64, getrs_f32, getrs_f64};' src/lib.rs
+git add src/lu.rs src/lib.rs
+"$d/verify" C1a
+"$d/accept" C1a 'feat: partial pivot LU factorization and solves' 'First LU implementation, no previous speed row. Numerical review against the separate LAPACK copy covered 149 pivot cases and 95 square systems per precision. Maximum scaled factor error below 0.1. Ties can differ. The empty getrs fix preserves both leading dimension checks and allows empty buffers when nrhs is zero.'
+;;
+esac

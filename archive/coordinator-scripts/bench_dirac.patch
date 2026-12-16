@@ -1,0 +1,19 @@
+diff --git a/src/bin/bench_dirac.rs b/src/bin/bench_dirac.rs
+index 7ad888f..40a148d 100644
+--- a/src/bin/bench_dirac.rs
++++ b/src/bin/bench_dirac.rs
+@@ -383,7 +383,13 @@ fn main() {
+     if args.iter().any(|a| a == "--stream-em1") {
+         let g = gpu.as_ref().expect("libdirac_gpu.so required");
+         let tol = if args.iter().any(|a| a == "--tol12") { 1e-12 } else { 1e-10 };
+-        bench_stream_em1(0.15, "CHARM", tol, g);
++        let light = args.iter().any(|a| a == "--light");
++        bench_stream_em1(if light { -0.33 } else { 0.15 }, if light { "LIGHT" } else { "CHARM" }, tol, g);
++        return;
++    }
++    if args.iter().any(|a| a == "--em1-light") {
++        let tol = if args.iter().any(|a| a == "--tol12") { 1e-12 } else { 1e-10 };
++        bench_solvers([48, 24, 24, 24], -0.33, "LIGHT Em1 48x24^3", tol, false, gpu.as_ref());
+         return;
+     }
+     if args.iter().any(|a| a == "--distill") {

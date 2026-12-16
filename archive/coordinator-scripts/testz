@@ -1,0 +1,6 @@
+set -eu
+d=$(dirname "$(realpath "$0")")
+cd "$d/next"
+rustc --edition 2021 --crate-name bismuth --crate-type rlib -C opt-level=3 --cfg 'feature="bench"' src/withzlib.rs -o libbismuth.rlib
+bash "$d/benchcheck" smallz
+LD_LIBRARY_PATH=$HOME/.local/opt/openblas-0.3.34/lib OPENBLAS_NUM_THREADS=1 ./smallz --suite 1t zlu

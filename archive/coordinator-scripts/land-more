@@ -1,0 +1,55 @@
+#!/bin/bash
+set -eu
+d=$(dirname "$(realpath "$0")")
+r=$d/next; i=$d/iter
+component(){
+ cp "$r/src/$1.rs" src/
+ sed -i "/^mod blis;/i pub mod $1;\npub use $1::{$2};" src/lib.rs
+ git add "src/$1.rs" src/lib.rs
+}
+bench(){
+ cp "$r/src/bin/bench/$1.rs" src/bin/bench/
+ cp "$r/src/bin/with$1.rs" src/bin/bench_dominance.rs
+ git add src/bin
+}
+land(){
+ "$d/verify" "$1"
+ "$d/accept" "$@"
+}
+for ticket in "$@"; do
+ case "$ticket" in
+ C2)
+ component pivot getrf_full_piv
+ touch "$i/C2.checkpoint"
+ cat > "$d/checkpoint" <<'TXT'
+Real LAPACK comparisons are wired. Rook search accepts a pivot maximal in both its row and its column. DGETC2
+does a complete global search. Their residuals are comparable, their permutations can differ. Next are complex
+solves, independent test coverage and performance checks. Early measurements show penalties for small parallel
+subproblems, and the 8P gap has yet to close.
+TXT
+ land C2 'feat: blocked LU with rook pivoting' 'A new operation with a delayed block of 32 updates. The scratch reconstruction sweep covered 67 matrices through n=400, with worst normalized error 0.08 against a limit of 50. Not an exact global-maximum search.'
+ ;;
+ Cpivot)
+ bench pivot
+ land Cpivot 'bench: compare rook and global pivoting with separate residuals' 'Both paths must reconstruct permuted dense random inputs, with the pivot rule stated on the row.'
+ ;;
+ C1z)
+ touch "$i/C1z.checkpoint"
+ echo "Rook and complex pivoting are integrated. Complex division rescales near the range limit. Next are complex inversion, test suites and panel overlap. Current bottlenecks are solver dependencies and the cost of 3M planes." > "$d/checkpoint"
+ component zlu 'zgetrf, zgetrs'
+ land C1z 'feat: complex LU and triangular solves' 'Partial row pivoting with interleaved complex double precision, tested before timing.'
+ ;;
+ C1zi)
+ cp "$r/src/zlu-inv.rs" src/zlu.rs
+ sed -i 's/pub use zlu::{zgetrf, zgetrs}/pub use zlu::{zgetrf, zgetri, zgetrs}/' src/lib.rs
+ git add src/zlu.rs src/lib.rs
+ land C1zi 'feat: invert complex LU factors' 'First complex inversion routine, with the same pivot convention as zgetrf.'
+ ;;
+ Cz)
+ touch "$i/Cz.checkpoint"
+ echo "All comparison categories are wired. Complex inversion handles the extreme 1e308 single-entry regression. Next are permanent tests, parallel panel overlap and dispatch, followed by final measurements. The outstanding risks are poor parallel utilization and packing bandwidth." > "$d/checkpoint"
+ bench z
+ land Cz 'bench: verify complex factorization and inverse against LAPACK' 'The correctness checks use independent products on the original input.'
+ ;;
+ esac
+done

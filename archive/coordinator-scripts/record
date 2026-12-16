@@ -1,0 +1,36 @@
+from pathlib import Path
+import subprocess as s,sys
+d=Path(__file__).parent
+tag=sys.argv[1]
+file=Path("HANDOFF.md")
+t=file.read_text()
+heading='## Astra follow-through'
+old='## 2026-12-11 (leg 3, in progress)'
+prefix=t.split(heading)[0] if heading in t else t.split(old)[0]
+baseline=t[t.index(old):]
+prior=s.check_output(['git','log','--format=%h %s','9095b1c..HEAD']).decode().splitlines()[:5]
+i=d/'iter'
+raw=(i/(tag+'.out')).read_text()
+control=[r for r in raw.splitlines() if r.startswith('| Large (1T)') and '2048x' in r]
+if not control and (i/(tag+'-bench1.log')).exists():
+ control=[r for r in (i/(tag+'-bench1.log')).read_text().splitlines() if r.startswith('| Large (1T)') and '2048x' in r]
+rows='\n'.join('| '+' | '.join(line.split('|')[j].strip() for j in [3,5,6])+' |' for line in control)
+msg=(d/'checkpoint').read_text()
+file.write_text(prefix+heading+f""" · {tag}
+
+The commit containing this entry includes {tag}. Its gate passed. `main` tracks accepted commits on
+`astra-interim`. Recent commits before this one
+
+"""+'\n'.join('- '+x for x in prior)+f"""
+
+Gate control at 2048³ on one core, in GFLOP/s. Multi-core gate samples are diagnostics only.
+
+| Precision | OpenBLAS | Bismuth |
+|---|---:|---:|
+{rows}
+
+{msg}
+Evidence in `../bismuth-coordinator/iter/{tag}.out`, `.test`, `.review`. See BENCHLOG for killed attempts.
+No sweep tag. Earlier in-flight lists below are historical.
+
+"""+baseline)

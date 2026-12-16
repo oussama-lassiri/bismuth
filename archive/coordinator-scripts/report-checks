@@ -1,0 +1,23 @@
+#!/bin/bash
+set -eu
+d=$(dirname "$(realpath "$0")")
+dir=$d/iter/final
+mkdir -p "$dir"
+git diff --exit-code 8e71ccc -- SPEC.md AGENTS.md tests/correctness.rs scripts/gate.sh src/ffi_openblas.rs build.rs Cargo.toml
+test "$(stat -c '%a' scripts/gate.sh)" = 555
+git log --reverse --format='format:%n%h' --numstat 9095b1c..HEAD > "$dir/history"
+awk 'NF==1 && length($1)>=7 {if(id)print id,L;id=$1;L=0} NF==3 && $1~/^[0-9]+$/ && $3!~/\.md$/ {L+=$1+$2} END{print id,L}' "$dir/history" > "$dir/lines"
+awk '$2>120 {fail=1;print $0} END {exit fail+0}' "$dir/lines"
+export OPENBLAS_NUM_THREADS=1
+export OPENBLAS_LIB_DIR=$HOME/.local/opt/openblas-0.3.34/lib
+export CARGO_BUILD_JOBS=4
+nice -n 19 taskset -c 24-31 cargo test --release --no-default-features --locked > "$dir/no-default.log" 2>&1
+nice -n 19 taskset -c 24-31 cargo build --release --lib --no-default-features --locked > "$dir/pure-build.log" 2>&1
+echo 'fn main(){let mut c=[0.0];bismuth::gemm_f64(bismuth::Layout::ColMajor,bismuth::Transpose::NoTrans,bismuth::Transpose::NoTrans,1,1,1,1.0,&[2.0],1,&[3.0],1,0.0,&mut c,1);assert_eq!(c,[6.0]);}' > "$dir/pure.rs"
+nice -n 19 taskset -c 24-31 rustc --edition 2021 -O -C lto=fat --extern bismuth=target/release/libbismuth.rlib "$dir/pure.rs" -o "$dir/pure"
+"$dir/pure"
+ldd "$dir/pure" > "$dir/pure.ldd"
+if grep -Ei 'lib(open)?blas|lapack' "$dir/pure.ldd"; then exit 1; fi
+nice -n 19 taskset -c 24-31 cargo test --release --locked > "$dir/release.log" 2>&1
+nice -n 19 taskset -c 24-31 cargo test --release --locked -- --ignored > "$dir/ignored.log" 2>&1
+for f in "$dir"/{release,ignored,no-default}.log; do awk '/test result: ok/{n+=$4}END{print FILENAME,n+0,"passed"}' "$f"; done

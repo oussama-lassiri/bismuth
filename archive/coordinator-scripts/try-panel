@@ -1,0 +1,10 @@
+#!/bin/bash
+set -eu
+d=$(dirname "$(realpath "$0")")
+i=$d/iter
+tag=$1
+shift
+git apply --index "$i/$tag.patch"
+"$d/verify" "$tag"
+"$d/target-run" "$tag-bench" "$@" > "$i/$tag-times"
+"$d/compare" panel-base "$tag-bench"

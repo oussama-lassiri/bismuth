@@ -1,0 +1,14 @@
+#!/bin/bash
+set -eu
+d=$(dirname "$(realpath "$0")")
+i=$d/iter
+git apply --index "$i/C0potrs.patch"
+"$d/verify" Final mt
+test "$(grep -c 'n=3 OB' "$i/Final.out")" = 26
+"$d/scan-asm"
+"$d/accept" Final 'test: compare Cholesky solves with LAPACK and exact solutions' 'Dynamically loaded dpotrs with both triangle orientations and two RHS. The locked gate and the complete 26-row median throughput run used the final source and test tree. See DOMINANCE.md for measured wins and misses.'
+git status --short --branch
+"$d/measure" final
+python3 "$d/dash/check-score.py" "$i/final.rows" > "$i/final.tally"
+python3 "$d/dash/score.py" "$i/final.rows"
+"$d/report-checks"
