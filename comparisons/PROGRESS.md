@@ -2143,3 +2143,10 @@ A fresh-process replay used CPUs 0/1/2, six alternating pairs per cell and 1,000
 ### 2026-12-16 — conservative packing-inclusive adjacent-B replay
 
 [The no-amortization control](em1/PROJECTION_16X12_PACKING_REPLAY_20261216.md) adds A/B packing, production range/imbalance scans, projection, 3M reconstruction and publication, deliberately charging the complete shared B pack to every IC job. Outputs remained bitwise identical. The 200-pipeline screen had positive +1.427% to +4.608% CPU medians but retained severe outliers. The longer 500-pipeline replay had +0.905% to +4.796% medians, only 7/12 wins and a -4.406% worst pair. This rejects an end-to-end claim from kernel-only timing. It does not reject the kernel because production amortizes B packing and the packed projection-plus-publication gate won 18/18. Keep PR #30 unaccepted until the integrated Rust path passes full tests, byte-identical captures and exact production-cost `bench_openblas` gates.
+
+
+### 2026-12-16 — production-shaped packing amortization for adjacent-B projection
+
+[The amortized control](em1/PROJECTION_16X12_AMORTIZED_REPLAY_20261216.md) corrects the deliberately pessimistic prior model: n=800 packs B once and reuses it across 25 IC jobs per dense operator. One-operator (25 jobs) and six-operator (150 jobs) generated pipelines include A/B packing, range/imbalance scans, projection, 3M reconstruction and distinct output publication. All 1,286,400 and 7,718,400 published doubles matched bitwise.
+
+The four-pair screen won 22/24 with +13.476% to +29.359% cell medians. The two losing cells were retained. CPU1/six-operator then won 6/6 at +16.069% median. CPU0/one-operator won 5/6 at +17.642% in a 50-pipeline repeat; the remaining loss cleared 8/8 at 100 pipelines with +16.082% median and +7.869% worst pair. Accept the standalone generated amortization control only. PR #30 remains unaccepted until Rust tests, byte-identical public captures and exact full-path `bench_openblas` gates cover scheduling, exact repair, allocations, memory/errors/thermal and the original inputs.

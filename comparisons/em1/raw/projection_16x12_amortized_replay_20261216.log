@@ -1,0 +1,66 @@
+# projection_16x12 production-shaped amortization replay
+# date=2026-12-16
+# build=gcc-14.2.0 -O3 -march=native -std=c11 -Wall -Wextra -Werror -lm
+# host=Intel Xeon Platinum 8573C; AVX512F/FMA; logical CPUs 0/1/2
+# generated n=800 control; 25 IC jobs/operator; B pack shared once/pipeline
+# operators=1 uses 20 pipelines/process; operators=6 uses 10 pipelines/process
+# includes A/B packing, range/imbalance scans, projection, 3M reconstruction and distinct output publication
+# excludes scheduling, exact repair, later table stages and original Em1 inputs
+# four fresh-process alternating pairs per CPU and operator count
+cpu=0 pair=1 mode=candidate operators=1 jobs=25 iterations=20 ns_per_pipeline=36249458.850000 ns_per_job=1449978.354000 bytes=50207744 checksum=-2510.5849968301195 scan=1039.8770874748911 verify=skipped
+cpu=0 pair=1 mode=baseline operators=1 jobs=25 iterations=20 ns_per_pipeline=31339821.750001 ns_per_job=1253592.870000 bytes=50207744 checksum=-2510.5849968301195 scan=1039.8770874748911 verify=skipped
+cpu=0 pair=2 mode=baseline operators=1 jobs=25 iterations=20 ns_per_pipeline=40100232.550000 ns_per_job=1604009.302000 bytes=50207744 checksum=-2510.5849968301195 scan=1039.8770874748911 verify=skipped
+cpu=0 pair=2 mode=candidate operators=1 jobs=25 iterations=20 ns_per_pipeline=27646379.450000 ns_per_job=1105855.178000 bytes=50207744 checksum=-2510.5849968301195 scan=1039.8770874748911 verify=skipped
+cpu=0 pair=3 mode=candidate operators=1 jobs=25 iterations=20 ns_per_pipeline=27961480.700000 ns_per_job=1118459.228000 bytes=50207744 checksum=-2510.5849968301195 scan=1039.8770874748911 verify=skipped
+cpu=0 pair=3 mode=baseline operators=1 jobs=25 iterations=20 ns_per_pipeline=30502701.450000 ns_per_job=1220108.058000 bytes=50207744 checksum=-2510.5849968301195 scan=1039.8770874748911 verify=skipped
+cpu=0 pair=4 mode=baseline operators=1 jobs=25 iterations=20 ns_per_pipeline=30267988.550000 ns_per_job=1210719.542000 bytes=50207744 checksum=-2510.5849968301195 scan=1039.8770874748911 verify=skipped
+cpu=0 pair=4 mode=candidate operators=1 jobs=25 iterations=20 ns_per_pipeline=25680618.499999 ns_per_job=1027224.740000 bytes=50207744 checksum=-2510.5849968301195 scan=1039.8770874748911 verify=skipped
+cpu=0 pair=1 mode=candidate operators=6 jobs=150 iterations=10 ns_per_pipeline=174784766.600001 ns_per_job=1165231.777333 bytes=165919744 checksum=11396.683066322184 scan=3019.5855066118461 verify=skipped
+cpu=0 pair=1 mode=baseline operators=6 jobs=150 iterations=10 ns_per_pipeline=190240809.100001 ns_per_job=1268272.060667 bytes=165919744 checksum=11396.683066322184 scan=3019.5855066118461 verify=skipped
+cpu=0 pair=2 mode=baseline operators=6 jobs=150 iterations=10 ns_per_pipeline=237817280.000002 ns_per_job=1585448.533333 bytes=165919744 checksum=11396.683066322184 scan=3019.5855066118461 verify=skipped
+cpu=0 pair=2 mode=candidate operators=6 jobs=150 iterations=10 ns_per_pipeline=168096077.599998 ns_per_job=1120640.517333 bytes=165919744 checksum=11396.683066322184 scan=3019.5855066118461 verify=skipped
+cpu=0 pair=3 mode=candidate operators=6 jobs=150 iterations=10 ns_per_pipeline=177979610.200001 ns_per_job=1186530.734667 bytes=165919744 checksum=11396.683066322184 scan=3019.5855066118461 verify=skipped
+cpu=0 pair=3 mode=baseline operators=6 jobs=150 iterations=10 ns_per_pipeline=195423685.699998 ns_per_job=1302824.571333 bytes=165919744 checksum=11396.683066322184 scan=3019.5855066118461 verify=skipped
+cpu=0 pair=4 mode=baseline operators=6 jobs=150 iterations=10 ns_per_pipeline=206103575.800000 ns_per_job=1374023.838667 bytes=165919744 checksum=11396.683066322184 scan=3019.5855066118461 verify=skipped
+cpu=0 pair=4 mode=candidate operators=6 jobs=150 iterations=10 ns_per_pipeline=163748424.099998 ns_per_job=1091656.160667 bytes=165919744 checksum=11396.683066322184 scan=3019.5855066118461 verify=skipped
+cpu=1 pair=1 mode=candidate operators=1 jobs=25 iterations=20 ns_per_pipeline=33447210.750001 ns_per_job=1337888.430000 bytes=50207744 checksum=-2510.5849968301195 scan=1039.8770874748911 verify=skipped
+cpu=1 pair=1 mode=baseline operators=1 jobs=25 iterations=20 ns_per_pipeline=40205635.400000 ns_per_job=1608225.416000 bytes=50207744 checksum=-2510.5849968301195 scan=1039.8770874748911 verify=skipped
+cpu=1 pair=2 mode=baseline operators=1 jobs=25 iterations=20 ns_per_pipeline=45907617.499999 ns_per_job=1836304.700000 bytes=50207744 checksum=-2510.5849968301195 scan=1039.8770874748911 verify=skipped
+cpu=1 pair=2 mode=candidate operators=1 jobs=25 iterations=20 ns_per_pipeline=34385439.350001 ns_per_job=1375417.574000 bytes=50207744 checksum=-2510.5849968301195 scan=1039.8770874748911 verify=skipped
+cpu=1 pair=3 mode=candidate operators=1 jobs=25 iterations=20 ns_per_pipeline=35666110.350000 ns_per_job=1426644.414000 bytes=50207744 checksum=-2510.5849968301195 scan=1039.8770874748911 verify=skipped
+cpu=1 pair=3 mode=baseline operators=1 jobs=25 iterations=20 ns_per_pipeline=38667875.450001 ns_per_job=1546715.018000 bytes=50207744 checksum=-2510.5849968301195 scan=1039.8770874748911 verify=skipped
+cpu=1 pair=4 mode=baseline operators=1 jobs=25 iterations=20 ns_per_pipeline=40660624.249999 ns_per_job=1626424.970000 bytes=50207744 checksum=-2510.5849968301195 scan=1039.8770874748911 verify=skipped
+cpu=1 pair=4 mode=candidate operators=1 jobs=25 iterations=20 ns_per_pipeline=33504559.799999 ns_per_job=1340182.392000 bytes=50207744 checksum=-2510.5849968301195 scan=1039.8770874748911 verify=skipped
+cpu=1 pair=1 mode=candidate operators=6 jobs=150 iterations=10 ns_per_pipeline=212170998.100001 ns_per_job=1414473.320667 bytes=165919744 checksum=11396.683066322184 scan=3019.5855066118461 verify=skipped
+cpu=1 pair=1 mode=baseline operators=6 jobs=150 iterations=10 ns_per_pipeline=205516942.800000 ns_per_job=1370112.952000 bytes=165919744 checksum=11396.683066322184 scan=3019.5855066118461 verify=skipped
+cpu=1 pair=2 mode=baseline operators=6 jobs=150 iterations=10 ns_per_pipeline=217250358.799998 ns_per_job=1448335.725333 bytes=165919744 checksum=11396.683066322184 scan=3019.5855066118461 verify=skipped
+cpu=1 pair=2 mode=candidate operators=6 jobs=150 iterations=10 ns_per_pipeline=201658882.600000 ns_per_job=1344392.550667 bytes=165919744 checksum=11396.683066322184 scan=3019.5855066118461 verify=skipped
+cpu=1 pair=3 mode=candidate operators=6 jobs=150 iterations=10 ns_per_pipeline=182128767.999998 ns_per_job=1214191.786667 bytes=165919744 checksum=11396.683066322184 scan=3019.5855066118461 verify=skipped
+cpu=1 pair=3 mode=baseline operators=6 jobs=150 iterations=10 ns_per_pipeline=232956293.000001 ns_per_job=1553041.953333 bytes=165919744 checksum=11396.683066322184 scan=3019.5855066118461 verify=skipped
+cpu=1 pair=4 mode=baseline operators=6 jobs=150 iterations=10 ns_per_pipeline=234738574.000002 ns_per_job=1564923.826667 bytes=165919744 checksum=11396.683066322184 scan=3019.5855066118461 verify=skipped
+cpu=1 pair=4 mode=candidate operators=6 jobs=150 iterations=10 ns_per_pipeline=194486763.600000 ns_per_job=1296578.424000 bytes=165919744 checksum=11396.683066322184 scan=3019.5855066118461 verify=skipped
+cpu=2 pair=1 mode=candidate operators=1 jobs=25 iterations=20 ns_per_pipeline=37330981.100000 ns_per_job=1493239.244000 bytes=50207744 checksum=-2510.5849968301195 scan=1039.8770874748911 verify=skipped
+cpu=2 pair=1 mode=baseline operators=1 jobs=25 iterations=20 ns_per_pipeline=40588920.850000 ns_per_job=1623556.834000 bytes=50207744 checksum=-2510.5849968301195 scan=1039.8770874748911 verify=skipped
+cpu=2 pair=2 mode=baseline operators=1 jobs=25 iterations=20 ns_per_pipeline=38986542.700000 ns_per_job=1559461.708000 bytes=50207744 checksum=-2510.5849968301195 scan=1039.8770874748911 verify=skipped
+cpu=2 pair=2 mode=candidate operators=1 jobs=25 iterations=20 ns_per_pipeline=33094629.750001 ns_per_job=1323785.190000 bytes=50207744 checksum=-2510.5849968301195 scan=1039.8770874748911 verify=skipped
+cpu=2 pair=3 mode=candidate operators=1 jobs=25 iterations=20 ns_per_pipeline=35277808.450000 ns_per_job=1411112.338000 bytes=50207744 checksum=-2510.5849968301195 scan=1039.8770874748911 verify=skipped
+cpu=2 pair=3 mode=baseline operators=1 jobs=25 iterations=20 ns_per_pipeline=40139143.750000 ns_per_job=1605565.750000 bytes=50207744 checksum=-2510.5849968301195 scan=1039.8770874748911 verify=skipped
+cpu=2 pair=4 mode=baseline operators=1 jobs=25 iterations=20 ns_per_pipeline=40528473.400001 ns_per_job=1621138.936000 bytes=50207744 checksum=-2510.5849968301195 scan=1039.8770874748911 verify=skipped
+cpu=2 pair=4 mode=candidate operators=1 jobs=25 iterations=20 ns_per_pipeline=31801894.600001 ns_per_job=1272075.784000 bytes=50207744 checksum=-2510.5849968301195 scan=1039.8770874748911 verify=skipped
+cpu=2 pair=1 mode=candidate operators=6 jobs=150 iterations=10 ns_per_pipeline=211858646.099998 ns_per_job=1412390.974000 bytes=165919744 checksum=11396.683066322184 scan=3019.5855066118461 verify=skipped
+cpu=2 pair=1 mode=baseline operators=6 jobs=150 iterations=10 ns_per_pipeline=225832671.900000 ns_per_job=1505551.146000 bytes=165919744 checksum=11396.683066322184 scan=3019.5855066118461 verify=skipped
+cpu=2 pair=2 mode=baseline operators=6 jobs=150 iterations=10 ns_per_pipeline=229451153.300002 ns_per_job=1529674.355333 bytes=165919744 checksum=11396.683066322184 scan=3019.5855066118461 verify=skipped
+cpu=2 pair=2 mode=candidate operators=6 jobs=150 iterations=10 ns_per_pipeline=195714050.299998 ns_per_job=1304760.335333 bytes=165919744 checksum=11396.683066322184 scan=3019.5855066118461 verify=skipped
+cpu=2 pair=3 mode=candidate operators=6 jobs=150 iterations=10 ns_per_pipeline=193931474.999999 ns_per_job=1292876.500000 bytes=165919744 checksum=11396.683066322184 scan=3019.5855066118461 verify=skipped
+cpu=2 pair=3 mode=baseline operators=6 jobs=150 iterations=10 ns_per_pipeline=274372861.399999 ns_per_job=1829152.409333 bytes=165919744 checksum=11396.683066322184 scan=3019.5855066118461 verify=skipped
+cpu=2 pair=4 mode=baseline operators=6 jobs=150 iterations=10 ns_per_pipeline=304348660.200000 ns_per_job=2028991.068000 bytes=165919744 checksum=11396.683066322184 scan=3019.5855066118461 verify=skipped
+cpu=2 pair=4 mode=candidate operators=6 jobs=150 iterations=10 ns_per_pipeline=213769040.599999 ns_per_job=1425126.937333 bytes=165919744 checksum=11396.683066322184 scan=3019.5855066118461 verify=skipped
+
+# aggregate speedup=(baseline/candidate-1)*100
+# cpu=0 operators=1 wins=3/4 median=13.476% worst=-13.544% best=45.047%
+# cpu=0 operators=6 wins=4/4 median=17.834% worst=8.843% best=41.477%
+# cpu=1 operators=1 wins=4/4 median=20.782% worst=8.416% best=33.509%
+# cpu=1 operators=6 wins=3/4 median=14.214% worst=-3.136% best=27.907%
+# cpu=2 operators=1 wins=4/4 median=15.792% worst=8.727% best=27.44%
+# cpu=2 operators=6 wins=4/4 median=29.359% worst=6.596% best=42.373%
+
