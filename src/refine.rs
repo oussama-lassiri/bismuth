@@ -89,8 +89,31 @@ fn jacobi(n: usize, a: &[f64], b: &[f64]) -> Option<(Vec<f64>, f64, SolvePath)> 
 /// whose residual verifies. Panics when `a` or `b` is shorter than packed, or the sizes overflow `usize`.
 /// A zero-column solve checks finite inputs but performs no factorization.
 /// For a nonempty RHS, an inconclusive f32 rank check triggers f64 LU.
+/// With multiple right-hand sides, each column must also satisfy the acceptance
+/// limit on its own. The returned number is still the whole-matrix residual.
 pub fn solve_f64_ir(n: usize, nrhs: usize, a: &[f64], b: &[f64]) -> Result<(Vec<f64>, f64, bool), usize> {
-    solve(n,nrhs,a,b,false)
+    solve_f64_ir_report(n, nrhs, a, b).map(|(x, report)| (x, report.residual, report.used_f64))
+}
+
+/// Backward errors measured for the returned iterate. These do not bound forward
+/// error in an ill-conditioned system.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RefinementReport {
+    /// Matrix infinity-norm residual as in [`solve_f64_ir`].
+    pub residual: f64,
+    /// Largest residual with numerator and denominator restricted to one RHS.
+    pub worst_column_residual: f64,
+    /// Zero-based index of the first worst column, or None for empty systems.
+    pub worst_column: Option<usize>,
+    /// Corrections applied to this solution after its initial LU solve.
+    pub corrections: usize,
+    /// True if the solution came from the double-precision fallback.
+    pub used_f64: bool,
+}
+
+/// Like [`solve_f64_ir`], with per-column diagnostics from the same verification pass.
+pub fn solve_f64_ir_report(n: usize, nrhs: usize, a: &[f64], b: &[f64]) -> Result<(Vec<f64>, RefinementReport), usize> {
+    solve(n, nrhs, a, b, false)
 }
 
 /// A positive definite symmetric part rules out a null vector even for
@@ -194,14 +217,14 @@ fn small_rank(n: usize, a: &[f64], na: f64, lu: &[f32], piv: &[usize]) -> bool {
     ninf(&r,n,n) + 8. * n as f64 * f64::EPSILON * na * ninf(&x,n,n) < 1.
 }
 
-fn solve(n: usize, nrhs: usize, a: &[f64], b: &[f64], inverse: bool) -> Result<(Vec<f64>, f64, bool), usize> {
+fn solve(n: usize, nrhs: usize, a: &[f64], b: &[f64], inverse: bool) -> Result<(Vec<f64>, RefinementReport), usize> {
     let nn = n.checked_mul(n).expect("bismuth::solve_f64_ir: n * n overflows usize");
     let nb = n.checked_mul(nrhs).expect("bismuth::solve_f64_ir: n * nrhs overflows usize");
     assert!(a.len() >= nn, "bismuth::solve_f64_ir: a has {} elements, needs {nn}", a.len());
     assert!(inverse || b.len() >= nb, "bismuth::solve_f64_ir: b has {} elements, needs {nb}", b.len());
     let (a, b) = (&a[..nn], if inverse { &[][..] } else { &b[..nb] });
     if nb == 0 {
-        return if a.iter().all(|v| v.is_finite()) { Ok((Vec::new(), 0.0, false)) } else { Err(n) };
+        return if a.iter().all(|v| v.is_finite()) { Ok((Vec::new(), RefinementReport::default())) } else { Err(n) };
     }
     // For large pooled solves, search for dominant pivots while computing the norm.
     // The full inverse keeps partial pivoting for its initial f32 approximation.
@@ -235,6 +258,25 @@ fn solve(n: usize, nrhs: usize, a: &[f64], b: &[f64], inverse: bool) -> Result<(
                 });
             } else {
                 if inverse && it == 0 { set_diagonal(n,r); }
+                if !inverse && nrhs > 1 {
+                    // Keep the shared LU and one batched triangular solve. A single
+                    // global scale can erase a perfectly solvable small column.
+                    let mut scales = Vec::with_capacity(nrhs);
+                    let mut rhs = Vec::with_capacity(r.len());
+                    for col in r.chunks_exact(n) {
+                        let top = ninf(col, n, 1);
+                        if !top.is_finite() { return false }
+                        let scale = if top == 0. { 1. } else { top };
+                        scales.push(scale);
+                        // Division also works when 1 / scale would overflow.
+                        rhs.extend(col.iter().map(|&v| (v / scale) as f32));
+                    }
+                    getrs_f32(NoTrans, n, nrhs, &a32, n, &ipiv, &mut rhs, n);
+                    for ((dst, src), s) in r.chunks_exact_mut(n).zip(rhs.chunks_exact(n)).zip(scales) {
+                        for (v, &y) in dst.iter_mut().zip(src) { *v = y as f64 * s; }
+                    }
+                    return r.iter().all(|v| v.is_finite())
+                }
                 let s = r.iter().fold(0.0f64, |m, v| m.max(v.abs()));
                 let mut r32 = vec![0.0f32; r.len()];
                 if !(s > 0.0 && s.is_finite()) || !down(r, 1.0 / s, &mut r32) { return false }
@@ -249,7 +291,7 @@ fn solve(n: usize, nrhs: usize, a: &[f64], b: &[f64], inverse: bool) -> Result<(
             }
             r.iter().all(|v| v.is_finite())
         };
-        if let Some(res) = refine(n, nrhs, a, b, na, nbn, &mut x, inverse, &mut solve) { return Ok((x, res, false)) }
+        if let Some(res) = refine(n, nrhs, a, b, na, nbn, &mut x, inverse, &mut solve) { return Ok((x, res)) }
     }
     drop(a32);
     let mut lu = a.to_vec(); // fallback: f64 LU; its singular pivot is the real one
@@ -260,7 +302,7 @@ fn solve(n: usize, nrhs: usize, a: &[f64], b: &[f64], inverse: bool) -> Result<(
         getrs_f64(NoTrans, n, nrhs, &lu, n, &ipiv, r, n);
         r.iter().all(|v| v.is_finite())
     };
-    refine(n, nrhs, a, b, na, nbn, &mut x, inverse, &mut solve).map(|res| (x, res, true)).ok_or(n)
+    refine(n, nrhs, a, b, na, nbn, &mut x, inverse, &mut solve).map(|res| (x, RefinementReport { used_f64: true, ..res })).ok_or(n)
 }
 /// M is the f32 inverse. With R=I−AM and H=diag(R), use M Z with
 /// Z=R+HR+RH−H². This cancels diagonal terms of R² at quadratic cost.
@@ -324,7 +366,7 @@ fn correct(n: usize, r: &mut [f64], norm: f64, m: &mut [f32], piv: &[usize]) -> 
 /// Inverts the packed column-major `n x n` matrix `A`: [`solve_f64_ir`] with `B = I`; same results and errors.
 pub fn invert_f64_ir(n: usize, a: &[f64]) -> Result<(Vec<f64>, f64, bool), usize> {
     // The identity is generated directly in residual storage.
-    solve(n, n, a, &[], true)
+    solve(n, n, a, &[], true).map(|(x, r)| (x, r.residual, r.used_f64))
 }
 /// Invert a packed column-major n × n matrix in f64 and check the full residual.
 /// Returns (X, ||I−AX||∞ / (||A||∞ ||X||∞ + 1)). As in [`invert_f64_ir`],
@@ -359,7 +401,7 @@ pub fn invert_f64_checked(n: usize, a: &[f64]) -> Result<(Vec<f64>, f64), usize>
         strips(r, |_, p| p.iter().all(|v| v.is_finite()))
     };
     let res = refine(n,n,a,&[],na,1.,&mut x,true,&mut solve).ok_or(fail)?;
-    Ok((x,res))
+    Ok((x,res.residual))
 }
 #[test]
 fn keep_verified_inverse_on_worse_or_failed_correction() {
@@ -371,7 +413,7 @@ fn keep_verified_inverse_on_worse_or_failed_correction() {
             r[0] = if it == 0 { first } else { -r[0] };
             !(fail && it == 1)
         });
-        assert_eq!((steps, x[0], err), (2, first, Some((first - 1.) / (first + 1.))));
+        assert_eq!((steps, x[0], err.map(|r| r.residual)), (2, first, Some((first - 1.) / (first + 1.))));
     }
 }
 /// Transform independent strips, retaining finite checks on every element.
@@ -396,8 +438,8 @@ fn set_diagonal(n: usize, r: &mut [f64]) {
 /// Returns the verified residual of the `x` it leaves, or `None` when that residual exceeds `1e-13 sqrt(n)`.
 #[allow(clippy::too_many_arguments)]
 fn refine(n: usize, nrhs: usize, a: &[f64], b: &[f64], na: f64, nb: f64, x: &mut Vec<f64>,
-          inverse: bool, solve: &mut dyn FnMut(&mut [f64], usize, f64) -> bool) -> Option<f64> {
-    let (mut r, mut best, mut prev) = (vec![0.0; x.len()], None::<(Vec<f64>, f64)>, f64::INFINITY);
+          inverse: bool, solve: &mut dyn FnMut(&mut [f64], usize, f64) -> bool) -> Option<RefinementReport> {
+    let (mut r, mut best, mut prev) = (vec![0.0; x.len()], None::<(Vec<f64>, RefinementReport, f64)>, f64::INFINITY);
     for it in 0..=CORRECTIONS + 1 {
         let nx = if it == 0 { 0. } else { ninf(x, n, nrhs) };
         if !nx.is_finite() { break }
@@ -428,12 +470,47 @@ fn refine(n: usize, nrhs: usize, a: &[f64], b: &[f64], na: f64, nb: f64, x: &mut
             (num/m) / ((na/m)*nx + nb/m)
         };
         if !res.is_finite() { break }
-        if (!inverse || num < 1.) && best.as_ref().is_none_or(|(_, b)| res < *b) {
-            if res <= TARGET { return Some(res); } // already in x
-            if res <= 1e-13 * (n as f64).sqrt() { best = Some((x.clone(), res)) }
+        // A whole-matrix backward error can be tiny even with 100% error in
+        // a smaller column. Use the worst score to stop, retry and select the
+        // best iterate. Preserve the documented global score for the caller.
+        let mut report = RefinementReport {
+            residual: res, worst_column: Some(0), corrections: it.saturating_sub(1),
+            worst_column_residual: res, used_f64: false,
+        };
+        if !inverse && nrhs > 1 && it > 0 {
+            report.worst_column_residual = 0.;
+            for (j, ((bc, xc), rc)) in b.chunks_exact(n).zip(x.chunks_exact(n)).zip(r.chunks_exact_mut(n)).enumerate() {
+                let (bn, xn, rn) = (ninf(bc, n, 1), ninf(xc, n, 1), ninf(rc, n, 1));
+                let d = na * xn + bn;
+                let rel = if !tiny && d > 0. && d < n as f64 * f64::MIN_POSITIVE {
+                    // A normal companion column prevented the matrix-wide
+                    // subnormal check. Re-evaluate only this column at scale.
+                    let sx: Vec<_> = xc.iter().map(|v| s * v).collect();
+                    for (dst, v) in rc.iter_mut().zip(bc) { *dst = s * v; }
+                    gemm_f64(ColMajor, NoTrans, NoTrans, n, 1, n, -1., a, n, &sx, n, 1., rc, n);
+                    let check = ninf(rc, n, 1) / (na * (s * xn) + s * bn);
+                    for v in rc { *v /= s; }
+                    check
+                } else if rn == 0. { 0. } else if d.is_finite() {
+                    if tiny { rn / (na * (s * xn) + s * bn) } else { rn / d }
+                } else {
+                    let m = na.max(bn);
+                    (rn / m) / ((na / m) * xn + bn / m)
+                };
+                if !rel.is_finite() { return None }
+                if rel > report.worst_column_residual {
+                    report.worst_column = Some(j);
+                    report.worst_column_residual = rel;
+                }
+            }
         }
-        if res <= TARGET || it == CORRECTIONS + 1 || res > 0.5 * prev || !solve(&mut r, it, num) { break }
-        prev = res;
+        let score = res.max(report.worst_column_residual);
+        if (!inverse || num < 1.) && best.as_ref().is_none_or(|(_, _, old)| score < *old) {
+            if score <= TARGET { return Some(report); }
+            if score <= 1e-13 * (n as f64).sqrt() { best = Some((x.clone(), report, score)) }
+        }
+        if score <= TARGET || it == CORRECTIONS + 1 || score > 0.5 * prev || !solve(&mut r, it, num) { break }
+        prev = score;
         if tiny { r.iter_mut().for_each(|v| *v /= s); }
         if !inverse {
             x.iter_mut().zip(&r).for_each(|(x, d)| *x += d);
@@ -444,7 +521,7 @@ fn refine(n: usize, nrhs: usize, a: &[f64], b: &[f64], na: f64, nb: f64, x: &mut
             });
         }
     }
-    let (bx, res) = best?;
+    let (bx, res, _) = best?;
     *x = bx;
     Some(res)
 }
