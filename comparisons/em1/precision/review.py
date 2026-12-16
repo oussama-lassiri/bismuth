@@ -25,19 +25,21 @@ def sha(path):
 
 
 def load_reference(folder, meta, ntables):
-    path = folder.parent/'reference.npy'
+    path = folder.parent/'reference.csv'
     digest = meta.get('reference_sha256')
     if not path.is_file() and digest is None:
         return None
     check(path.is_file() and isinstance(digest,str), 'incomplete reference evidence')
     check(sha(path)==digest, 'reference digest mismatch')
     try:
-        data = np.load(path,allow_pickle=False)
+        data = np.loadtxt(path,delimiter=',',skiprows=1,dtype=np.longdouble)
     except (OSError,ValueError) as err:
         raise ValueError('invalid reference array') from err
-    check(data.shape==(ntables,441) and np.issubdtype(data.dtype,np.complexfloating)
-          and np.isfinite(data).all(), 'invalid reference array')
-    return data.astype(np.clongdouble,copy=False)
+    check(data.shape==(ntables*441,2) and np.isfinite(data).all(),
+          'invalid reference array')
+    values = np.empty(ntables*441,dtype=np.clongdouble)
+    values.real, values.imag = data[:,0], data[:,1]
+    return values.reshape(ntables,441)
 
 
 def compare_errors(path, got, want):
