@@ -54,11 +54,15 @@ This kit cannot satisfy that gate or answer the Dirac or GPU questions.
 
 Run `python3 review.py single-one/return single-two/return` for two
 independent allocations using matching hardware, CPU IDs, input hashes,
-builds and library versions. Review each case separately. This rechecks the
-per-entry error files, orders, thermal records, output stability and
-the #13 versus #14 bitwise requirement. A quick check, a shared timing
-window, unknown throttling or different leaders leaves the comparison open.
-A nonzero exit means at least one result failed or evidence was incomplete.
+builds and library versions. Review each case separately. This checks the
+per-entry error summaries, orders, thermal records, output stability and
+the #13 versus #14 bitwise requirement. It also hashes every retained raw
+output capture in the parent job directory and requires it to match the
+recorded result digest. A copied return directory without those captures is
+deliberately unresolved; the reviewer never treats self-reported digests as
+raw-output proof. A quick check, a shared timing window, unknown throttling,
+missing captures or different leaders leaves the comparison open. A nonzero
+exit means at least one result failed or evidence was incomplete.
 The pilot always records observations before the numerical verdict.
 Never send raw matrices. Review local site and data permissions before
 sharing even the return directory. The supplied case label records only
