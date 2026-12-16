@@ -118,6 +118,11 @@ BLAS/LAPACK behavior unchanged. Compare time to the same verified answer.
   requirement. See row 232; do not base T2 on this candidate.
 - **T2a** (`bc67db1`): public packed hop and multi-RHS paths now have a portable
   fallback on older x86-64 CPUs. See row 233, including QEMU controls.
+- **T2b/c**: unmerged screens (row 234). Stop polynomial tuning. The next
+  comparisons must use a measured production stage and the same CPU or GPU.
+- **T3a** (`968142c`): maximum per-column certification is now required in IR
+  and in the auto fallback. Never average residuals or accept a small column
+  just because a different input dominates. Row 237.
 
 ### Section 8: experiments and constraints for the next tickets
 

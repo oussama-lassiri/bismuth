@@ -3918,6 +3918,31 @@ nominal work count before and after. An invalid solution earns no speedup.
   A 128 MiB reduction in measured high-water memory isn't available for the
   second routine: allocated bytes and resident pages are different.
 
+**Row 237 — T3a, N01: per-RHS refinement and acceptance, 968142c** (Dec 16).
+Architecture: separate batched conversion, column residuals and overflow-safe
+normalization. New helpers and tests formatted with rustfmt. +165/−30 (+135).
+Frozen gate: `GATE PASS (loc=195/195)`, load 26.72/23.02/18.68, 25 zero
+spills. Bismuth 2048³ f64/f32 GFLOP/s 53.95/153.62 1T, 641.79/1279.94 24T.
+Offline 82/82. No CUDA change.
+
+- [1,1e−50,0] on identity, worst relative error 1.187e−16 vs 1 on main.
+  Each of the eight independent six-column checks (n=2,17,129,513;
+  IR and auto) passed with worst backward error 2.298e−14. Exercised singular
+  f32 factors, f64 fallback, 4097 columns, subnormals and zeros. The inverse
+  retains its separate unscaled guard.
+- Tax (valid tiny inputs, row 236): n=1024,2048 first 13.272/66.224 ms,
+  warm 10.247/58.300, effective 70.468/98.658 GFLOP/s vs 33.796/38.610.
+  Both exceed +3% because batched f32 no longer spills into a second f64 LU.
+  Ordinary s=[1,0.875,0] warm 9.331/55.086 vs 8.562/52.456. No claim of
+  a speedup for normal inputs. A second matched run before mechanical formatting,
+  alternating both revisions under contention, also gained >2× on valid tiny
+  inputs at 1024,2048,4096. Mixed columns passed all three sizes.
+- The oneMKL solve and auto suites passed residual checks before mechanical
+  formatting. Concurrent load varied dramatically. The first 24T solve_ir
+  observations at 2048/4096 were 26.50/168.96 vs 10.71/66.16 ms, while MKL
+  itself moved from 62.46/84.58 to 767.92/783.89 ms. Do not interpret that
+  run as a regression ratio or a vendor victory. Single-RHS controls follow below.
+
 ## Killed hypotheses
 
 - Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.
