@@ -193,13 +193,16 @@ def review(folders):
                 eligible.append((ms,name))
         leaders.append(eligible[0][1] if eligible and
                        (len(eligible)==1 or eligible[0][0]<eligible[1][0]) else None)
-    if flags or first['quick'] or len(runs)<2 or None in leaders or len(set(leaders))!=1:
+    unresolved = flags or first['quick'] or len(runs)<2 or None in leaders or len(set(leaders))!=1
+    if unresolved:
         print('Unresolved. Inspect raw timings, errors and independent runs.')
     else:
         print('Lowest eligible median in each supplied run',leaders[0],
               'Verify provenance, independence, variability and the hardware gate separately.')
     if reject:
         raise SystemExit(1)
+    if unresolved:
+        raise SystemExit(2)
 
 
 if __name__=='__main__':
