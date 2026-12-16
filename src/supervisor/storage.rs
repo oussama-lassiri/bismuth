@@ -1,0 +1,55 @@
+//! Optional private store. No scanning, no shared temp names, no partial reads.
+use super::{Job, Key, MesonTable};
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+pub(super) fn path(dir: &Path, Key(id, rows, cols, tol): Key) -> PathBuf {
+    let name: String = id.iter().map(|b| format!("{b:02x}")).collect();
+    dir.join(format!("{name}-{rows}x{cols}-{tol:016x}.bismes"))
+}
+
+pub(super) fn load(path: &Path, job: Job) -> Result<MesonTable, &'static str> {
+    let file = File::open(path).map_err(|_| "cannot open report")?;
+    let size = (job.bytes().unwrap() + 68) as u64;
+    if file.metadata().map_err(|_| "report metadata")?.len() != size {
+        return Err("wrong report size");
+    }
+    let mut bytes = Vec::new();
+    file.take(size + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "cannot read report")?;
+    if bytes.len() as u64 != size || bytes[..8] != job.tolerance.to_le_bytes() {
+        return Err("wrong report accuracy");
+    }
+    let table = MesonTable::decode(job.id, &bytes[8..])?;
+    let (rows, cols, _) = table.view();
+    if (rows, cols) != (job.rows, job.cols) {
+        return Err("wrong report shape");
+    }
+    Ok(table)
+}
+
+pub(super) fn save(dir: &Path, key: Key, table: &MesonTable) -> io::Result<()> {
+    static SERIAL: AtomicU64 = AtomicU64::new(0);
+    fs::create_dir_all(dir)?;
+    let temp = dir.join(format!(
+        ".report-{}-{}",
+        std::process::id(),
+        SERIAL.fetch_add(1, Ordering::Relaxed)
+    ));
+    let mut file = File::create_new(&temp)?;
+    let write = || {
+        file.write_all(&key.3.to_le_bytes())?;
+        file.write_all(&table.encode())?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&temp, path(dir, key))
+    };
+    let result = write();
+    if result.is_err() {
+        let _ = fs::remove_file(temp);
+    }
+    result
+}

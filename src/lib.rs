@@ -33,6 +33,8 @@ mod blis;
 mod pool;
 mod ukr;
 
+pub mod supervisor;
+
 #[cfg(any(test, feature = "bench"))]
 pub mod ffi_openblas;
 #[cfg(feature = "bench")] pub mod dl;
