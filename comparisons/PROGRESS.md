@@ -1595,3 +1595,51 @@ their archived bundles omit raw captures. This improves only future on-site
 evidence and makes no retroactive result claim. The original seven matrices,
 authenticated provenance, physical thermal gate and matched oneMKL replay
 remain the immediate blockers.
+
+
+## 16 December 2026 · Adaptive Dirac artifact rejection and draft #27
+
+The previously archived adaptive source checkpoint above is **not build
+evidence**. The preserved
+`build/pr24-dirac-adaptive-vector-chunk/libbismuth.rlib` is byte-for-byte
+identical to #22 at
+`c7ee76a9f90eb4b2458f5d8cf641dd7bbe9b51c9094159d69269dcd2899f6d19`.
+Its saved `bench_dirac_solve` and `bench_dirac_scale` are also exact #22
+copies at
+`7a92d770857b918ffe0b3b3d2686ca52a01addbf61e288db1632b74c2cd77336`
+and
+`e24e8386a79f85135ded9bf2a3df082129e22107a95402d80df69a2518755e01`.
+The 67 library, four cancellation, seven Dirac and six solver checks pass, but
+they revalidate #22 only. Do not time or cite those binaries as adaptive.
+This closes a false-provenance path without changing any accepted result.
+
+[Draft #27](https://github.com/oussama-lassiri/bismuth/pull/27) is a new,
+source-only follow-up stacked on the genuine #23 head
+`626259a07a4384c57ff924f763666791e933936e`. Commit
+`96a29fc8d4a2fadd4ffdc055119915890658d523` replaces fixed 128-site
+elementwise mRHS chunks with the 64-site-aligned value nearest the ideal
+per-worker share, clamped to 128 through 256. With six requested workers the
+expected chunk/job pairs are 256/1 at half volume 256, 128/4 at 512, 128/6 at
+768, 192/6 at 1024, 192/7 at 1216, 256/6 at 1536 and 256/8 at 2048. This
+preserves #23's accepted 512 policy while targeting its unresolved larger
+cells. Reduction chunks/order, arithmetic, convergence, public APIs and table
+code are unchanged.
+
+The exact pushed solver blob is
+`e530faf29142ce0aa1f81a4c99119c1d8ebd8a39`, with SHA-256
+`777c7ed872a2557ef8b365c29ccb857db9ef3633aa4142305a11964341fb03e5`.
+A focused Rust regression test fixes the expected six-way cases. An independent
+static sweep passed 28,707 scheduler checks over thread counts
+1/2/4/6/8/24/64, every half volume 0 through 4096 and large boundary cases,
+with complete nonoverlapping coverage.
+
+#27 is `IMPLEMENTED_UNVERIFIED`, not accepted: this host still lacks the exact
+Rust 1.100.1 compiler, so there is no candidate binary, Rust-test result,
+correctness replay or timing result. Resume by building that exact commit,
+running 84/84 checks, verifying exact iterations/residuals/checksums and
+`bench_openblas` n=800/six-table/n=1300 invariance, then alternating fresh
+six-CPU #23/#27 processes at
+256/512/768/1024/1216/1536/2048/4096. Reject any loss at the accepted 512 cell
+and require the original paired-win plus 3% gates elsewhere. The original
+scientific inputs, physical thermal gate, matched oneMKL/openQCD/QUDA and
+remaining hardware/operator coverage are still open. No Em1 claim.
