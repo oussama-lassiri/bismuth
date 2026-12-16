@@ -1274,3 +1274,45 @@ end-to-end gate: 7/16 paired wins and medians 426.764 versus 410.825 ms, a
 next useful work must profile and change the actual Dirac hot path rather
 than relocating validation. These are generated-field controls, not genuine
 Em1 evidence.
+
+
+## 16 December 2026 · Single-chunk mRHS scheduler correction
+
+[Draft #21](https://github.com/oussama-lassiri/bismuth/pull/21) at
+`c3c0324a6a4eea11d5c499762687cb60b491951d` stacks directly on #19.
+The three multi-RHS passes that partition a half lattice into 256-site chunks
+now remain on the caller when there is only one chunk. Five other pool
+participants previously had no work but still paid publication, wake and join
+overhead on every BiCGStab reduction and vector pass. Multi-chunk scheduling,
+Dirac arithmetic, convergence rules, dependencies and public APIs are
+unchanged.
+
+All 83 checks passed. On the rough thermalized generated `[8,4,4,4]`
+control with eight RHS and tolerance `1e-12`, every process retained 449
+matvecs, four restarts, independent residual
+`1.82723721195199058e-13` and checksum `c855c7254af093ca`.
+Across 16 fresh alternating pairs the candidate won all 16; medians were
+309.274 versus 360.210 ms, 14.1% lower. A `bench_openblas` n=800 table
+control remained byte-identical to #19 at
+`acd048c16c2ac3fe3e19dcfeb9a5d9dfc2bdcfbf3914b4acc634b4a77cde913f`,
+so this solver-only change does not alter the accepted cancellation path.
+
+Neighboring rough-field controls did not establish regressions: half volume
+512 won 12/16 with a 2.6% lower median; 1024 split 8/16 with a 1.3% lower
+median; 2048 split 8/16 with a 0.6% lower median. Only the half-volume-256
+cell clears the 3% claim gate. Larger solver reductions were already
+nondeterministic across repeated executions, including within the same
+binary, so every process was accepted only by its independent full residual;
+all were below `2.1e-13`.
+
+Reject broader versions. Capping participant count by chunk count regressed
+the 512/1024/2048 controls. Keeping reductions serial through half volume 512
+lost 12/12 at 512. Caching pointer vectors split 8/16 and was 1.3% slower by
+median. Solver-scoped validation caching lost 9/16 and was 3.9% slower.
+Do not repeat these on this host without a new mechanism.
+
+This is generated-field evidence, not genuine Em1. It is not a matched
+openQCD or QUDA comparison and does not close the deflation gap. Original
+seven matrix blocks, physical i9 thermal gate, genuine ensemble, oneMKL,
+QUDA, GPU basis traffic/projection, native Arm/Hopper, distributed and full
+operator/configuration evidence remain open. No merge.
