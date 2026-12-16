@@ -92,6 +92,15 @@ working set:
 Across the tail screen and targeted repeat, the candidate won 110/112 pairs.
 The two screen losses are retained, not discarded.
 
+### Dense n=1300 K=200 tail
+
+The n=1216 control is exactly divisible into 4096-entry chunks and adds no new
+depth. The n=1300 control ends with a 2448-entry chunk: one ordinary
+2048-entry part followed by a 400-entry part split into K=200 and K=200.
+Two reversed-start six-pair rounds at K=200 won 144/144. Across the 12
+CPU/beta/bank cells, median reductions were 60.033% to 65.195%; the slowest
+individual paired improvement was 16.687%. Paired checksums were identical.
+
 ### Independent K=240 holdout
 
 Two six-pair rounds over the same 12 CPU/beta/bank cells won 144/144. Cell
@@ -102,7 +111,8 @@ short-reduction evidence but is not an n=800 production-depth claim.
 
 The exact-depth instruction-level gate supports retaining PR #29: the candidate
 is bitwise identical in this control and has a large, repeatable advantage at
-all three production K depths. The rejected prefetch and 32x6 projection
+all four production K depths used by the current n=800, n=1216 and n=1300
+controls. The rejected prefetch and 32x6 projection
 experiments remain rejected.
 
 This does **not** establish an end-to-end Em1 speedup. It excludes packing,
