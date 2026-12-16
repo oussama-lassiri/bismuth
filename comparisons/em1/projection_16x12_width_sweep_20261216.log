@@ -1,0 +1,365 @@
+# width screen: h=400, spn=2,3,4,5,6,8,12,24,50,67; four alternating fresh pairs/cell
+cpu=0 spn=2 width=12 pair=0 mode=baseline iters=4000 ns=12782.575000 checksum=257.1887850769246
+cpu=0 spn=2 width=12 pair=0 mode=candidate iters=4000 ns=12786.568500 checksum=257.1887850769246
+cpu=0 spn=2 width=12 pair=1 mode=candidate iters=4000 ns=11399.771750 checksum=257.1887850769246
+cpu=0 spn=2 width=12 pair=1 mode=baseline iters=4000 ns=14463.160000 checksum=257.1887850769246
+cpu=0 spn=2 width=12 pair=2 mode=baseline iters=4000 ns=12349.116750 checksum=257.1887850769246
+cpu=0 spn=2 width=12 pair=2 mode=candidate iters=4000 ns=12692.847750 checksum=257.1887850769246
+cpu=0 spn=2 width=12 pair=3 mode=candidate iters=4000 ns=11425.731750 checksum=257.1887850769246
+cpu=0 spn=2 width=12 pair=3 mode=baseline iters=4000 ns=13106.013250 checksum=257.1887850769246
+cpu=0 spn=3 width=18 pair=0 mode=baseline iters=2667 ns=20596.659168 checksum=549.88208407127854
+cpu=0 spn=3 width=18 pair=0 mode=candidate iters=2667 ns=18572.853018 checksum=549.88208407127854
+cpu=0 spn=3 width=18 pair=1 mode=candidate iters=2667 ns=17879.590926 checksum=549.88208407127854
+cpu=0 spn=3 width=18 pair=1 mode=baseline iters=2667 ns=19397.690664 checksum=549.88208407127854
+cpu=0 spn=3 width=18 pair=2 mode=baseline iters=2667 ns=20707.740907 checksum=549.88208407127854
+cpu=0 spn=3 width=18 pair=2 mode=candidate iters=2667 ns=16047.812148 checksum=549.88208407127854
+cpu=0 spn=3 width=18 pair=3 mode=candidate iters=2667 ns=17587.704162 checksum=549.88208407127854
+cpu=0 spn=3 width=18 pair=3 mode=baseline iters=2667 ns=22923.350956 checksum=549.88208407127854
+cpu=0 spn=4 width=24 pair=0 mode=baseline iters=2000 ns=28272.526000 checksum=785.68654883705676
+cpu=0 spn=4 width=24 pair=0 mode=candidate iters=2000 ns=30303.472500 checksum=785.68654883705676
+cpu=0 spn=4 width=24 pair=1 mode=candidate iters=2000 ns=25957.047000 checksum=785.68654883705676
+cpu=0 spn=4 width=24 pair=1 mode=baseline iters=2000 ns=28021.723500 checksum=785.68654883705676
+cpu=0 spn=4 width=24 pair=2 mode=baseline iters=2000 ns=26626.001500 checksum=785.68654883705676
+cpu=0 spn=4 width=24 pair=2 mode=candidate iters=2000 ns=20148.903000 checksum=785.68654883705676
+cpu=0 spn=4 width=24 pair=3 mode=candidate iters=2000 ns=24266.500500 checksum=785.68654883705676
+cpu=0 spn=4 width=24 pair=3 mode=baseline iters=2000 ns=24227.884500 checksum=785.68654883705676
+cpu=0 spn=5 width=30 pair=0 mode=baseline iters=1600 ns=32938.391250 checksum=777.83790101809791
+cpu=0 spn=5 width=30 pair=0 mode=candidate iters=1600 ns=31137.296250 checksum=777.83790101809791
+cpu=0 spn=5 width=30 pair=1 mode=candidate iters=1600 ns=28849.321250 checksum=777.83790101809791
+cpu=0 spn=5 width=30 pair=1 mode=baseline iters=1600 ns=32226.447500 checksum=777.83790101809791
+cpu=0 spn=5 width=30 pair=2 mode=baseline iters=1600 ns=33665.823125 checksum=777.83790101809791
+cpu=0 spn=5 width=30 pair=2 mode=candidate iters=1600 ns=26087.555625 checksum=777.83790101809791
+cpu=0 spn=5 width=30 pair=3 mode=candidate iters=1600 ns=32614.351250 checksum=777.83790101809791
+cpu=0 spn=5 width=30 pair=3 mode=baseline iters=1600 ns=40596.656250 checksum=777.83790101809791
+cpu=0 spn=6 width=36 pair=0 mode=baseline iters=1334 ns=42327.512744 checksum=842.20389000227499
+cpu=0 spn=6 width=36 pair=0 mode=candidate iters=1334 ns=36844.369565 checksum=842.20389000227499
+cpu=0 spn=6 width=36 pair=1 mode=candidate iters=1334 ns=47866.993253 checksum=842.20389000227499
+cpu=0 spn=6 width=36 pair=1 mode=baseline iters=1334 ns=61728.009745 checksum=842.20389000227499
+cpu=0 spn=6 width=36 pair=2 mode=baseline iters=1334 ns=77633.143928 checksum=842.20389000227499
+cpu=0 spn=6 width=36 pair=2 mode=candidate iters=1334 ns=36504.876312 checksum=842.20389000227499
+cpu=0 spn=6 width=36 pair=3 mode=candidate iters=1334 ns=40149.658921 checksum=842.20389000227499
+cpu=0 spn=6 width=36 pair=3 mode=baseline iters=1334 ns=40932.094453 checksum=842.20389000227499
+cpu=0 spn=8 width=48 pair=0 mode=baseline iters=1000 ns=57164.359000 checksum=1271.9271251375455
+cpu=0 spn=8 width=48 pair=0 mode=candidate iters=1000 ns=49907.082000 checksum=1271.9271251375455
+cpu=0 spn=8 width=48 pair=1 mode=candidate iters=1000 ns=48840.821000 checksum=1271.9271251375455
+cpu=0 spn=8 width=48 pair=1 mode=baseline iters=1000 ns=62512.627000 checksum=1271.9271251375455
+cpu=0 spn=8 width=48 pair=2 mode=baseline iters=1000 ns=58819.053000 checksum=1271.9271251375455
+cpu=0 spn=8 width=48 pair=2 mode=candidate iters=1000 ns=51458.255000 checksum=1271.9271251375455
+cpu=0 spn=8 width=48 pair=3 mode=candidate iters=1000 ns=50187.417000 checksum=1271.9271251375455
+cpu=0 spn=8 width=48 pair=3 mode=baseline iters=1000 ns=54268.346000 checksum=1271.9271251375455
+cpu=0 spn=12 width=72 pair=0 mode=baseline iters=667 ns=82719.971514 checksum=1574.5591980992735
+cpu=0 spn=12 width=72 pair=0 mode=candidate iters=667 ns=68982.922039 checksum=1574.5591980992735
+cpu=0 spn=12 width=72 pair=1 mode=candidate iters=667 ns=74333.151424 checksum=1574.5591980992735
+cpu=0 spn=12 width=72 pair=1 mode=baseline iters=667 ns=77132.250375 checksum=1574.5591980992735
+cpu=0 spn=12 width=72 pair=2 mode=baseline iters=667 ns=89229.226387 checksum=1574.5591980992735
+cpu=0 spn=12 width=72 pair=2 mode=candidate iters=667 ns=72584.350825 checksum=1574.5591980992735
+cpu=0 spn=12 width=72 pair=3 mode=candidate iters=667 ns=71667.581709 checksum=1574.5591980992735
+cpu=0 spn=12 width=72 pair=3 mode=baseline iters=667 ns=178998.437781 checksum=1574.5591980992735
+cpu=0 spn=24 width=144 pair=0 mode=baseline iters=334 ns=185843.553892 checksum=1148.9588114204528
+cpu=0 spn=24 width=144 pair=0 mode=candidate iters=334 ns=142243.092814 checksum=1148.9588114204528
+cpu=0 spn=24 width=144 pair=1 mode=candidate iters=334 ns=192697.440120 checksum=1148.9588114204528
+cpu=0 spn=24 width=144 pair=1 mode=baseline iters=334 ns=213922.727545 checksum=1148.9588114204528
+cpu=0 spn=24 width=144 pair=2 mode=baseline iters=334 ns=292207.500000 checksum=1148.9588114204528
+cpu=0 spn=24 width=144 pair=2 mode=candidate iters=334 ns=146270.149701 checksum=1148.9588114204528
+cpu=0 spn=24 width=144 pair=3 mode=candidate iters=334 ns=177050.326347 checksum=1148.9588114204528
+cpu=0 spn=24 width=144 pair=3 mode=baseline iters=334 ns=210748.583832 checksum=1148.9588114204528
+cpu=0 spn=50 width=300 pair=0 mode=baseline iters=160 ns=418118.475000 checksum=1734.6545047037293
+cpu=0 spn=50 width=300 pair=0 mode=candidate iters=160 ns=319049.612500 checksum=1734.6545047037293
+cpu=0 spn=50 width=300 pair=1 mode=candidate iters=160 ns=287689.493750 checksum=1734.6545047037293
+cpu=0 spn=50 width=300 pair=1 mode=baseline iters=160 ns=374908.631250 checksum=1734.6545047037293
+cpu=0 spn=50 width=300 pair=2 mode=baseline iters=160 ns=399774.318750 checksum=1734.6545047037293
+cpu=0 spn=50 width=300 pair=2 mode=candidate iters=160 ns=337147.893750 checksum=1734.6545047037293
+cpu=0 spn=50 width=300 pair=3 mode=candidate iters=160 ns=334316.281251 checksum=1734.6545047037293
+cpu=0 spn=50 width=300 pair=3 mode=baseline iters=160 ns=409625.618749 checksum=1734.6545047037293
+cpu=0 spn=67 width=402 pair=0 mode=baseline iters=120 ns=537755.583334 checksum=2370.6760494500691
+cpu=0 spn=67 width=402 pair=0 mode=candidate iters=120 ns=464784.358333 checksum=2370.6760494500691
+cpu=0 spn=67 width=402 pair=1 mode=candidate iters=120 ns=479630.266667 checksum=2370.6760494500691
+cpu=0 spn=67 width=402 pair=1 mode=baseline iters=120 ns=651054.133333 checksum=2370.6760494500691
+cpu=0 spn=67 width=402 pair=2 mode=baseline iters=120 ns=601239.791666 checksum=2370.6760494500691
+cpu=0 spn=67 width=402 pair=2 mode=candidate iters=120 ns=479304.983333 checksum=2370.6760494500691
+cpu=0 spn=67 width=402 pair=3 mode=candidate iters=120 ns=466212.633333 checksum=2370.6760494500691
+cpu=0 spn=67 width=402 pair=3 mode=baseline iters=120 ns=589863.333334 checksum=2370.6760494500691
+cpu=1 spn=2 width=12 pair=0 mode=candidate iters=4000 ns=41762.972500 checksum=257.1887850769246
+cpu=1 spn=2 width=12 pair=0 mode=baseline iters=4000 ns=37467.747750 checksum=257.1887850769246
+cpu=1 spn=2 width=12 pair=1 mode=baseline iters=4000 ns=34086.333250 checksum=257.1887850769246
+cpu=1 spn=2 width=12 pair=1 mode=candidate iters=4000 ns=34150.158000 checksum=257.1887850769246
+cpu=1 spn=2 width=12 pair=2 mode=candidate iters=4000 ns=29508.095750 checksum=257.1887850769246
+cpu=1 spn=2 width=12 pair=2 mode=baseline iters=4000 ns=14093.079000 checksum=257.1887850769246
+cpu=1 spn=2 width=12 pair=3 mode=baseline iters=4000 ns=14144.338500 checksum=257.1887850769246
+cpu=1 spn=2 width=12 pair=3 mode=candidate iters=4000 ns=13635.858750 checksum=257.1887850769246
+cpu=1 spn=3 width=18 pair=0 mode=candidate iters=2667 ns=29919.521185 checksum=549.88208407127854
+cpu=1 spn=3 width=18 pair=0 mode=baseline iters=2667 ns=22899.627672 checksum=549.88208407127854
+cpu=1 spn=3 width=18 pair=1 mode=baseline iters=2667 ns=26982.523810 checksum=549.88208407127854
+cpu=1 spn=3 width=18 pair=1 mode=candidate iters=2667 ns=16480.184102 checksum=549.88208407127854
+cpu=1 spn=3 width=18 pair=2 mode=candidate iters=2667 ns=19719.237345 checksum=549.88208407127854
+cpu=1 spn=3 width=18 pair=2 mode=baseline iters=2667 ns=21256.100112 checksum=549.88208407127854
+cpu=1 spn=3 width=18 pair=3 mode=baseline iters=2667 ns=24559.291714 checksum=549.88208407127854
+cpu=1 spn=3 width=18 pair=3 mode=candidate iters=2667 ns=21642.541432 checksum=549.88208407127854
+cpu=1 spn=4 width=24 pair=0 mode=candidate iters=2000 ns=30639.997500 checksum=785.68654883705676
+cpu=1 spn=4 width=24 pair=0 mode=baseline iters=2000 ns=41350.868500 checksum=785.68654883705676
+cpu=1 spn=4 width=24 pair=1 mode=baseline iters=2000 ns=30081.131500 checksum=785.68654883705676
+cpu=1 spn=4 width=24 pair=1 mode=candidate iters=2000 ns=25088.800500 checksum=785.68654883705676
+cpu=1 spn=4 width=24 pair=2 mode=candidate iters=2000 ns=40939.176500 checksum=785.68654883705676
+cpu=1 spn=4 width=24 pair=2 mode=baseline iters=2000 ns=43587.804000 checksum=785.68654883705676
+cpu=1 spn=4 width=24 pair=3 mode=baseline iters=2000 ns=41069.090000 checksum=785.68654883705676
+cpu=1 spn=4 width=24 pair=3 mode=candidate iters=2000 ns=30846.526500 checksum=785.68654883705676
+cpu=1 spn=5 width=30 pair=0 mode=candidate iters=1600 ns=33549.358125 checksum=777.83790101809791
+cpu=1 spn=5 width=30 pair=0 mode=baseline iters=1600 ns=30867.172500 checksum=777.83790101809791
+cpu=1 spn=5 width=30 pair=1 mode=baseline iters=1600 ns=44455.155625 checksum=777.83790101809791
+cpu=1 spn=5 width=30 pair=1 mode=candidate iters=1600 ns=37513.686875 checksum=777.83790101809791
+cpu=1 spn=5 width=30 pair=2 mode=candidate iters=1600 ns=43120.145625 checksum=777.83790101809791
+cpu=1 spn=5 width=30 pair=2 mode=baseline iters=1600 ns=56781.970000 checksum=777.83790101809791
+cpu=1 spn=5 width=30 pair=3 mode=baseline iters=1600 ns=34752.824375 checksum=777.83790101809791
+cpu=1 spn=5 width=30 pair=3 mode=candidate iters=1600 ns=34714.368750 checksum=777.83790101809791
+cpu=1 spn=6 width=36 pair=0 mode=candidate iters=1334 ns=63278.841829 checksum=842.20389000227499
+cpu=1 spn=6 width=36 pair=0 mode=baseline iters=1334 ns=54247.982009 checksum=842.20389000227499
+cpu=1 spn=6 width=36 pair=1 mode=baseline iters=1334 ns=50184.252624 checksum=842.20389000227499
+cpu=1 spn=6 width=36 pair=1 mode=candidate iters=1334 ns=48220.085457 checksum=842.20389000227499
+cpu=1 spn=6 width=36 pair=2 mode=candidate iters=1334 ns=34731.693403 checksum=842.20389000227499
+cpu=1 spn=6 width=36 pair=2 mode=baseline iters=1334 ns=51860.153673 checksum=842.20389000227499
+cpu=1 spn=6 width=36 pair=3 mode=baseline iters=1334 ns=44181.181409 checksum=842.20389000227499
+cpu=1 spn=6 width=36 pair=3 mode=candidate iters=1334 ns=87464.164918 checksum=842.20389000227499
+cpu=1 spn=8 width=48 pair=0 mode=candidate iters=1000 ns=62022.869000 checksum=1271.9271251375455
+cpu=1 spn=8 width=48 pair=0 mode=baseline iters=1000 ns=77142.390000 checksum=1271.9271251375455
+cpu=1 spn=8 width=48 pair=1 mode=baseline iters=1000 ns=56376.449000 checksum=1271.9271251375455
+cpu=1 spn=8 width=48 pair=1 mode=candidate iters=1000 ns=59988.229000 checksum=1271.9271251375455
+cpu=1 spn=8 width=48 pair=2 mode=candidate iters=1000 ns=63059.075000 checksum=1271.9271251375455
+cpu=1 spn=8 width=48 pair=2 mode=baseline iters=1000 ns=62840.616000 checksum=1271.9271251375455
+cpu=1 spn=8 width=48 pair=3 mode=baseline iters=1000 ns=71100.172000 checksum=1271.9271251375455
+cpu=1 spn=8 width=48 pair=3 mode=candidate iters=1000 ns=60129.353000 checksum=1271.9271251375455
+cpu=1 spn=12 width=72 pair=0 mode=candidate iters=667 ns=91732.530735 checksum=1574.5591980992735
+cpu=1 spn=12 width=72 pair=0 mode=baseline iters=667 ns=90885.449775 checksum=1574.5591980992735
+cpu=1 spn=12 width=72 pair=1 mode=baseline iters=667 ns=96406.271364 checksum=1574.5591980992735
+cpu=1 spn=12 width=72 pair=1 mode=candidate iters=667 ns=84258.923538 checksum=1574.5591980992735
+cpu=1 spn=12 width=72 pair=2 mode=candidate iters=667 ns=79792.569715 checksum=1574.5591980992735
+cpu=1 spn=12 width=72 pair=2 mode=baseline iters=667 ns=98916.748126 checksum=1574.5591980992735
+cpu=1 spn=12 width=72 pair=3 mode=baseline iters=667 ns=116086.013493 checksum=1574.5591980992735
+cpu=1 spn=12 width=72 pair=3 mode=candidate iters=667 ns=79596.361319 checksum=1574.5591980992735
+cpu=1 spn=24 width=144 pair=0 mode=candidate iters=334 ns=337388.895209 checksum=1148.9588114204528
+cpu=1 spn=24 width=144 pair=0 mode=baseline iters=334 ns=460935.323353 checksum=1148.9588114204528
+cpu=1 spn=24 width=144 pair=1 mode=baseline iters=334 ns=480113.107785 checksum=1148.9588114204528
+cpu=1 spn=24 width=144 pair=1 mode=candidate iters=334 ns=376127.245509 checksum=1148.9588114204528
+cpu=1 spn=24 width=144 pair=2 mode=candidate iters=334 ns=407288.988024 checksum=1148.9588114204528
+cpu=1 spn=24 width=144 pair=2 mode=baseline iters=334 ns=517384.559880 checksum=1148.9588114204528
+cpu=1 spn=24 width=144 pair=3 mode=baseline iters=334 ns=658096.338323 checksum=1148.9588114204528
+cpu=1 spn=24 width=144 pair=3 mode=candidate iters=334 ns=364053.586826 checksum=1148.9588114204528
+cpu=1 spn=50 width=300 pair=0 mode=candidate iters=160 ns=829000.181250 checksum=1734.6545047037293
+cpu=1 spn=50 width=300 pair=0 mode=baseline iters=160 ns=1231265.531250 checksum=1734.6545047037293
+cpu=1 spn=50 width=300 pair=1 mode=baseline iters=160 ns=1152536.918750 checksum=1734.6545047037293
+cpu=1 spn=50 width=300 pair=1 mode=candidate iters=160 ns=588688.550000 checksum=1734.6545047037293
+cpu=1 spn=50 width=300 pair=2 mode=candidate iters=160 ns=417760.518750 checksum=1734.6545047037293
+cpu=1 spn=50 width=300 pair=2 mode=baseline iters=160 ns=483768.037500 checksum=1734.6545047037293
+cpu=1 spn=50 width=300 pair=3 mode=baseline iters=160 ns=429267.968750 checksum=1734.6545047037293
+cpu=1 spn=50 width=300 pair=3 mode=candidate iters=160 ns=404634.137500 checksum=1734.6545047037293
+cpu=1 spn=67 width=402 pair=0 mode=candidate iters=120 ns=465560.241667 checksum=2370.6760494500691
+cpu=1 spn=67 width=402 pair=0 mode=baseline iters=120 ns=558965.200000 checksum=2370.6760494500691
+cpu=1 spn=67 width=402 pair=1 mode=baseline iters=120 ns=678038.016666 checksum=2370.6760494500691
+cpu=1 spn=67 width=402 pair=1 mode=candidate iters=120 ns=517418.366667 checksum=2370.6760494500691
+cpu=1 spn=67 width=402 pair=2 mode=candidate iters=120 ns=469289.675001 checksum=2370.6760494500691
+cpu=1 spn=67 width=402 pair=2 mode=baseline iters=120 ns=585400.533333 checksum=2370.6760494500691
+cpu=1 spn=67 width=402 pair=3 mode=baseline iters=120 ns=550694.116667 checksum=2370.6760494500691
+cpu=1 spn=67 width=402 pair=3 mode=candidate iters=120 ns=485522.366667 checksum=2370.6760494500691
+cpu=2 spn=2 width=12 pair=0 mode=baseline iters=4000 ns=30607.014750 checksum=257.1887850769246
+cpu=2 spn=2 width=12 pair=0 mode=candidate iters=4000 ns=23398.598000 checksum=257.1887850769246
+cpu=2 spn=2 width=12 pair=1 mode=candidate iters=4000 ns=30871.252250 checksum=257.1887850769246
+cpu=2 spn=2 width=12 pair=1 mode=baseline iters=4000 ns=29911.958500 checksum=257.1887850769246
+cpu=2 spn=2 width=12 pair=2 mode=baseline iters=4000 ns=35622.528500 checksum=257.1887850769246
+cpu=2 spn=2 width=12 pair=2 mode=candidate iters=4000 ns=35864.675000 checksum=257.1887850769246
+cpu=2 spn=2 width=12 pair=3 mode=candidate iters=4000 ns=28447.112000 checksum=257.1887850769246
+cpu=2 spn=2 width=12 pair=3 mode=baseline iters=4000 ns=19776.972750 checksum=257.1887850769246
+cpu=2 spn=3 width=18 pair=0 mode=baseline iters=2667 ns=23362.971129 checksum=549.88208407127854
+cpu=2 spn=3 width=18 pair=0 mode=candidate iters=2667 ns=19544.917135 checksum=549.88208407127854
+cpu=2 spn=3 width=18 pair=1 mode=candidate iters=2667 ns=25348.716535 checksum=549.88208407127854
+cpu=2 spn=3 width=18 pair=1 mode=baseline iters=2667 ns=17858.274841 checksum=549.88208407127854
+cpu=2 spn=3 width=18 pair=2 mode=baseline iters=2667 ns=22176.163855 checksum=549.88208407127854
+cpu=2 spn=3 width=18 pair=2 mode=candidate iters=2667 ns=23888.049119 checksum=549.88208407127854
+cpu=2 spn=3 width=18 pair=3 mode=candidate iters=2667 ns=20419.758905 checksum=549.88208407127854
+cpu=2 spn=3 width=18 pair=3 mode=baseline iters=2667 ns=24736.302962 checksum=549.88208407127854
+cpu=2 spn=4 width=24 pair=0 mode=baseline iters=2000 ns=25252.343000 checksum=785.68654883705676
+cpu=2 spn=4 width=24 pair=0 mode=candidate iters=2000 ns=30736.293500 checksum=785.68654883705676
+cpu=2 spn=4 width=24 pair=1 mode=candidate iters=2000 ns=28498.043500 checksum=785.68654883705676
+cpu=2 spn=4 width=24 pair=1 mode=baseline iters=2000 ns=28591.778000 checksum=785.68654883705676
+cpu=2 spn=4 width=24 pair=2 mode=baseline iters=2000 ns=29910.371500 checksum=785.68654883705676
+cpu=2 spn=4 width=24 pair=2 mode=candidate iters=2000 ns=29664.343000 checksum=785.68654883705676
+cpu=2 spn=4 width=24 pair=3 mode=candidate iters=2000 ns=26078.409000 checksum=785.68654883705676
+cpu=2 spn=4 width=24 pair=3 mode=baseline iters=2000 ns=32515.649500 checksum=785.68654883705676
+cpu=2 spn=5 width=30 pair=0 mode=baseline iters=1600 ns=39019.306875 checksum=777.83790101809791
+cpu=2 spn=5 width=30 pair=0 mode=candidate iters=1600 ns=37816.711250 checksum=777.83790101809791
+cpu=2 spn=5 width=30 pair=1 mode=candidate iters=1600 ns=35217.395000 checksum=777.83790101809791
+cpu=2 spn=5 width=30 pair=1 mode=baseline iters=1600 ns=34845.383125 checksum=777.83790101809791
+cpu=2 spn=5 width=30 pair=2 mode=baseline iters=1600 ns=36431.828125 checksum=777.83790101809791
+cpu=2 spn=5 width=30 pair=2 mode=candidate iters=1600 ns=41699.255000 checksum=777.83790101809791
+cpu=2 spn=5 width=30 pair=3 mode=candidate iters=1600 ns=63837.681250 checksum=777.83790101809791
+cpu=2 spn=5 width=30 pair=3 mode=baseline iters=1600 ns=48946.677500 checksum=777.83790101809791
+cpu=2 spn=6 width=36 pair=0 mode=baseline iters=1334 ns=112237.245877 checksum=842.20389000227499
+cpu=2 spn=6 width=36 pair=0 mode=candidate iters=1334 ns=96271.623688 checksum=842.20389000227499
+cpu=2 spn=6 width=36 pair=1 mode=candidate iters=1334 ns=101393.471514 checksum=842.20389000227499
+cpu=2 spn=6 width=36 pair=1 mode=baseline iters=1334 ns=85531.195652 checksum=842.20389000227499
+cpu=2 spn=6 width=36 pair=2 mode=baseline iters=1334 ns=70524.777361 checksum=842.20389000227499
+cpu=2 spn=6 width=36 pair=2 mode=candidate iters=1334 ns=82247.494753 checksum=842.20389000227499
+cpu=2 spn=6 width=36 pair=3 mode=candidate iters=1334 ns=74609.762369 checksum=842.20389000227499
+cpu=2 spn=6 width=36 pair=3 mode=baseline iters=1334 ns=117547.882309 checksum=842.20389000227499
+cpu=2 spn=8 width=48 pair=0 mode=baseline iters=1000 ns=129405.736000 checksum=1271.9271251375455
+cpu=2 spn=8 width=48 pair=0 mode=candidate iters=1000 ns=117845.561000 checksum=1271.9271251375455
+cpu=2 spn=8 width=48 pair=1 mode=candidate iters=1000 ns=131333.704000 checksum=1271.9271251375455
+cpu=2 spn=8 width=48 pair=1 mode=baseline iters=1000 ns=154235.820000 checksum=1271.9271251375455
+cpu=2 spn=8 width=48 pair=2 mode=baseline iters=1000 ns=145928.455000 checksum=1271.9271251375455
+cpu=2 spn=8 width=48 pair=2 mode=candidate iters=1000 ns=146334.579000 checksum=1271.9271251375455
+cpu=2 spn=8 width=48 pair=3 mode=candidate iters=1000 ns=97352.572000 checksum=1271.9271251375455
+cpu=2 spn=8 width=48 pair=3 mode=baseline iters=1000 ns=62068.554000 checksum=1271.9271251375455
+cpu=2 spn=12 width=72 pair=0 mode=baseline iters=667 ns=111196.679161 checksum=1574.5591980992735
+cpu=2 spn=12 width=72 pair=0 mode=candidate iters=667 ns=73888.448276 checksum=1574.5591980992735
+cpu=2 spn=12 width=72 pair=1 mode=candidate iters=667 ns=90560.374813 checksum=1574.5591980992735
+cpu=2 spn=12 width=72 pair=1 mode=baseline iters=667 ns=111574.878561 checksum=1574.5591980992735
+cpu=2 spn=12 width=72 pair=2 mode=baseline iters=667 ns=125939.106447 checksum=1574.5591980992735
+cpu=2 spn=12 width=72 pair=2 mode=candidate iters=667 ns=78634.442279 checksum=1574.5591980992735
+cpu=2 spn=12 width=72 pair=3 mode=candidate iters=667 ns=84378.439280 checksum=1574.5591980992735
+cpu=2 spn=12 width=72 pair=3 mode=baseline iters=667 ns=103035.311844 checksum=1574.5591980992735
+cpu=2 spn=24 width=144 pair=0 mode=baseline iters=334 ns=208136.305389 checksum=1148.9588114204528
+cpu=2 spn=24 width=144 pair=0 mode=candidate iters=334 ns=186844.374252 checksum=1148.9588114204528
+cpu=2 spn=24 width=144 pair=1 mode=candidate iters=334 ns=182237.269461 checksum=1148.9588114204528
+cpu=2 spn=24 width=144 pair=1 mode=baseline iters=334 ns=230972.053892 checksum=1148.9588114204528
+cpu=2 spn=24 width=144 pair=2 mode=baseline iters=334 ns=219711.410179 checksum=1148.9588114204528
+cpu=2 spn=24 width=144 pair=2 mode=candidate iters=334 ns=214879.044910 checksum=1148.9588114204528
+cpu=2 spn=24 width=144 pair=3 mode=candidate iters=334 ns=149148.224551 checksum=1148.9588114204528
+cpu=2 spn=24 width=144 pair=3 mode=baseline iters=334 ns=217974.649701 checksum=1148.9588114204528
+cpu=2 spn=50 width=300 pair=0 mode=baseline iters=160 ns=433064.018750 checksum=1734.6545047037293
+cpu=2 spn=50 width=300 pair=0 mode=candidate iters=160 ns=391711.581251 checksum=1734.6545047037293
+cpu=2 spn=50 width=300 pair=1 mode=candidate iters=160 ns=373050.550000 checksum=1734.6545047037293
+cpu=2 spn=50 width=300 pair=1 mode=baseline iters=160 ns=520400.418750 checksum=1734.6545047037293
+cpu=2 spn=50 width=300 pair=2 mode=baseline iters=160 ns=478731.081250 checksum=1734.6545047037293
+cpu=2 spn=50 width=300 pair=2 mode=candidate iters=160 ns=523065.168750 checksum=1734.6545047037293
+cpu=2 spn=50 width=300 pair=3 mode=candidate iters=160 ns=387058.193750 checksum=1734.6545047037293
+cpu=2 spn=50 width=300 pair=3 mode=baseline iters=160 ns=446764.937500 checksum=1734.6545047037293
+cpu=2 spn=67 width=402 pair=0 mode=baseline iters=120 ns=661904.983333 checksum=2370.6760494500691
+cpu=2 spn=67 width=402 pair=0 mode=candidate iters=120 ns=414422.575000 checksum=2370.6760494500691
+cpu=2 spn=67 width=402 pair=1 mode=candidate iters=120 ns=599441.674999 checksum=2370.6760494500691
+cpu=2 spn=67 width=402 pair=1 mode=baseline iters=120 ns=710972.541666 checksum=2370.6760494500691
+cpu=2 spn=67 width=402 pair=2 mode=baseline iters=120 ns=683423.408334 checksum=2370.6760494500691
+cpu=2 spn=67 width=402 pair=2 mode=candidate iters=120 ns=542257.283333 checksum=2370.6760494500691
+cpu=2 spn=67 width=402 pair=3 mode=candidate iters=120 ns=484216.225000 checksum=2370.6760494500691
+cpu=2 spn=67 width=402 pair=3 mode=baseline iters=120 ns=622694.899999 checksum=2370.6760494500691
+# targeted spn=2: 40000 schedules/process; eight alternating fresh pairs/cell
+cpu=0 spn=2 pair=0 mode=baseline ns=17507.606625
+cpu=0 spn=2 pair=0 mode=candidate ns=16999.136025
+cpu=0 spn=2 pair=1 mode=candidate ns=15476.585350
+cpu=0 spn=2 pair=1 mode=baseline ns=16702.317850
+cpu=0 spn=2 pair=2 mode=baseline ns=18131.584550
+cpu=0 spn=2 pair=2 mode=candidate ns=13709.660875
+cpu=0 spn=2 pair=3 mode=candidate ns=11408.491000
+cpu=0 spn=2 pair=3 mode=baseline ns=12639.859150
+cpu=0 spn=2 pair=4 mode=baseline ns=13195.988800
+cpu=0 spn=2 pair=4 mode=candidate ns=11605.574425
+cpu=0 spn=2 pair=5 mode=candidate ns=11257.417025
+cpu=0 spn=2 pair=5 mode=baseline ns=12793.245775
+cpu=0 spn=2 pair=6 mode=baseline ns=12995.363575
+cpu=0 spn=2 pair=6 mode=candidate ns=11937.364850
+cpu=0 spn=2 pair=7 mode=candidate ns=12231.650925
+cpu=0 spn=2 pair=7 mode=baseline ns=13777.072175
+cpu=1 spn=2 pair=0 mode=candidate ns=14847.061800
+cpu=1 spn=2 pair=0 mode=baseline ns=13941.198625
+cpu=1 spn=2 pair=1 mode=baseline ns=15289.800450
+cpu=1 spn=2 pair=1 mode=candidate ns=15311.287100
+cpu=1 spn=2 pair=2 mode=candidate ns=14788.640150
+cpu=1 spn=2 pair=2 mode=baseline ns=14602.105800
+cpu=1 spn=2 pair=3 mode=baseline ns=15143.235975
+cpu=1 spn=2 pair=3 mode=candidate ns=13630.656400
+cpu=1 spn=2 pair=4 mode=candidate ns=15365.140600
+cpu=1 spn=2 pair=4 mode=baseline ns=20599.114100
+cpu=1 spn=2 pair=5 mode=baseline ns=14372.445775
+cpu=1 spn=2 pair=5 mode=candidate ns=13757.971025
+cpu=1 spn=2 pair=6 mode=candidate ns=15200.840275
+cpu=1 spn=2 pair=6 mode=baseline ns=18457.268100
+cpu=1 spn=2 pair=7 mode=baseline ns=18857.194050
+cpu=1 spn=2 pair=7 mode=candidate ns=17892.343200
+cpu=2 spn=2 pair=0 mode=baseline ns=16014.235350
+cpu=2 spn=2 pair=0 mode=candidate ns=13124.413675
+cpu=2 spn=2 pair=1 mode=candidate ns=12877.501700
+cpu=2 spn=2 pair=1 mode=baseline ns=17123.839800
+cpu=2 spn=2 pair=2 mode=baseline ns=19681.401875
+cpu=2 spn=2 pair=2 mode=candidate ns=24580.076525
+cpu=2 spn=2 pair=3 mode=candidate ns=23051.417825
+cpu=2 spn=2 pair=3 mode=baseline ns=37247.844350
+cpu=2 spn=2 pair=4 mode=baseline ns=33633.495050
+cpu=2 spn=2 pair=4 mode=candidate ns=27313.911750
+cpu=2 spn=2 pair=5 mode=candidate ns=35302.754100
+cpu=2 spn=2 pair=5 mode=baseline ns=30490.226750
+cpu=2 spn=2 pair=6 mode=baseline ns=29382.746375
+cpu=2 spn=2 pair=6 mode=candidate ns=27220.353275
+cpu=2 spn=2 pair=7 mode=candidate ns=26660.000800
+cpu=2 spn=2 pair=7 mode=baseline ns=32643.141875
+# targeted spn=12: 5000 schedules/process; six alternating fresh pairs/cell
+cpu=0 spn=12 pair=0 mode=baseline ns=108237.865200
+cpu=0 spn=12 pair=0 mode=candidate ns=81028.857000
+cpu=0 spn=12 pair=1 mode=candidate ns=81891.470400
+cpu=0 spn=12 pair=1 mode=baseline ns=90203.883600
+cpu=0 spn=12 pair=2 mode=baseline ns=104019.715800
+cpu=0 spn=12 pair=2 mode=candidate ns=81551.848600
+cpu=0 spn=12 pair=3 mode=candidate ns=79545.259000
+cpu=0 spn=12 pair=3 mode=baseline ns=84662.983400
+cpu=0 spn=12 pair=4 mode=baseline ns=91060.703600
+cpu=0 spn=12 pair=4 mode=candidate ns=79496.607400
+cpu=0 spn=12 pair=5 mode=candidate ns=78463.544600
+cpu=0 spn=12 pair=5 mode=baseline ns=114500.611600
+cpu=1 spn=12 pair=0 mode=candidate ns=185087.793800
+cpu=1 spn=12 pair=0 mode=baseline ns=226734.301000
+cpu=1 spn=12 pair=1 mode=baseline ns=209312.689200
+cpu=1 spn=12 pair=1 mode=candidate ns=234748.575000
+cpu=1 spn=12 pair=2 mode=candidate ns=214371.204000
+cpu=1 spn=12 pair=2 mode=baseline ns=197271.467200
+cpu=1 spn=12 pair=3 mode=baseline ns=190494.514200
+cpu=1 spn=12 pair=3 mode=candidate ns=202836.665600
+cpu=1 spn=12 pair=4 mode=candidate ns=190011.378400
+cpu=1 spn=12 pair=4 mode=baseline ns=220478.337000
+cpu=1 spn=12 pair=5 mode=baseline ns=226732.648600
+cpu=1 spn=12 pair=5 mode=candidate ns=198873.254800
+cpu=2 spn=12 pair=0 mode=baseline ns=216517.334800
+cpu=2 spn=12 pair=0 mode=candidate ns=115909.300000
+cpu=2 spn=12 pair=1 mode=candidate ns=85926.329200
+cpu=2 spn=12 pair=1 mode=baseline ns=95692.664000
+cpu=2 spn=12 pair=2 mode=baseline ns=101549.521800
+cpu=2 spn=12 pair=2 mode=candidate ns=162542.478600
+cpu=2 spn=12 pair=3 mode=candidate ns=129299.808800
+cpu=2 spn=12 pair=3 mode=baseline ns=111177.870200
+cpu=2 spn=12 pair=4 mode=baseline ns=104966.094200
+cpu=2 spn=12 pair=4 mode=candidate ns=96359.905600
+cpu=2 spn=12 pair=5 mode=candidate ns=104022.501200
+cpu=2 spn=12 pair=5 mode=baseline ns=107556.762600
+# targeted spn=24: 2500 schedules/process; six alternating fresh pairs/cell
+cpu=0 spn=24 pair=0 mode=baseline ns=201964.172800
+cpu=0 spn=24 pair=0 mode=candidate ns=166390.413600
+cpu=0 spn=24 pair=1 mode=candidate ns=163197.844400
+cpu=0 spn=24 pair=1 mode=baseline ns=194902.524400
+cpu=0 spn=24 pair=2 mode=baseline ns=186752.763200
+cpu=0 spn=24 pair=2 mode=candidate ns=163520.281600
+cpu=0 spn=24 pair=3 mode=candidate ns=179210.734800
+cpu=0 spn=24 pair=3 mode=baseline ns=237159.362800
+cpu=0 spn=24 pair=4 mode=baseline ns=198166.849200
+cpu=0 spn=24 pair=4 mode=candidate ns=184132.656400
+cpu=0 spn=24 pair=5 mode=candidate ns=169286.980800
+cpu=0 spn=24 pair=5 mode=baseline ns=196443.206800
+cpu=1 spn=24 pair=0 mode=candidate ns=204894.409200
+cpu=1 spn=24 pair=0 mode=baseline ns=221612.321600
+cpu=1 spn=24 pair=1 mode=baseline ns=292934.792000
+cpu=1 spn=24 pair=1 mode=candidate ns=196816.552800
+cpu=1 spn=24 pair=2 mode=candidate ns=180445.668800
+cpu=1 spn=24 pair=2 mode=baseline ns=253393.112000
+cpu=1 spn=24 pair=3 mode=baseline ns=208680.270400
+cpu=1 spn=24 pair=3 mode=candidate ns=162540.679200
+cpu=1 spn=24 pair=4 mode=candidate ns=165540.351600
+cpu=1 spn=24 pair=4 mode=baseline ns=216478.402800
+cpu=1 spn=24 pair=5 mode=baseline ns=210948.805600
+cpu=1 spn=24 pair=5 mode=candidate ns=184571.642400
+cpu=2 spn=24 pair=0 mode=baseline ns=225381.412400
+cpu=2 spn=24 pair=0 mode=candidate ns=189239.098800
+cpu=2 spn=24 pair=1 mode=candidate ns=182403.027600
+cpu=2 spn=24 pair=1 mode=baseline ns=304121.008400
+cpu=2 spn=24 pair=2 mode=baseline ns=312469.296800
+cpu=2 spn=24 pair=2 mode=candidate ns=204706.261200
+cpu=2 spn=24 pair=3 mode=candidate ns=171431.113200
+cpu=2 spn=24 pair=3 mode=baseline ns=263777.098800
+cpu=2 spn=24 pair=4 mode=baseline ns=214458.608000
+cpu=2 spn=24 pair=4 mode=candidate ns=182391.088000
+cpu=2 spn=24 pair=5 mode=candidate ns=187923.133600
+cpu=2 spn=24 pair=5 mode=baseline ns=232494.018400
+
