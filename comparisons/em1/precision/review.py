@@ -1,5 +1,6 @@
 """Review every driver order before ranking a single CPU table cell."""
 import csv
+import hashlib
 import json
 import math
 import re
@@ -12,6 +13,14 @@ from pathlib import Path
 def check(ok, why):
     if not ok:
         raise ValueError(why)
+
+
+def sha(path):
+    d = hashlib.sha256()
+    with path.open('rb') as f:
+        for part in iter(lambda:f.read(1048576), b''):
+            d.update(part)
+    return d.hexdigest()
 
 
 def validate_telemetry(sample):
@@ -125,6 +134,7 @@ def read(folder):
     check(len(set(meta['affinity']))==len(meta['affinity'])>0,'empty or repeated CPU')
     check(all(a[4]['time'] <= b[3]['time'] for a,b in zip(telemetry,telemetry[1:])), 'overlapping processes')
     seen, timings, hashes, bad, thermal = set(), {}, {}, set(), set()
+    captures, raw_complete = {}, True
     with (folder/'results.csv').open() as f:
         for row in csv.DictReader(f):
             r, pos, i = (int(row[k]) for k in ['round','position','table'])
@@ -144,6 +154,12 @@ def read(folder):
             if row['throttle']!='unchanged' or not a or a!=b:
                 thermal.add(row['throttle'] if row['throttle']!='unchanged' else 'inconsistent')
             check(len(digest)==64 and all(c in '0123456789abcdef' for c in digest),'invalid digest')
+            capture = folder.parent/f'{r}.{name}.bin'
+            if capture.is_file():
+                actual = captures.setdefault(capture, sha(capture))
+                check(actual==digest, 'capture digest mismatch')
+            else:
+                raw_complete = False
             if i==0:
                 validate_log(folder/f'{r}.{name}.log',meta,name,r,ntables,ms,wall,peak)
             if hashes.setdefault(name,digest)!=digest:
@@ -163,7 +179,7 @@ def read(folder):
     check(len(seen)==ntables*rounds*len(engines),'missing engine, order or table')
     check(hashes['previous']==hashes['prior']==hashes['candidate'],'pilot mismatch')
     check(hashes['related']==hashes['stream'],'draft mismatch')
-    return meta, timings, hashes, bad, thermal
+    return meta, timings, hashes, bad, thermal, raw_complete
 
 
 def review(folders):
@@ -177,13 +193,13 @@ def review(folders):
     check(all(a[1]<b[0] for a,b in zip(windows,windows[1:])), 'overlapping or copied runs')
     first = runs[0][0]
     reject, flags, leaders = set(), set(), []
-    for meta, _, hashes, bad, thermal in runs:
+    for meta, _, hashes, bad, thermal, _ in runs:
         check(meta==first,'metadata mismatch, split the cells or allocations')
         reject.update(bad)
         flags.update(thermal)
         reject.update(k for k in hashes if hashes[k]!=runs[0][2][k])
     print(first['case'],first['source'],'excluded',sorted(reject),'thermal',sorted(flags))
-    for _, timings, _, _, _ in runs:
+    for _, timings, _, _, _, _ in runs:
         rows = []
         for name in sorted(runs[0][2]):
             t = [v for (k,_),v in timings.items() if k==name]
@@ -199,6 +215,7 @@ def review(folders):
                        (len(eligible)==1 or eligible[0][0]<eligible[1][0]) else None)
     reasons = []
     if provenance_pending(first): reasons.append('input provenance is unverified')
+    if not all(run[5] for run in runs): reasons.append('raw output captures are unavailable')
     if flags: reasons.append('thermal gate did not pass')
     if first['quick']: reasons.append('quick run is diagnostic only')
     if len(runs)<2: reasons.append('fewer than two independent returns')
