@@ -3,9 +3,8 @@
 ## Question
 
 For a trace bank with an odd three-panel remainder, does one 24x6 kernel that
-shares each packed B scalar across three 8-row A panels improve on the current
-PR #29 schedule (one 16x6 fused pair followed by one 8x6 tail) without changing
-any output bit?
+shares each packed B scalar across three 8-row A panels improve on exact #19's
+three independent 8x6 calls without changing any output bit?
 
 This is an instruction-level control. It does **not** build Bismuth, time a
 complete table, use the seven missing Em1 matrix blocks, reproduce the reported
@@ -14,14 +13,17 @@ complete table, use the seven missing Em1 matrix blocks, reproduce the reported
 ## Exact candidate
 
 - PR: <https://github.com/oussama-lassiri/bismuth/pull/29>
-- base: PR #29 commit `8381c412e1b1447ac1219da1b59039451a71fe85`
-- candidate: `bfef6ce527567a36dd606536ee23f2476add43e4`
-- pushed `src/complex.rs` blob: `7b231f04012286f483286033ca4c0e34a61a1be7`
-- local source SHA-256: `addc1713a23f2af0a42794c21f510a34d50e9799cf771f90928d0a7e4fcac469`
+- base: PR #19 `e416608f8ae7bfa5ddbfbaac39d604818f96b088`
+- rejected adjacent-pair checkpoint: `8381c412e1b1447ac1219da1b59039451a71fe85`
+- retained candidate: `ae836690be2ab4bdee3ec11f2db6b26718e6a99e`
+- pushed `src/complex.rs` blob: `42461137f523d60e18d8f52615df23df315dbbd9`
+- local source SHA-256: `df5c928ef1a76e7c217dfa0f47083ef5af4732caa1bce6ff932c3b13653e0b11`
 
 The production change uses the 24x6 route only when exactly three U panels
-remain. Wider banks consume pairs until the final three; one-panel tails and
-all non-AVX-512 systems retain the established 8x6 route. The regression matrix
+remain. Every other panel, including panels before the final three, retains
+#19's established 8x6 route. This deliberately excludes the historical 16x6
+trace schedule, which lost three of four full n=1216 pairs and was rejected on
+15 December. The regression matrix
 now includes `(s,t,len) = (21,21,2048)`, which exercises three U panels, four W
 panels, both beta boundaries, two-part cancellation, dirty scratch, and late
 range rejection when the Rust test is run.
@@ -31,8 +33,7 @@ range rejection when the Rust test is run.
 - host CPU: Intel Xeon Platinum 8573C; AVX-512F and FMA present
 - compiler: GCC 14.2.0
 - build: `gcc -O3 -march=native -std=c17 -Wall -Wextra -Werror -o trace_panel_micro24 trace_panel_micro.c`
-- control: the exact PR #29 16x6 intrinsic schedule plus the existing 8x6
-  schedule, using one shared packed B panel
+- retained control: exact #19, three independent 8x6 calls
 - candidate: the exact proposed 24x6 intrinsic schedule
 - exactness: K = 1, 383, 384, 385; beta = 0, 1; all 144 output doubles compared
   by bit pattern
@@ -51,7 +52,7 @@ All 48 fresh-process K/beta checks passed. Every one of the 144 output doubles
 matched bit for bit in every check. The three lanes retain the same increasing-K
 FMA sequence and the same beta-zero/beta-one epilogue as the independent calls.
 
-## Timings
+## Superseded pair-plus-tail localization
 
 Positive percentages favor the 24x6 candidate. Medians are computed per raw
 timing series; paired medians are the median of the twelve within-pair changes.
@@ -71,7 +72,9 @@ timing series; paired medians are the median of the twelve within-pair changes.
 | 2 | 2 | 0 | 12/12 | 4332.235 | 2496.188 | 39.449% | 28.570%..49.601% |
 | 2 | 2 | 1 | 12/12 | 4263.519 | 2685.962 | 36.161% | 23.964%..48.121% |
 
-The candidate won 142/144 pairs. The two round-one/round-two losses occurred in
+These first captures compared 24x6 with the subsequently removed 16x6-plus-8x6
+staging route. They localize the kernel but are not the retained production
+comparison. The candidate won 142/144 pairs. The two round-one/round-two losses occurred in
 different CPU/beta cells, both when the candidate ran second, and were retained
 rather than discarded. They prevent an all-pairs-win claim. Every cell median
 favored the candidate by 32.503% to 39.682%.
@@ -79,10 +82,10 @@ favored the candidate by 32.503% to 39.682%.
 ## Static routing check
 
 A separate mapping check covered every panel count from 1 through 512. Each
-panel was selected exactly once; the only group widths were one, two, and a
-final three. This checks dispatch coverage, not Rust compilation or arithmetic.
+panel was selected exactly once; the only group widths were one and a final
+three. This checks dispatch coverage, not Rust compilation or arithmetic.
 
-## 21x21 prepacked trace-bank holdout
+## Superseded 21x21 pair-plus-tail holdout
 
 A separate control then exercised the complete kernel bank for the report's
 21-operator shape: three U panels, four six-column W panels (including the
@@ -121,7 +124,7 @@ reference inside the loop. Its accumulator stores/loads occur only in the
 post-loop epilogue/alias dispatch. This is GCC control-code evidence, not proof
 of Rust/LLVM code generation.
 
-## Five-panel generalization holdout
+## Superseded five-panel pair-plus-tail holdout
 
 The production dispatcher can encounter a final group of three after earlier
 pairs. A five-panel control therefore compared the old pair+pair+tail schedule
@@ -151,6 +154,46 @@ schedules.
 | 2 | 1 | 1 | 12/12 | 66750.133 | 49651.558 | 26.535% | 17.790%..59.307% |
 | 2 | 2 | 0 | 12/12 | 68401.131 | 50499.221 | 25.335% | 13.795%..40.510% |
 | 2 | 2 | 1 | 12/12 | 78296.507 | 56890.350 | 29.474% | 9.729%..49.605% |
+
+## Retained final-three route against exact #19
+
+After the historical full-table rejection was rediscovered, the adjacent-pair
+dispatch was removed. The controls were rerun against the true #19 trace
+baseline: three independent 8x6 calls for the 21x21 bank, and five independent
+8x6 calls for the five-panel bank. The candidate uses only one final 24x6 group;
+earlier panels remain independent 8x6 calls.
+
+All 12 three-panel cells matched all 1,728 outputs, and all 12 five-panel cells
+matched all 2,880 outputs: 55,296 bit-pattern comparisons. The three-panel bank
+won all 144 alternating pairs. The five-panel bank won 143/144; the retained
+round-one loss was -6.297%, and the repeat won all 72 pairs.
+
+| Shape | Round | CPU | beta | wins | #19 median ns/bank | candidate median ns/bank | paired median | individual range |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 3 panels | 1 | 0 | 0 | 12/12 | 119981.342 | 48094.095 | 57.928% | 48.520%..74.718% |
+| 3 panels | 1 | 0 | 1 | 12/12 | 118172.269 | 46046.552 | 62.965% | 51.517%..71.226% |
+| 3 panels | 1 | 1 | 0 | 12/12 | 77031.923 | 28781.742 | 62.500% | 54.149%..67.489% |
+| 3 panels | 1 | 1 | 1 | 12/12 | 73982.807 | 28159.669 | 62.182% | 58.524%..65.951% |
+| 3 panels | 1 | 2 | 0 | 12/12 | 74715.185 | 28888.524 | 59.682% | 47.059%..67.850% |
+| 3 panels | 1 | 2 | 1 | 12/12 | 74529.905 | 27521.609 | 62.391% | 60.423%..70.555% |
+| 3 panels | 2 | 0 | 0 | 12/12 | 119056.973 | 46746.859 | 63.816% | 49.407%..71.901% |
+| 3 panels | 2 | 0 | 1 | 12/12 | 114044.517 | 46082.078 | 60.672% | 53.298%..63.795% |
+| 3 panels | 2 | 1 | 0 | 12/12 | 75890.963 | 28579.852 | 61.291% | 53.648%..67.837% |
+| 3 panels | 2 | 1 | 1 | 12/12 | 74468.538 | 29009.609 | 61.393% | 54.968%..67.589% |
+| 3 panels | 2 | 2 | 0 | 12/12 | 82087.121 | 30488.984 | 63.235% | 56.534%..71.118% |
+| 3 panels | 2 | 2 | 1 | 12/12 | 76828.011 | 28910.745 | 63.238% | 55.704%..74.585% |
+| 5 panels | 1 | 0 | 0 | 12/12 | 194361.194 | 120232.653 | 36.813% | 25.396%..48.082% |
+| 5 panels | 1 | 0 | 1 | 12/12 | 191223.622 | 121434.992 | 31.769% | 0.885%..44.794% |
+| 5 panels | 1 | 1 | 0 | 11/12 | 124435.365 | 77563.375 | 37.834% | -6.297%..43.972% |
+| 5 panels | 1 | 1 | 1 | 12/12 | 123985.183 | 79208.572 | 35.316% | 1.470%..43.179% |
+| 5 panels | 1 | 2 | 0 | 12/12 | 128619.651 | 77716.835 | 37.574% | 16.907%..59.403% |
+| 5 panels | 1 | 2 | 1 | 12/12 | 128589.131 | 78572.152 | 39.120% | 11.393%..59.734% |
+| 5 panels | 2 | 0 | 0 | 12/12 | 189544.197 | 118911.516 | 39.141% | 30.682%..50.690% |
+| 5 panels | 2 | 0 | 1 | 12/12 | 203699.692 | 125078.018 | 42.595% | 24.633%..59.484% |
+| 5 panels | 2 | 1 | 0 | 12/12 | 126872.484 | 77657.215 | 39.596% | 33.988%..52.769% |
+| 5 panels | 2 | 1 | 1 | 12/12 | 137267.386 | 83634.395 | 38.025% | 12.114%..47.435% |
+| 5 panels | 2 | 2 | 0 | 12/12 | 129381.687 | 79017.243 | 40.338% | 33.270%..46.609% |
+| 5 panels | 2 | 2 | 1 | 12/12 | 138666.003 | 85840.843 | 37.700% | 30.613%..46.902% |
 
 ## Decision and remaining gate
 
@@ -182,3 +225,7 @@ Reject on any output-byte change or accepted-cell regression.
 - five-panel executable: `1de5a9f98f3c9a551ac153ba0971a6ff270729f58cfad143783aa8762192a6ba`
 - five-panel round 1 CPU0/1/2: `fcd2c8a593d8b1b3e6710b93c24f6bcd8d9d91e9c65c797a48bdd14234345774`, `5176a16046184558306bbb218cc13acaf9b69fd866980148105595f36adbe0d1`, `35652a8e019cb3ee5be65cdc6a8817f91acda524ea88247e6cc9997e30fbc97a`
 - five-panel round 2 CPU0/1/2: `b8044a015509f290e186e91a85ecbbcf1ac763248aa5b17d8ea1f19dbda1c6f9`, `3989579c632a26045b09301057d602281f6f25390a5927642360698c3484d142`, `6b5b9300ccf3bd0306668439463727a78ae64b9026da26945bb2a6c92023b5aa`
+- retained #19-baseline source: `36e0128fa401fb2f093612f960fdd4433f30bb6db2902a4fce464a8df607b205`
+- retained #19-baseline executable: `80e1a2104d31d915033cb403d67348702a52cb22eed26fa9e8786cd026721cd9`
+- retained round 1 CPU0/1/2: `81122fa5db83526b0058224610cd7431c5505a83d4b298d56c0d2b2301a0f721`, `87d3888070086bb3cdd7090d774118c5a4bf429ca8276c1b7f54af56e8447c32`, `e5543f6776c00ef621b98bfdb09bec4cf6079cb22611e3ae834999bdb37a893b`
+- retained round 2 CPU0/1/2: `9f11dd4b888b690f8d552c9528b9ef74e56937c6e322edd5beff7d062013b16d`, `b1b14ed140dd28fef20a6740af6c9d92210d57ae781882588561004adcf71096`, `f45bafa5d65f9fd0b2f056fcb687d689f93f974605ea0573e78d508f3bc655d8`
