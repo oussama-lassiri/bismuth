@@ -61,6 +61,7 @@ def extend(pilot, related, stream, dest, scipy):
     copyfile(Path(__file__).with_name('BUW.md'),dest/'README.md')
     copyfile(Path(__file__).with_name('review.py'),dest/'review.py')
     source_ids = {}
+    build_sources = []
     for tag, expected in SOURCES.items():
         root = dest/tag
         src = list((root/'src').glob('*.rs')) + list((root/'src/dirac').glob('*.rs'))
@@ -69,7 +70,10 @@ def extend(pilot, related, stream, dest, scipy):
             raise ValueError(f'Unexpected {tag} staged sources')
         with (root/'src/lib.rs').open('a') as f:
             f.write(f'\n#[doc(hidden)]\npub const BUW_SOURCE_ID: &str = "{expected}";\n')
+        build_sources.extend(src)
+    (dest/'BUILD_SOURCES.sha256').write_text(manifest(dest,build_sources))
     build = original['build.sh'].read_text()
+    build = replace(build,'set -eu\n','set -eu\nsha256sum -c BUILD_SOURCES.sha256\n')
     build = replace(build,'candidate previous prior profile','candidate previous prior profile related stream')
     build = replace(build,' bench_openblas.rs -o',' -C target-feature=+avx2,+fma bench_openblas.rs -o')
     (dest/'build.sh').write_text(build)
@@ -95,7 +99,7 @@ def extend(pilot, related, stream, dest, scipy):
                   "engines=['candidate','previous','prior','related','stream','compensated']")
     run = replace(run, "('previous','prior','candidate') else engine",
                   "('previous','prior','candidate','related','stream') else engine")
-    run = replace(run, 'source_manifest=sha(', f'drafts={DRAFTS!r},source_ids={source_ids!r},scipy_lp64={scipy},source_manifest=sha(')
+    run = replace(run, 'source_manifest=sha(', f'drafts={DRAFTS!r},source_ids={source_ids!r},build_sources=sha(\'BUILD_SOURCES.sha256\'),scipy_lp64={scipy},source_manifest=sha(')
     run = replace(run, '        result=np.fromfile(dest,', '''        if engine in ('related','stream') and digest!=sha(out/'0.related.bin'):
             raise RuntimeError('Related and stream output bytes differ')
         if digest!=sha(out/f'0.{engine}.bin'):
@@ -139,3 +143,4 @@ if __name__ == '__main__':
     p.add_argument('--scipy-lp64',action='store_true',help='Only for a scipy_ prefixed LP64 OpenBLAS')
     a = p.parse_args()
     extend(a.pilot,a.related,a.stream,a.dest,a.scipy_lp64)
+
