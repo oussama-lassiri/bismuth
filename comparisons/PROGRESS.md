@@ -1411,3 +1411,48 @@ entries matched #19 byte-for-byte at
 All 441 n=1300 entries matched #19 at
 `c0ea6254707d60e1874e831a8549f93e1f5ae5671c186800fb67db65b50a1b26`.
 These are still generated/substitute controls, not the missing original blocks.
+
+
+
+## 16 December 2026 · Release refresh and adaptive-chunk checkpoint
+
+[The rival inventory](em1/RIVALS.md) at
+`748b1df98ca0de7741c575d5489fcbe6d2163622` now pins OpenBLAS 0.3.34
+(`e016600`), BLIS 2.1 (`caf0db6`), tagged QUDA 1.1.0
+(`d2320dd`), faer 0.24.4 and OxiBLAS 0.2.4. This changes no ranking.
+OpenBLAS 0.3.34 fixes Level-3 and GETRF concurrency races and changes several
+LAPACK threading thresholds. Therefore the local 0.3.29/0.3.30 evidence does
+not answer the current concurrency, LU or solve cells and must be rerun.
+OxiBLAS labels its SME2 path as released under emulation; keep that separate
+from a native Arm result. A Hopper QUDA run must pin the actual development
+SHA because the newest tagged release is still 1.1.0.
+
+The recovered BUW CPU v4.1 kit passed its complete SHA-256 manifest again.
+`test_restore_tables.py` also passed: eight malformed n=8 cases were refused,
+both layouts passed, and all six reconstructed blocks passed at n=8 and n=800.
+This validates the staging machinery, not the scientific inputs. The original
+seven independent matrix blocks, their provider hashes and the genuine ensemble
+are still absent, so there is still no Em1 replay or fix claim.
+
+A next Dirac experiment exists only as an unproposed local patch based on #22.
+For half volumes above 256 it computes a vector-pass chunk as
+
+`ceil(ceil(h / requested_threads) / 64) * 64`, clamped to 128 through 256,
+
+while retaining one serial 256-site slice at half volume 256. With six requested
+workers this keeps the accepted 128-site shape at 512, uses 192 at 1024 and 256
+from 1536 upward, avoiding the fixed-128 fragmentation that left #23 unresolved
+outside 512. The patched `src/dirac/solver.rs` SHA-256 is
+`84d0d6f037165db41de50352bbe92f697ad0dadc37951532ebaff43bc6d8fcf3`.
+It has not been compiled or benchmarked: the exact Rust 1.100.1 toolchain used
+for #20–#23 disappeared with host scratch cleanup and no compiler is currently
+available. No replacement toolchain, PR or performance claim was made.
+
+Resume by restoring the same Rust 1.100.1 build environment, then run all 84
+checks and fresh alternating half-volume 256/512/768/1024/1536/2048/4096
+processes against #22 and #23. Require exact iterations, independent full
+residuals and solution checksums. Recheck the n=800 single, six-table batch and
+n=1300 captures byte-for-byte before proposing anything. In parallel, prioritize
+a matched OpenBLAS 0.3.34 build and preserve the original seven-block, oneMKL,
+physical-i9 thermal, deflated-openQCD, QUDA, native Arm/Hopper, distributed and
+full-configuration gaps. The overall goal remains open.
