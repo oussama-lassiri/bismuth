@@ -68,6 +68,23 @@ Both passed 84/84 checks: 67 library tests, four cancellation-torture tests,
 seven Dirac correctness tests and six solver correctness tests. This revalidates
 the two measured parent binaries only; it is not a PR27 test result.
 
+## Sign-change follow-up
+
+Two further reversed-order pairs were run at the noisy 1536 and 4096 sizes.
+They reproduced the same iterations, residuals and checksums, but did not
+resolve the timing instability:
+
+| Half volume | Round/order | PR22 ms | PR23 ms | Paired delta |
+|---:|---|---:|---:|---:|
+| 1536 | PR22, PR23 | 8098.496339 | 7747.389210 | +4.335% |
+| 1536 | PR23, PR22 | 7032.194467 | 7429.213399 | -5.646% |
+| 4096 | PR22, PR23 | 15845.533586 | 12324.987127 | +22.218% |
+| 4096 | PR23, PR22 | 10938.059837 | 12604.403696 | -15.234% |
+
+Across all four pairs the median reduction is -0.036% at 1536 and +7.012%
+at 4096, but each size has two wins and two losses. Both remain unresolved;
+the 4096 median must not be presented as an accepted speedup.
+
 ## Decision and next experiment
 
 PR23 remains accepted only for its previously gated cells. The fresh data
