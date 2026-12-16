@@ -14,6 +14,36 @@ def check(ok, why):
         raise ValueError(why)
 
 
+def validate_telemetry(sample):
+    check(isinstance(sample, dict), 'invalid telemetry sample')
+    check(set(sample) == {'time','load','thermal','throttle'}, 'invalid telemetry fields')
+    check(type(sample['time']) in (float,int) and math.isfinite(sample['time']) and sample['time'] > 0,
+          'invalid telemetry time')
+    load = sample['load']
+    check(isinstance(load, list) and len(load) == 3 and
+          all(type(x) in (float,int) and math.isfinite(x) and x >= 0 for x in load),
+          'invalid load telemetry')
+    for name in ('thermal','throttle'):
+        values = sample[name]
+        check(isinstance(values, dict) and
+              all(isinstance(k, str) and k and type(v) is int for k,v in values.items()),
+              'invalid '+name+' telemetry')
+    check(all(v >= 0 for v in sample['throttle'].values()), 'invalid throttle telemetry')
+
+
+def assess_thermal(before, after):
+    a,b = before['throttle'],after['throttle']
+    if not a or a.keys() != b.keys():
+        return 'unavailable'
+    if any(b[k] < a[k] for k in a):
+        return 'reset'
+    return 'increased' if any(b[k] > a[k] for k in a) else 'unchanged'
+
+
+def provenance_pending(meta):
+    return meta['source']=='supplied, provenance requires review'
+
+
 def validate_manifest(meta):
     case, n = meta['case'], meta['n']
     check({'smoke':160,'single':800,'batch6':800,'control':1300}.get(case)==n, 'case or dimension mismatch')
@@ -88,6 +118,10 @@ def read(folder):
     check(len(engines)>6,'missing vendor')
     telemetry = [json.loads(l) for l in (folder/'telemetry.jsonl').read_text().splitlines()]
     check(len(telemetry)==rounds*len(engines),'missing telemetry')
+    for row in telemetry:
+        check(isinstance(row,list) and len(row)==5, 'invalid telemetry row')
+        validate_telemetry(row[3])
+        validate_telemetry(row[4])
     check(len(set(meta['affinity']))==len(meta['affinity'])>0,'empty or repeated CPU')
     check(all(a[4]['time'] <= b[3]['time'] for a,b in zip(telemetry,telemetry[1:])), 'overlapping processes')
     seen, timings, hashes, bad, thermal = set(), {}, {}, set(), set()
@@ -106,6 +140,7 @@ def read(folder):
             tr,tp,tn,before,after = telemetry[r*len(engines)+pos]
             check((tr,tp,tn)==(r,pos,name) and before['time']<after['time'],'telemetry mismatch')
             a,b = before['throttle'],after['throttle']
+            check(row['throttle']==assess_thermal(before,after), 'throttle assessment mismatch')
             if row['throttle']!='unchanged' or not a or a!=b:
                 thermal.add(row['throttle'] if row['throttle']!='unchanged' else 'inconsistent')
             check(len(digest)==64 and all(c in '0123456789abcdef' for c in digest),'invalid digest')
@@ -162,13 +197,23 @@ def review(folders):
                 eligible.append((ms,name))
         leaders.append(eligible[0][1] if eligible and
                        (len(eligible)==1 or eligible[0][0]<eligible[1][0]) else None)
-    if flags or first['quick'] or len(runs)<2 or None in leaders or len(set(leaders))!=1:
-        print('Unresolved. Inspect raw timings, errors and independent runs.')
+    reasons = []
+    if provenance_pending(first): reasons.append('input provenance is unverified')
+    if flags: reasons.append('thermal gate did not pass')
+    if first['quick']: reasons.append('quick run is diagnostic only')
+    if len(runs)<2: reasons.append('fewer than two independent returns')
+    if None in leaders: reasons.append('at least one return has no unique eligible leader')
+    if len(set(leaders))!=1: reasons.append('leader is not stable across returns')
+    unresolved = bool(reasons)
+    if unresolved:
+        print('Unresolved:', '; '.join(reasons)+'. Inspect raw timings, errors and independent runs.')
     else:
         print('Lowest eligible median in each supplied run',leaders[0],
               'Verify provenance, independence, variability and the hardware gate separately.')
     if reject:
         raise SystemExit(1)
+    if unresolved:
+        raise SystemExit(2)
 
 
 if __name__=='__main__':
