@@ -60,6 +60,22 @@ def test(path):
             return ''.join(json.dumps(row)+'\n' for row in rows)
         reject('telemetry.jsonl',overlap,'overlapping processes')
 
+        def telemetry_edit(field,value):
+            def edit(s):
+                rows=[json.loads(line) for line in s.splitlines()]
+                rows[0][3][field]=value
+                return ''.join(json.dumps(row)+'\n' for row in rows)
+            return edit
+        reject('telemetry.jsonl',telemetry_edit('load',[-1.0,0.0,0.0]),'invalid load telemetry')
+        reject('telemetry.jsonl',telemetry_edit('thermal',{'cpu':42.5}),'invalid thermal telemetry')
+        reject('telemetry.jsonl',telemetry_edit('throttle',{'cpu':-1}),'invalid throttle telemetry')
+        reject('telemetry.jsonl',telemetry_edit('extra',{}),'invalid telemetry fields')
+        def wrong_assessment(s):
+            rows=list(csv.reader(s.splitlines()))
+            rows[1][rows[0].index('throttle')]='unchanged'
+            return ''.join(','.join(row)+'\n' for row in rows)
+        reject('results.csv',wrong_assessment,'throttle assessment mismatch')
+
 
 if __name__=='__main__':
     test(Path(sys.argv[1]))
