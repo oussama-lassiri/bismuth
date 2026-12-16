@@ -8,6 +8,10 @@ use crate::{Layout, Transpose};
 use std::cell::RefCell;
 use std::ops::{Add, Mul, Neg, Sub};
 use std::sync::Mutex;
+
+mod table;
+pub use table::MesonTable;
+
 /// How a complex operand enters the product (CBLAS `CblasNoTrans` / `CblasTrans` / `CblasConjTrans`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CTranspose {
@@ -939,6 +943,8 @@ fn trace_with(s: usize, t: usize, len: usize, u: &[[f64; 2]], w: &[[f64; 2]], ld
 /// Each operator is applied once (`U_i = sink_i F`, `W_j = (source_j R)^T`, using [`zgemm`] or row scaling), then
 /// every pair is one dot over the `n^2` trace index in chunks of at most 4096 elements,
 /// summed in increasing chunk order. Floating-point results can differ from a single continuous dot.
+///
+/// For multiple analyses of the same checked output, see [`MesonTable`].
 ///
 /// For diagonal pairs with a zero imaginary result, a lost component in a propagator sum triggers a check.
 /// The check sums imaginary products of the rounded weighted entries exactly. Other entries still have the
