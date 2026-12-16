@@ -7,6 +7,7 @@ import re
 import shlex
 import statistics
 import sys
+import numpy as np
 from pathlib import Path
 
 
@@ -21,6 +22,41 @@ def sha(path):
         for part in iter(lambda:f.read(1048576), b''):
             d.update(part)
     return d.hexdigest()
+
+
+def load_reference(folder, meta, ntables):
+    path = folder.parent/'reference.npy'
+    digest = meta.get('reference_sha256')
+    if not path.is_file() and digest is None:
+        return None
+    check(path.is_file() and isinstance(digest,str), 'incomplete reference evidence')
+    check(sha(path)==digest, 'reference digest mismatch')
+    try:
+        data = np.load(path,allow_pickle=False)
+    except (OSError,ValueError) as err:
+        raise ValueError('invalid reference array') from err
+    check(data.shape==(ntables,441) and np.issubdtype(data.dtype,np.complexfloating)
+          and np.isfinite(data).all(), 'invalid reference array')
+    return data.astype(np.clongdouble,copy=False)
+
+
+def compare_errors(path, got, want):
+    try:
+        reported = np.loadtxt(path,delimiter=',',skiprows=1,dtype=np.longdouble)
+    except (OSError,ValueError) as err:
+        raise ValueError('invalid error evidence') from err
+    check(reported.shape==(441,2) and np.isfinite(reported[:,0]).all()
+          and not np.isnan(reported[:,1]).any() and np.all(reported>=0), 'invalid errors')
+    absolute = np.abs(got.astype(np.clongdouble)-want)
+    relative = np.divide(absolute,np.abs(want),
+        out=np.where(absolute==0,0,np.inf).astype(np.longdouble),
+        where=np.abs(want)!=0)
+    derived = np.column_stack([absolute,relative])
+    scale = np.maximum(np.abs(reported),np.abs(derived))
+    eps = np.finfo(np.float64).eps  # np.savetxt's default decimal path is double-precision.
+    check(np.all((reported==derived) | (np.abs(reported-derived)<=8*eps*scale)),
+          'error evidence mismatch')
+    return [(float(a),float(b)) for a,b in reported]
 
 
 def validate_telemetry(sample):
@@ -81,6 +117,8 @@ def validate_manifest(meta):
     check(needed <= set(meta['inputs']), 'missing input digest')
     for sha in [*meta['inputs'].values(), *meta['libs'].values(), meta['source_manifest']]:
         check(re.fullmatch('[a-f0-9]{64}',sha), 'invalid manifest digest')
+    if 'reference_sha256' in meta:
+        check(re.fullmatch('[a-f0-9]{64}',meta['reference_sha256']), 'invalid reference digest')
     builds = set()
     for line in meta['binaries'].splitlines():
         m = re.fullmatch(r'[a-f0-9]{64}  build/([a-z]+)/bench_openblas',line)
@@ -125,6 +163,7 @@ def read(folder):
         if lib in meta['libs']:
             engines.extend([lib+'-inner',lib+'-outer'])
     check(len(engines)>6,'missing vendor')
+    expected = load_reference(folder,meta,ntables)
     telemetry = [json.loads(l) for l in (folder/'telemetry.jsonl').read_text().splitlines()]
     check(len(telemetry)==rounds*len(engines),'missing telemetry')
     for row in telemetry:
@@ -134,7 +173,7 @@ def read(folder):
     check(len(set(meta['affinity']))==len(meta['affinity'])>0,'empty or repeated CPU')
     check(all(a[4]['time'] <= b[3]['time'] for a,b in zip(telemetry,telemetry[1:])), 'overlapping processes')
     seen, timings, hashes, bad, thermal = set(), {}, {}, set(), set()
-    captures, raw_complete = {}, True
+    captures, capture_values, raw_complete = {}, {}, expected is not None
     with (folder/'results.csv').open() as f:
         for row in csv.DictReader(f):
             r, pos, i = (int(row[k]) for k in ['round','position','table'])
@@ -158,14 +197,23 @@ def read(folder):
             if capture.is_file():
                 actual = captures.setdefault(capture, sha(capture))
                 check(actual==digest, 'capture digest mismatch')
+                if expected is not None and capture not in capture_values:
+                    values = np.fromfile(capture,'<c16')
+                    check(values.size==ntables*441 and np.isfinite(values).all(),
+                          'invalid raw capture')
+                    capture_values[capture] = values.reshape(ntables,441)
             else:
                 raw_complete = False
             if i==0:
                 validate_log(folder/f'{r}.{name}.log',meta,name,r,ntables,ms,wall,peak)
             if hashes.setdefault(name,digest)!=digest:
                 bad.add(name)
-            with (folder/f'{r}.{name}.{i}.errors.csv').open() as ef:
-                err = [(float(e['absolute']),float(e['relative'])) for e in csv.DictReader(ef)]
+            error_path = folder/f'{r}.{name}.{i}.errors.csv'
+            if expected is not None and capture.is_file():
+                err = compare_errors(error_path,capture_values[capture][i],expected[i])
+            else:
+                with error_path.open() as ef:
+                    err = [(float(e['absolute']),float(e['relative'])) for e in csv.DictReader(ef)]
             check(len(err)==441 and all(a>=0 and b>=0 for a,b in err),'invalid errors')
             failures = [j for j,(_,b) in enumerate(err) if b>1e-12]
             check(len(failures)==int(row['count_gt_1e-12']),'error count mismatch')
@@ -215,7 +263,7 @@ def review(folders):
                        (len(eligible)==1 or eligible[0][0]<eligible[1][0]) else None)
     reasons = []
     if provenance_pending(first): reasons.append('input provenance is unverified')
-    if not all(run[5] for run in runs): reasons.append('raw output captures are unavailable')
+    if not all(run[5] for run in runs): reasons.append('raw output/reference replay is unavailable')
     if flags: reasons.append('thermal gate did not pass')
     if first['quick']: reasons.append('quick run is diagnostic only')
     if len(runs)<2: reasons.append('fewer than two independent returns')
