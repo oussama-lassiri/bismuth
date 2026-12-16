@@ -1,0 +1,165 @@
+# projection_16x12 adjacent-B shape replay
+# date=2026-12-16
+# build=gcc-14.2.0 -O3 -march=native -std=c11 -Wall -Wextra -Werror
+# host=Intel Xeon Platinum 8573C; AVX512F/FMA; logical CPUs 0/1/2
+# generated controls only; no original Em1 inputs
+# each pair uses fresh processes, alternating order; 1000 full schedules/process
+cpu=0 pair=1 mode=candidate h=608 width=306 spn=51 kg=304 iterations=1000 ns_per_schedule=581441.062000 checksum=1921.2092422813114 verify=skipped
+cpu=0 pair=1 mode=baseline h=608 width=306 spn=51 kg=304 iterations=1000 ns_per_schedule=768928.871001 checksum=1921.2092422813114 verify=skipped
+cpu=0 pair=2 mode=baseline h=608 width=306 spn=51 kg=304 iterations=1000 ns_per_schedule=758249.178000 checksum=1921.2092422813114 verify=skipped
+cpu=0 pair=2 mode=candidate h=608 width=306 spn=51 kg=304 iterations=1000 ns_per_schedule=643448.203001 checksum=1921.2092422813114 verify=skipped
+cpu=0 pair=3 mode=candidate h=608 width=306 spn=51 kg=304 iterations=1000 ns_per_schedule=573517.197000 checksum=1921.2092422813114 verify=skipped
+cpu=0 pair=3 mode=baseline h=608 width=306 spn=51 kg=304 iterations=1000 ns_per_schedule=729377.766001 checksum=1921.2092422813114 verify=skipped
+cpu=0 pair=4 mode=baseline h=608 width=306 spn=51 kg=304 iterations=1000 ns_per_schedule=866269.268000 checksum=1921.2092422813114 verify=skipped
+cpu=0 pair=4 mode=candidate h=608 width=306 spn=51 kg=304 iterations=1000 ns_per_schedule=1018045.484000 checksum=1921.2092422813114 verify=skipped
+cpu=0 pair=5 mode=candidate h=608 width=306 spn=51 kg=304 iterations=1000 ns_per_schedule=602745.607001 checksum=1921.2092422813114 verify=skipped
+cpu=0 pair=5 mode=baseline h=608 width=306 spn=51 kg=304 iterations=1000 ns_per_schedule=801597.078000 checksum=1921.2092422813114 verify=skipped
+cpu=0 pair=6 mode=baseline h=608 width=306 spn=51 kg=304 iterations=1000 ns_per_schedule=1205704.005000 checksum=1921.2092422813114 verify=skipped
+cpu=0 pair=6 mode=candidate h=608 width=306 spn=51 kg=304 iterations=1000 ns_per_schedule=963347.792000 checksum=1921.2092422813114 verify=skipped
+cpu=0 pair=1 mode=candidate h=608 width=298 spn=50 kg=304 iterations=1000 ns_per_schedule=600236.261999 checksum=1819.9739251967176 verify=skipped
+cpu=0 pair=1 mode=baseline h=608 width=298 spn=50 kg=304 iterations=1000 ns_per_schedule=715335.365000 checksum=1819.9739251967176 verify=skipped
+cpu=0 pair=2 mode=baseline h=608 width=298 spn=50 kg=304 iterations=1000 ns_per_schedule=810127.317000 checksum=1819.9739251967176 verify=skipped
+cpu=0 pair=2 mode=candidate h=608 width=298 spn=50 kg=304 iterations=1000 ns_per_schedule=756596.064000 checksum=1819.9739251967176 verify=skipped
+cpu=0 pair=3 mode=candidate h=608 width=298 spn=50 kg=304 iterations=1000 ns_per_schedule=946049.717000 checksum=1819.9739251967176 verify=skipped
+cpu=0 pair=3 mode=baseline h=608 width=298 spn=50 kg=304 iterations=1000 ns_per_schedule=1402189.626000 checksum=1819.9739251967176 verify=skipped
+cpu=0 pair=4 mode=baseline h=608 width=298 spn=50 kg=304 iterations=1000 ns_per_schedule=841323.096000 checksum=1819.9739251967176 verify=skipped
+cpu=0 pair=4 mode=candidate h=608 width=298 spn=50 kg=304 iterations=1000 ns_per_schedule=594764.549000 checksum=1819.9739251967176 verify=skipped
+cpu=0 pair=5 mode=candidate h=608 width=298 spn=50 kg=304 iterations=1000 ns_per_schedule=551842.377999 checksum=1819.9739251967176 verify=skipped
+cpu=0 pair=5 mode=baseline h=608 width=298 spn=50 kg=304 iterations=1000 ns_per_schedule=748502.430000 checksum=1819.9739251967176 verify=skipped
+cpu=0 pair=6 mode=baseline h=608 width=298 spn=50 kg=304 iterations=1000 ns_per_schedule=741636.505000 checksum=1819.9739251967176 verify=skipped
+cpu=0 pair=6 mode=candidate h=608 width=298 spn=50 kg=304 iterations=1000 ns_per_schedule=873261.787000 checksum=1819.9739251967176 verify=skipped
+cpu=0 pair=1 mode=candidate h=650 width=330 spn=55 kg=325 iterations=1000 ns_per_schedule=1168885.754000 checksum=1209.8095988924169 verify=skipped
+cpu=0 pair=1 mode=baseline h=650 width=330 spn=55 kg=325 iterations=1000 ns_per_schedule=1160141.949001 checksum=1209.8095988924169 verify=skipped
+cpu=0 pair=2 mode=baseline h=650 width=330 spn=55 kg=325 iterations=1000 ns_per_schedule=777098.881000 checksum=1209.8095988924169 verify=skipped
+cpu=0 pair=2 mode=candidate h=650 width=330 spn=55 kg=325 iterations=1000 ns_per_schedule=637224.168000 checksum=1209.8095988924169 verify=skipped
+cpu=0 pair=3 mode=candidate h=650 width=330 spn=55 kg=325 iterations=1000 ns_per_schedule=688886.487000 checksum=1209.8095988924169 verify=skipped
+cpu=0 pair=3 mode=baseline h=650 width=330 spn=55 kg=325 iterations=1000 ns_per_schedule=776697.921000 checksum=1209.8095988924169 verify=skipped
+cpu=0 pair=4 mode=baseline h=650 width=330 spn=55 kg=325 iterations=1000 ns_per_schedule=759943.845999 checksum=1209.8095988924169 verify=skipped
+cpu=0 pair=4 mode=candidate h=650 width=330 spn=55 kg=325 iterations=1000 ns_per_schedule=622150.738000 checksum=1209.8095988924169 verify=skipped
+cpu=0 pair=5 mode=candidate h=650 width=330 spn=55 kg=325 iterations=1000 ns_per_schedule=656664.435000 checksum=1209.8095988924169 verify=skipped
+cpu=0 pair=5 mode=baseline h=650 width=330 spn=55 kg=325 iterations=1000 ns_per_schedule=809093.861000 checksum=1209.8095988924169 verify=skipped
+cpu=0 pair=6 mode=baseline h=650 width=330 spn=55 kg=325 iterations=1000 ns_per_schedule=843161.402000 checksum=1209.8095988924169 verify=skipped
+cpu=0 pair=6 mode=candidate h=650 width=330 spn=55 kg=325 iterations=1000 ns_per_schedule=630939.543000 checksum=1209.8095988924169 verify=skipped
+cpu=0 pair=1 mode=candidate h=650 width=310 spn=52 kg=325 iterations=1000 ns_per_schedule=588206.320000 checksum=701.5998379293145 verify=skipped
+cpu=0 pair=1 mode=baseline h=650 width=310 spn=52 kg=325 iterations=1000 ns_per_schedule=730116.529000 checksum=701.5998379293145 verify=skipped
+cpu=0 pair=2 mode=baseline h=650 width=310 spn=52 kg=325 iterations=1000 ns_per_schedule=807854.752000 checksum=701.5998379293145 verify=skipped
+cpu=0 pair=2 mode=candidate h=650 width=310 spn=52 kg=325 iterations=1000 ns_per_schedule=613167.614000 checksum=701.5998379293145 verify=skipped
+cpu=0 pair=3 mode=candidate h=650 width=310 spn=52 kg=325 iterations=1000 ns_per_schedule=611899.806000 checksum=701.5998379293145 verify=skipped
+cpu=0 pair=3 mode=baseline h=650 width=310 spn=52 kg=325 iterations=1000 ns_per_schedule=757852.888000 checksum=701.5998379293145 verify=skipped
+cpu=0 pair=4 mode=baseline h=650 width=310 spn=52 kg=325 iterations=1000 ns_per_schedule=751546.320999 checksum=701.5998379293145 verify=skipped
+cpu=0 pair=4 mode=candidate h=650 width=310 spn=52 kg=325 iterations=1000 ns_per_schedule=591060.212000 checksum=701.5998379293145 verify=skipped
+cpu=0 pair=5 mode=candidate h=650 width=310 spn=52 kg=325 iterations=1000 ns_per_schedule=589485.826001 checksum=701.5998379293145 verify=skipped
+cpu=0 pair=5 mode=baseline h=650 width=310 spn=52 kg=325 iterations=1000 ns_per_schedule=896135.939000 checksum=701.5998379293145 verify=skipped
+cpu=0 pair=6 mode=baseline h=650 width=310 spn=52 kg=325 iterations=1000 ns_per_schedule=866991.867000 checksum=701.5998379293145 verify=skipped
+cpu=0 pair=6 mode=candidate h=650 width=310 spn=52 kg=325 iterations=1000 ns_per_schedule=688802.660000 checksum=701.5998379293145 verify=skipped
+cpu=1 pair=1 mode=candidate h=608 width=306 spn=51 kg=304 iterations=1000 ns_per_schedule=597220.622000 checksum=1921.2092422813114 verify=skipped
+cpu=1 pair=1 mode=baseline h=608 width=306 spn=51 kg=304 iterations=1000 ns_per_schedule=784829.763000 checksum=1921.2092422813114 verify=skipped
+cpu=1 pair=2 mode=baseline h=608 width=306 spn=51 kg=304 iterations=1000 ns_per_schedule=714177.860001 checksum=1921.2092422813114 verify=skipped
+cpu=1 pair=2 mode=candidate h=608 width=306 spn=51 kg=304 iterations=1000 ns_per_schedule=596789.005999 checksum=1921.2092422813114 verify=skipped
+cpu=1 pair=3 mode=candidate h=608 width=306 spn=51 kg=304 iterations=1000 ns_per_schedule=772939.889000 checksum=1921.2092422813114 verify=skipped
+cpu=1 pair=3 mode=baseline h=608 width=306 spn=51 kg=304 iterations=1000 ns_per_schedule=727360.802000 checksum=1921.2092422813114 verify=skipped
+cpu=1 pair=4 mode=baseline h=608 width=306 spn=51 kg=304 iterations=1000 ns_per_schedule=716084.995000 checksum=1921.2092422813114 verify=skipped
+cpu=1 pair=4 mode=candidate h=608 width=306 spn=51 kg=304 iterations=1000 ns_per_schedule=594824.622000 checksum=1921.2092422813114 verify=skipped
+cpu=1 pair=5 mode=candidate h=608 width=306 spn=51 kg=304 iterations=1000 ns_per_schedule=571315.557000 checksum=1921.2092422813114 verify=skipped
+cpu=1 pair=5 mode=baseline h=608 width=306 spn=51 kg=304 iterations=1000 ns_per_schedule=730866.953000 checksum=1921.2092422813114 verify=skipped
+cpu=1 pair=6 mode=baseline h=608 width=306 spn=51 kg=304 iterations=1000 ns_per_schedule=719291.532000 checksum=1921.2092422813114 verify=skipped
+cpu=1 pair=6 mode=candidate h=608 width=306 spn=51 kg=304 iterations=1000 ns_per_schedule=560788.103000 checksum=1921.2092422813114 verify=skipped
+cpu=1 pair=1 mode=candidate h=608 width=298 spn=50 kg=304 iterations=1000 ns_per_schedule=546425.912000 checksum=1819.9739251967176 verify=skipped
+cpu=1 pair=1 mode=baseline h=608 width=298 spn=50 kg=304 iterations=1000 ns_per_schedule=738263.929999 checksum=1819.9739251967176 verify=skipped
+cpu=1 pair=2 mode=baseline h=608 width=298 spn=50 kg=304 iterations=1000 ns_per_schedule=759061.798000 checksum=1819.9739251967176 verify=skipped
+cpu=1 pair=2 mode=candidate h=608 width=298 spn=50 kg=304 iterations=1000 ns_per_schedule=659085.865001 checksum=1819.9739251967176 verify=skipped
+cpu=1 pair=3 mode=candidate h=608 width=298 spn=50 kg=304 iterations=1000 ns_per_schedule=589228.729999 checksum=1819.9739251967176 verify=skipped
+cpu=1 pair=3 mode=baseline h=608 width=298 spn=50 kg=304 iterations=1000 ns_per_schedule=698988.308000 checksum=1819.9739251967176 verify=skipped
+cpu=1 pair=4 mode=baseline h=608 width=298 spn=50 kg=304 iterations=1000 ns_per_schedule=790402.635000 checksum=1819.9739251967176 verify=skipped
+cpu=1 pair=4 mode=candidate h=608 width=298 spn=50 kg=304 iterations=1000 ns_per_schedule=656154.640999 checksum=1819.9739251967176 verify=skipped
+cpu=1 pair=5 mode=candidate h=608 width=298 spn=50 kg=304 iterations=1000 ns_per_schedule=596081.296000 checksum=1819.9739251967176 verify=skipped
+cpu=1 pair=5 mode=baseline h=608 width=298 spn=50 kg=304 iterations=1000 ns_per_schedule=794856.134000 checksum=1819.9739251967176 verify=skipped
+cpu=1 pair=6 mode=baseline h=608 width=298 spn=50 kg=304 iterations=1000 ns_per_schedule=790854.876001 checksum=1819.9739251967176 verify=skipped
+cpu=1 pair=6 mode=candidate h=608 width=298 spn=50 kg=304 iterations=1000 ns_per_schedule=574473.802000 checksum=1819.9739251967176 verify=skipped
+cpu=1 pair=1 mode=candidate h=650 width=330 spn=55 kg=325 iterations=1000 ns_per_schedule=692849.497001 checksum=1209.8095988924169 verify=skipped
+cpu=1 pair=1 mode=baseline h=650 width=330 spn=55 kg=325 iterations=1000 ns_per_schedule=1135985.863000 checksum=1209.8095988924169 verify=skipped
+cpu=1 pair=2 mode=baseline h=650 width=330 spn=55 kg=325 iterations=1000 ns_per_schedule=1038997.568000 checksum=1209.8095988924169 verify=skipped
+cpu=1 pair=2 mode=candidate h=650 width=330 spn=55 kg=325 iterations=1000 ns_per_schedule=824525.397999 checksum=1209.8095988924169 verify=skipped
+cpu=1 pair=3 mode=candidate h=650 width=330 spn=55 kg=325 iterations=1000 ns_per_schedule=687421.589000 checksum=1209.8095988924169 verify=skipped
+cpu=1 pair=3 mode=baseline h=650 width=330 spn=55 kg=325 iterations=1000 ns_per_schedule=984674.378000 checksum=1209.8095988924169 verify=skipped
+cpu=1 pair=4 mode=baseline h=650 width=330 spn=55 kg=325 iterations=1000 ns_per_schedule=842380.839000 checksum=1209.8095988924169 verify=skipped
+cpu=1 pair=4 mode=candidate h=650 width=330 spn=55 kg=325 iterations=1000 ns_per_schedule=652316.650000 checksum=1209.8095988924169 verify=skipped
+cpu=1 pair=5 mode=candidate h=650 width=330 spn=55 kg=325 iterations=1000 ns_per_schedule=685935.488999 checksum=1209.8095988924169 verify=skipped
+cpu=1 pair=5 mode=baseline h=650 width=330 spn=55 kg=325 iterations=1000 ns_per_schedule=981657.307000 checksum=1209.8095988924169 verify=skipped
+cpu=1 pair=6 mode=baseline h=650 width=330 spn=55 kg=325 iterations=1000 ns_per_schedule=983754.613000 checksum=1209.8095988924169 verify=skipped
+cpu=1 pair=6 mode=candidate h=650 width=330 spn=55 kg=325 iterations=1000 ns_per_schedule=696720.259000 checksum=1209.8095988924169 verify=skipped
+cpu=1 pair=1 mode=candidate h=650 width=310 spn=52 kg=325 iterations=1000 ns_per_schedule=630980.737000 checksum=701.5998379293145 verify=skipped
+cpu=1 pair=1 mode=baseline h=650 width=310 spn=52 kg=325 iterations=1000 ns_per_schedule=772433.984000 checksum=701.5998379293145 verify=skipped
+cpu=1 pair=2 mode=baseline h=650 width=310 spn=52 kg=325 iterations=1000 ns_per_schedule=796044.370000 checksum=701.5998379293145 verify=skipped
+cpu=1 pair=2 mode=candidate h=650 width=310 spn=52 kg=325 iterations=1000 ns_per_schedule=635547.880000 checksum=701.5998379293145 verify=skipped
+cpu=1 pair=3 mode=candidate h=650 width=310 spn=52 kg=325 iterations=1000 ns_per_schedule=957167.941000 checksum=701.5998379293145 verify=skipped
+cpu=1 pair=3 mode=baseline h=650 width=310 spn=52 kg=325 iterations=1000 ns_per_schedule=762806.337000 checksum=701.5998379293145 verify=skipped
+cpu=1 pair=4 mode=baseline h=650 width=310 spn=52 kg=325 iterations=1000 ns_per_schedule=744014.694000 checksum=701.5998379293145 verify=skipped
+cpu=1 pair=4 mode=candidate h=650 width=310 spn=52 kg=325 iterations=1000 ns_per_schedule=595284.683000 checksum=701.5998379293145 verify=skipped
+cpu=1 pair=5 mode=candidate h=650 width=310 spn=52 kg=325 iterations=1000 ns_per_schedule=606300.345999 checksum=701.5998379293145 verify=skipped
+cpu=1 pair=5 mode=baseline h=650 width=310 spn=52 kg=325 iterations=1000 ns_per_schedule=809813.233000 checksum=701.5998379293145 verify=skipped
+cpu=1 pair=6 mode=baseline h=650 width=310 spn=52 kg=325 iterations=1000 ns_per_schedule=779639.842001 checksum=701.5998379293145 verify=skipped
+cpu=1 pair=6 mode=candidate h=650 width=310 spn=52 kg=325 iterations=1000 ns_per_schedule=631529.489000 checksum=701.5998379293145 verify=skipped
+cpu=2 pair=1 mode=candidate h=608 width=306 spn=51 kg=304 iterations=1000 ns_per_schedule=602869.693999 checksum=1921.2092422813114 verify=skipped
+cpu=2 pair=1 mode=baseline h=608 width=306 spn=51 kg=304 iterations=1000 ns_per_schedule=854782.488000 checksum=1921.2092422813114 verify=skipped
+cpu=2 pair=2 mode=baseline h=608 width=306 spn=51 kg=304 iterations=1000 ns_per_schedule=678268.956000 checksum=1921.2092422813114 verify=skipped
+cpu=2 pair=2 mode=candidate h=608 width=306 spn=51 kg=304 iterations=1000 ns_per_schedule=547743.951000 checksum=1921.2092422813114 verify=skipped
+cpu=2 pair=3 mode=candidate h=608 width=306 spn=51 kg=304 iterations=1000 ns_per_schedule=571199.730000 checksum=1921.2092422813114 verify=skipped
+cpu=2 pair=3 mode=baseline h=608 width=306 spn=51 kg=304 iterations=1000 ns_per_schedule=696350.058000 checksum=1921.2092422813114 verify=skipped
+cpu=2 pair=4 mode=baseline h=608 width=306 spn=51 kg=304 iterations=1000 ns_per_schedule=707625.519000 checksum=1921.2092422813114 verify=skipped
+cpu=2 pair=4 mode=candidate h=608 width=306 spn=51 kg=304 iterations=1000 ns_per_schedule=576792.336000 checksum=1921.2092422813114 verify=skipped
+cpu=2 pair=5 mode=candidate h=608 width=306 spn=51 kg=304 iterations=1000 ns_per_schedule=593607.842000 checksum=1921.2092422813114 verify=skipped
+cpu=2 pair=5 mode=baseline h=608 width=306 spn=51 kg=304 iterations=1000 ns_per_schedule=801936.400000 checksum=1921.2092422813114 verify=skipped
+cpu=2 pair=6 mode=baseline h=608 width=306 spn=51 kg=304 iterations=1000 ns_per_schedule=949605.313001 checksum=1921.2092422813114 verify=skipped
+cpu=2 pair=6 mode=candidate h=608 width=306 spn=51 kg=304 iterations=1000 ns_per_schedule=561273.105000 checksum=1921.2092422813114 verify=skipped
+cpu=2 pair=1 mode=candidate h=608 width=298 spn=50 kg=304 iterations=1000 ns_per_schedule=762023.361000 checksum=1819.9739251967176 verify=skipped
+cpu=2 pair=1 mode=baseline h=608 width=298 spn=50 kg=304 iterations=1000 ns_per_schedule=796944.839000 checksum=1819.9739251967176 verify=skipped
+cpu=2 pair=2 mode=baseline h=608 width=298 spn=50 kg=304 iterations=1000 ns_per_schedule=660019.372001 checksum=1819.9739251967176 verify=skipped
+cpu=2 pair=2 mode=candidate h=608 width=298 spn=50 kg=304 iterations=1000 ns_per_schedule=589416.682001 checksum=1819.9739251967176 verify=skipped
+cpu=2 pair=3 mode=candidate h=608 width=298 spn=50 kg=304 iterations=1000 ns_per_schedule=536890.719000 checksum=1819.9739251967176 verify=skipped
+cpu=2 pair=3 mode=baseline h=608 width=298 spn=50 kg=304 iterations=1000 ns_per_schedule=719412.802000 checksum=1819.9739251967176 verify=skipped
+cpu=2 pair=4 mode=baseline h=608 width=298 spn=50 kg=304 iterations=1000 ns_per_schedule=723650.271000 checksum=1819.9739251967176 verify=skipped
+cpu=2 pair=4 mode=candidate h=608 width=298 spn=50 kg=304 iterations=1000 ns_per_schedule=611866.071000 checksum=1819.9739251967176 verify=skipped
+cpu=2 pair=5 mode=candidate h=608 width=298 spn=50 kg=304 iterations=1000 ns_per_schedule=677304.014001 checksum=1819.9739251967176 verify=skipped
+cpu=2 pair=5 mode=baseline h=608 width=298 spn=50 kg=304 iterations=1000 ns_per_schedule=1049692.718000 checksum=1819.9739251967176 verify=skipped
+cpu=2 pair=6 mode=baseline h=608 width=298 spn=50 kg=304 iterations=1000 ns_per_schedule=867178.973000 checksum=1819.9739251967176 verify=skipped
+cpu=2 pair=6 mode=candidate h=608 width=298 spn=50 kg=304 iterations=1000 ns_per_schedule=825477.505000 checksum=1819.9739251967176 verify=skipped
+cpu=2 pair=1 mode=candidate h=650 width=330 spn=55 kg=325 iterations=1000 ns_per_schedule=678515.210000 checksum=1209.8095988924169 verify=skipped
+cpu=2 pair=1 mode=baseline h=650 width=330 spn=55 kg=325 iterations=1000 ns_per_schedule=836863.358000 checksum=1209.8095988924169 verify=skipped
+cpu=2 pair=2 mode=baseline h=650 width=330 spn=55 kg=325 iterations=1000 ns_per_schedule=908851.567000 checksum=1209.8095988924169 verify=skipped
+cpu=2 pair=2 mode=candidate h=650 width=330 spn=55 kg=325 iterations=1000 ns_per_schedule=694934.481000 checksum=1209.8095988924169 verify=skipped
+cpu=2 pair=3 mode=candidate h=650 width=330 spn=55 kg=325 iterations=1000 ns_per_schedule=720918.926000 checksum=1209.8095988924169 verify=skipped
+cpu=2 pair=3 mode=baseline h=650 width=330 spn=55 kg=325 iterations=1000 ns_per_schedule=1125026.215999 checksum=1209.8095988924169 verify=skipped
+cpu=2 pair=4 mode=baseline h=650 width=330 spn=55 kg=325 iterations=1000 ns_per_schedule=1219409.901000 checksum=1209.8095988924169 verify=skipped
+cpu=2 pair=4 mode=candidate h=650 width=330 spn=55 kg=325 iterations=1000 ns_per_schedule=718354.610000 checksum=1209.8095988924169 verify=skipped
+cpu=2 pair=5 mode=candidate h=650 width=330 spn=55 kg=325 iterations=1000 ns_per_schedule=864084.656000 checksum=1209.8095988924169 verify=skipped
+cpu=2 pair=5 mode=baseline h=650 width=330 spn=55 kg=325 iterations=1000 ns_per_schedule=810683.998000 checksum=1209.8095988924169 verify=skipped
+cpu=2 pair=6 mode=baseline h=650 width=330 spn=55 kg=325 iterations=1000 ns_per_schedule=798270.495000 checksum=1209.8095988924169 verify=skipped
+cpu=2 pair=6 mode=candidate h=650 width=330 spn=55 kg=325 iterations=1000 ns_per_schedule=670415.455999 checksum=1209.8095988924169 verify=skipped
+cpu=2 pair=1 mode=candidate h=650 width=310 spn=52 kg=325 iterations=1000 ns_per_schedule=664118.381000 checksum=701.5998379293145 verify=skipped
+cpu=2 pair=1 mode=baseline h=650 width=310 spn=52 kg=325 iterations=1000 ns_per_schedule=828446.194000 checksum=701.5998379293145 verify=skipped
+cpu=2 pair=2 mode=baseline h=650 width=310 spn=52 kg=325 iterations=1000 ns_per_schedule=789633.986000 checksum=701.5998379293145 verify=skipped
+cpu=2 pair=2 mode=candidate h=650 width=310 spn=52 kg=325 iterations=1000 ns_per_schedule=709798.354999 checksum=701.5998379293145 verify=skipped
+cpu=2 pair=3 mode=candidate h=650 width=310 spn=52 kg=325 iterations=1000 ns_per_schedule=595351.199000 checksum=701.5998379293145 verify=skipped
+cpu=2 pair=3 mode=baseline h=650 width=310 spn=52 kg=325 iterations=1000 ns_per_schedule=763033.685001 checksum=701.5998379293145 verify=skipped
+cpu=2 pair=4 mode=baseline h=650 width=310 spn=52 kg=325 iterations=1000 ns_per_schedule=751912.347000 checksum=701.5998379293145 verify=skipped
+cpu=2 pair=4 mode=candidate h=650 width=310 spn=52 kg=325 iterations=1000 ns_per_schedule=615372.508000 checksum=701.5998379293145 verify=skipped
+cpu=2 pair=5 mode=candidate h=650 width=310 spn=52 kg=325 iterations=1000 ns_per_schedule=609528.556000 checksum=701.5998379293145 verify=skipped
+cpu=2 pair=5 mode=baseline h=650 width=310 spn=52 kg=325 iterations=1000 ns_per_schedule=793871.279000 checksum=701.5998379293145 verify=skipped
+cpu=2 pair=6 mode=baseline h=650 width=310 spn=52 kg=325 iterations=1000 ns_per_schedule=789883.551000 checksum=701.5998379293145 verify=skipped
+cpu=2 pair=6 mode=candidate h=650 width=310 spn=52 kg=325 iterations=1000 ns_per_schedule=624510.262001 checksum=701.5998379293145 verify=skipped
+
+# aggregate speedup=(baseline/candidate-1)*100
+# 0/608/298 wins=5/6 median=27.406% worst=-15.073% best=48.215%
+# 0/608/306 wins=5/6 median=26.167% worst=-14.909% best=32.991%
+# 0/650/310 wins=6/6 median=26.511% worst=23.852% best=52.02%
+# 0/650/330 wins=5/6 median=22.049% worst=-0.748% best=33.636%
+# 1/608/298 wins=6/6 median=26.903% worst=15.169% best=37.666%
+# 1/608/306 wins=5/6 median=24.156% worst=-5.897% best=31.414%
+# 1/650/310 wins=5/6 median=24.219% worst=-20.306% best=33.566%
+# 1/650/330 wins=6/6 median=42.155% worst=26.012% best=63.959%
+# 2/608/298 wins=6/6 median=15.124% worst=4.583% best=54.981%
+# 2/608/306 wins=6/6 median=29.462% worst=21.91% best=69.188%
+# 2/650/310 wins=6/6 median=25.612% worst=11.248% best=30.243%
+# 2/650/330 wins=5/6 median=27.06% worst=-6.18% best=69.75%
+
