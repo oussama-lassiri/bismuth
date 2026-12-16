@@ -17,7 +17,7 @@ Expect higher runtime. This measures the CPU table stage alone.
 Follow PILOT_3_1.md for modules, vendor ABI, the on-site data layout and
 how to review the output. Use a new directory per Slurm submission or
 wait until the build in that directory has completed before submitting
-another job. Do not mix compiler versions or hardware across repeats.
+another job. Do not mix compiler versions or hardware across repeats. The reviewer requires the exact recorded Rust 1.100.1 build identity, including commit and LLVM version.
 Use the default build for native LP64 libraries. The staging option
 --scipy-lp64 is only for a separately identified scipy_ symbol ABI.
 No runtime is supplied. Inspect SHA256SUMS before use.
@@ -67,6 +67,16 @@ self-reported digests or error CSVs as raw-output proof.
 A quick check, a shared timing window, unknown throttling, missing local
 evidence or different leaders leaves the comparison open. A nonzero exit
 means at least one result failed or evidence was incomplete.
+Every staged library also embeds the SHA-256 identity of the exact source
+tree that produced it. Before compilation, `build.sh` verifies
+`BUILD_SOURCES.sha256` over all 117 staged Rust sources after identity
+injection; the reviewer pins that manifest's digest. Each timed `RESULT` line
+reports the identity read from the linked library, and `metadata.json` pins
+the five expected source trees. The reviewer rejects changed staged sources,
+a renamed or copied executable, or an embedded identity that does not match
+its engine. Older returns without both attestations remain reviewable for
+diagnostics but are deliberately unresolved.
+
 The pilot always records observations before the numerical verdict.
 Never send raw matrices. Review local site and data permissions before
 sharing even the return directory. The supplied case label records only
