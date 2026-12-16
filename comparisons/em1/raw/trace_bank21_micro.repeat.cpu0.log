@@ -1,0 +1,93 @@
+CORRECT k=1 beta=0
+TRIPLE_CORRECT k=1 beta=0
+CORRECT k=1 beta=1
+TRIPLE_CORRECT k=1 beta=1
+CORRECT k=383 beta=0
+TRIPLE_CORRECT k=383 beta=0
+CORRECT k=383 beta=1
+TRIPLE_CORRECT k=383 beta=1
+CORRECT k=384 beta=0
+TRIPLE_CORRECT k=384 beta=0
+CORRECT k=384 beta=1
+TRIPLE_CORRECT k=384 beta=1
+CORRECT k=385 beta=0
+TRIPLE_CORRECT k=385 beta=0
+CORRECT k=385 beta=1
+TRIPLE_CORRECT k=385 beta=1
+PAIR beta=0 trial=0 order=old-first old_ns=12005.505 fused_ns=4101.476 delta_pct=65.836704
+PAIR beta=0 trial=1 order=fused-first old_ns=10006.885 fused_ns=4601.192 delta_pct=54.019735
+PAIR beta=0 trial=2 order=old-first old_ns=8494.158 fused_ns=3121.841 delta_pct=63.247205
+PAIR beta=0 trial=3 order=fused-first old_ns=8086.069 fused_ns=3833.627 delta_pct=52.589725
+PAIR beta=0 trial=4 order=old-first old_ns=7805.895 fused_ns=2487.042 delta_pct=68.138921
+PAIR beta=0 trial=5 order=fused-first old_ns=8570.460 fused_ns=3186.067 delta_pct=62.825023
+PAIR beta=0 trial=6 order=old-first old_ns=7230.417 fused_ns=3102.067 delta_pct=57.096976
+PAIR beta=0 trial=7 order=fused-first old_ns=9565.381 fused_ns=2437.886 delta_pct=74.513449
+PAIR beta=0 trial=8 order=old-first old_ns=8030.741 fused_ns=3834.628 delta_pct=52.250635
+PAIR beta=0 trial=9 order=fused-first old_ns=7529.094 fused_ns=4137.782 delta_pct=45.042770
+PAIR beta=0 trial=10 order=old-first old_ns=7914.894 fused_ns=3761.934 delta_pct=52.470194
+PAIR beta=0 trial=11 order=fused-first old_ns=7901.792 fused_ns=3765.498 delta_pct=52.346272
+PAIR beta=1 trial=0 order=old-first old_ns=7245.638 fused_ns=4803.325 delta_pct=33.707364
+PAIR beta=1 trial=1 order=fused-first old_ns=8128.959 fused_ns=4583.259 delta_pct=43.618136
+PAIR beta=1 trial=2 order=old-first old_ns=7198.714 fused_ns=2694.985 delta_pct=62.562961
+PAIR beta=1 trial=3 order=fused-first old_ns=6337.841 fused_ns=2335.040 delta_pct=63.157163
+PAIR beta=1 trial=4 order=old-first old_ns=7547.299 fused_ns=3086.772 delta_pct=59.100966
+PAIR beta=1 trial=5 order=fused-first old_ns=8663.975 fused_ns=2471.867 delta_pct=71.469596
+PAIR beta=1 trial=6 order=old-first old_ns=10834.487 fused_ns=4051.099 delta_pct=62.609221
+PAIR beta=1 trial=7 order=fused-first old_ns=8305.234 fused_ns=3259.911 delta_pct=60.748714
+PAIR beta=1 trial=8 order=old-first old_ns=12998.736 fused_ns=6464.030 delta_pct=50.271857
+PAIR beta=1 trial=9 order=fused-first old_ns=9357.000 fused_ns=3655.807 delta_pct=60.929705
+PAIR beta=1 trial=10 order=old-first old_ns=8966.966 fused_ns=4494.129 delta_pct=49.881273
+PAIR beta=1 trial=11 order=fused-first old_ns=7479.527 fused_ns=3905.285 delta_pct=47.787002
+TRIPLE_CORRECT k=384 beta=0
+TRIPLE_PAIR beta=0 trial=0 order=current-first current_ns=5266.402 triple_ns=3317.688 delta_pct=37.002745
+TRIPLE_PAIR beta=0 trial=1 order=triple-first current_ns=5465.191 triple_ns=2799.036 delta_pct=48.784298
+TRIPLE_PAIR beta=0 trial=2 order=current-first current_ns=9081.032 triple_ns=4671.939 delta_pct=48.552774
+TRIPLE_PAIR beta=0 trial=3 order=triple-first current_ns=6965.729 triple_ns=4093.723 delta_pct=41.230515
+TRIPLE_PAIR beta=0 trial=4 order=current-first current_ns=6376.334 triple_ns=4925.622 delta_pct=22.751499
+TRIPLE_PAIR beta=0 trial=5 order=triple-first current_ns=6797.099 triple_ns=4321.726 delta_pct=36.418075
+TRIPLE_PAIR beta=0 trial=6 order=current-first current_ns=6644.831 triple_ns=4079.594 delta_pct=38.605004
+TRIPLE_PAIR beta=0 trial=7 order=triple-first current_ns=6378.149 triple_ns=4098.950 delta_pct=35.734496
+TRIPLE_PAIR beta=0 trial=8 order=current-first current_ns=6240.475 triple_ns=4481.037 delta_pct=28.193965
+TRIPLE_PAIR beta=0 trial=9 order=triple-first current_ns=6253.246 triple_ns=4229.058 delta_pct=32.370205
+TRIPLE_PAIR beta=0 trial=10 order=current-first current_ns=6553.915 triple_ns=3818.083 delta_pct=41.743477
+TRIPLE_PAIR beta=0 trial=11 order=triple-first current_ns=6300.176 triple_ns=4213.832 delta_pct=33.115643
+TRIPLE_CORRECT k=384 beta=1
+TRIPLE_PAIR beta=1 trial=0 order=current-first current_ns=6678.715 triple_ns=4726.661 delta_pct=29.227984
+TRIPLE_PAIR beta=1 trial=1 order=triple-first current_ns=4987.053 triple_ns=4581.674 delta_pct=8.128642
+TRIPLE_PAIR beta=1 trial=2 order=current-first current_ns=5434.312 triple_ns=3222.482 delta_pct=40.701183
+TRIPLE_PAIR beta=1 trial=3 order=triple-first current_ns=6916.797 triple_ns=4962.091 delta_pct=28.260270
+TRIPLE_PAIR beta=1 trial=4 order=current-first current_ns=5283.620 triple_ns=4543.500 delta_pct=14.007826
+TRIPLE_PAIR beta=1 trial=5 order=triple-first current_ns=6507.296 triple_ns=3633.586 delta_pct=44.161348
+TRIPLE_PAIR beta=1 trial=6 order=current-first current_ns=6616.813 triple_ns=5089.041 delta_pct=23.089243
+TRIPLE_PAIR beta=1 trial=7 order=triple-first current_ns=7306.893 triple_ns=4201.690 delta_pct=42.496901
+TRIPLE_PAIR beta=1 trial=8 order=current-first current_ns=7060.413 triple_ns=4142.262 delta_pct=41.331174
+TRIPLE_PAIR beta=1 trial=9 order=triple-first current_ns=5193.013 triple_ns=3641.207 delta_pct=29.882571
+TRIPLE_PAIR beta=1 trial=10 order=current-first current_ns=5729.833 triple_ns=3720.585 delta_pct=35.066434
+TRIPLE_PAIR beta=1 trial=11 order=triple-first current_ns=5598.695 triple_ns=4434.456 delta_pct=20.794831
+BANK21_CORRECT beta=0 outputs=1728
+BANK21_PAIR beta=0 trial=0 order=current-first current_ns=58621.206 triple_ns=46874.714 delta_pct=20.037958
+BANK21_PAIR beta=0 trial=1 order=triple-first current_ns=88982.418 triple_ns=45841.137 delta_pct=48.482928
+BANK21_PAIR beta=0 trial=2 order=current-first current_ns=74110.157 triple_ns=55093.058 delta_pct=25.660585
+BANK21_PAIR beta=0 trial=3 order=triple-first current_ns=72850.497 triple_ns=45437.810 delta_pct=37.628688
+BANK21_PAIR beta=0 trial=4 order=current-first current_ns=71243.281 triple_ns=45159.112 delta_pct=36.612813
+BANK21_PAIR beta=0 trial=5 order=triple-first current_ns=76228.680 triple_ns=42441.071 delta_pct=44.324012
+BANK21_PAIR beta=0 trial=6 order=current-first current_ns=72652.998 triple_ns=43683.218 delta_pct=39.874169
+BANK21_PAIR beta=0 trial=7 order=triple-first current_ns=74073.991 triple_ns=45394.891 delta_pct=38.716828
+BANK21_PAIR beta=0 trial=8 order=current-first current_ns=77400.832 triple_ns=50878.432 delta_pct=34.266298
+BANK21_PAIR beta=0 trial=9 order=triple-first current_ns=79905.931 triple_ns=44893.194 delta_pct=43.817445
+BANK21_PAIR beta=0 trial=10 order=current-first current_ns=65504.089 triple_ns=29188.776 delta_pct=55.439764
+BANK21_PAIR beta=0 trial=11 order=triple-first current_ns=63095.944 triple_ns=40713.087 delta_pct=35.474319
+BANK21_CORRECT beta=1 outputs=1728
+BANK21_PAIR beta=1 trial=0 order=current-first current_ns=72490.340 triple_ns=43596.054 delta_pct=39.859500
+BANK21_PAIR beta=1 trial=1 order=triple-first current_ns=66982.320 triple_ns=38570.117 delta_pct=42.417466
+BANK21_PAIR beta=1 trial=2 order=current-first current_ns=67858.059 triple_ns=39263.985 delta_pct=42.138066
+BANK21_PAIR beta=1 trial=3 order=triple-first current_ns=72306.621 triple_ns=31221.014 delta_pct=56.821362
+BANK21_PAIR beta=1 trial=4 order=current-first current_ns=64708.910 triple_ns=37411.651 delta_pct=42.184698
+BANK21_PAIR beta=1 trial=5 order=triple-first current_ns=50510.053 triple_ns=33211.507 delta_pct=34.247731
+BANK21_PAIR beta=1 trial=6 order=current-first current_ns=60446.206 triple_ns=39050.686 delta_pct=35.395968
+BANK21_PAIR beta=1 trial=7 order=triple-first current_ns=67401.317 triple_ns=33391.651 delta_pct=50.458458
+BANK21_PAIR beta=1 trial=8 order=current-first current_ns=59537.674 triple_ns=37362.746 delta_pct=37.245203
+BANK21_PAIR beta=1 trial=9 order=triple-first current_ns=56797.723 triple_ns=39603.836 delta_pct=30.272140
+BANK21_PAIR beta=1 trial=10 order=current-first current_ns=60620.162 triple_ns=42126.892 delta_pct=30.506798
+BANK21_PAIR beta=1 trial=11 order=triple-first current_ns=79101.900 triple_ns=35827.356 delta_pct=54.707338
+SINK 691186.57213129848
