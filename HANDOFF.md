@@ -173,21 +173,20 @@ reproduction with the same trailing enum comma failed under C89 and passed
 after marking only the MPI include directory as a system path. The full ms4
 build linked with -Werror retained. The corrected build and paired CPU scripts
 are in `~/.t3/scratch/bismuth-coordinator/persistent/pleiades-mpi-fix/`.
-On fugg2, retry 23635897 in `~/bi-rivals.iGFcScNE` passed the openQCD ms4
-executable check and reached QUDA configuration (Eigen, 36 s on wn21250).
-No QUDA build result yet. Separate Bismuth reuse job 23635894 was still
-queued. Do not resubmit either job.
+On fugg2 in `~/bi-rivals.iGFcScNE`, build retry 23635897 and CPU job 23635940
+left the queue. A100 comparison 23635959 moved from Dependency to Priority;
+both prerequisites appear successful, pending accounting and log confirmation.
+Separate Bismuth reuse job 23635894 was also waiting on Priority. Do not resubmit.
 
-1. CPU check 23635940 was submitted and last reported pending (Resources).
-   All three input checksums passed. Do not resubmit. This uses a separate copy of the solver
+1. CPU check 23635940 ran on wn21250. All three input checksums passed.
+   Read `paired-23635940.log` for openQCD seconds per source vs Bismuth
+   milliseconds per RHS for each mass. This uses a separate copy of the solver
    that additionally exports eta before timing, plus a Rust driver from
    d10eafb. Validate 16 source/solution pairs for each mass. Preserve
    `pair.*/{charm,light}/prop` and the generated gauge.
-2. Use `~/.t3/scratch/bismuth-coordinator/persistent/pleiades-23635940/queue-gpu.txt`
-   instead of `paired-gpu.txt` for these job IDs. This waits for both successful
-   jobs, checks "PAIRED CHECK PASS" and "BUILD PASS" and records the new ID
-   in `gpu.id` on submission. Six mock scheduler cases passed locally.
-   No A100 comparison submission confirmed yet.
+2. Job 23635959 uses `~/.t3/scratch/bismuth-coordinator/persistent/pleiades-23635940/queue-gpu.txt`.
+   It checks "PAIRED CHECK PASS" and "BUILD PASS" before running.
+   Read `quda-paired-23635959.log` when available.
    It builds against that exact QUDA test target. Same generated gauge, link
    directions, temporal boundary, source numbers, masses and clover coefficient.
    Before setup, QUDA applies the full operator to the first openQCD solution.
