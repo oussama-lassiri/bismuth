@@ -1747,7 +1747,7 @@ test-scope changes only; no rival timing or ranking changed.
 ## 16 December 2026 · Fresh fixed-chunk Dirac replay
 
 [Raw fresh-process evidence](em1/DIRAC_CHUNK_FRESH_20261216.md), blob
-`ee0f766aa3c029c2627b9b11ddb711dc11637658`, compares the exact #22 and
+`4293909f87448b22fda376e46f80829669b6dced`, compares the exact #22 and
 #23 Dirac binaries on six pinned CPUs. Two reversed-order process pairs at each
 size reproduced identical iterations, independent full residuals and solution
 checksums between builds. #23 cleared the 3% paired-win gate in both orders at
@@ -1774,7 +1774,9 @@ changed sign (+10.488%/-3.351%), two CPUs lost both pairs
 (-5.004%/-23.225%), and four CPUs produced +22.509%/+0.142%, with one pair
 below gate. Iterations, residuals and checksums stayed identical. Absolute
 scaling was non-monotonic on this shared host, so this is rejection evidence,
-not a thread-scaling score.
+not a thread-scaling score. At 512 the exact #27 source predicts 256-site
+chunks for one/two workers and 128-site chunks for four/six, directly targeting
+the exposed budget dependence; it remains uncompiled and unmeasured.
 
 The host exposed no usable temperature or throttle counters. None of these
 fresh timings is an accepted hardware result. They support preserving #23's
