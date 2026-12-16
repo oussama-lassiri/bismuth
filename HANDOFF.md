@@ -5,6 +5,24 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-16 · CPU259 is a candidate; do not replace the default solver
+
+Source ccfaf30, branch rsi-cpu-two-grid-259. BENCHLOG rows 256–259.
+See src/dirac/shared/README.md. Shared four-spin solves can use a
+reusable smaller problem for Light. The added setup slows short Charm
+runs. Only select a method after checking the actual workload.
+
+Evidence and installer: ~/.t3/scratch/bismuth-coordinator/persistent/cpu259/
+(RESULTS.md, comparisons.csv, validation.tar.gz, pleiades-cpu259.tar.gz,
+RUN-WINDOWS.txt). The kit uses the existing generated field and pinned
+openQCD archive. Its four CPU job tags avoid duplicate submissions.
+No direct PLEIADES connection here. Never infer a cluster result from the
+local CPU, an unfinished job or a test of the previous solver. Use the
+printed status command. Compare setup-inclusive results; for promotion
+also require matched written output, independently verified residuals,
+held-out fields, multiple allocations and the remaining project checks.
+Do not rerun CPU251, CPU255 or CPU256 to test this source revision.
+
 ## 2026-12-16 · CPU251 finished on PLEIADES — no repeat submission
 
 BENCHLOG 255 supersedes the earlier CPU gap. Jobs 23636300–302 passed.

@@ -4442,6 +4442,147 @@ Every ranked answer had to pass the original full equation at 1e-10.
   clean timings, the winning totals and ratios, and four pilot summaries
   checked. No new library code or gate claim.
 
+### Row 256 — PLEIADES two-team placement control (not the new shared solver)
+
+16 December 2026. Job 23636528, wn21250, 11:36, COMPLETED 0:0, SPLIT
+COMPLETE. Four runs of each variant, 16 inputs, same gauge as row 255.
+The two simultaneous 32-core teams remain the CPU baseline. With ordinary
+work allocation the median ms/input was **427.3283 charm, 2193.1728 light**.
+Pinning individual workers and assigning fixed site ranges inside each team
+took **451.30525 and 2209.7062**, i.e. 5.61% and 0.75% longer. Worst
+reported error 2.311e-11. No fixed-worker switch. Sum of peaks about
+13.73 GiB per pair, not a simultaneous peak. No new rival or GPU run.
+
+Separate instrumented passes, slower team in each case: for charm
+6.807 s total, 2.855 s operator, 1.855 s dot products and updates,
+2.097 s preparation, rechecks, rearranging and final verification.
+For light 33.819 s total, 19.761 s operator, 11.958 s dots and updates,
+2.099 s remaining. Even the operator alone on light exceeded row 255's
+18.341 s rival batch. Do not rank diagnostic passes. Source excerpt:
+`cpu-shared-256/logs/pleiades255.txt` under persistent coordinator scratch.
+
+### Row 257 — Shared four-spin solver, experimental branch only
+
+16 December 2026. Candidate 9140aac on rsi-shared-cpu-256, based on
+67e4557. No default dispatch, C ABI changes or runtime dependencies.
+Local patches and eight-input packing from CPU251; two joint four-spin
+least-squares solves on a short window, normalized response and late
+direction reuse across tiles. Only accept projections with predicted
+benefit. Full FP64 checks and a counted, cold BiCGStab retry on failure.
+The stream helper keeps public spin-major column order. Unsupported
+shapes and non-AVX2/FMA CPUs use the verified batch route.
+
+- The 12-sweep cap and three local steps were selected on the separate
+  small random calibration case. Pilot savings cannot be added to them.
+  Benchmark timings include solver-specific preparation, exclude common
+  file handling and extra verification, and score the slower of two
+  disjoint four-core teams. These are local i9-14900KF results only.
+- Development screen before the public multi-tile wrapper: 16×8³,
+  64 sources from spatial Laplacian modes, three rotating rounds.
+  Median seconds (batch / shared / shared + reuse): charm 0.807 / 0.801 /
+  0.829, light 5.088 / 4.682 / 4.721. History was not a net improvement
+  over sharing here. Some overlap with compilation on other cores.
+- Local full 48×24³ random inputs, one pair of runs, 16 inputs split
+  8+8, pre-wrapper engine. Charm 25.338 → 19.639 s, light 148.848 →
+  114.241 s. Largest error 7.205e-11, no fallback. Two process peak
+  sums 13.73 GiB baseline vs 17.40 and 21.20 GiB. One tile per team,
+  so this did not test cross-tile benefits. Some overlap with other
+  checks. Not a PLEIADES or openQCD speed result.
+- Final ticket: 95 core release tests passed. Forced-no-AVX2 dispatch
+  tests passed in a scratch copy (not a physical non-AVX CPU). CPU256
+  comparison rehearsal on 32 smoothed synthetic spin sources per mass
+  verified both Bismuth and openQCD results. Local 1,024 Charm inputs
+  checked, 8.994e-11 maximum, no fallback or accepted history.
+- **Completed rerun on 9140aac.** Rust 1.88, eight CPUs (24–31), 1,024
+  Light inputs on the same small 16×8³ field. Verified each unscaled
+  answer at 1e-10. Worst relative error 8.985457e-11, no fallback.
+  Accepted 242 of 738 history projections. The solve took 69.559401 s;
+  release compilation overlapped on other cores. This is a correctness
+  run, not a speed comparison. Input hashes matched before/after.
+- Frozen release gate PASS (2925/2925 cumulative vs main, explicit
+  architecture budget). All 116 tests passed, including six shared-solver
+  tests. Six frozen files unchanged, OpenBLAS linkage verified, 25 kernels
+  with zero spills. Load at benchmark start 7.91/7.70/4.86. Local 2048³
+  f64/f32 GFLOP/s: 85.48/173.40 at 1T, 846.00/1770.88 on 24 cores.
+  All eight changed Rust files passed ticket formatting vs astra-interim.
+  The separate cumulative format check previously flagged inherited
+  bench_dirac.rs lines; it is not a pass. No Complexity Tax approval,
+  merge, default change or speed claim against openQCD.
+- Evidence: `~/.t3/scratch/bismuth-coordinator/persistent/cpu-shared-256/finish.aDAzwhTx/`
+  (light.log, release.log, test.log, inputs.sha256 and verified.txt).
+
+### Row 258 — PLEIADES CPU256 partial Light results, not a finished comparison
+
+16 December 2026. Job 23636566, 32 smoothed synthetic inputs, two CPU
+teams. Excerpt supplied by the operator, not the complete log. Seconds
+including method-specific setup, first two rounds where provided:
+
+| Method | Round 0 | Round 1 |
+|---|---:|---:|
+| Bismuth batch | 74.198 | — |
+| Bismuth shared4 | 90.049 | 88.625 |
+| Bismuth learn4 | 63.516 | 86.339 |
+| openQCD SAP | 40.106 | 40.018 |
+| openQCD deflated | 38.939 | — |
+
+The deflated total includes 10.352 s of setup and 32 × 0.893352 s of
+solving. Do not compare seconds per input to batch totals. Both shared
+variants reported 34 steps per team, 378 and 372 sweeps respectively.
+In round 0 shared4 local work alone took 70.045 vs 47.726 s between
+teams, although their counts were almost equal. Learn4 had four uses
+in each round, no retries, but did not reproduce its first time.
+No attribution of the time difference to learning or to a particular
+memory cause. Neither Charm nor a final Light median was in the excerpt.
+This predates the new two-level solver.
+
+### Row 259 — Two-level CPU solver ccfaf30 (candidate, 16 December 2026)
+
+Experimental branch rsi-cpu-two-grid-259. Compress the long-range error
+on each patch into a smaller equation, process eight right-hand sides
+together, then repair locally. Reuse setup only for an unchanged operator.
+The default solver and C/Fortran routes do not change. Compare total
+method-specific setup + verified solving, not just iteration counts.
+
+- Eight local i9-14900KF CPU cores per program. 16×8³ calibration, 32
+  inputs, three rounds: shared → grid12 median seconds 2.408 → 1.724
+  Light, 1.133 → 1.205 at κ=0.13270, 0.456 → 0.840 Charm. The new
+  approach is not a general speedup. It stays opt-in.
+- Local held-out seeds 25901/2/3: 32 inputs from eight spatial modes
+  and four spins, five alternating pairs per mass per field. Median
+  paired time saved per field was 31.2–32.8% Light (grid12 vs openQCD
+  2.4.3 deflated), 24.5–25.0% at κ=0.13270 and 19.2–24.7% Charm
+  (older shared vs SAP3). All 45 pairs checked after file output,
+  worst 9.741e-11, no Bismuth fallback. One machine, not two nodes.
+- 800 inputs on the small calibration field, one delivered pair each,
+  grid12 vs deflated: Light 36.621 vs 41.514 s, κ=0.13270 24.370 vs
+  34.161 s. Separate runs overlapped on other cores. Inputs generated,
+  c_sw=1.769, not a physical ensemble. No inference about a 30-day job.
+- One separate **local** 48×24³ Light pair, same 32 smoothed synthetic
+  inputs, eight cores each: grid12 226.354 s vs deflated 287.977 s, including
+  22.281 vs 83.343 s setup. Process wall 234.649 vs 293.538 s.
+  OpenQCD independently applied its own operator to all 32 delivered
+  Bismuth solutions after a header-only repair, worst relative error 8.0125e-11. This tests only
+  that comparison, not every openQCD setting or the target cluster.
+- Only 0.56 s of the 61.62 s advantage was in solving after setup.
+  Sum of peaks: 24.77 GiB Bismuth vs 7.20 GiB openQCD. Do not extrapolate
+  this lead to long streams. The timed harness used plain summation for
+  saved vector norms: 21/32 headers exceeded openQCD's import tolerance.
+  The transfer kit uses compensated summation. The re-export matched all
+  answer bytes exactly except for norm headers. The elapsed time above
+  predates the file-writer fix. OpenQCD verified the re-export, another
+  96 small-grid answers, and rejected a deliberate spin swap.
+- Frozen gate PASS on ccfaf30, cumulative 3629/3629 vs d10eafb with
+  measured architecture cap. Load at benchmark start 8.73/9.29/6.33.
+  119 release tests, six frozen files unchanged, OpenBLAS provenance
+  verified and 25 kernels with zero spills. Local 2048³ Bismuth GFLOP/s
+  f64/f32: 85.65/174.64 at 1T, 849.02/1772.00 at 24 cores. The ticket
+  passed rustfmt. The separate cumulative architecture wrapper is NOT a
+  pass: it stops at inherited bench_dirac.rs formatting. No +3% Complexity
+  Tax approval, promotion, default change or PLEIADES result for CPU259.
+- Recheck from the persistent coordinator scratch directory cpu259:
+  python3 -B evaluate.py. Raw runs, exact settings and caveats in
+  RESULTS.md, comparisons.csv, gate.log, and the validation archive.
+
 ## Killed hypotheses
 
 - Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.
