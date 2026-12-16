@@ -1643,3 +1643,41 @@ six-CPU #23/#27 processes at
 and require the original paired-win plus 3% gates elsewhere. The original
 scientific inputs, physical thermal gate, matched oneMKL/openQCD/QUDA and
 remaining hardware/operator coverage are still open. No Em1 claim.
+
+
+## 2026-12-16 build-attestation follow-up — PR #28
+
+Status: `IMPLEMENTED_EVIDENCE_ONLY` on draft PR
+[#28](https://github.com/oussama-lassiri/bismuth/pull/28), stacked on reference-replay
+PR #26. Base is `aca8f0222f8b1b70bb68245785c86770c8704dc2` and head is
+`857e52f230ecbdeac7d582adb61b802d40831153`.
+
+The preserved executables in the earlier adaptive work directory were rejected:
+their hashes are byte-identical to the accepted PR22 executables, so their passing
+checks do not validate the adaptive source and no adaptive timing claim is
+permitted. PR #28 closes that evidence-integrity hole by pinning each staged
+source-tree SHA-256, injecting a staged-copy-only linked-library source identity,
+recording the complete identity manifest, pinning the full Rust compiler identity
+and making the reviewer fail closed on any mismatch. Older returns remain
+readable but unresolved because they lack attestation.
+
+Exact pushed blobs:
+
+- `buw.py`: `e877cbaeabd429bf5aa04abd46e81bdf1917abb3`
+- `review.py`: `409abec915108ea4e0e15263edc284be5efc2fe0`
+- `test_review.py`: `19f7dad7204fb86d4d75664f38b21152ceecbe67`
+- `BUW.md`: `2d58f07b1b4b1970de5c6093f36bde98ef7dc514`
+
+Validation: all four pushed files were fetched back and matched the locally
+validated contents exactly; Python syntax compilation passed; the reviewer
+mutation suite passed 28 rejection checks, including compiler identity,
+linked-binary/source identity and source-manifest mismatches; archived
+`bench_openblas.rs` and runner staging anchors passed. This changes no timed
+production kernel and makes no Em1 performance claim.
+
+Next acceptance step: run an independent full BUW return from PR #28, confirm
+every result row carries the expected linked source identity and then review the
+raw/reference/thermal gates. PR #27 remains source-only and must be compiled from
+its exact head before any timing. The original seven scientific matrix blocks,
+native Arm/Hopper, distributed runs and matched openQCD/QUDA hardware remain
+open evidence gaps.
