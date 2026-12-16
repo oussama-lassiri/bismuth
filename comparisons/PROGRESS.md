@@ -1543,3 +1543,29 @@ at source SHA-256
 Original seven blocks, oneMKL replay, physical-i9 thermal gate, genuine
 ensemble, matched deflated openQCD and QUDA, native Arm/Hopper, distributed
 and full-configuration evidence remain open.
+
+
+## 16 December 2026 · Raw CPU capture integrity
+
+[Draft #25](https://github.com/oussama-lassiri/bismuth/pull/25) at
+`ae811304ae1d752172e5de809380c40f54cc1b8d` is a focused follow-up to #24.
+The offline reviewer now hashes every retained
+`<round>.<engine>.bin` output in the parent job directory and requires the
+actual digest to match `results.csv`. A copied return directory without its
+raw captures is explicitly unresolved instead of being ranked from
+self-reported hashes.
+
+The exact pushed files passed all 23 structural, numerical, telemetry,
+provenance and capture-integrity mutations. A forged capture is rejected with
+`capture digest mismatch`. The saved full return exits unresolved status 2
+because its archival bundle lacks both raw captures and thermal counters. The
+two saved independent returns also exit 2 because captures and thermal
+counters are absent and their fastest eligible leaders are not stable.
+
+The existing runner already retains raw captures next to each `return/`
+directory, so a future on-site run can satisfy this check without changing the
+timed code. No numerical source, threshold, timing, output, vendor linkage or
+frozen file changed. This still does not independently recompute each error
+CSV from a retained extended-precision reference array; adding that local-only
+replay without exposing scientific data is the next evidence-integrity gap.
+The original seven blocks and all performance/hardware gates remain open.
