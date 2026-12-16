@@ -60,6 +60,91 @@ pub unsafe fn bismuth_ukr_f64_8x6(k: usize, a: *const f64, b: *const f64, c: *mu
     }
 }
 
+/// AVX-512 form of the 8x6 packed f64 kernel. Each output lane traverses K in
+/// exactly the same order as the AVX2 kernel; only the eight row lanes share a
+/// single vector register.
+/// # Safety
+/// CPU has AVX-512F+FMA; panel and destination bounds match
+/// [`bismuth_ukr_f64_8x6`].
+#[inline(never)]
+#[target_feature(enable = "avx512f,fma")]
+pub unsafe fn bismuth_ukr_f64_8x6_avx512(k: usize, a: *const f64, b: *const f64, c: *mut f64, ldc: usize, alpha: f64, beta: f64) {
+    let mut acc = [_mm512_setzero_pd(); NR];
+    let (mut ap, mut bp) = (a, b);
+    for _ in 0..k {
+        // SAFETY: the caller provides one packed 8-row A vector and six B
+        // scalars for each K step.
+        unsafe {
+            let va = _mm512_loadu_pd(ap);
+            _mm_prefetch::<_MM_HINT_T0>(ap.wrapping_add(64) as *const i8);
+            for (j, out) in acc.iter_mut().enumerate() {
+                *out = _mm512_fmadd_pd(va, _mm512_set1_pd(*bp.add(j)), *out);
+            }
+            ap = ap.add(MR);
+            bp = bp.add(NR);
+        }
+    }
+    let va = _mm512_set1_pd(alpha);
+    if beta == 0.0 {
+        for (j, out) in acc.into_iter().enumerate() {
+            // SAFETY: every destination column has eight writable doubles.
+            unsafe { _mm512_storeu_pd(c.add(j * ldc), _mm512_mul_pd(va, out)) }
+        }
+    } else {
+        let vb = _mm512_set1_pd(beta);
+        for (j, out) in acc.into_iter().enumerate() {
+            // SAFETY: every destination column has eight readable/writable doubles.
+            unsafe {
+                let cp = c.add(j * ldc);
+                let old = _mm512_loadu_pd(cp);
+                let old = if beta == 1.0 { old } else { _mm512_mul_pd(vb, old) };
+                _mm512_storeu_pd(cp, _mm512_fmadd_pd(va, out, old));
+            }
+        }
+    }
+}
+
+/// Use the wider kernel when AVX-512F is present and retain the established
+/// AVX2 arithmetic everywhere else.
+/// # Safety
+/// Panel and destination bounds match [`bismuth_ukr_f64_8x6`].
+#[inline(always)]
+pub unsafe fn bismuth_ukr_f64_8x6_auto(k: usize, a: *const f64, b: *const f64, c: *mut f64, ldc: usize, alpha: f64, beta: f64) {
+    if std::is_x86_feature_detected!("avx512f") {
+        // SAFETY: detection above proves AVX-512F; the caller provides the
+        // packed panels and destination required by both kernels.
+        unsafe { bismuth_ukr_f64_8x6_avx512(k, a, b, c, ldc, alpha, beta) }
+    } else {
+        // SAFETY: all callers already require AVX2+FMA for the packed path.
+        unsafe { bismuth_ukr_f64_8x6(k, a, b, c, ldc, alpha, beta) }
+    }
+}
+
+#[test]
+fn avx512_f64_8x6_matches_avx2_bitwise() {
+    if !std::is_x86_feature_detected!("avx512f") { return }
+    let mut state = 0x8f4d_76c2_a193_b5e7u64;
+    let mut value = || {
+        state ^= state << 13; state ^= state >> 7; state ^= state << 17;
+        (state as i64 as f64) * 2f64.powi(-63)
+    };
+    for k in [1usize, 383, 384, 385] {
+        let a: Vec<_> = (0..8*k).map(|_| value()).collect();
+        let b: Vec<_> = (0..6*k).map(|_| value()).collect();
+        for (alpha, beta) in [(1., 0.), (-0.75, 1.), (0.25, -0.5)] {
+            let seed: Vec<_> = (0..48).map(|_| value()).collect();
+            let (mut avx2, mut avx512) = (seed.clone(), seed);
+            // SAFETY: feature checks and exact panel/tile sizes satisfy both kernels.
+            unsafe {
+                bismuth_ukr_f64_8x6(k, a.as_ptr(), b.as_ptr(), avx2.as_mut_ptr(), 8, alpha, beta);
+                bismuth_ukr_f64_8x6_avx512(k, a.as_ptr(), b.as_ptr(), avx512.as_mut_ptr(), 8, alpha, beta);
+            }
+            assert!(avx2.iter().zip(&avx512).all(|(x,y)| x.to_bits() == y.to_bits()),
+                "k={k} alpha={alpha} beta={beta}");
+        }
+    }
+}
+
 /// C[0..16, 0..6] = alpha * (A_panel x B_panel) + beta * C
 /// # Safety
 /// CPU has AVX2+FMA; `a` is readable for `16*k` floats ((i, p) at `a[16*p + i]`), `b` for `6*k` ((p, j) at `b[6*p + j]`);
