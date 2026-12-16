@@ -1917,3 +1917,43 @@ Resume by building exact #29 head `8381c412...` with Rust 1.100.1, running all
 #19 checks, requiring byte-identical n=800/batch6/n=1216/n=1300 captures and
 strict reference replay, then alternating full processes against an exact
 source-attested #19 build. No merge or Em1 claim.
+
+
+### 2026-12-16 — PR #29 final-three-panel continuation
+
+Continued past the adjacent-pair micro win to the remaining odd-panel cause.
+At the n=800 report shape, 21 operators produce three 8-row panels; the pair
+kernel still left one independent 8x6 tail. Draft #29 now uses a 24x6 AVX-512
+kernel only when exactly three panels remain, sharing each packed B broadcast
+across all three products. Wider banks consume pairs until the final three;
+one-panel tails and non-AVX-512 systems retain the established route. The
+regression matrix now includes `(21,21,2048)`, explicitly covering the new
+route, both beta boundaries, two-part cancellation, dirty scratch and late
+range rejection.
+
+Exact PR head is `bfef6ce527567a36dd606536ee23f2476add43e4`; pushed
+`src/complex.rs` blob is `7b231f04012286f483286033ca4c0e34a61a1be7`,
+SHA-256 `addc1713a23f2af0a42794c21f510a34d50e9799cf771f90928d0a7e4fcac469`.
+A dispatch mirror passed all panel counts 1 through 512 with every panel
+selected exactly once.
+
+The standalone 24x6 control was bitwise exact against the current 16x6-plus-
+8x6 schedule for K 1/383/384/385, beta 0/1 and all 144 outputs across two
+fresh-process rounds on logical CPUs 0/1/2: 48/48 exactness cells. At K=384,
+20,000 calls per cell and alternating order produced 142/144 paired wins.
+Every CPU/beta cell median favored 24x6 by 32.503%–39.682%. The two losses
+occurred in different cells, both with 24x6 second, and are retained; they
+prevent an all-pairs-win claim. Report blob
+`e0d8c4ca7fb1482561873b923dde0de39147bb87`; source blob
+`e2669c8efb013c9ea756106e8222346c5d81762a`; all six raw logs are linked
+from the report.
+
+This remains source-only and instruction-level. No Rust compiler, exact
+candidate binary, integrated output replay, full table timing or Em1 claim
+exists. Resume by building exact head with Rust 1.100.1, running the full #19
+suite including the 21x21 holdout, requiring byte-identical
+n=800/batch6/n=1216/n=1300 captures and strict reference replay, then
+alternating fresh-process `bench_openblas` runs against an exact source-
+attested #19 build. Reject any output-byte change or accepted-cell regression.
+The original seven blocks and matched oneMKL/openQCD/QUDA/Arm/Hopper/
+distributed/thermal gates remain open. No merge.
