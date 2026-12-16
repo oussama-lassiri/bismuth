@@ -109,6 +109,33 @@ BLAS/LAPACK behavior unchanged. Compare time to the same verified answer.
    only when dependencies, memory, CPU allocation and end-to-end wall time allow.
    A 16-CPU allocation cannot be treated as an entire 128-core node.
 
+### Gate policy for new tickets
+
+The owner's architectural override replaces the physical-line budget, not the
+evidence requirements. No frozen file was changed. Do not pack a change into
+120 lines or split it into cosmetic tickets to hide its cost.
+
+- Keep using `scripts/gate.sh` (120) for an isolated micro-kernel.
+- For an architectural change, put each new responsibility in a reviewable
+  module. Stage new files, then run `python3 scripts/gate_arch.py` from the
+  root of the isolated ticket checkout based on main. Until the tool is on
+  main you can run it by absolute path from the coordinator checkout. It
+  checks new modules and changed lines in Rust and C/C++/CUDA against
+  rustfmt (edition 2021) or clang-format (LLVM, indent 4, limit 100) on PATH.
+  It passes the measured diff size to the unchanged gate. Renames are counted
+  conservatively as delete/add. Check macros, generated code, other languages
+  and boundaries between modules in review; a formatter is not a complexity metric.
+- A PASS alone is insufficient. Report the diff including net code, load,
+  measured rows, matched correctness controls and no-spill results in BENCHLOG.
+  Keep the +3.0% same-host, same-suite Complexity Tax above 50 net lines.
+  Retain independent CUDA compilation and spill scans where applicable;
+  the frozen gate alone only scans CPU micro-kernels.
+- This is a per-ticket route, not a formatter for the assembled history.
+  T3a/b and T4 predate the adapter and used the gate's explicit measured
+  budget. The adapter correctly objects to some earlier edits when run on
+  the combined diff against main. Integration additionally reruns the frozen
+  gate with the cumulative measured count of already reviewed tickets.
+
 ### Queue
 
 - **T1a** (`9ee38ed`): passed the gate and boundary target. The solver now certifies
@@ -138,6 +165,8 @@ BLAS/LAPACK behavior unchanged. Compare time to the same verified answer.
   physical CPUs. Log the actual mask, model, sockets, NUMA policy, OpenBLAS
   library/config and thread limit. Needs sysfs L3 data. A large shared L3
   needs more cold buffers; allocation is first-touch, not NUMA optimized.
+- **Architecture gate** (`4d19ccb`): row 242. Use the per-ticket policy
+  above. Small tuning still has its original budget.
 
 ### Section 8: experiments and constraints for the next tickets
 

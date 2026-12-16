@@ -4019,6 +4019,22 @@ used the two requested CPUs, two library threads, no desktop peak. Local
 smoke 1024³ f64/f32 107.57/219.20 and 2048³ 109.24/218.21 GFLOP/s.
 No EPYC measurements inferred.
 
+**Row 242 — architecture gate adapter, 4d19ccb** (Dec 16). New tool, 50 net
+lines. Unmodified default gate `GATE PASS (loc=50/120)`, load 37.00/21.67/16.94
+after a local oversubscribed MPI check; not performance evidence. Bismuth
+2048³ f64/f32 GFLOP/s 48.45/105.09 1T, 765.35/1179.08 24T; 25 zero spills.
+
+- Negative fixtures: untracked and binary changes, changed crowded Rust
+  and CUDA, new formatter suppressions, changed SPEC, and wrong gate mode
+  rejected. Exit code 7 propagated from a stub. A clean edit alongside
+  untouched legacy formatting passed. No edits to the six frozen files.
+- Positive control in an isolated checkout: added formatted copies of
+  the paired CPU/QUDA drivers and ran the real adapter. Tax notice printed,
+  `GATE PASS (loc=358/358)`, 25 zero spills, load 15.29/17.88/16.13;
+  85.72/173.24 and 829.43/1694.96. C++ compiled separately against QUDA test
+  headers. This was a tool fixture, not a benchmark exception or merged
+  implementation. A tooling pass is never proof of a performance gain.
+
 ## Killed hypotheses
 
 - Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.
