@@ -84,7 +84,8 @@ fn jacobi(n: usize, a: &[f64], b: &[f64]) -> Option<(Vec<f64>, f64, SolvePath)> 
 }
 
 /// Solves `A X = B` (`A` column-major `n x n`, `B` column-major `n x nrhs`, both packed). Returns `X`, the achieved
-/// relative residual `||B - A X||_inf / (||A||_inf ||X||_inf + ||B||_inf)` and whether the f64 fallback was used.
+/// relative residual `max_j ||b_j - A x_j||_inf / (||A||_inf ||x_j||_inf + ||b_j||_inf)` and whether the f64 fallback
+/// was used. Every column must verify on its own, so a large right-hand side cannot hide an error in a small one.
 /// `Err(j)`: `A` is singular in f64 (`U[j][j]` exactly zero, 0-based). `Err(n)`: non-finite input, or no answer
 /// whose residual verifies. Panics when `a` or `b` is shorter than packed, or the sizes overflow `usize`.
 /// A zero-column solve checks finite inputs but performs no factorization.
@@ -207,8 +208,7 @@ fn solve(n: usize, nrhs: usize, a: &[f64], b: &[f64], inverse: bool) -> Result<(
     // The full inverse keeps partial pivoting for its initial f32 approximation.
     let spec = !inverse && n >= 1024 && crate::pool::threads() >= 8;
     let (na, cand) = if spec { pick(a, n) } else { (ninf(a, n, n), Vec::new()) };
-    let nbn = if inverse { 1. } else { ninf(b, n, nrhs) }; // NaN for a non-finite entry or overflow
-    if !na.is_finite() || !nbn.is_finite() { return Err(n) }
+    if !na.is_finite() || b.iter().any(|v| !v.is_finite()) { return Err(n) }
     let mut x = vec![0.0; nb];
     let mut a32 = vec![0.0f32; nn];
     let mut ipiv = vec![0; n];
@@ -233,8 +233,10 @@ fn solve(n: usize, nrhs: usize, a: &[f64], b: &[f64], inverse: bool) -> Result<(
                     for (x, &v) in col.iter_mut().zip(&a32[i..]) { *x = v as f64; ok &= v.is_finite(); }
                     ok
                 });
+            } else if !inverse {
+                return solve_columns(n, &a32, &ipiv, r);
             } else {
-                if inverse && it == 0 { set_diagonal(n,r); }
+                if it == 0 { set_diagonal(n,r); }
                 let s = r.iter().fold(0.0f64, |m, v| m.max(v.abs()));
                 let mut r32 = vec![0.0f32; r.len()];
                 if !(s > 0.0 && s.is_finite()) || !down(r, 1.0 / s, &mut r32) { return false }
@@ -249,7 +251,7 @@ fn solve(n: usize, nrhs: usize, a: &[f64], b: &[f64], inverse: bool) -> Result<(
             }
             r.iter().all(|v| v.is_finite())
         };
-        if let Some(res) = refine(n, nrhs, a, b, na, nbn, &mut x, inverse, &mut solve) { return Ok((x, res, false)) }
+        if let Some(res) = refine(n, nrhs, a, b, na, &mut x, inverse, &mut solve) { return Ok((x, res, false)) }
     }
     drop(a32);
     let mut lu = a.to_vec(); // fallback: f64 LU; its singular pivot is the real one
@@ -260,8 +262,38 @@ fn solve(n: usize, nrhs: usize, a: &[f64], b: &[f64], inverse: bool) -> Result<(
         getrs_f64(NoTrans, n, nrhs, &lu, n, &ipiv, r, n);
         r.iter().all(|v| v.is_finite())
     };
-    refine(n, nrhs, a, b, na, nbn, &mut x, inverse, &mut solve).map(|res| (x, res, true)).ok_or(n)
+    refine(n, nrhs, a, b, na, &mut x, inverse, &mut solve).map(|res| (x, res, true)).ok_or(n)
 }
+
+/// Applies the f32 LU to every column of `r` in one batched solve. Each column is scaled to about one first, so
+/// neither its own size nor that of its neighbours can flush it to zero in f32. False on a non-finite value.
+fn solve_columns(n: usize, lu: &[f32], piv: &[usize], r: &mut [f64]) -> bool {
+    let nrhs = r.len() / n;
+    let mut scales = vec![1.0; nrhs];
+    let mut r32 = vec![0.0f32; r.len()];
+    for ((col, dst), scale) in r
+        .chunks_exact(n)
+        .zip(r32.chunks_exact_mut(n))
+        .zip(&mut scales)
+    {
+        let top = ninf(col, n, 1);
+        if top != 0.0 {
+            // The reciprocal of a subnormal can overflow.
+            *scale = (1.0 / top).min(f64::MAX);
+        }
+        if !down(col, *scale, dst) {
+            return false;
+        }
+    }
+    getrs_f32(NoTrans, n, nrhs, lu, n, piv, &mut r32, n);
+    for ((col, src), scale) in r.chunks_exact_mut(n).zip(r32.chunks_exact(n)).zip(&scales) {
+        for (v, &d) in col.iter_mut().zip(src) {
+            *v = d as f64 / scale;
+        }
+    }
+    r.iter().all(|v| v.is_finite())
+}
+
 /// M is the f32 inverse. With R=I−AM and H=diag(R), use M Z with
 /// Z=R+HR+RH−H². This cancels diagonal terms of R² at quadratic cost.
 /// Keep the pivot entries E of M and diag(Z) out of the rounded dense product.
@@ -358,7 +390,7 @@ pub fn invert_f64_checked(n: usize, a: &[f64]) -> Result<(Vec<f64>, f64), usize>
         }
         strips(r, |_, p| p.iter().all(|v| v.is_finite()))
     };
-    let res = refine(n,n,a,&[],na,1.,&mut x,true,&mut solve).ok_or(fail)?;
+    let res = refine(n,n,a,&[],na,&mut x,true,&mut solve).ok_or(fail)?;
     Ok((x,res))
 }
 #[test]
@@ -366,7 +398,7 @@ fn keep_verified_inverse_on_worse_or_failed_correction() {
     for fail in [false,true] {
         let (mut x, mut steps) = (vec![0.], 0);
         let first = 1. + 256. * f64::EPSILON;
-        let err = refine(1,1,&[1.],&[],1.,1.,&mut x,true,&mut |r,it,_| {
+        let err = refine(1,1,&[1.],&[],1.,&mut x,true,&mut |r,it,_| {
             steps += 1;
             r[0] = if it == 0 { first } else { -r[0] };
             !(fail && it == 1)
@@ -395,11 +427,12 @@ fn set_diagonal(n: usize, r: &mut [f64]) {
 /// iterate; stops at [`TARGET`], on a non-finite value, a zero denominator, or stagnation (residual not halved).
 /// Returns the verified residual of the `x` it leaves, or `None` when that residual exceeds `1e-13 sqrt(n)`.
 #[allow(clippy::too_many_arguments)]
-fn refine(n: usize, nrhs: usize, a: &[f64], b: &[f64], na: f64, nb: f64, x: &mut Vec<f64>,
+fn refine(n: usize, nrhs: usize, a: &[f64], b: &[f64], na: f64, x: &mut Vec<f64>,
           inverse: bool, solve: &mut dyn FnMut(&mut [f64], usize, f64) -> bool) -> Option<f64> {
     let (mut r, mut best, mut prev) = (vec![0.0; x.len()], None::<(Vec<f64>, f64)>, f64::INFINITY);
+    let mut scales = vec![1.0; nrhs];
     for it in 0..=CORRECTIONS + 1 {
-        let nx = if it == 0 { 0. } else { ninf(x, n, nrhs) };
+        let nx = if it == 0 || !inverse { 0. } else { ninf(x, n, nrhs) };
         if !nx.is_finite() { break }
         if inverse {
             if it != 0 {
@@ -408,24 +441,11 @@ fn refine(n: usize, nrhs: usize, a: &[f64], b: &[f64], na: f64, nb: f64, x: &mut
             }
         } else { r.copy_from_slice(b); }
         if it > 0 { gemm_f64(ColMajor, NoTrans, NoTrans, n, nrhs, n, -1.0, a, n, x, n, 1.0, &mut r, n); } // x is exactly zero before the first solve.
-        let mut num = if it == 0 { nb } else { ninf(&r, n, nrhs) };
-        if !num.is_finite() { break }
-        let mut den = na * nx + nb;
-        // A subnormal residual can vanish before convergence. Evaluate sB − A(sX)
-        // and undo s on the correction. Never amplify A or change the LU factors.
-        let tiny = it > 0 && !inverse && den > 0. && den < n as f64 * f64::MIN_POSITIVE;
-        let s = 2f64.powi(96); // even min_subnormal * s exceeds n * MIN_POSITIVE
-        if tiny {
-            let sx: Vec<_> = x.iter().map(|v| s*v).collect();
-            for (v,b) in r.iter_mut().zip(b) { *v = s*b; }
-            gemm_f64(ColMajor, NoTrans, NoTrans, n, nrhs, n, -1., a, n, &sx, n, 1., &mut r, n);
-            num = ninf(&r, n, nrhs);
-            den = na * (s * nx) + s * nb;
-            if !num.is_finite() || !den.is_finite() { break }
-        }
-        let res = if num == 0. { 0. } else if den.is_finite() { num / den } else {
-            let m = na.max(nb);
-            (num/m) / ((na/m)*nx + nb/m)
+        let num = if it == 0 || !inverse { 1. } else { ninf(&r, n, nrhs) }; // used only by the inverse
+        let res = if inverse {
+            backward_error(num, na, nx, 1.)
+        } else {
+            worst_column(n, a, na, b, x, &mut r, &mut scales)
         };
         if !res.is_finite() { break }
         if (!inverse || num < 1.) && best.as_ref().is_none_or(|(_, b)| res < *b) {
@@ -434,9 +454,10 @@ fn refine(n: usize, nrhs: usize, a: &[f64], b: &[f64], na: f64, nb: f64, x: &mut
         }
         if res <= TARGET || it == CORRECTIONS + 1 || res > 0.5 * prev || !solve(&mut r, it, num) { break }
         prev = res;
-        if tiny { r.iter_mut().for_each(|v| *v /= s); }
         if !inverse {
-            x.iter_mut().zip(&r).for_each(|(x, d)| *x += d);
+            for ((x, r), s) in x.chunks_exact_mut(n).zip(r.chunks_exact(n)).zip(&scales) {
+                x.iter_mut().zip(r).for_each(|(x, d)| *x += d / s);
+            }
         } else if it == 0 { std::mem::swap(x, &mut r); } else {
             strips(x, |i, part| {
                 part.iter_mut().zip(&r[i..]).for_each(|(x,d)| *x += d);
@@ -448,6 +469,64 @@ fn refine(n: usize, nrhs: usize, a: &[f64], b: &[f64], na: f64, nb: f64, x: &mut
     *x = bx;
     Some(res)
 }
+
+/// `num / (na nx + nb)` without overflow in the denominator. Not finite if any norm is NaN.
+fn backward_error(num: f64, na: f64, nx: f64, nb: f64) -> f64 {
+    let den = na * nx + nb;
+    if num == 0. && den == 0. {
+        return 0.;
+    }
+    if den.is_finite() {
+        return num / den;
+    }
+    let m = na.max(nb);
+    (num / m) / ((na / m) * nx + nb / m)
+}
+
+/// Largest backward error over the columns of `r = B - A X`; not finite if any column's error is not.
+/// A subnormal residual can vanish before convergence, so a tiny column is evaluated again as `s b - A (s x)`.
+/// Its `s` goes to `scales` and is undone on the correction. This never amplifies `A` or changes the LU factors.
+fn worst_column(
+    n: usize,
+    a: &[f64],
+    na: f64,
+    b: &[f64],
+    x: &[f64],
+    r: &mut [f64],
+    scales: &mut [f64],
+) -> f64 {
+    let parallel = b.len() >= 1 << 18 && b.len() > n;
+    let threads = if parallel { crate::pool::threads() } else { 1 };
+    let worst = Mutex::new(0.0f64);
+    let solution = b.chunks_exact(n).zip(x.chunks_exact(n));
+    let work = Mutex::new(solution.zip(r.chunks_exact_mut(n)).zip(scales));
+    crate::pool::run(threads, &|| loop {
+        let Some((((b, x), r), s)) = work.lock().unwrap().next() else {
+            break;
+        };
+        let (nx, nb) = (ninf(x, n, 1), ninf(b, n, 1));
+        *s = 1.;
+        // For x = 0, r is already exactly b. Scaling it would add a GEMM and could overflow the substitution.
+        if nx > 0. && na * nx + nb < n as f64 * f64::MIN_POSITIVE {
+            // Even the smallest subnormal times s exceeds n * MIN_POSITIVE.
+            *s = 2f64.powi(96);
+            let sx: Vec<_> = x.iter().map(|v| *s * v).collect();
+            for (v, b) in r.iter_mut().zip(b) {
+                *v = *s * b;
+            }
+            gemm_f64(
+                ColMajor, NoTrans, NoTrans, n, 1, n, -1., a, n, &sx, n, 1., r, n,
+            );
+        }
+        let error = backward_error(ninf(r, n, 1), na, *s * nx, *s * nb);
+        let mut worst = worst.lock().unwrap();
+        if error > *worst || error.is_nan() {
+            *worst = error;
+        }
+    });
+    worst.into_inner().unwrap()
+}
+
 /// Infinity norm (max row sum of |m|) of the packed column-major `rows x cols` matrix; NaN if any entry is not finite.
 fn ninf(m: &[f64], rows: usize, cols: usize) -> f64 {
     if cols == 1 {
@@ -554,6 +633,62 @@ fn scaled_residual_guards() {
     assert!(invert_f64_ir(3, &[1.,0.,1.,0.,1.,1.,16777216.,1.,16777217.]).is_err());
     let (x,err,_) = solve_f64_ir(1,1,&[1e308],&[1e308]).unwrap();
     assert_eq!(x,[1.]); assert_eq!(err,0.);
+}
+
+/// Solves `A X = B` for columns `sizes[j] * (A unit)` and checks every entry against `sizes[j] * unit`.
+#[cfg(test)]
+fn check_columns(a: &[f64], rhs: &[f64], unit: &[f64], sizes: &[f64], fallback: bool) {
+    let n = unit.len();
+    let b: Vec<_> = sizes
+        .iter()
+        .flat_map(|s| rhs.iter().map(move |v| s * v))
+        .collect();
+    let (x, res, high) = solve_f64_ir(n, sizes.len(), a, &b).unwrap();
+    assert_eq!(high, fallback);
+    assert!(res <= TARGET, "residual {res:e}");
+    for (i, v) in x.iter().enumerate() {
+        let want = sizes[i / n] * unit[i % n];
+        assert!(
+            (v - want).abs() <= 1e-14 * want,
+            "x[{i}] = {v:e}, expected {want:e}"
+        );
+    }
+}
+
+#[test]
+fn every_column_verifies() {
+    let sizes = [1., 1e-50, 0., 1e200, 1e-310];
+    check_columns(&[1.], &[1.], &[1.], &[1., 1e-50, 0.], false);
+    check_columns(&[2., -1., -1., 2.], &[1., 1.], &[1., 1.], &sizes, false);
+    check_columns(
+        &[2., -1., -1., 2.],
+        &[1., 1.],
+        &[1., 1.],
+        &[1e-310, 1e-310],
+        false,
+    );
+    let near_singular = [1., 1., 1., 1. + 2f64.powi(-30)]; // the f32 LU fails
+    check_columns(&near_singular, &[1., 1.], &[1., 0.], &sizes, true);
+    // Enough columns to verify them on the pool. Every row of A sums to one.
+    let n = 64;
+    let mut a = vec![0.; n * n];
+    for i in 0..n {
+        a[i * (n + 1)] = 2.;
+        a[i + (i + 1) % n * n] = -1.;
+    }
+    let ones = vec![1.; n];
+    let many: Vec<_> = sizes.iter().copied().cycle().take(4097).collect();
+    check_columns(&a, &ones, &ones, &many, false);
+}
+
+#[test]
+fn worst_column_sets_the_error() {
+    let mut scales = [1.; 2];
+    let mut error =
+        |x: &[f64], r: &mut [f64]| worst_column(1, &[1.], 1., &[1., 1e-50], x, r, &mut scales);
+    assert_eq!(error(&[1., 1e-50], &mut [0., 0.]), 0.);
+    assert_eq!(error(&[1., 0.], &mut [0., 1e-50]), 1.);
+    assert!(!error(&[f64::NAN, 1e-50], &mut [f64::NAN, 0.]).is_finite());
 }
 
 #[test]
