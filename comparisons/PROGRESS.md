@@ -1884,3 +1884,36 @@ The archived compensated alternative was rejected after a fresh six-CPU run:
 and a different output hash despite staying below the `1e-12` tolerance. It
 does not preserve exact rounded-projection accumulation bytes. Do not retry
 this route without a materially different algorithm.
+
+
+### 2026-12-16 — PR #29 AVX-512 instruction-level gate
+
+The host has GCC 14.2 and AVX-512F/FMA even though Rust 1.100.1 is absent.
+Extracted the exact old two-call 8x6 and candidate fused 16x6 intrinsic
+schedules into a standalone hot-panel control. The baseline intentionally
+omits the Rust 8x6 kernel's runtime alpha-one epilogue arithmetic, making it
+slightly easier to beat.
+
+Three fresh processes pinned separately to logical CPUs 0/1/2 checked K
+1/383/384/385 and beta 0/1. All 24 fresh-process cases matched all 96 output
+doubles bit for bit. At K=384, 20,000 pair calls per cell and alternating
+order produced 72/72 fused wins. Per-CPU/beta median paired reductions were
+59.247%–62.771%; all individual pairs improved 40.787%–77.513%.
+
+This validates PR #29's instruction-level hypothesis only. It does not measure
+the integrated Rust route or establish a table/Em1 speedup; packing, other
+panels, exact repair, scheduling and memory traffic remain outside the
+control, and physical-core/thermal evidence is unavailable. Keep #29 as a
+draft pending its existing full build and `bench_openblas` gate.
+
+Evidence: `comparisons/em1/TRACE_PANEL_MICRO_20261216.md` blob
+`72eceab11fc632a2adab33d81b567d662567cd2d`; standalone source blob
+`56f7db60729e8196403e7ae376b80f7ccc695331`; raw CPU0/1/2 log blobs
+`8aeedf35288a070c43eb2f9f8e3b5ffc31cdfa0e`,
+`3ced4344ef41f2a4acba0145a6d0573ab9fee209` and
+`12f970080a69fa8af5b0b6e6dd9619c8ba9c762b`.
+
+Resume by building exact #29 head `8381c412...` with Rust 1.100.1, running all
+#19 checks, requiring byte-identical n=800/batch6/n=1216/n=1300 captures and
+strict reference replay, then alternating full processes against an exact
+source-attested #19 build. No merge or Em1 claim.
