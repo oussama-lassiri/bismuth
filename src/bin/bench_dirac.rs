@@ -1,4 +1,4 @@
-//! Bismuth 4D Wilson-Clover mRHS Operator & Solver Benchmark (24-core AVX2 CPU + RTX 5080 CUDA).
+//! Bismuth 4D Wilson-Clover mRHS Operator & Solver Benchmark (AVX2 CPU + optional CUDA GPU).
 //! Measures honest apples-to-apples throughput vs fair optimized R=1 baselines & hardware rooflines.
 
 use bismuth::dirac::clover::{CloverF32, CloverF64};
@@ -8,12 +8,13 @@ use bismuth::dirac::mrhs::MrhsHalf;
 use bismuth::dirac::op::{DiracOp, Spinor};
 use bismuth::dirac::solver::{solve_fgmres_precond, solve_mrhs_bicgstab, solve_single_bicgstab, true_rel_residual};
 use bismuth::dirac::{GaugeField, Lattice};
-use std::ffi::{c_char, c_int, c_void, CString};
+use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::time::Instant;
 
 extern "C" {
     fn dlopen(filename: *const c_char, flags: c_int) -> *mut c_void;
     fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+    fn dlerror() -> *mut c_char;
 }
 
 type FnCreate = unsafe extern "C" fn(c_int, c_int, c_int, c_int, *const f32, *const CloverF32, *const CloverF32, *const f64, *const CloverF64, *const CloverF64, *const c_int, *const c_int, *const u8) -> *mut c_void;
@@ -32,15 +33,27 @@ struct GpuLib {
 }
 
 impl GpuLib {
-    fn load() -> Option<Self> {
-        let p = CString::new("target/release/libdirac_gpu.so").ok()?;
+    fn load() -> Result<Self, String> {
+        let path = "target/release/libdirac_gpu.so";
+        let p = CString::new(path).unwrap();
         let h = unsafe { dlopen(p.as_ptr(), 2) };
-        if h.is_null() { return None; }
+        if h.is_null() {
+            // SAFETY: dlerror returns null or a valid C string, copied here before any further dl* call.
+            let msg = unsafe {
+                let e = dlerror();
+                (!e.is_null()).then(|| CStr::from_ptr(e).to_string_lossy().into_owned())
+            };
+            return Err(format!("cannot open {path}: {}", msg.unwrap_or_else(|| "no dlerror".into())));
+        }
         let sym = |n: &str| { let s = CString::new(n).unwrap(); unsafe { dlsym(h, s.as_ptr()) } };
-        let (c, d, b, slv) = (sym("dirac_gpu_create"), sym("dirac_gpu_destroy"), sym("dirac_gpu_bench_schur"), sym("dirac_gpu_solve_schur_f64"));
-        if c.is_null() || d.is_null() || b.is_null() || slv.is_null() { return None; }
+        let required = ["dirac_gpu_create", "dirac_gpu_destroy", "dirac_gpu_bench_schur", "dirac_gpu_solve_schur_f64"];
+        let [c, d, b, slv] = required.map(sym);
+        let missing: Vec<&str> = required.into_iter().zip([c, d, b, slv]).filter(|(_, f)| f.is_null()).map(|(n, _)| n).collect();
+        if !missing.is_empty() { return Err(format!("opened {path}, but required symbols are missing: {}", missing.join(", "))); }
         let opt = |n: &str| { let p = sym(n); if p.is_null() { None } else { Some(p) } };
-        Some(unsafe { Self {
+        // SAFETY: required exports were checked above, optional exports are checked before casting,
+        // and the library remains loaded for the lifetime of these CUDA ABI function pointers.
+        Ok(unsafe { Self {
             create: core::mem::transmute(c), destroy: core::mem::transmute(d), bench: core::mem::transmute(b), solve: core::mem::transmute(slv),
             release_ws: opt("dirac_gpu_release_workspace").map(|p| core::mem::transmute(p)),
             alloc_pin: opt("dirac_gpu_alloc_pinned").map(|p| core::mem::transmute(p)),
@@ -149,14 +162,16 @@ fn bench_solvers(dims: [usize; 4], m0: f64, regime: &str, tol: f64, run_mg: bool
                  mg_ms, stmg.inner_matvecs, stmg.outer_restarts, stmg.max_true_rel_res, setup_ms, st1.inner_matvecs as f64 / stmg.inner_matvecs.max(1) as f64);
     }
 
-    // 4. RTX 5080 Fair R=1 vs mRHS-16 (FP32 & Scaled-FP16) — 100% On-GPU f64/f32/f16!
+    // 4. GPU Fair R=1 vs mRHS-16 (FP32 & Scaled-FP16) — 100% On-GPU f64/f32/f16!
     if let Some(gpu) = gpu {
         let ctx = unsafe { gpu.make_ctx(&op) };
+        println!("  GPU timing: call = host elapsed of the Schur solve call (incl. transfers, any workspace setup; excl. host even-odd prep,");
+        println!("              reconstruction, residual check, which CPU times include); device = CUDA event span inside that call");
         let (_, mv1, r1, res1, gms1, wms1) = solve_gpu_mixed(gpu, ctx, &op, &bs[..1], 2, tol, 1500);
-        println!("  GPU Fair R=1 BiCGStab : {:8.2} ms/RHS (gpu_solve={:6.2} ms) | iters={:<4} rst={} res={:.2e}", wms1, gms1, mv1, r1, res1);
-        for &(mode, lbl) in &[(0, "GPU mRHS-16 FP32  "), (1, "GPU mRHS-16 FP16* "), (3, "GPU mRHS-16 Poly2 "), (4, "GPU mRHS-16 Poly4 ")] {
+        println!("  GPU Fair R=1 BiCGStab : {:8.2} ms/RHS call (device={:6.2} ms/RHS) | iters={:<4} rst={} res={:.2e}", wms1, gms1, mv1, r1, res1);
+        for &(mode, lbl) in &[(0, "GPU mRHS-16 FP32  "), (1, "GPU mRHS-16 FP16* "), (3, "GPU mRHS-16 Poly2 "), (4, "GPU mRHS-16 Poly8 ")] {
             let (_, mv, rst, res, gms, wms) = solve_gpu_mixed(gpu, ctx, &op, &bs, mode, tol, 1500);
-            println!("  {lbl}    : {:8.2} ms/RHS (gpu_solve={:6.2} ms/RHS) | iters={:<4} rst={} res={:.2e} ({:.2}x GPU vs R=1)",
+            println!("  {lbl}    : {:8.2} ms/RHS call (device={:6.2} ms/RHS) | iters={:<4} rst={} res={:.2e} ({:.2}x device vs R=1)",
                      wms / nrhs as f64, gms / nrhs as f64, mv, rst, res, gms1 / (gms / nrhs as f64));
         }
         unsafe { (gpu.destroy)(ctx) };
@@ -232,6 +247,7 @@ fn bench_lattice(dims: [usize; 4], iters_cpu: usize, iters_gpu: usize, gpu: Opti
     let flops_per_rhs = h as f64 * 3768.0;
     println!("\n=== Lattice {:?} (V={}, half={}, Schur FLOPs/RHS={:.2} M) ===", dims, lat.vol, h, flops_per_rhs / 1e6);
 
+    let cpu = format!("{:8}", format!("CPU {}t", cpu_threads()));
     // CPU Fair R=1 fused f32
     let x1 = vec![[0.5f32; 24]; h];
     let (mut y1, mut t1) = (vec![[0.0f32; 24]; h], vec![[0.0f32; 24]; h]);
@@ -240,7 +256,7 @@ fn bench_lattice(dims: [usize; 4], iters_cpu: usize, iters_gpu: usize, gpu: Opti
     for _ in 0..iters_cpu { op.apply_schur_single_f32(&x1, &mut y1, &mut t1); }
     let cpu_r1_ms = t0.elapsed().as_secs_f64() * 1e3 / iters_cpu as f64;
     let cpu_r1_gf = flops_per_rhs / (cpu_r1_ms * 1e6);
-    println!("  CPU 24c f32 Fair R=1  : {:7.3} ms/op | {:7.3} ms/RHS | {:7.1} GFLOP/s (1.00x)", cpu_r1_ms, cpu_r1_ms, cpu_r1_gf);
+    println!("  {cpu} f32 Fair R=1  : {:7.3} ms/op | {:7.3} ms/RHS | {:7.1} GFLOP/s (1.00x)", cpu_r1_ms, cpu_r1_ms, cpu_r1_gf);
 
     // CPU AVX2 mRHS f32 R = 8, 16, 32
     for &r_cnt in &[8usize, 16, 32] {
@@ -254,10 +270,10 @@ fn bench_lattice(dims: [usize; 4], iters_cpu: usize, iters_gpu: usize, gpu: Opti
         let ms = t0.elapsed().as_secs_f64() * 1e3 / iters_cpu as f64;
         let ms_per_rhs = ms / r_cnt as f64;
         let gf = (flops_per_rhs * r_cnt as f64) / (ms * 1e6);
-        println!("  CPU 24c f32 mRHS R={:<2} : {:7.3} ms/op | {:7.3} ms/RHS | {:7.1} GFLOP/s ({:.2}x vs R=1)", r_cnt, ms, ms_per_rhs, gf, cpu_r1_ms / ms_per_rhs);
+        println!("  {cpu} f32 mRHS R={:<2} : {:7.3} ms/op | {:7.3} ms/RHS | {:7.1} GFLOP/s ({:.2}x vs R=1)", r_cnt, ms, ms_per_rhs, gf, cpu_r1_ms / ms_per_rhs);
     }
 
-    // GPU RTX 5080 benchmarks
+    // GPU benchmarks (CUDA event time of the Schur kernels, excluding transfers)
     if let Some(gpu) = gpu {
         let ctx = unsafe { gpu.make_ctx(&op) };
 
@@ -267,7 +283,7 @@ fn bench_lattice(dims: [usize; 4], iters_cpu: usize, iters_gpu: usize, gpu: Opti
         let gpu_r1_gf = flops_per_rhs / (gpu_r1_ms * 1e6);
         // Ideal minimum bytes for R=1 fused Schur (48 gauge + 72 clover + 48 spinor per full site = 168 floats * 4 B * V)
         let bw_r1 = (lat.vol as f64 * (48.0 + 72.0 + 48.0) * 4.0) / (gpu_r1_ms * 1e6);
-        println!("  GPU 5080 f32 Fair R=1 : {:7.3} ms/op | {:7.3} ms/RHS | {:7.1} GFLOP/s (~{:.0} GB/s ideal, 1.00x)", gpu_r1_ms, gpu_r1_ms, gpu_r1_gf, bw_r1);
+        println!("  GPU      f32 Fair R=1  : {:7.3} device ms/op | {:7.3} ms/RHS | {:7.1} GFLOP/s (~{:.0} GB/s est. minimum, 1.00x)", gpu_r1_ms, gpu_r1_ms, gpu_r1_gf, bw_r1);
 
         for &(mode, label, bytes_sp) in &[(0, "f32 ", 4.0), (1, "fp16", 2.0)] {
             for &r_cnt in &[8usize, 16, 32] {
@@ -278,11 +294,24 @@ fn bench_lattice(dims: [usize; 4], iters_cpu: usize, iters_gpu: usize, gpu: Opti
                 let gf = (flops_per_rhs * r_cnt as f64) / (ms * 1e6);
                 let bytes_min = lat.vol as f64 * ((48.0 * bytes_sp) + (72.0 * 4.0) + (48.0 * r_cnt as f64 * bytes_sp) + if mode == 1 { 2.0 * r_cnt as f64 * 4.0 } else { 0.0 });
                 let bw = bytes_min / (ms * 1e6);
-                println!("  GPU 5080 {label} mRHS R={:<2}: {:7.3} ms/op | {:7.3} ms/RHS | {:7.1} GFLOP/s (~{:.0} GB/s min, {:.2}x vs R=1)", r_cnt, ms, ms_per_rhs, gf, bw, gpu_r1_ms / ms_per_rhs);
+                println!("  GPU      {label} mRHS R={:<2}: {:7.3} device ms/op | {:7.3} ms/RHS | {:7.1} GFLOP/s (~{:.0} GB/s est. minimum, {:.2}x vs R=1)", r_cnt, ms, ms_per_rhs, gf, bw, gpu_r1_ms / ms_per_rhs);
             }
         }
         unsafe { (gpu.destroy)(ctx) };
     }
+}
+
+/// Threads the CPU kernels may use: same source as the library pool, so it honours CPU affinity and cgroup limits.
+fn cpu_threads() -> usize { std::thread::available_parallelism().map_or(1, |n| n.get()) }
+
+fn print_provenance() {
+    let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    let node = var("SLURMD_NODENAME").or_else(|| std::fs::read_to_string("/proc/sys/kernel/hostname").ok());
+    println!("[PROVENANCE] node={} | CPU threads available={}", node.as_deref().map_or("n/a", str::trim), cpu_threads());
+    let keys = ["SLURM_JOB_ID", "SLURM_JOB_PARTITION", "SLURM_CPUS_PER_TASK", "SLURM_CPUS_ON_NODE", "SLURM_JOB_GPUS", "CUDA_VISIBLE_DEVICES"];
+    let alloc: Vec<String> = keys.iter().filter_map(|k| var(k).map(|v| format!("{k}={v}"))).collect();
+    println!("[PROVENANCE] allocation: {}", if alloc.is_empty() { "n/a".into() } else { alloc.join(" ") });
+    println!("[PROVENANCE] inputs: generated in-process (gauge fields, sources, distillation vectors), not production configurations");
 }
 
 fn read_vm_hwm_mib() -> f64 {
@@ -314,9 +343,9 @@ fn bench_distill(dims: [usize; 4], n_ev: usize, m0: f64, run_cpu: bool, gpu: Opt
             xs
         });
         let ms = t0.elapsed().as_secs_f64() * 1e3;
-        println!("  CPU 24c mRHS-16 + ZGEMM proj : {:8.1} ms total ({:6.2} ms/RHS) | VmHWM={:.1} MiB", ms, ms / total_rhs as f64, read_vm_hwm_mib());
-        (Some(tau), ms)
-    } else { (None, 0.0) };
+        println!("  CPU {}t mRHS-16 + ZGEMM proj : {:8.1} ms total ({:6.2} ms/RHS) | VmHWM={:.1} MiB", cpu_threads(), ms, ms / total_rhs as f64, read_vm_hwm_mib());
+        (Some(tau), Some(ms))
+    } else { (None, None) };
 
     if let Some(gpu) = gpu {
         let ctx = unsafe { gpu.make_ctx(&op) };
@@ -336,21 +365,24 @@ fn bench_distill(dims: [usize; 4], n_ev: usize, m0: f64, run_cpu: bool, gpu: Opt
                 (0..dim * dim).map(|i| [buf[off + 2*i], buf[off + 2*i + 1]]).collect()
             };
             let g5_err = perambulator_g5_error(&slice_c64(&h_tau0, 1), &slice_c64(&h_tau1, 0), n_ev);
-            let mut diff = 0.0f64;
-            if let Some(ref tc) = tau_cpu {
-                for (a, b) in tc[1].iter().zip(slice_c64(&h_tau0, 1)) { diff = diff.max((a[0]-b[0]).hypot(a[1]-b[1])); }
-            }
-            println!("  RTX 5080 On-GPU Distill (cold): {:7.1} ms ({:5.2} ms/RHS, {:5.1}x vs CPU) | res={mres0:.2e}", ms0, ms0 / total_rhs as f64, cpu_ms / ms0);
-            println!("  RTX 5080 On-GPU Distill (warm): {:7.1} ms ({:5.2} ms/RHS, {:5.1}x vs CPU) | g5_err={g5_err:.2e} | cpu_vs_gpu={diff:.2e} | res={mres1:.2e} | VmHWM={:.1} MiB",
-                     ms1, ms1 / total_rhs as f64, cpu_ms / ms1, read_vm_hwm_mib());
-        }
+            let diff = tau_cpu.as_ref().map_or("n/a".to_string(), |tc| {
+                let d = tc[1].iter().zip(slice_c64(&h_tau0, 1)).fold(0.0f64, |m, (a, b)| m.max((a[0]-b[0]).hypot(a[1]-b[1])));
+                format!("{d:.2e}")
+            });
+            let speedup = |ms: f64| cpu_ms.map_or("n/a".to_string(), |c| format!("{:.1}x", c / ms));
+            println!("  GPU Poly8 Distill (cold): {:7.1} ms call elapsed ({:5.2} ms/RHS, vs CPU: {}) | res={mres0:.2e}", ms0, ms0 / total_rhs as f64, speedup(ms0));
+            println!("  GPU Poly8 Distill (warm): {:7.1} ms call elapsed ({:5.2} ms/RHS, vs CPU: {}) | g5_err={g5_err:.2e} | cpu_vs_gpu={diff} | res={mres1:.2e} | VmHWM={:.1} MiB",
+                     ms1, ms1 / total_rhs as f64, speedup(ms1), read_vm_hwm_mib());
+        } else { println!("  GPU Distill: n/a (library lacks optional symbol dirac_gpu_distill_slice)"); }
         if let Some(rel) = gpu.release_ws { unsafe { rel(ctx) }; }
         unsafe { (gpu.destroy)(ctx) };
     }
 }
 
 fn bench_stream_em1(m0: f64, regime: &str, tol: f64, gpu: &GpuLib) {
-    let (alloc_pin, free_pin, stream_fn) = (gpu.alloc_pin.unwrap(), gpu.free_pin.unwrap(), gpu.solve_stream.unwrap());
+    let alloc_pin = gpu.alloc_pin.expect("--stream-em1 needs missing symbol dirac_gpu_alloc_pinned");
+    let free_pin = gpu.free_pin.expect("--stream-em1 needs missing symbol dirac_gpu_free_pinned");
+    let stream_fn = gpu.solve_stream.expect("--stream-em1 needs missing symbol dirac_gpu_solve_stream_f64");
     let dims = [48, 24, 24, 24];
     let lat = Lattice::new(dims);
     let gf = GaugeField::thermalized(lat.clone(), 5.8, 12, 0x5017);
@@ -375,7 +407,7 @@ fn bench_stream_em1(m0: f64, regime: &str, tol: f64, gpu: &GpuLib) {
     let rc = unsafe { stream_fn(ctx, nb as c_int, r_cnt as c_int, 4, tol, 1500, h_bs.as_ptr(), h_xs.as_ptr(), &mut mres, &mut tot_ms) };
     assert_eq!(rc, 0, "Em1 stream failed: rc={rc} mres={mres:.2e}");
     let ms_rhs = tot_ms / (nb * r_cnt) as f64;
-    println!("[EM1 STREAM {regime}] tol={tol:.0e} 4x16=64 RHS: total={tot_ms:.1} ms ({ms_rhs:.2} ms/RHS) | max_true_f64_res={mres:.2e} | 38,400 RHS proj={:.1} min",
+    println!("[EM1 STREAM {regime}] GPU Poly8 tol={tol:.0e} 4x16=64 RHS: call elapsed={tot_ms:.1} ms ({ms_rhs:.2} ms/RHS) | max_true_f64_res={mres:.2e} | 38,400 RHS estimate={:.1} min (linear extrapolation, not measured)",
              ms_rhs * 38400.0 / 60000.0);
     if let Some(rel) = gpu.release_ws { unsafe { rel(ctx) }; }
     unsafe { (gpu.destroy)(ctx) };
@@ -383,10 +415,11 @@ fn bench_stream_em1(m0: f64, regime: &str, tol: f64, gpu: &GpuLib) {
 }
 
 fn main() {
-    let gpu = GpuLib::load();
+    print_provenance();
+    let gpu = GpuLib::load().inspect_err(|e| println!("[WARN] GPU benchmarks unavailable: {e}")).ok();
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--stream-em1") {
-        let g = gpu.as_ref().expect("libdirac_gpu.so required");
+        let g = gpu.as_ref().expect("usable libdirac_gpu.so required");
         let tol = if args.iter().any(|a| a == "--tol12") { 1e-12 } else { 1e-10 };
         let light = args.iter().any(|a| a == "--light");
         bench_stream_em1(if light { -0.33 } else { 0.15 }, if light { "LIGHT" } else { "CHARM" }, tol, g);
@@ -417,7 +450,7 @@ fn main() {
         println!("Peak process RSS (VmHWM): {:.1} MiB", read_vm_hwm_mib());
         return;
     }
-    if let Some(ref g) = gpu { verify_gpu_vs_cpu(g); } else { println!("[WARN] libdirac_gpu.so not found"); }
+    if let Some(ref g) = gpu { verify_gpu_vs_cpu(g); }
     bench_lattice([16, 8, 8, 8], 10, 40, gpu.as_ref());
     bench_lattice([32, 16, 16, 16], 4, 20, gpu.as_ref());
     bench_lattice([48, 24, 24, 24], 2, 10, gpu.as_ref());
