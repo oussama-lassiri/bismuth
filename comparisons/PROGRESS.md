@@ -1747,7 +1747,7 @@ test-scope changes only; no rival timing or ranking changed.
 ## 16 December 2026 · Fresh fixed-chunk Dirac replay
 
 [Raw fresh-process evidence](em1/DIRAC_CHUNK_FRESH_20261216.md), blob
-`7d175728681d3b5766caac9fd02a7b0da46567d0`, compares the exact #22 and
+`7046416280654f1f0e75f5ac79f4a7babe2cd927`, compares the exact #22 and
 #23 Dirac binaries on six pinned CPUs. Two reversed-order process pairs at each
 size reproduced identical iterations, independent full residuals and solution
 checksums between builds. #23 cleared the 3% paired-win gate in both orders at
@@ -1761,7 +1761,9 @@ generated n=1300 dataset. All four fresh-process 441-entry captures were
 byte-identical at
 `f5c51457d71b9022b2b20f809492b336d681c4aa87bc3aa605bb2a0916856c37`.
 This establishes table-output invariance across the Dirac-only source change,
-not a table-speed ranking.
+not a table-speed ranking. After timing, the exact #22 and #23 binary sets each
+passed a fresh 84/84 replay: 67 library, four cancellation, seven Dirac and six
+solver checks. Those checks revalidate the measured parents only, not #27.
 
 The host exposed no usable temperature or throttle counters. None of these
 fresh timings is an accepted hardware result. They support preserving #23's
