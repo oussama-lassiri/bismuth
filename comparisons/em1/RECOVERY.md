@@ -138,3 +138,24 @@ t=23 gram=1.643e-14 anti=2.367e-17 diag=1.11e-16 weighted=4.337e-18 independent=
 t=24 gram=1.377e-14 anti=2.244e-17 diag=1.11e-16 weighted=5.222e-18 independent=1.394e-17
 control sizes and finite values OK
 ```
+
+
+## Public-location recheck · 16 December 2026
+
+The archive was rechecked directly. The harness at
+`a62b6a01031b18a9c609d12f0bdd1cf24fcd830a` has blob
+`4467879a70ed129ed763e07f738aede51080aecb`. Its committed
+`results/inputs.sha256` has blob
+`d36446f5c5c5e38bfb9c3523a2e084f33e5fbb8b` and contains exactly three
+digests: `Em1Opn_n1`, `Em1Per_n1` and the openQCD 2.4.3 tarball. It does
+**not** authenticate `F_b0..F_b5`, `R_single`, either tau file, operator
+banks or vendor references.
+
+Exact-name GitHub code and commit searches for `F_b0.bin`,
+`R_b0.bin`, `F_single.bin`, `tau_per_charm_nev200_t16.bin` and
+`bismuth-knechtli-em1`, followed by a general web search for those names,
+found no public matrix payload or checksum manifest beyond this repository's
+report and archive. This is negative search evidence, not proof that no backup
+exists. The seven independent blocks therefore remain a local-host/backup
+recovery item; generated replacements remain inadmissible for reproducing the
+14 December table result.
