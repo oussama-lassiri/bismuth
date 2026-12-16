@@ -10,6 +10,16 @@ import sys
 import numpy as np
 from pathlib import Path
 
+SOURCE_IDS = {
+    "candidate": "2161fa9197b50c1233adb6206f984a38d99e802d97421077fe1b3d174c74f644",
+    "previous": "9baf87acbc085c630a0a3fb325562089957542a79504f395ce459753df7611ab",
+    "prior": "483ce1c644ffcc31759c6614e35ed3068e15febf0510284287d4f1fa61cf11a2",
+    "related": "25ad0a8e87369816d277dde9b5aa79e39bde72c26459585c620c013f24b0ce91",
+    "stream": "33185266fb89322b6b28edcaa4622aaf7057609b498b2e653b43010d8e9f6a95"
+}
+
+RUSTC = "rustc 1.100.1 (20ddd0171 2026-11-25)\nbinary: rustc\ncommit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf\ncommit-date: 2026-11-25\nhost: x86_64-unknown-linux-gnu\nrelease: 1.100.1\nLLVM version: 23.1.5\n"
+
 
 def check(ok, why):
     if not ok:
@@ -95,6 +105,7 @@ def validate_manifest(meta):
     case, n = meta['case'], meta['n']
     check({'smoke':160,'single':800,'batch6':800,'control':1300}.get(case)==n, 'case or dimension mismatch')
     check(type(meta['quick']) is bool and meta['arch']=='x86_64', 'invalid platform or run mode')
+    check(meta.get('rust')==RUSTC, 'compiler identity mismatch')
     check(meta['drafts']=={
         'related': ["e65410f7961260b261f4708f6e236c45857116c5","25ad0a8e87369816d277dde9b5aa79e39bde72c26459585c620c013f24b0ce91"],
         'stream': ["a56c9e7f6cc4b1f3ebb069223cd728d20fbb467a","33185266fb89322b6b28edcaa4622aaf7057609b498b2e653b43010d8e9f6a95"]}, 'draft revision mismatch')
@@ -121,6 +132,9 @@ def validate_manifest(meta):
         check(re.fullmatch('[a-f0-9]{64}',sha), 'invalid manifest digest')
     if 'reference_sha256' in meta:
         check(re.fullmatch('[a-f0-9]{64}',meta['reference_sha256']), 'invalid reference digest')
+    attested = 'source_ids' in meta
+    if attested:
+        check(meta['source_ids']==SOURCE_IDS, 'source identity manifest mismatch')
     builds = set()
     for line in meta['binaries'].splitlines():
         m = re.fullmatch(r'[a-f0-9]{64}  build/([a-z]+)/bench_openblas',line)
@@ -152,6 +166,10 @@ def validate_log(path, meta, name, r, ntables, ms, wall, peak):
               'vendor budget mismatch')
     else:
         check(int(d['pool_threads'])==budget,'worker budget mismatch')
+    if 'source_ids' in meta:
+        tag = 'stream' if name=='compensated' else 'previous' if vendor else name
+        check(d.get('source_id')==meta['source_ids'][tag],
+              'binary/source identity mismatch')
 
 
 def read(folder):
@@ -229,7 +247,7 @@ def read(folder):
     check(len(seen)==ntables*rounds*len(engines),'missing engine, order or table')
     check(hashes['previous']==hashes['prior']==hashes['candidate'],'pilot mismatch')
     check(hashes['related']==hashes['stream'],'draft mismatch')
-    return meta, timings, hashes, bad, thermal, raw_complete
+    return meta, timings, hashes, bad, thermal, raw_complete, 'source_ids' in meta
 
 
 def review(folders):
@@ -243,13 +261,13 @@ def review(folders):
     check(all(a[1]<b[0] for a,b in zip(windows,windows[1:])), 'overlapping or copied runs')
     first = runs[0][0]
     reject, flags, leaders = set(), set(), []
-    for meta, _, hashes, bad, thermal, _ in runs:
+    for meta, _, hashes, bad, thermal, _, _ in runs:
         check(meta==first,'metadata mismatch, split the cells or allocations')
         reject.update(bad)
         flags.update(thermal)
         reject.update(k for k in hashes if hashes[k]!=runs[0][2][k])
     print(first['case'],first['source'],'excluded',sorted(reject),'thermal',sorted(flags))
-    for _, timings, _, _, _, _ in runs:
+    for _, timings, _, _, _, _, _ in runs:
         rows = []
         for name in sorted(runs[0][2]):
             t = [v for (k,_),v in timings.items() if k==name]
@@ -266,6 +284,7 @@ def review(folders):
     reasons = []
     if provenance_pending(first): reasons.append('input provenance is unverified')
     if not all(run[5] for run in runs): reasons.append('raw output/reference replay is unavailable')
+    if not all(run[6] for run in runs): reasons.append('binary/source attestation is unavailable')
     if flags: reasons.append('thermal gate did not pass')
     if first['quick']: reasons.append('quick run is diagnostic only')
     if len(runs)<2: reasons.append('fewer than two independent returns')
