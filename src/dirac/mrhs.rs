@@ -219,11 +219,11 @@ define_avx2_kernels!(
 );
 
 #[inline(always)]
-fn check_avx2_fma() {
+fn has_avx2_fma() -> bool {
     #[cfg(target_arch = "x86_64")]
-    assert!(std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("fma"), "AVX2+FMA required for Dirac mRHS kernels");
+    return std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("fma");
     #[cfg(not(target_arch = "x86_64"))]
-    panic!("AVX2+FMA Dirac mRHS kernels require x86_64");
+    false
 }
 
 fn check_op_invariants(op: &DiracOp) {
@@ -274,19 +274,57 @@ impl<T> SendPtr<T> { #[inline(always)] fn ptr(self) -> *mut T { self.0 } }
 unsafe impl<T> Send for SendPtr<T> {}
 unsafe impl<T> Sync for SendPtr<T> {}
 
+/// Portable lane-by-lane fallbacks for CPUs without AVX2+FMA; callers have validated the operator and all lengths.
+impl DiracOp {
+    fn hop_fused_portable_f32_w8(
+        &self, parity_out: usize, inv_clover: bool, x_in: &MrhsHalf<f32, 8>,
+        x_diag: Option<&MrhsHalf<f32, 8>>, y_out: &mut MrhsHalf<f32, 8>,
+    ) {
+        let lane = |v: &MrhsHalf<f32, 8>, l: usize| -> Vec<[f32; 24]> {
+            v.data.chunks_exact(192).map(|site| core::array::from_fn(|k| site[k * 8 + l])).collect()
+        };
+        let mut y = vec![[0.0f32; 24]; x_in.half];
+        for l in 0..8 {
+            let xd = x_diag.map(|d| lane(d, l));
+            self.apply_hop_fused_single_f32(parity_out, inv_clover, &lane(x_in, l), xd.as_deref(), &mut y);
+            for (site, v) in y_out.data.chunks_exact_mut(192).zip(&y) { for k in 0..24 { site[k * 8 + l] = v[k]; } }
+        }
+    }
+
+    fn hop_fused_portable_f64_w4(
+        &self, parity_out: usize, inv_clover: bool, x_in: &MrhsHalf<f64, 4>,
+        x_diag: Option<&MrhsHalf<f64, 4>>, y_out: &mut MrhsHalf<f64, 4>,
+    ) {
+        // Lanes 0..4 hold the input (reused for the result), lanes 4..8 the diagonal term.
+        let mut f = vec![vec![[[[0.0f64; 2]; 3]; 4]; x_in.half]; 8];
+        let (xs, ds) = f.split_at_mut(4);
+        let mut hop = vec![[[[0.0f64; 2]; 3]; 4]; x_in.half];
+        x_in.unpack_to(&mut xs.iter_mut().map(|v| v.as_mut_slice()).collect::<Vec<_>>());
+        if let Some(d) = x_diag { d.unpack_to(&mut ds.iter_mut().map(|v| v.as_mut_slice()).collect::<Vec<_>>()); }
+        for (x, d) in xs.iter_mut().zip(ds.iter()) {
+            self.apply_hop(parity_out, x, &mut hop);
+            if x_diag.is_some() {
+                self.apply_clover(parity_out, inv_clover, d, x);
+                for (a, b) in x.as_flattened_mut().as_flattened_mut().as_flattened_mut().iter_mut().zip(hop.as_flattened().as_flattened().as_flattened()) { *a -= b; }
+            } else if inv_clover { self.apply_clover(parity_out, true, &hop, x); } else { x.copy_from_slice(&hop); }
+        }
+        y_out.pack_from(&xs.iter().map(|v| v.as_slice()).collect::<Vec<_>>());
+    }
+}
+
 /// Fused L1d-hot `y_o = A_oo^{-1} D_oe x_e` (or `y_e = A_ee x_e - D_eo y_o`) for `W=8` f32 on 24 cores.
 impl DiracOp {
     pub fn apply_hop_fused_f32_w8(
         &self, parity_out: usize, inv_clover: bool, x_in: &MrhsHalf<f32, 8>,
         x_diag: Option<&MrhsHalf<f32, 8>>, y_out: &mut MrhsHalf<f32, 8>,
     ) {
-        check_avx2_fma();
         assert!(parity_out < 2);
         let half = self.lat.half;
         check_op_invariants(self);
         assert!(x_in.half == half && x_in.data.len() == half * 192);
         assert!(y_out.half == half && y_out.data.len() == half * 192);
         if let Some(xd) = x_diag { assert!(xd.half == half && xd.data.len() == half * 192); }
+        if !has_avx2_fma() { return self.hop_fused_portable_f32_w8(parity_out, inv_clover, x_in, x_diag, y_out); }
         let base_out = parity_out * half;
         let base_in = (1 - parity_out) * half;
         let cl = if inv_clover { &self.clover_inv_f32 } else { &self.clover_f32 };
@@ -348,13 +386,13 @@ impl DiracOp {
         &self, parity_out: usize, inv_clover: bool, x_in: &MrhsHalf<f64, 4>,
         x_diag: Option<&MrhsHalf<f64, 4>>, y_out: &mut MrhsHalf<f64, 4>,
     ) {
-        check_avx2_fma();
         assert!(parity_out < 2);
         let half = self.lat.half;
         check_op_invariants(self);
         assert!(x_in.half == half && x_in.data.len() == half * 96);
         assert!(y_out.half == half && y_out.data.len() == half * 96);
         if let Some(xd) = x_diag { assert!(xd.half == half && xd.data.len() == half * 96); }
+        if !has_avx2_fma() { return self.hop_fused_portable_f64_w4(parity_out, inv_clover, x_in, x_diag, y_out); }
         let base_out = parity_out * half;
         let base_in = (1 - parity_out) * half;
         let cl = if inv_clover { &self.clover_inv_f64 } else { &self.clover_f64 };
@@ -420,7 +458,6 @@ impl DiracOp {
         if nb == 1 {
             return self.apply_hop_fused_f32_w8(parity_out, inv_clover, &x_in[0], x_diag.map(|d| &d[0]), &mut y_out[0]);
         }
-        check_avx2_fma();
         check_op_invariants(self);
         let half = self.lat.half;
         for b in 0..nb {
@@ -430,6 +467,10 @@ impl DiracOp {
         if let Some(xd) = x_diag {
             assert_eq!(xd.len(), nb);
             for b in 0..nb { assert!(xd[b].half == half && xd[b].data.len() == half * 192); }
+        }
+        if !has_avx2_fma() {
+            for b in 0..nb { self.hop_fused_portable_f32_w8(parity_out, inv_clover, &x_in[b], x_diag.map(|d| &d[b]), &mut y_out[b]); }
+            return;
         }
         let (base_out, base_in) = (parity_out * half, (1 - parity_out) * half);
         let cl = if inv_clover { &self.clover_inv_f32 } else { &self.clover_f32 };
