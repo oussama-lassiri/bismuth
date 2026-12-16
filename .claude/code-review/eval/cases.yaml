@@ -145,3 +145,37 @@ cases:
     base: 948dcdb8e9639be76ab03d887e7c33d4ea5bdac4
     head: 534cb358771e8ae424fe382b4389e49179ccbd0f
     expected_findings: []
+
+  - name: sha-b8df798
+    base: 02b8f2c3973adb26d68c8d02db1f74de48271232
+    head: b8df7982fd9b47110a0a24f714dd3a62cd930f0d
+    expected_findings:
+      - file: gpu/dirac_gpu.cu
+        line: 896
+        severity: important
+        summary: "The solver reports success when it has failed. A NaN residual norm fails `rel > tol * 0.4`, so that right-hand side is switched off and adds nothing to `max_rel`, and this line then treats the solve as converged. Running out of `max_iters` or of the 14 restarts also falls through to `return 0`, so the caller cannot tell a failed solve from a good one."
+        failure_scenario: "One of 16 right-hand sides turns NaN. Once the other 15 converge, the loop breaks and dirac_gpu_solve_schur_f64 returns 0, so the caller's `assert_eq!(rc, 0)` passes with NaN in that solution."
+      - file: src/bin/bench_dirac.rs
+        line: 95
+        severity: important
+        summary: "`f64::max` ignores NaN, so a right-hand side whose solution is NaN drops out of `max_true`. The benchmark then prints a good worst residual, with a time and a speed-up, for a solve that failed."
+        failure_scenario: "With one right-hand side and a NaN solution, true_rel_residual returns NaN, `max_true` stays 0.0 and the benchmark prints `res=0.00e0` next to the solve time."
+    source: fixed in 7b9650e
+  - name: sha-4c86b70
+    base: 93402734540bd930bd51e1f51bda364b73af72ca
+    head: 4c86b70c92ce08159545c24aeec1f1d946e952dd
+    expected_findings:
+      - file: src/capi.rs
+        line: 203
+        severity: important
+        summary: "Every Fortran solve now copies the whole n by n factor into a new buffer, on one thread, even when A and B do not overlap. A solve with one right-hand side is itself only O(n^2) work, so the copy costs about as much as the solve and needs a second matrix of memory. Before this change `safe_in` copied A only when it overlapped B. The Cholesky solve at line 278 does the same through `rd_tri`."
+        failure_scenario: "A program factors a 4096 by 4096 matrix once, then calls dgetrs_ for 1,000 right-hand sides one at a time. Each call allocates and copies 128 MB before it solves."
+    source: fixed in a0af634 and d7fa4d4
+  - name: sha-f9b778d
+    base: 534cb358771e8ae424fe382b4389e49179ccbd0f
+    head: f9b778d1c1eb4277be0ca6bbcaece962d4ff0e91
+    expected_findings: []
+  - name: sha-9c34c2a
+    base: 2e8c03bb2201a3f5fcc78d76141891b86fb6dec3
+    head: 9c34c2a81941e18b6a390e86343f7909be4b0b15
+    expected_findings: []
