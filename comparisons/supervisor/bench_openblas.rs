@@ -1,4 +1,5 @@
 //! Real CPU and optional CUDA workers, including validation on every read.
+mod manager;
 use bismuth::dirac::{distill::DistillationBasis, op::DiracOp, GaugeField, Lattice};
 use bismuth::supervisor::{
     distill::{Cuda, Series, Stats},
@@ -143,7 +144,16 @@ fn agrees(x: &[[f64; 2]], y: &[[f64; 2]]) -> bool {
 }
 
 fn main() {
-    let medium = std::env::args().nth(1).as_deref() == Some("--medium");
+    if std::env::args().nth(1).as_deref() == Some("--staff") {
+        return manager::staffing();
+    }
+    if std::env::args().nth(1).as_deref() == Some("--peer") {
+        return manager::peer(
+            std::env::args().nth(2).unwrap().into(),
+            std::env::args().nth(3).unwrap().parse().unwrap(),
+        );
+    }
+    let medium = std::env::args().any(|arg| arg == "--medium");
     let (dims, vectors) = if medium {
         ([16, 8, 8, 8], 7usize)
     } else {
@@ -170,6 +180,9 @@ fn main() {
         batch: 8,
         iterations: 600,
     };
+    if std::env::args().any(|arg| arg == "--manager") {
+        return manager::replay(&s);
+    }
     let now = Instant::now();
     let cpu = s
         .submit(

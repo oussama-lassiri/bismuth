@@ -4,6 +4,8 @@
 //! See comparisons/supervisor for a CPU/CUDA distillation example.
 
 pub mod distill;
+pub mod manager;
+pub mod monitor;
 mod policy;
 mod project;
 pub use project::Stage;

@@ -105,6 +105,7 @@ impl<'a> Solver<'a> {
     /// directions from a previously verified solve. A failed request
     /// leaves the existing preconditioner untouched.
     pub fn enable_two_grid(&mut self, vectors: usize, seed_from_history: bool) -> bool {
+        let _timer = crate::supervisor::monitor::enter("krylov.enable_two_grid");
         let Some(p) = self.patches.as_mut() else {
             return false;
         };
@@ -150,6 +151,7 @@ impl<'a> Solver<'a> {
     /// Check `converged` before using the result. A failed trial retries
     /// from zero; a failed fallback or malformed input returns no answers.
     pub fn solve(&mut self, b: &[Vec<Spinor>], tol: f64) -> (Vec<Vec<Spinor>>, Report) {
+        let _timer = crate::supervisor::monitor::enter("krylov.solve");
         if !tol.is_finite() || tol <= 0. || b.iter().any(|u| u.len() != self.op.lat.vol) {
             self.reset();
             return (Vec::new(), Report::failed());
@@ -407,6 +409,7 @@ impl Solver<'_> {
         t_src: usize,
         tol: f64,
     ) -> Result<Vec<Vec<crate::dirac::C64>>, Report> {
+        let _timer = crate::supervisor::monitor::enter("krylov.perambulator_slice");
         let lat = &self.op.lat;
         if t_src >= lat.dims[0]
             || basis.lt != lat.dims[0]

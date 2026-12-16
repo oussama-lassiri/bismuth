@@ -170,6 +170,7 @@ impl Series<'_> {
                 } else {
                     1
                 };
+                let _timer = super::monitor::enter("gpu.distill_series");
                 let mut stats = Stats::default();
                 // SAFETY: Cuda binds context and function to this operator. All inputs
                 // are size checked and live, outputs are disjoint whole slices, and

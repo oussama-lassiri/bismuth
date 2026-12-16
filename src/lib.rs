@@ -76,6 +76,7 @@ pub fn gemm_f64(
     c: &mut [f64],
     ldc: usize,
 ) {
+    let _timer = crate::supervisor::monitor::enter("gemm_f64");
     check(layout, transa, transb, m, n, k, a.len(), lda, b.len(), ldb, c.len(), ldc);
     let (ta, tb) = (transa == Transpose::Trans, transb == Transpose::Trans);
     match layout {
@@ -103,6 +104,7 @@ pub fn gemm_f32(
     c: &mut [f32],
     ldc: usize,
 ) {
+    let _timer = crate::supervisor::monitor::enter("gemm_f32");
     check(layout, transa, transb, m, n, k, a.len(), lda, b.len(), ldb, c.len(), ldc);
     let (ta, tb) = (transa == Transpose::Trans, transb == Transpose::Trans);
     match layout {

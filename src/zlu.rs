@@ -117,6 +117,7 @@ fn trs(scratch: &mut Vec<C>, lower: bool, unit: bool, t: CTranspose, n: usize, n
 /// first row of largest `|re| + |im|`. `Err(j)`: `U[j][j]` is exactly zero (the first such `j`); the factorization
 /// still completes. Panics on `lda < max(1, m)`, `ipiv.len() < min(m, n)`, or `a` shorter than the minimal length.
 pub fn zgetrf(m: usize, n: usize, a: &mut [[f64; 2]], lda: usize, ipiv: &mut [usize]) -> Result<(), usize> {
+    let _timer = crate::supervisor::monitor::enter("zgetrf");
     chk("zgetrf", "a", a.len(), lda, m, n);
     assert!(ipiv.len() >= m.min(n), "bismuth::zgetrf: ipiv has {} elements, needs {}", ipiv.len(), m.min(n));
     if m == 0 || n == 0 { Ok(()) } else { rec(&mut Vec::new(), m, n, a, lda, &mut ipiv[..m.min(n)], &mut true) }
@@ -212,6 +213,7 @@ fn rec(s: &mut Vec<C>, m: usize, n: usize, a: &mut [C], lda: usize, ipiv: &mut [
 /// [`zgetrf`]; `B` is `n x nrhs`, `X` overwrites it. Checks both leading dimensions, then returns on empty solves
 /// (`n == 0` or `nrhs == 0`). Otherwise panics unless `a`, `ipiv` (`>= n`) and `b` cover their minimal lengths.
 pub fn zgetrs(trans: crate::CTranspose, n: usize, nrhs: usize, a: &[[f64; 2]], lda: usize, ipiv: &[usize], b: &mut [[f64; 2]], ldb: usize) {
+    let _timer = crate::supervisor::monitor::enter("zgetrs");
     chk("zgetrs", "a", a.len(), lda, n, if nrhs == 0 { 0 } else { n });
     chk("zgetrs", "b", b.len(), ldb, n, nrhs);
     if n == 0 || nrhs == 0 { return }
@@ -229,6 +231,7 @@ pub fn zgetrs(trans: crate::CTranspose, n: usize, nrhs: usize, a: &[[f64; 2]], l
 /// `Err(j)`: `U[j][j]` is exactly zero (the first such `j`); `A` is then unchanged.
 /// Panics on `lda < max(1, n)`, `a` shorter than the minimal LAPACK length, `ipiv.len() < n` or `ipiv[i]` outside `i..n`.
 pub fn zgetri(n: usize, a: &mut [[f64; 2]], lda: usize, ipiv: &[usize]) -> Result<(), usize> {
+    let _timer = crate::supervisor::monitor::enter("zgetri");
     chk("zgetri", "a", a.len(), lda, n, n);
     assert!(ipiv.len() >= n, "bismuth::zgetri: ipiv has {} elements, needs {n}", ipiv.len());
     if let Some(i) = (0..n).find(|&i| ipiv[i] < i || ipiv[i] >= n) { panic!("bismuth::zgetri: ipiv[{i}]={} outside {i}..{n}", ipiv[i]) }

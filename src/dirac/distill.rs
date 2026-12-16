@@ -20,6 +20,7 @@ pub struct DistillationBasis {
 impl DistillationBasis {
     /// Generate an orthonormal spatial basis `V(t)` (`V(t)^H V(t) = I_{n_ev}`) on every time slice `t`.
     pub fn random_orthonormal(lat: &Lattice, n_ev: usize, seed: u64) -> Self {
+        let _timer = crate::supervisor::monitor::enter("distill.random_orthonormal");
         let lt = lat.dims[0];
         let v3 = lat.dims[1] * lat.dims[2] * lat.dims[3];
         let nrow = 3 * v3;
@@ -62,6 +63,7 @@ pub fn build_perambulator_slice<F>(
 where
     F: FnMut(&[Vec<Spinor>]) -> Vec<Vec<Spinor>>,
 {
+    let _timer = crate::supervisor::monitor::enter("distill.build_perambulator_slice");
     let Ok(result) = stream_slice(op, basis, t_src, batch_size, false, |b| {
         Ok::<_, std::convert::Infallible>(solve_batch(b))
     });
@@ -78,6 +80,7 @@ pub(crate) fn stream_slice<E>(
     group_spins: bool,
     mut solve_batch: impl FnMut(&[Vec<Spinor>]) -> Result<Vec<Vec<Spinor>>, E>,
 ) -> Result<Vec<Vec<C64>>, E> {
+    let _timer = crate::supervisor::monitor::enter("distill.stream_slice");
     let output_column = |index: usize| {
         if group_spins {
             (index % 4) * basis.n_ev + index / 4
@@ -139,6 +142,7 @@ pub(crate) fn stream_slice<E>(
 
 /// Check exact perambulator gamma5-Hermiticity: `tau(t1, t0) == gamma5 * tau(t0, t1)^H * gamma5`.
 pub fn perambulator_g5_error(tau_10: &[C64], tau_01: &[C64], n_ev: usize) -> f64 {
+    let _timer = crate::supervisor::monitor::enter("distill.perambulator_g5_error");
     let dim = 4 * n_ev;
     let half = 2 * n_ev;
     let (mut num, mut den) = (0.0, 0.0);

@@ -19,6 +19,7 @@ const F32: Ops<f32> = (crate::trsm_f32, crate::syrk_f32, crate::gemm_f32, f32::s
 
 /// Factors the `n x n` `A` in place; on `Err` the factorization stopped at that column.
 pub fn potrf_f64(uplo: Uplo, n: usize, a: &mut [f64], lda: usize) -> Result<(), usize> {
+    let _timer = crate::supervisor::monitor::enter("potrf_f64");
     check("A", a.len(), lda, n, n); // before any arithmetic on n: n*n <= a.len() from here on
     if n >= 512 && crate::pool::threads() > 1 && is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") {
         if let Some(res) = potrf_tiled_f64(uplo, n, a, lda) { return res }
@@ -325,20 +326,31 @@ unsafe fn bismuth_ukr_f64_8x6_history(k: usize, a: *const f64, b: [*const f64; 3
     for j in 0..12 { unsafe { let cj = c.add(j / 2 * ldc + 4 * (j % 2)); _mm256_storeu_pd(cj, _mm256_fmadd_pd(_mm256_set1_pd(-1.), acc[j / 2][j % 2], _mm256_loadu_pd(cj))) } }
 }
 /// Single-precision [`potrf_f64`].
-pub fn potrf_f32(uplo: Uplo, n: usize, a: &mut [f32], lda: usize) -> Result<(), usize> { potrf(&F32, uplo, n, a, lda) }
+pub fn potrf_f32(uplo: Uplo, n: usize, a: &mut [f32], lda: usize) -> Result<(), usize> {
+    let _timer = crate::supervisor::monitor::enter("potrf_f32");
+    potrf(&F32, uplo, n, a, lda)
+}
 /// Solves `A X = B` in place (`B` is `n x nrhs`) with the factor from [`potrf_f64`].
 pub fn potrs_f64(uplo: Uplo, n: usize, nrhs: usize, a: &[f64], lda: usize, b: &mut [f64], ldb: usize) {
+    let _timer = crate::supervisor::monitor::enter("potrs_f64");
     potrs(&F64, uplo, n, nrhs, a, lda, b, ldb)
 }
 /// Single-precision [`potrs_f64`].
 pub fn potrs_f32(uplo: Uplo, n: usize, nrhs: usize, a: &[f32], lda: usize, b: &mut [f32], ldb: usize) {
+    let _timer = crate::supervisor::monitor::enter("potrs_f32");
     potrs(&F32, uplo, n, nrhs, a, lda, b, ldb)
 }
 /// Overwrites the factor from [`potrf_f64`] with that triangle of `A^-1`; `Err(j)`, nothing written, on a bad factor
 /// diagonal. Cost: out-of-place TRTRI on triangular K panels (~n^3/6 FMA) + recursive LAUUM (~n^3/6) and n^2 scratch, vs LAPACK's n^3/3.
-pub fn potri_f64(uplo: Uplo, n: usize, a: &mut [f64], lda: usize) -> Result<(), usize> { potri(&F64, (1e-150, 1e90, |x| x), uplo, n, a, lda) }
+pub fn potri_f64(uplo: Uplo, n: usize, a: &mut [f64], lda: usize) -> Result<(), usize> {
+    let _timer = crate::supervisor::monitor::enter("potri_f64");
+    potri(&F64, (1e-150, 1e90, |x| x), uplo, n, a, lda)
+}
 /// Single-precision [`potri_f64`].
-pub fn potri_f32(uplo: Uplo, n: usize, a: &mut [f32], lda: usize) -> Result<(), usize> { potri(&F32, (1e-18, 1e6, |x| x as f32), uplo, n, a, lda) }
+pub fn potri_f32(uplo: Uplo, n: usize, a: &mut [f32], lda: usize) -> Result<(), usize> {
+    let _timer = crate::supervisor::monitor::enter("potri_f32");
+    potri(&F32, (1e-18, 1e6, |x| x as f32), uplo, n, a, lda)
+}
 fn check(name: &str, len: usize, ld: usize, rows: usize, cols: usize) {
     assert!(ld >= rows.max(1), "bismuth::cholesky: ld{name}={ld} < {}", rows.max(1));
     if rows == 0 || cols == 0 { return }

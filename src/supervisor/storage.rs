@@ -32,20 +32,30 @@ pub(super) fn load(path: &Path, job: Job) -> Result<MesonTable, &'static str> {
 }
 
 pub(super) fn save(dir: &Path, key: Key, table: &MesonTable) -> io::Result<()> {
+    atomic_write(&path(dir, key), &[&key.3.to_le_bytes(), &table.encode()])
+}
+
+pub(super) fn atomic_write(destination: &Path, parts: &[&[u8]]) -> io::Result<()> {
+    let dir = destination.parent().unwrap();
     static SERIAL: AtomicU64 = AtomicU64::new(0);
     fs::create_dir_all(dir)?;
     let temp = dir.join(format!(
-        ".report-{}-{}",
+        ".report-{}-{}-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos(),
         std::process::id(),
         SERIAL.fetch_add(1, Ordering::Relaxed)
     ));
     let mut file = File::create_new(&temp)?;
     let write = || {
-        file.write_all(&key.3.to_le_bytes())?;
-        file.write_all(&table.encode())?;
+        for part in parts {
+            file.write_all(part)?;
+        }
         file.sync_all()?;
         drop(file);
-        fs::rename(&temp, path(dir, key))
+        fs::rename(&temp, destination)
     };
     let result = write();
     if result.is_err() {

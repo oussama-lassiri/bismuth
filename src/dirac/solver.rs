@@ -63,6 +63,7 @@ fn scaled_norm(x: &[Spinor]) -> f64 {
 }
 
 pub fn true_rel_residual(op: &DiracOp, x: &[Spinor], b: &[Spinor]) -> f64 {
+    let _timer = crate::supervisor::monitor::enter("solver.true_rel_residual");
     assert_eq!(x.len(), op.lat.vol);
     assert_eq!(b.len(), op.lat.vol);
     let (bm, tiny) = (spinor_max_abs(b), 2f64.powi(-1000));
@@ -110,6 +111,7 @@ fn norm2_f32_single(a: &[[f32; 24]]) -> f64 {
 
 /// Fair optimized single-RHS baseline: exact f64 outer defect correction + f32 fused even-odd BiCGStab.
 pub fn solve_single_bicgstab(op: &DiracOp, b: &[Spinor], tol: f64, max_iters: usize) -> (Vec<Spinor>, SolveStats) {
+    let _timer = crate::supervisor::monitor::enter("solver.solve_single_bicgstab");
     let (v, h) = (op.lat.vol, op.lat.half);
     assert_eq!(b.len(), v, "solve_single_bicgstab: b.len() != vol");
     let mut x = vec![[[[0.0; 2]; 3]; 4]; v];
@@ -294,6 +296,7 @@ fn par_rhs<I: Iterator + Send>(n: usize, items: I, f: impl Fn(I::Item) + Sync) {
 /// Multi-RHS even-odd mixed-precision BiCGStab on 24 cores (`R` RHS packed in `W=8` AVX2 tiles).
 /// Guarantees exact unpreconditioned f64 residual `<= tol` for EVERY individual RHS.
 pub fn solve_mrhs_bicgstab(op: &DiracOp, bs: &[Vec<Spinor>], tol: f64, max_iters: usize) -> (Vec<Vec<Spinor>>, SolveStats) {
+    let _timer = crate::supervisor::monitor::enter("solver.solve_mrhs_bicgstab");
     let nrhs = bs.len();
     let (v, h) = (op.lat.vol, op.lat.half);
     if nrhs == 0 {
@@ -581,6 +584,7 @@ pub fn solve_fgmres_precond<F>(
 where
     F: FnMut(&[Spinor], &mut [Spinor]),
 {
+    let _timer = crate::supervisor::monitor::enter("solver.solve_fgmres_precond");
     let (v_vol, h) = (op.lat.vol, op.lat.half);
     assert_eq!(b.len(), v_vol, "solve_fgmres_precond: b.len() != vol");
     let mut x = vec![[[[0.0; 2]; 3]; 4]; v_vol];

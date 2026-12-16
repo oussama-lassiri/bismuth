@@ -26,6 +26,7 @@ impl DiracOp {
     }
 
     pub fn new_with_bc(gf: &GaugeField, m0: f64, c_sw: f64, bc: BoundaryCond) -> Self {
+        let _timer = crate::supervisor::monitor::enter("op.new_with_bc");
         let lt = gf.lat.dims[0];
         if bc == BoundaryCond::Open { assert!(lt >= 4, "Open BC requires Lt >= 4"); }
         let (clover_f64, clover_inv_f64) = build_clover_with_bc(gf, m0, c_sw, bc, 1.0);
@@ -84,6 +85,7 @@ impl DiracOp {
 
     /// Apply full Wilson-Clover operator D to [even | odd] spinor field.
     pub fn apply_full(&self, x: &[Spinor], y: &mut [Spinor]) {
+        let _timer = crate::supervisor::monitor::enter("op.apply_full");
         let h = self.lat.half;
         let (xe, xo) = x.split_at(h);
         let (ye, yo) = y.split_at_mut(h);
@@ -101,6 +103,7 @@ impl DiracOp {
 
     /// Apply even-odd Schur complement D_hat_ee = A_ee - D_eo A_oo^{-1} D_oe.
     pub fn apply_schur_ee(&self, xe: &[Spinor], ye: &mut [Spinor], tmp_o: &mut [Spinor], tmp_o2: &mut [Spinor]) {
+        let _timer = crate::supervisor::monitor::enter("op.apply_schur_ee");
         let h = self.lat.half;
         self.apply_hop(1, xe, tmp_o);
         self.apply_clover(1, true, tmp_o, tmp_o2);
@@ -112,6 +115,7 @@ impl DiracOp {
     }
 
     pub fn eo_prepare_rhs(&self, b: &[Spinor], b_tilde_e: &mut [Spinor], tmp_o: &mut [Spinor]) {
+        let _timer = crate::supervisor::monitor::enter("op.eo_prepare_rhs");
         let h = self.lat.half;
         self.apply_clover(1, true, &b[h..], tmp_o);
         self.apply_hop(0, tmp_o, b_tilde_e);
@@ -119,6 +123,7 @@ impl DiracOp {
     }
 
     pub fn eo_reconstruct_x(&self, b_o: &[Spinor], xe: &[Spinor], x_full: &mut [Spinor], tmp_o: &mut [Spinor]) {
+        let _timer = crate::supervisor::monitor::enter("op.eo_reconstruct_x");
         let h = self.lat.half;
         x_full[..h].copy_from_slice(xe);
         self.apply_hop(1, xe, tmp_o);

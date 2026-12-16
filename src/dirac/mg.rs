@@ -118,6 +118,7 @@ unsafe impl<T> Sync for SyncPtr<T> {}
 impl TwoGridMg {
     /// Build adaptive chiral-split Two-Grid MG (DD-alphaAMG style) ONCE per gauge configuration.
     pub fn setup(op: &DiracOp, bdims: [usize; 4], nvec: usize, setup_sweeps: usize, seed: u64) -> Self {
+        let _timer = crate::supervisor::monitor::enter("mg.setup");
         let d = op.lat.dims;
         let cdims = core::array::from_fn(|mu| { assert_eq!(d[mu] % bdims[mu], 0); d[mu] / bdims[mu] });
         let cvol = cdims[0] * cdims[1] * cdims[2] * cdims[3];
@@ -428,6 +429,7 @@ impl TwoGridMg {
 
     /// Full-site V-cycle preconditioner M_MG^{-1}: SAP pre-smooth -> coarse solve -> SAP post-smooth.
     pub fn vcycle_full(&self, op: &DiracOp, rhs: &[Spinor], x: &mut [Spinor]) {
+        let _timer = crate::supervisor::monitor::enter("mg.vcycle_full");
         for sp in x.iter_mut() { *sp = [[[0.0; 2]; 3]; 4]; }
         self.sap_sweep(op, rhs, x, 3);
         let mut dx = vec![[[[0.0; 2]; 3]; 4]; op.lat.vol];
@@ -461,6 +463,7 @@ impl TwoGridMg {
 
     /// Full-site V-cycle coupled cleanly to even-odd Schur S via (r_e, 0) -> M_MG^{-1} -> e.
     pub fn precondition_schur_vcycle(&self, op: &DiracOp, re: &[Spinor], ze: &mut [Spinor]) {
+        let _timer = crate::supervisor::monitor::enter("mg.precondition_schur_vcycle");
         let h = op.lat.half;
         let mut rhs = vec![[[[0.0; 2]; 3]; 4]; op.lat.vol];
         rhs[..h].copy_from_slice(re);

@@ -15,6 +15,7 @@ const NB: usize = 32;
 /// A zero leading column alone never fails: the search moves on to the next nonzero column.
 /// Panics on `lda < max(1, n)`, `ipiv` or `jpiv` shorter than `n`, or `a` shorter than `lda * (n - 1) + n`.
 pub fn getrf_full_piv(n: usize, a: &mut [f64], lda: usize, ipiv: &mut [usize], jpiv: &mut [usize]) -> Result<(), usize> {
+    let _timer = crate::supervisor::monitor::enter("getrf_full_piv");
     assert!(lda >= n.max(1), "bismuth::getrf_full_piv: lda={lda} < {}", n.max(1));
     let need = if n == 0 { 0 } else { lda.checked_mul(n - 1).and_then(|v| v.checked_add(n)).expect("bismuth::getrf_full_piv: lda * (n - 1) + n overflows usize") };
     assert!(a.len() >= need, "bismuth::getrf_full_piv: a has {} elements, needs {need}", a.len());
