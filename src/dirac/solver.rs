@@ -8,7 +8,6 @@ use super::op::{DiracOp, Spinor};
 use super::{cadd, cconj, cmul, csub, C64};
 use crate::pool;
 use core::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
 
 #[derive(Clone, Copy)] struct SyncPtr<T>(*mut T);
 impl<T> SyncPtr<T> { #[inline(always)] fn ptr(self) -> *mut T { self.0 } }
@@ -202,14 +201,20 @@ fn dot_mrhs(a: &[MrhsHalf<f32, 8>], b: &[MrhsHalf<f32, 8>], r_cnt: usize) -> Vec
     // the caller avoids publishing a pool job whose other participants can
     // only contend for an already-claimed chunk.
     let nthr = if h > chunk { pool::threads() } else { 1 };
+    let nchunks = h.div_ceil(chunk);
+    let stride = r_cnt + 4; // one cache line of separation between C64 partials
     let next = AtomicUsize::new(0);
-    let acc = Mutex::new(vec![[0.0f64; 2]; r_cnt]);
+    let mut partials = vec![[0.0f64; 2]; nchunks * stride];
+    let pp = SyncPtr(partials.as_mut_ptr());
     pool::run(nthr, &|| {
-        let mut loc = vec![[0.0f64; 2]; r_cnt];
         loop {
-            let s0 = next.fetch_add(chunk, Ordering::Relaxed);
-            if s0 >= h { break; }
+            let ci = next.fetch_add(1, Ordering::Relaxed);
+            if ci >= nchunks { break; }
+            let s0 = ci * chunk;
             let s1 = (s0 + chunk).min(h);
+            // SAFETY: every chunk index is claimed once, so these flat
+            // partial slices are disjoint while workers fill them.
+            let loc = unsafe { core::slice::from_raw_parts_mut(pp.ptr().add(ci * stride), r_cnt) };
             for (ti, (ta, tb)) in a.iter().zip(b).enumerate() {
                 let br = ti * 8; let lim = (r_cnt - br).min(8);
                 for s in s0..s1 {
@@ -225,24 +230,32 @@ fn dot_mrhs(a: &[MrhsHalf<f32, 8>], b: &[MrhsHalf<f32, 8>], r_cnt: usize) -> Vec
                 }
             }
         }
-        let mut g = acc.lock().unwrap();
-        for r in 0..r_cnt { g[r][0] += loc[r][0]; g[r][1] += loc[r][1]; }
     });
-    acc.into_inner().unwrap()
+    let mut sum = vec![[0.0f64; 2]; r_cnt];
+    for ci in 0..nchunks { for r in 0..r_cnt {
+        sum[r][0] += partials[ci * stride + r][0];
+        sum[r][1] += partials[ci * stride + r][1];
+    }}
+    sum
 }
 
 fn norm2_mrhs(a: &[MrhsHalf<f32, 8>], r_cnt: usize) -> Vec<f64> {
     let h = a[0].half;
     let chunk = 256usize;
     let nthr = if h > chunk { pool::threads() } else { 1 };
+    let nchunks = h.div_ceil(chunk);
+    let stride = r_cnt + 8; // one cache line of separation between f64 partials
     let next = AtomicUsize::new(0);
-    let acc = Mutex::new(vec![0.0f64; r_cnt]);
+    let mut partials = vec![0.0f64; nchunks * stride];
+    let pp = SyncPtr(partials.as_mut_ptr());
     pool::run(nthr, &|| {
-        let mut loc = vec![0.0f64; r_cnt];
         loop {
-            let s0 = next.fetch_add(chunk, Ordering::Relaxed);
-            if s0 >= h { break; }
+            let ci = next.fetch_add(1, Ordering::Relaxed);
+            if ci >= nchunks { break; }
+            let s0 = ci * chunk;
             let s1 = (s0 + chunk).min(h);
+            // SAFETY: each claimed chunk owns one disjoint partial slice.
+            let loc = unsafe { core::slice::from_raw_parts_mut(pp.ptr().add(ci * stride), r_cnt) };
             for (ti, ta) in a.iter().enumerate() {
                 let br = ti * 8; let lim = (r_cnt - br).min(8);
                 for s in s0..s1 {
@@ -254,10 +267,10 @@ fn norm2_mrhs(a: &[MrhsHalf<f32, 8>], r_cnt: usize) -> Vec<f64> {
                 }
             }
         }
-        let mut g = acc.lock().unwrap();
-        for r in 0..r_cnt { g[r] += loc[r]; }
     });
-    acc.into_inner().unwrap()
+    let mut sum = vec![0.0f64; r_cnt];
+    for ci in 0..nchunks { for r in 0..r_cnt { sum[r] += partials[ci * stride + r]; } }
+    sum
 }
 
 fn par_mrhs_sites<F: Fn(usize, usize) + Sync>(h: usize, f: F) {
@@ -542,6 +555,26 @@ pub fn solve_mrhs_bicgstab(op: &DiracOp, bs: &[Vec<Spinor>], tol: f64, max_iters
         max_true = fmax_nan(max_true, true_rel_residual(op, &xs[r], &bs[r]));
     }
     (xs, SolveStats { outer_restarts: restarts, inner_matvecs: matvecs, max_true_rel_res: max_true, converged: max_true.is_finite() && max_true <= tol })
+}
+
+#[test]
+fn mrhs_dot_reduces_chunks_in_fixed_index_order() {
+    let h = 1024;
+    let (mut a, mut b) = (MrhsHalf::<f32, 8>::zeros(h), MrhsHalf::<f32, 8>::zeros(h));
+    for (site, av, bv) in [
+        (0usize, 1.0e10f32, 1.0e10f32),
+        (256, 1.0, 1.0),
+        (512, 1.0e10, -1.0e10),
+        (768, 1.0, 1.0),
+    ] {
+        a.data[site * 192] = av;
+        b.data[site * 192] = bv;
+    }
+    for _ in 0..8 {
+        let got = dot_mrhs(core::slice::from_ref(&a), core::slice::from_ref(&b), 1);
+        assert_eq!(got[0][0].to_bits(), 1.0f64.to_bits());
+        assert_eq!(got[0][1].to_bits(), 0.0f64.to_bits());
+    }
 }
 
 /// Right-preconditioned FGMRES(m) on the even-odd Schur complement with FP64 MGS2 Gram.
