@@ -1747,7 +1747,7 @@ test-scope changes only; no rival timing or ranking changed.
 ## 16 December 2026 · Fresh fixed-chunk Dirac replay
 
 [Raw fresh-process evidence](em1/DIRAC_CHUNK_FRESH_20261216.md), blob
-`b308f77852d1940652658a48159dd71c3d1c83e9`, compares the exact #22 and
+`3e343f508633432925bdcc13201b54c90953f74e`, compares the exact #22 and
 #23 Dirac binaries on six pinned CPUs. Two reversed-order process pairs at each
 size reproduced identical iterations, independent full residuals and solution
 checksums between builds. #23 cleared the 3% paired-win gate in both orders at
@@ -1768,8 +1768,13 @@ Across four pairs, 768 still has one loss despite a +13.791% median; 1536 and
 4096 each have two wins and two losses; and two of four 2048 wins fail the 3%
 gate, with a +1.973% median. None is accepted. Equal four-pair sampling of the initially clean cells left
 512 with four wins above 3% and a +12.201% median, but downgraded 1024: its new
-pairs were +1.690% and -2.014%. Only the 512 timing cell survives the fresh
-paired gate, still without thermal acceptance.
+pairs were +1.690% and -2.014%. Only the six-CPU 512 timing cell survived that grid, still without thermal
+acceptance. A CPU-budget holdout then rejected generalization at 512: one CPU
+changed sign (+10.488%/-3.351%), two CPUs lost both pairs
+(-5.004%/-23.225%), and four CPUs produced +22.509%/+0.142%, with one pair
+below gate. Iterations, residuals and checksums stayed identical. Absolute
+scaling was non-monotonic on this shared host, so this is rejection evidence,
+not a thread-scaling score.
 
 The host exposed no usable temperature or throttle counters. None of these
 fresh timings is an accepted hardware result. They support preserving #23's
