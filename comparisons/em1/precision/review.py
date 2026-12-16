@@ -19,6 +19,7 @@ SOURCE_IDS = {
 }
 
 RUSTC = "rustc 1.100.1 (20ddd0171 2026-11-25)\nbinary: rustc\ncommit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf\ncommit-date: 2026-11-25\nhost: x86_64-unknown-linux-gnu\nrelease: 1.100.1\nLLVM version: 23.1.5\n"
+BUILD_SOURCES = "dcae38222f9fd2f7cb0a9bbd933184790efcf7d0db84e5d45e5db07ffd3315cf"
 
 
 def check(ok, why):
@@ -135,6 +136,9 @@ def validate_manifest(meta):
     attested = 'source_ids' in meta
     if attested:
         check(meta['source_ids']==SOURCE_IDS, 'source identity manifest mismatch')
+    build_attested = 'build_sources' in meta
+    if build_attested:
+        check(meta['build_sources']==BUILD_SOURCES, 'build source manifest mismatch')
     builds = set()
     for line in meta['binaries'].splitlines():
         m = re.fullmatch(r'[a-f0-9]{64}  build/([a-z]+)/bench_openblas',line)
@@ -247,7 +251,7 @@ def read(folder):
     check(len(seen)==ntables*rounds*len(engines),'missing engine, order or table')
     check(hashes['previous']==hashes['prior']==hashes['candidate'],'pilot mismatch')
     check(hashes['related']==hashes['stream'],'draft mismatch')
-    return meta, timings, hashes, bad, thermal, raw_complete, 'source_ids' in meta
+    return meta, timings, hashes, bad, thermal, raw_complete, 'source_ids' in meta and 'build_sources' in meta
 
 
 def review(folders):
@@ -306,3 +310,4 @@ if __name__=='__main__':
     if len(sys.argv)<2:
         raise SystemExit('Pass one or more matching return directories')
     review([Path(s) for s in sys.argv[1:]])
+
