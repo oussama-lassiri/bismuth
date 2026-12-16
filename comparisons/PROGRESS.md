@@ -2043,3 +2043,12 @@ Resume with an exact Rust 1.100.1 build and integrated #19/output/table gate.
 The original seven blocks, reported oneMKL cell, physical thermal evidence,
 genuine ensemble, openQCD/deflation, QUDA, GPU traffic/projection, Arm/Hopper,
 distributed and full-configuration gaps remain open. No merge or Em1 claim.
+
+
+The same control now has an independent non-vectorized scalar-FMA oracle.
+It matched all 147,456 random live outputs for K=1…512 and both beta paths,
+plus 6,912 adversarial live outputs covering signed zero, subnormals, exact
+powers, cancellation and the production 1e145 operand bound. The independent
+total is 154,368 bitwise-equal live results. Updated report blob:
+`8c93ab52e041df5e31324fba0e0ff6c805cbe978`. This strengthens correctness
+evidence only; the Rust and full-table gates remain open.
