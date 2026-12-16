@@ -4000,6 +4000,16 @@ Two gated versions; 25/25 zero spills each. Bismuth 2048³ f64/f32 GFLOP/s:
   both triangles including nrhs=256 at n=257. Packed in-place writes may be
   visible if the underlying kernel panics. ABI and dependencies unchanged.
 
+**Row 240 — Dirac provenance, db9f9e2** (Dec 16). +66/−33 (net +33).
+`GATE PASS (loc=99/120)`, 25 zero spills, load 8.64/14.42/16.27. Bismuth
+2048³ f64/f32 GFLOP/s 85.00/174.14 1T, 832.61/1719.65 24T. Release build
+under sparse mask 3,5 with simulated allocation variables reported two threads
+and the library loader's actual error for a missing shared object. A local
+RTX control changing only the dimensions to 8×4³ exercised stream, distill
+and light-solver output. Correct Poly8 labels, CPU comparison n/a when not
+run, device vs call elapsed and linear estimates distinguished. Stream and
+distill max reported true residual 3.15e−11. This is not a new A100 timing.
+
 ## Killed hypotheses
 
 - Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.

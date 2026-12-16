@@ -130,6 +130,9 @@ BLAS/LAPACK behavior unchanged. Compare time to the same verified answer.
 - **T4** (`d7fa4d4`): row 239. Use direct packed aligned operands, private
   copies for overlapping results, and read only defined triangular storage.
   Preserve the 2048-RHS control as well as tiny RHS in future ABI changes.
+- **Dirac harness** (`db9f9e2`): do not parse historical 5080 or Poly4
+  strings as hardware or arithmetic metadata. Save the allocation, nvidia-smi,
+  loaded library digest and application revision with every run.
 
 ### Section 8: experiments and constraints for the next tickets
 
