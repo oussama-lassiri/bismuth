@@ -5,6 +5,21 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-17 · Manager 263, isolated candidate
+
+61ea646 on rsi-manager-263. See BENCHLOG row 263 and
+comparisons/supervisor/MANAGER.md. Opt in via Manager::run, run_series,
+serve or the matrix builder. The old numerical entry points do not change
+route or share outputs implicitly. monitor::watch records high-level calls.
+One independent worker context per declared device. Auto only moves work to
+an alternative after measured samples, except if the ordinary route fails
+or is missing. Do not equate exact task reuse with a faster numerical kernel.
+
+The 263 kit is separate from pending supervisor 262. Its extracted runner
+passed locally; it was not submitted to PLEIADES. See PLEIADES-MANAGER.md.
+One local GPU and two processes, not multiple physical hosts. Keep optional
+until the historical performance rule and cluster evidence are satisfied.
+
 ## 2026-12-16 · Supervisor 262, isolated local candidate
 
 f4604bb on rsi-supervisor-262. See BENCHLOG row 262 and

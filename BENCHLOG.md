@@ -4714,6 +4714,52 @@ this does not predict actual duplicate frequency or higher arithmetic
 throughput. No prior matched GFLOP/s row for this service: Complexity Tax
 not certified, no promotion or default change. No PLEIADES or rival claim.
 
+### Row 263 — Adaptive team manager 61ea646 (local, opt-in, 17 December 2026)
+
+Parent 51ec431. 2,619 added / 8 deleted (+2,611 including tests, examples and driver).
+All 33 changed Rust files passed the ticket-relative formatting check and
+the shell runner passed bash -n. The cumulative architecture wrapper still
+stops on inherited bench_dirac.rs lines. Separately ran the unchanged frozen
+gate with the cumulative diff size 8149. PASS: 138 tests, six frozen files
+unchanged, 25 CPU kernels, no spills. CUDA sm_80: 73 reports, no spills.
+Load before gate 2.31/1.50/1.24, at benchmark start 2.88/1.80/1.36.
+The 13 manager tests also passed five consecutive four-thread runs.
+
+2048³ OpenBLAS/Bismuth GFLOP/s: 1T f64 76.21/85.96, f32 166.56/174.67;
+24 cores f64 570.49/636.99, f32 1161.20/1780.08. Concern about the low
+24-core f64 result vs 846.68 in row 262 prompted two unchanged-binary
+large-24t repeats. Those yielded 566.58/841.01 and 568.60/844.65 f64,
+1139.63/1767.17 and 1144.38/1775.91 f32. No claim about its cause.
+
+**RTX 5080, CPU mask 24–31, generated inputs, one GPU**. Median ms for
+three departments asking for 12 reports with 6 unique starts. Six rotations.
+Independent CPU agreement on each, solve tolerance 1e-10. No answer cache
+or disk in timed series. Training excluded. One complete team's work list
+identical to another, partial overlap with the third. CPU/GPU sharing was
+possible but Auto assigned all six unique starts to the GPU here.
+
+| Input | Ordinary GPU | Observe | Auto | Auto from extracted kit |
+|---|---:|---:|---:|---:|
+| 8×4³ n=3 | 51.7732 | 53.3791 | 26.6032 | 26.7297 |
+| 16×8³ n=7 | 251.5218 | 253.0876 | 125.9462 | 125.9657 |
+
+The untrained **forced** split (three starts per device) took 178.04 and
+1,270.09 ms, including first use. Automatic mode does not blindly make
+that split. Explicit CPU and GPU training controls cost 4.911 and 0.253 s
+on the larger example. A one-off run does not justify deliberately buying
+those samples. This is not a twofold improvement in unique arithmetic.
+
+**Inspection staffing**: same 64 unique 48×48 complex products requested
+twice. Single compute team. All 128 deliveries independently checked by
+scalar recomputation. Six alternating trials: 1 inspector 17.7018 ms,
+1–4 inspectors 5.3796 ms. Useful product rate 3.1987 → 10.5256 GFLOP/s,
+counting each distinct product once. Independent extracted-kit run
+17.7256 vs 5.4552 ms. Purposefully checking-heavy. Two independent processes
+completed 9+11 tasks with 11+9 disk hits (kit 7+13 with 13+7 hits).
+No physical multi-GPU or multi-node verification. No previous matched
+BENCHLOG row for the new service workload; same-run controls do not
+clear the historical Complexity Tax. No promotion or production claim.
+
 ## Killed hypotheses
 
 - Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.
