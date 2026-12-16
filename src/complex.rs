@@ -940,9 +940,11 @@ fn trace_with(s: usize, t: usize, len: usize, u: &[[f64; 2]], w: &[[f64; 2]], ld
 /// every pair is one dot over the `n^2` trace index in chunks of at most 4096 elements,
 /// summed in increasing chunk order. Floating-point results can differ from a single continuous dot.
 ///
-/// For diagonal pairs with a zero imaginary result, a lost component in a propagator sum triggers a check.
-/// The check sums imaginary products of the rounded weighted entries exactly. Other entries still have the
-/// componentwise rounding limits of three-product complex multiplication.
+/// Entries that cancel severely against their norm bounds are summed again exactly over the rounded products
+/// `U_i` and `W_j`. The imaginary part is exactly zero where finite inputs satisfy `reverse = g forward^H g`
+/// entry for entry, with `g` the identity or `diag(1, -1)` on the two blocks, and the operator pair has matching
+/// symmetry under `g`. Other entries still have the componentwise rounding limits of three-product complex
+/// multiplication.
 ///
 /// `work` is caller-owned scratch, grown only (never shrunk) to at most `(sink.len() + source.len()) * n^2 + ceil(n^2 / 4096) *
 /// sink.len() * source.len()` elements (16 bytes each); when the fast path below generates `ds` leading sink and `dt` leading
@@ -1017,9 +1019,89 @@ pub fn meson_correlators(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>],
     })).collect();
     verify_cancelled(n, sink, source, forward, reverse, ops, 0, 0, &norms, out);
 }
+/// Whether `b[i, j] = sign * conj(a[j, i])` holds exactly for finite `n x n` column-major matrices. `sign` is `same`
+/// inside the two diagonal half blocks and `cross` outside them. Stops early once any entry differs.
+fn is_signed_adjoint(n: usize, a: &[[f64; 2]], b: &[[f64; 2]], same: f64, cross: f64) -> bool {
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+    const BAND: usize = 16;
+    let holds = AtomicBool::new(true);
+    let big = n * n >= 1 << 14 && crate::pool::threads() > 1;
+    each(big, (0..n).step_by(BAND), |_, start| {
+        for i in 0..n {
+            if !holds.load(Relaxed) {
+                return;
+            }
+            for j in start..(start + BAND).min(n) {
+                let sign = if (i < n / 2) == (j < n / 2) {
+                    same
+                } else {
+                    cross
+                };
+                let ([re, im], y) = (a[j + n * i], b[i + n * j]);
+                if !(re.is_finite() && im.is_finite() && y == [sign * re, -sign * im]) {
+                    return holds.store(false, Relaxed);
+                }
+            }
+        }
+    });
+    holds.into_inner()
+}
+
+/// Marks the pairs `i + s * j` whose trace `T = Tr(A F B R)` is proven real by exact symmetry of the inputs.
+///
+/// Let `R = g F^H g` with `g = I` or `g = diag(1, -1)` on the two blocks (gamma5 in the chiral basis). Then
+/// `conj(T) = Tr(R^H B^H F^H A^H) = Tr((g A^H g) F (g B^H g) R)`. If `g A^H g = c A` and `g B^H g = c B` for the
+/// same `c = 1` or `c = -1`, then `conj(T) = T`. Equality is tested on every entry, without any tolerance.
+fn proven_real(
+    n: usize,
+    sink: &[MesonOp<'_>],
+    source: &[MesonOp<'_>],
+    forward: &[[f64; 2]],
+    reverse: &[[f64; 2]],
+) -> Vec<bool> {
+    let (s, h) = (sink.len(), n / 2);
+    let mut real = vec![false; s * source.len()];
+    let [plain, gamma5] = [1., -1.].map(|cross| is_signed_adjoint(n, forward, reverse, 1., cross));
+    if !plain && !gamma5 {
+        return real;
+    }
+    // For each operator: is its diagonal or block H exactly [Hermitian, anti-Hermitian]?
+    let symmetry: Vec<[bool; 2]> = sink
+        .iter()
+        .chain(source)
+        .map(|op| match *op {
+            MesonOp::Diagonal(d) => [d.iter().all(|x| x.is_finite()), false],
+            MesonOp::Paired(m) | MesonOp::Cross(m) => {
+                [1., -1.].map(|c| is_signed_adjoint(h, m, m, c, c))
+            }
+        })
+        .collect();
+    // Cross = [[0, H], [-H, 0]] has g A^H g = c A when H^H = c H under gamma5, but when H^H = -c H under I.
+    let class = |q: usize, g5: bool| {
+        let op = if q < s { &sink[q] } else { &source[q - s] };
+        let [hermitian, anti] = symmetry[q];
+        if matches!(op, MesonOp::Cross(_)) && !g5 {
+            [anti, hermitian]
+        } else {
+            [hermitian, anti]
+        }
+    };
+    for (x, proven) in real.iter_mut().enumerate() {
+        *proven = [(plain, false), (gamma5, true)]
+            .into_iter()
+            .any(|(holds, g5)| {
+                let (a, b) = (class(x % s, g5), class(s + x / s, g5));
+                holds && (a[0] && b[0] || a[1] && b[1])
+            });
+    }
+    real
+}
+
 /// Structural cancellation verifier: checks every (sink, source) pair against overflow-free (L1, max) bounds for Re, Im,
 /// and 3M cross-talk. Any entry whose Re or Im cancelled below 1e-11 of its bound is recomputed via exact Kulisch `inverse_dot`
 /// over the 4M-safe `U_i, W_j` (on-the-fly for leading compact `Diagonal` ops, stored in `ops` for all others).
+/// Both components are recomputed once the complex magnitude drops to `cbrt(eps)` of the bound, where ordinary
+/// summation may keep only about two thirds of the digits. [`proven_real`] entries get an exact zero instead of a sum.
 #[allow(clippy::too_many_arguments)]
 fn verify_cancelled(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forward: &[[f64; 2]], reverse: &[[f64; 2]],
                     ops: &[[f64; 2]], ds: usize, dt: usize, norms: &[[f64; 4]], out: &mut [[f64; 2]]) {
@@ -1032,21 +1114,32 @@ fn verify_cancelled(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forw
             [w * x[0], w * x[1]]
         } else { ops[(base + idx - lead) * nn + k] }
     };
-    for (x, o) in out.iter_mut().enumerate() {
+    let (real, severe_ratio) = (proven_real(n, sink, source, forward, reverse), f64::EPSILON.cbrt());
+    // Entries are independent. Each exact sum still consumes its products in the original order on one thread.
+    let big = nn >= CHUNK && out.len() > 1 && crate::pool::threads() > 1;
+    each(big, out.iter_mut(), |x, o| {
         let (i, j) = (x % s, x / s);
         let ([url, urm, uil, uim], [wrl, wrm, wil, wim]) = (norms[i], norms[s + j]);
         let bre = (url * wrm).min(urm * wrl) + (uil * wim).min(uim * wil);
         let bim = (url * wim).min(urm * wil) + (uil * wrm).min(uim * wrl);
         let b3 = fmax(bre, bim);
-        if o[0].is_finite() && bre > 0. && o[0].abs() <= 1e-11 * bre {
+        if real[x] && o[1].is_finite() {
+            o[1] = 0.;
+        }
+        let severe = o[0].hypot(o[1]) <= severe_ratio * b3;
+        if o[0].is_finite() && bre > 0. && (severe || o[0].abs() <= 1e-11 * bre) {
             let re = crate::cholesky::inverse_dot((0..nn).flat_map(|k| { let (u, w) = (get(true, i, k), get(false, j, k)); [(u[0], w[0]), (-u[1], w[1])] }), 1.0);
             if re.is_finite() && (re != 0. || o[0] != 0.) { o[0] = re }
         }
-        if o[1].is_finite() && bim > 0. && (o[1].abs() <= 1e-11 * bim || o[1].abs() <= 1e-11 * b3) {
+        if !real[x]
+            && o[1].is_finite()
+            && bim > 0.
+            && (severe || o[1].abs() <= 1e-11 * bim || o[1].abs() <= 1e-11 * b3)
+        {
             let im = crate::cholesky::inverse_dot((0..nn).flat_map(|k| { let (u, w) = (get(true, i, k), get(false, j, k)); [(u[0], w[1]), (u[1], w[0])] }), 1.0);
             if im.is_finite() && (im != 0. || o[1] != 0.) { o[1] = im }
         }
-    }
+    });
 }
 fn grow_meson(work: &mut Vec<[f64; 2]>, need: usize) {
     if work.capacity() < need { // MC7: free the old scratch, then a zeroed vec (calloc) leaves first touch to the parallel jobs
@@ -1544,4 +1637,123 @@ fn cancelled_imag_is_restored_for_diagonal_pairs() {
         meson_correlators(n, &sink, &source, &f, &r, &mut vec![], &mut out); // Diagonal + Paired pairs
         assert_eq!(out.iter().map(|o| o[1]).collect::<Vec<_>>(), [-4., -8., -4., 0., 0., 0.], "reverse = {reverse}");
     }
+}
+#[test]
+fn exact_symmetry_proves_real_traces_until_one_bit_differs() {
+    use MesonOp::{Cross, Diagonal, Paired};
+    let (n, h) = (130, 65);
+    let flip = |x: &mut f64| *x = f64::from_bits(x.to_bits() ^ 1);
+    let fill = |len: usize, s: usize| -> Vec<[f64; 2]> {
+        let part = |a: usize, p: usize| (a % p) as f64 / p as f64 - 0.45;
+        (0..len)
+            .map(|i| [part(i * 7 + s * 13, 101), part(i * 11 + s * 5, 103)])
+            .collect()
+    };
+    // Exactly Hermitian (c = 1) or anti-Hermitian (c = -1) dense blocks.
+    let block = |s: usize, c: f64| -> Vec<[f64; 2]> {
+        let m = fill(h * h, s);
+        (0..h * h)
+            .map(|k| {
+                let (x, y) = (m[k], m[k / h + h * (k % h)]);
+                [x[0] + c * y[0], x[1] - c * y[1]]
+            })
+            .collect()
+    };
+    let blocks = [(3, 1.), (4, -1.), (5, 1.), (6, -1.)].map(|(s, c)| block(s, c));
+    let d: Vec<f64> = fill(n, 7).iter().map(|v| v[0]).collect();
+    let ones = vec![1.; n];
+    let bank = [
+        Diagonal(&ones),
+        Diagonal(&d),
+        Paired(&blocks[0]),
+        Paired(&blocks[1]),
+        Cross(&blocks[2]),
+        Cross(&blocks[3]),
+    ];
+    let f = fill(n * n, 1);
+    let table = |r: &[[f64; 2]]| {
+        let mut out = vec![[f64::NAN; 2]; 36];
+        meson_correlators(n, &bank, &bank, &f, r, &mut vec![], &mut out);
+        out
+    };
+    // The class c of each operator under g = I, then under gamma5. Only the Cross classes change.
+    for (cross, class) in [(1., [1, 1, 1, -1, -1, 1]), (-1., [1, 1, 1, -1, 1, -1])] {
+        let mut r: Vec<[f64; 2]> = (0..n * n)
+            .map(|k| {
+                let (i, j) = (k % n, k / n);
+                let (sign, x) = (if (i < h) == (j < h) { 1. } else { cross }, f[j + n * i]);
+                [sign * x[0], -sign * x[1]]
+            })
+            .collect();
+        let exact = table(&r);
+        let (p, q) = (3, 70);
+        let before = r[p + n * q][1];
+        flip(&mut r[p + n * q][1]);
+        assert!(!proven_real(n, &bank, &bank, &f, &r).contains(&true));
+        let summed = table(&r);
+        // Only the changed product survives in the pair of unit diagonals.
+        assert_eq!(summed[0][1], -(r[p + n * q][1] - before) * f[q + n * p][0]);
+        for x in 0..36 {
+            let (e, o) = (exact[x], summed[x]);
+            assert!(
+                (e[0] - o[0]).hypot(e[1] - o[1]) < 1e-7,
+                "cross = {cross}, pair {x}: {e:?} vs {o:?}"
+            );
+            if class[x % 6] == class[x / 6] {
+                assert_eq!(e[1], 0., "cross = {cross}, pair {x}");
+            } else {
+                assert!(e[1].abs() > 1e-4, "cross = {cross}, pair {x}: {e:?}");
+            }
+        }
+    }
+    // With F = R = I the results are -2 Tr(H G) for Paired and 2 Tr(H G) for Cross. One operator bit must survive.
+    // The off-diagonal entries of H are imaginary, so the re + im plane of the 3M product U = H F keeps that bit.
+    let mut id = vec![[0.; 2]; 16];
+    (0..4).for_each(|i| id[5 * i] = [1., 0.]);
+    let (mut hm, g) = ([[1., 0.], [0., -0.25], [0., 0.25], [1., 0.]], [[1., 0.]; 4]);
+    let pairs = |hm: &[[f64; 2]]| {
+        let mut out = [[f64::NAN; 2]; 2];
+        for (o, (a, b)) in out
+            .iter_mut()
+            .zip([(Paired(hm), Paired(&g)), (Cross(hm), Cross(&g))])
+        {
+            meson_correlators(
+                4,
+                &[a],
+                &[b],
+                &id,
+                &id,
+                &mut vec![],
+                std::slice::from_mut(o),
+            );
+        }
+        out
+    };
+    assert_eq!(pairs(&hm), [[-4., 0.], [4., 0.]]);
+    flip(&mut hm[2][1]);
+    let change = 2. * (hm[2][1] - 0.25);
+    assert_eq!(pairs(&hm), [[-4., -change], [4., change]]);
+}
+#[test]
+fn severe_complex_cancellation_replays_both_components() {
+    // The trace is -(e, -e), about 1e-6 of its bound: far above the 1e-11 limits of the single components.
+    let (d, e) = ([1.; 2], 2f64.powi(-20));
+    let bank = [MesonOp::Diagonal(&d)];
+    let forward = [[1., 1.], [0.; 2], [0.; 2], [e - 1., -1. - e]];
+    let reverse = [[1., 0.], [0.; 2], [0.; 2], [1., 0.]];
+    let norms = [[2. - e, 1., 2. + e, 1. + e], [2., 1., 0., 0.]];
+    let mut out = [[-e * (1. + 1e-10), e * (1. - 1e-10)]];
+    verify_cancelled(
+        2,
+        &bank,
+        &bank,
+        &forward,
+        &reverse,
+        &[],
+        1,
+        1,
+        &norms,
+        &mut out,
+    );
+    assert_eq!(out, [[-e, e]]);
 }
