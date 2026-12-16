@@ -106,11 +106,31 @@ The four-pair median reductions are +12.201% at 512 and +4.916% at 1024.
 Only 512 wins all four pairs above 3%. The 1024 cell is downgraded to
 unresolved because one new pair is below 3% and the other reverses.
 
+## CPU-budget holdout at half volume 512
+
+The remaining six-CPU winner was then checked with one, two and four pinned
+CPUs, two fresh reversed-order pairs per budget:
+
+| CPUs | Round/order | PR22 ms | PR23 ms | Paired delta |
+|---:|---|---:|---:|---:|
+| 1 | PR22, PR23 | 1241.813443 | 1111.571781 | +10.488% |
+| 1 | PR23, PR22 | 1148.642901 | 1187.134830 | -3.351% |
+| 2 | PR22, PR23 | 2172.448122 | 2281.167533 | -5.004% |
+| 2 | PR23, PR22 | 1388.450791 | 1710.919453 | -23.225% |
+| 4 | PR22, PR23 | 2093.742624 | 1622.470310 | +22.509% |
+| 4 | PR23, PR22 | 1604.254137 | 1601.980240 | +0.142% |
+
+Iterations, residuals and checksums stayed identical. The six-CPU 512 timing
+win does not generalize across CPU budgets: one CPU changes sign, two CPUs lose
+both pairs, and one four-CPU pair is below 3%. Absolute scaling on this shared
+host is also non-monotonic, so these holdouts are rejection evidence rather
+than a thread-scaling score.
+
 ## Decision and next experiment
 
 PR23 remains accepted only for its previously gated cells. The fresh data
-support preserving its 128-site choice at 512, but do not validate a fixed
-chunk elsewhere. Compile PR27 head
+support preserving its 128-site choice only in the existing six-worker 512
+cell; they reject treating it as a general CPU-budget improvement. Compile PR27 head
 `38c8dc5755dbb2d631a822f2266c9d513dc4ba70`, run all 84 correctness checks,
 then alternate PR23/PR27 at the same six sizes plus 256 and 1216. Require the
 same iterations, independent residuals and checksums, unchanged n=800/batch6/
