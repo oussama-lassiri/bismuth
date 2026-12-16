@@ -2150,3 +2150,12 @@ A fresh-process replay used CPUs 0/1/2, six alternating pairs per cell and 1,000
 [The amortized control](em1/PROJECTION_16X12_AMORTIZED_REPLAY_20261216.md) corrects the deliberately pessimistic prior model: n=800 packs B once and reuses it across 25 IC jobs per dense operator. One-operator (25 jobs) and six-operator (150 jobs) generated pipelines include A/B packing, range/imbalance scans, projection, 3M reconstruction and distinct output publication. All 1,286,400 and 7,718,400 published doubles matched bitwise.
 
 The four-pair screen won 22/24 with +13.476% to +29.359% cell medians. The two losing cells were retained. CPU1/six-operator then won 6/6 at +16.069% median. CPU0/one-operator won 5/6 at +17.642% in a 50-pipeline repeat; the remaining loss cleared 8/8 at 100 pipelines with +16.082% median and +7.869% worst pair. Accept the standalone generated amortization control only. PR #30 remains unaccepted until Rust tests, byte-identical public captures and exact full-path `bench_openblas` gates cover scheduling, exact repair, allocations, memory/errors/thermal and the original inputs.
+
+
+### 2026-12-16 — archived harness and exact scientific-input contract
+
+[The provenance audit](em1/ARCHIVE_INPUT_PROVENANCE_20261216.md) verifies the archived driver at `a62b6a01031b18a9c609d12f0bdd1cf24fcd830a` and fixes the version chain: `2934ee7` is the merge base 45 commits behind production `4c86b70`; `e7d156f` is its one-commit documentation child; the harness archive is two further benchmark/documentation commits ahead with no production-library path changed.
+
+The exact supplied Stage 3 contract is six 800x800 complex-FP64 forward blocks `F_b0.bin` through `F_b5.bin` (t19..t24 from t16), one independently solved reverse `R_single.bin` (t16 from t24), and fourteen operator files for t16 and t19..t24. `F_single` is the final forward block and the six batch reverses are exact gamma-five derivatives; the independent single reverse must not be reconstructed. Each supplied matrix is 10,240,000 bytes.
+
+The archive's `inputs.sha256` authenticates only two gauge configurations and the openQCD 2.4.3 tarball. It contains no digest for the seven matrices or fourteen operators, and the archive excludes the approximately 3.6 GB data directory. Therefore the original data plus an independent 21-file SHA-256 manifest, ensemble/operator/solver provenance and matched reruns remain mandatory. Generated controls cannot establish an Em1 result.
