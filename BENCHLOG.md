@@ -3942,6 +3942,38 @@ Offline 82/82. No CUDA change.
   observations at 2048/4096 were 26.50/168.96 vs 10.71/66.16 ms, while MKL
   itself moved from 62.46/84.58 to 767.92/783.89 ms. Do not interpret that
   run as a regression ratio or a vendor victory. Single-RHS controls follow below.
+- Follow-up single-RHS warm control, median of three fresh processes on
+  n=1024,2048,4096. Ratios of new time to main (lower is better). Row-permuted
+  dominant: 1.039/1.007/1.151 at 1T, 1.075/1.078/0.905 at 24T; general:
+  0.991/1.021/1.044 at 1T, 1.103/1.003/0.739 at 24T. Every call verified.
+  The no-regression goal is unproven on this host. Do not waive per-column
+  verification for a timing win.
+
+**Row 238 — T3b, correlator reliability, f268ab0** (Dec 16). Architecture:
+proof, parallel exact fallback and tests; +219/−7 (+212 incl. 119 test lines).
+`GATE PASS (loc=226/226)`, load 12.51/17.53/17.39, 25 zero spills. Bismuth
+2048³ f64/f32 GFLOP/s 81.49/172.20 1T, 796.62/1618.38 24T. Offline 82/82,
+including cancellation torture. Independent one-bit tests on n=8,66,512 for
+both signs returned zero before the flip and ±2.22e−16 after.
+
+- Compared with row 236 on the same seven archived blocks, 3,087 complex
+  results. Zero nonfinite or relative errors >1e−12 without a floor; worst
+  7.0101e−13. Table 4 entry 234 is now 4.898e−13. Only 49 diagonal pairs
+  per batch table and none in the single prove an exactly real answer. The
+  remaining checks operate on rounded intermediate products, not arbitrary
+  precision input contractions. Replaying a component can also make it less
+  accurate, so this is not a general 1e−12 guarantee. Correcting the old miss
+  necessarily changes bits.
+- Same 24-core BUW v5 setup as row 236, median of three process medians
+  (three warm samples each): 404.754 ms single, 391.588 ms per batched table.
+  Package throttling during both revisions; not release-quality timings.
+  Repeat with CPUs 16–23 only, one cold and one warm per process, counters
+  unchanged throughout each capture (2316379 main, 2316965 candidate).
+  Single warm 9045.407 → 1476.201 ms; batch 8874.408 → 1367.885 ms/table.
+  Same strict results as 24 cores. Complexity Tax on the already-correct
+  single: identical nominal work, 6.13× effective GFLOP/s unthrottled,
+  12.19× on the 24-core diagnostic. Do not rank the formerly failing batch.
+  **120 ms not achieved**, still behind the archived MKL control.
 
 ## Killed hypotheses
 

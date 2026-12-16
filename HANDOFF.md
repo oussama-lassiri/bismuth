@@ -123,6 +123,10 @@ BLAS/LAPACK behavior unchanged. Compare time to the same verified answer.
 - **T3a** (`968142c`): maximum per-column certification is now required in IR
   and in the auto fallback. Never average residuals or accept a small column
   just because a different input dominates. Row 237.
+- **T3b** (`f268ab0`): row 238 fixes the archived strict miss. Only exact
+  finite signed-adjoint identities justify the zero imaginary shortcut. Do not
+  add a tolerance. Still slower than the 120 ms target; not evidence to spend
+  the next cycle on contractions without a production profile.
 
 ### Section 8: experiments and constraints for the next tickets
 
