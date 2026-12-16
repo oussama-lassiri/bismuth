@@ -1793,3 +1793,44 @@ non-increasing throttle counters and both paired wins above 3%. The original
 seven blocks, genuine Em1 ensemble, reported oneMKL cell, physical thermal
 gate, matched deflated openQCD/QUDA, native Arm/Hopper, distributed and full
 operator/configuration gaps remain open. No merge or Em1 claim.
+
+
+## 16 December 2026 · PR27 job-capped site passes
+
+[Fresh Dirac evidence](em1/DIRAC_CHUNK_FRESH_20261216.md), blob
+`d6f19f66d65fbab4971ee15fa9ca942bae923082`, now includes a worker-budget
+holdout and three archived scheduler controls. The six-CPU fixed-128 result at
+half volume 512 did not generalize: one CPU changed sign, two CPUs lost both
+pairs and one of two four-CPU pairs was below 3%. Iterations, independent
+residuals and checksums stayed exact for the #22/#23 comparison.
+
+The older PR21 fixed-256 controls cannot answer the scheduler question. The
+serial build reproduced one iteration count and checksum in all three cyclic
+runs, but capped/all-worker builds changed iteration counts and solution
+checksums between fresh processes because their mutex reductions combined in
+nondeterministic order. Their raw timings are retained but rejected as
+different workloads. Only the all-worker source retained a complete 83-test
+suite; the other archives were incomplete.
+
+Draft #27 advanced to exact head
+`b73b85c54fbe62aeb657fc0fab0313039d1b77fb`. It keeps fixed-index reduction
+chunks, arithmetic and order unchanged, and caps only independent site-pass
+workers to available jobs. At half volume 512, requested worker budgets
+1/2/4/6 now map to chunks 256/256/128/128 and actual site workers 1/2/4/4.
+At six requested workers the expected chunks/jobs/workers for
+256/512/768/1024/1216/1536/2048/4096 are
+256/1/1, 128/4/4, 128/6/6, 192/6/6, 256/5/5, 256/6/6, 192/11/6 and
+256/16/6.
+
+The pushed solver blob is
+`77765021ec91e50d7a2b9a64813507a412e0cd67`, SHA-256
+`9e973355c5e709857535a645f04427631d1c207e6f9cc752709b5ad0466872cb`.
+An independent mirror passed 97,799 chunk-optimality, exact-coverage and
+worker-bound checks. This remains source-only: Rust 1.100.1 is unavailable, so
+there is no candidate binary, Rust-test result, table replay or timing claim.
+
+Resume by compiling exact head `b73b85c...`, running 84/84 checks, verifying
+identical iterations/residuals/checksums and n=800/batch6/n=1300 table
+captures, then alternating against #23 across worker budgets and all requested
+half volumes. Preserve thermal, original-matrix, genuine-ensemble, oneMKL,
+openQCD/QUDA, Arm/Hopper and distributed gates. No merge or Em1 claim.
