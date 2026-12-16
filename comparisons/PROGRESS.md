@@ -1957,3 +1957,17 @@ alternating fresh-process `bench_openblas` runs against an exact source-
 attested #19 build. Reject any output-byte change or accepted-cell regression.
 The original seven blocks and matched oneMKL/openQCD/QUDA/Arm/Hopper/
 distributed/thermal gates remain open. No merge.
+
+Follow-up 21x21 prepacked trace-bank holdout exercised all four W panels and
+three real planes at K=384. Across two fresh-process rounds on logical CPUs
+0/1/2 and beta 0/1, all 12 exactness cells matched all 1,728 stored doubles
+bit for bit (20,736 comparisons). Alternating timing produced 143/144 wins;
+every cell median favored 24x6 by 34.408%–44.911%. The retained -3.758% loss
+occurred in the first CPU0/beta1 round; the repeat won 72/72. GCC 14.2 emitted
+no stack reference inside the 24x6 hot K loop. This is still a prepacked
+control, not a complete table benchmark.
+
+Updated report blob is `d2c1329cb3d501ec337324feb02af83f5f4cf7c4`;
+21x21 source blob is `3582febb25e1dbc9f7d60393c6796044f7121f59`; all
+six raw logs are linked from the report. The exact Rust/full-output/
+`bench_openblas` gate and all scientific/hardware gaps above remain unchanged.
