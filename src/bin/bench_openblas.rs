@@ -2,6 +2,9 @@
 //!
 //! Usage: `cargo run --release --bin bench_openblas [suite ...]`
 //!   suites: small skinny large-1t large-24t large-8p (default: all)
+//!   `allocated` (explicit only): GEMMs on the CPUs this process may use, such as a
+//!   Slurm allocation, on any Linux host. Threads = available_parallelism(), L3 comes
+//!   from sysfs and peak is N/A.
 //!   env BISMUTH_PIN_1T=<cpu> overrides the 1-thread CPU (default 4, a P-core).
 //!
 //! Anti-cheat rules:
@@ -20,6 +23,7 @@
 
 use bismuth::ffi_openblas as ob;
 use bismuth::{gemm_f32, gemm_f64, Layout, Transpose};
+use std::collections::BTreeSet;
 use std::hint::black_box;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -38,6 +42,8 @@ const L3_BYTES: usize = 36 << 20;
 /// One logical CPU per physical core.
 const P_CORES: [usize; 8] = [0, 2, 4, 6, 8, 10, 12, 14];
 const E_CORES: [usize; 16] = [16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31];
+/// Opt-in suite; the only one that may run on a host SPEC.md does not describe.
+const ALLOCATED: &str = "allocated";
 
 type Shape = (usize, usize, usize);
 
@@ -66,6 +72,31 @@ fn suites() -> Vec<Suite> {
         Suite { name: "large-8p", title: "Large (8 P-cores)", threads: P_CORES.len(), cpus: P_CORES.to_vec(),
             shapes: &[(1024, 1024, 1024), (2048, 2048, 2048)] },
     ]
+}
+
+/// The inherited CPU affinity, with no assumption about the host.
+fn allocated_suite() -> Suite {
+    let status = read("/proc/self/status");
+    let list = status.lines().find_map(|l| l.strip_prefix("Cpus_allowed_list:")).expect("Cpus_allowed_list");
+    let cpu = |s: &str| s.parse::<usize>().expect("CPU number in Cpus_allowed_list");
+    let cpus = list.trim().split(',').flat_map(|range| {
+        let (first, last) = range.split_once('-').unwrap_or((range, range));
+        cpu(first)..=cpu(last)
+    }).collect();
+    let threads = std::thread::available_parallelism().expect("available_parallelism").get();
+    Suite { name: ALLOCATED, title: "Allocated CPUs", threads, cpus,
+        shapes: &[(1024, 1024, 1024), (2048, 2048, 2048)] }
+}
+
+/// Total size of the distinct L3 caches that serve `cpus`.
+fn l3_bytes(cpus: &[usize]) -> usize {
+    let l3s: BTreeSet<(String, String)> = cpus.iter().map(|c| {
+        let dir = format!("/sys/devices/system/cpu/cpu{c}/cache/index3");
+        (read(&format!("{dir}/shared_cpu_list")), read(&format!("{dir}/size")))
+    }).collect();
+    l3s.iter().map(|(_, size)| {
+        size.strip_suffix('K').and_then(|kib| kib.parse::<usize>().ok()).expect("L3 size in sysfs") << 10
+    }).sum()
 }
 
 /// Theoretical f64 peak of a CPU set (GFLOP/s): sum of max clock x FLOP/cycle
@@ -101,14 +132,15 @@ extern "C" {
 
 /// Pins every thread of this process (OpenBLAS workers included) to `cpus`.
 fn pin_all_threads(cpus: &[usize]) {
-    let mut mask = [0u64; 16];
+    let words = cpus.iter().max().map_or(16, |&c| (c / 64 + 1).max(16));
+    let mut mask = vec![0u64; words];
     for &c in cpus {
         mask[c / 64] |= 1 << (c % 64);
     }
     for entry in std::fs::read_dir("/proc/self/task").expect("/proc/self/task") {
         let tid: i32 = entry.unwrap().file_name().to_string_lossy().parse().unwrap();
-        // SAFETY: mask is a valid 1024-bit cpu_set_t that outlives the call.
-        let rc = unsafe { sched_setaffinity(tid, std::mem::size_of_val(&mask), mask.as_ptr()) };
+        // SAFETY: mask is a valid CPU bitmap of the passed byte size that outlives the call.
+        let rc = unsafe { sched_setaffinity(tid, std::mem::size_of_val(mask.as_slice()), mask.as_ptr()) };
         assert_eq!(rc, 0, "sched_setaffinity({tid}) failed: {}", std::io::Error::last_os_error());
     }
 }
@@ -145,8 +177,8 @@ fn time_median(nsets: usize, mut f: impl FnMut(usize)) -> f64 {
 }
 
 /// Buffer sets so that large problems are cold on every call.
-fn n_sets(bytes_per_set: usize) -> usize {
-    if bytes_per_set <= L2_BYTES { 1 } else { (2 * L3_BYTES).div_ceil(bytes_per_set).max(2) }
+fn n_sets(bytes_per_set: usize, l3_bytes: usize) -> usize {
+    if bytes_per_set <= L2_BYTES { 1 } else { (2 * l3_bytes).div_ceil(bytes_per_set).max(2) }
 }
 
 struct Sets<T> {
@@ -155,8 +187,8 @@ struct Sets<T> {
     c: Vec<Vec<T>>,
 }
 
-fn make_sets<T: Copy>((m, n, k): Shape, conv: fn(f64) -> T) -> Sets<T> {
-    let nsets = n_sets((m * k + k * n + m * n) * std::mem::size_of::<T>());
+fn make_sets<T: Copy>((m, n, k): Shape, l3_bytes: usize, conv: fn(f64) -> T) -> Sets<T> {
+    let nsets = n_sets((m * k + k * n + m * n) * std::mem::size_of::<T>(), l3_bytes);
     let mut seed = 0x9E37_79B9_7F4A_7C15u64;
     let mut vec_of = |len: usize| -> Vec<T> {
         (0..len)
@@ -191,12 +223,17 @@ fn run_suite(suite: &Suite) {
         suite.name, ob::corename(), got, suite.cpus
     );
 
+    // A NaN peak is reported as N/A.
+    let (peak, l3) = if suite.name == ALLOCATED {
+        (f64::NAN, l3_bytes(&suite.cpus))
+    } else {
+        (peak_f64(&suite.cpus), L3_BYTES)
+    };
     let (cm, nt) = (Layout::ColMajor, Transpose::NoTrans);
     for &(m, n, k) in suite.shapes {
         let flops = 2.0 * (m * n * k) as f64;
-        let peak = peak_f64(&suite.cpus);
 
-        let mut s = make_sets::<f64>((m, n, k), |x| x);
+        let mut s = make_sets::<f64>((m, n, k), l3, |x| x);
         let nsets = s.a.len();
         let t_ob = time_median(nsets, |i| {
             ob::dgemm(false, false, false, m, n, k, black_box(1.0), black_box(&s.a[i]), m,
@@ -212,7 +249,7 @@ fn run_suite(suite: &Suite) {
         println!("ROW\t{}\t{m}x{n}x{k}\tf64\t{}\t{}\t{}\t{peak}",
             suite.title, suite.threads, flops / t_ob / 1e9, flops / t_bi / 1e9);
 
-        let mut s = make_sets::<f32>((m, n, k), |x| x as f32);
+        let mut s = make_sets::<f32>((m, n, k), l3, |x| x as f32);
         let nsets = s.a.len();
         let t_ob = time_median(nsets, |i| {
             ob::sgemm(false, false, false, m, n, k, black_box(1.0), black_box(&s.a[i]), m,
@@ -231,7 +268,10 @@ fn run_suite(suite: &Suite) {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let all = suites();
+    let mut all = suites();
+    if args[1..].iter().any(|a| a == ALLOCATED) {
+        all.push(allocated_suite());
+    }
     if args.len() == 3 && args[1] == "--suite" {
         let suite = all.iter().find(|s| s.name == args[2]).expect("unknown suite");
         run_suite(suite);
@@ -239,10 +279,12 @@ fn main() {
     }
     let wanted: Vec<&str> = args[1..].iter().map(String::as_str).collect();
     for w in &wanted {
-        assert!(all.iter().any(|s| s.name == *w), "unknown suite {w}; known: small skinny large-1t large-24t large-8p");
+        assert!(all.iter().any(|s| s.name == *w), "unknown suite {w}; known: small skinny large-1t large-24t large-8p allocated");
     }
 
-    check_host();
+    if wanted != [ALLOCATED] {
+        check_host();
+    }
     // Untimed parent check. The second diagonal panel depends on the first.
     // Keep the single-worker Cholesky kernel reachable in this executable.
     {
@@ -341,9 +383,14 @@ fn main() {
     println!("|---|---|---|--:|--:|--:|--:|--:|--:|--:|");
     for r in &rows {
         let (ob, bi, peak): (f64, f64, f64) = (r[4].parse().unwrap(), r[5].parse().unwrap(), r[6].parse().unwrap());
+        let peak_columns = if peak.is_nan() {
+            "N/A | N/A | N/A".to_string()
+        } else {
+            format!("{:.1}% | {:.1}% | {:.1}", 100.0 * ob / peak, 100.0 * bi / peak, peak)
+        };
         println!(
-            "| {} | {} | {} | {} | {:.2} | {:.2} | {:.1}% | {:.1}% | {:.1}% | {:.1} |",
-            r[0], r[1], r[2], r[3], ob, bi, 100.0 * bi / ob, 100.0 * ob / peak, 100.0 * bi / peak, peak
+            "| {} | {} | {} | {} | {:.2} | {:.2} | {:.1}% | {peak_columns} |",
+            r[0], r[1], r[2], r[3], ob, bi, 100.0 * bi / ob
         );
     }
     println!();
