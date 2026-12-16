@@ -330,49 +330,75 @@ pub fn solve_mrhs_bicgstab(op: &DiracOp, bs: &[Vec<Spinor>], tol: f64, max_iters
         restarts += 1;
         let mut scales = vec![1.0; nrhs];
         let mut max_rel = 0.0f64;
-        // 24-core AVX2 f64 W=4 outer Schur residual!
-        for b0 in (0..nrhs).step_by(4) {
-            let lim = (nrhs - b0).min(4);
-            if (0..lim).all(|k| !active[b0 + k]) { continue; }
-            let xrefs: Vec<&[Spinor]> = (0..lim).map(|k| xes[b0 + k].as_slice()).collect();
-            x64.pack_from(&xrefs);
-            op.apply_schur_f64_w4(&x64, &mut y64, &mut o64);
-            let mut rmut: Vec<&mut [Spinor]> = re64[b0..b0 + lim].iter_mut().map(|v| v.as_mut_slice()).collect();
-            y64.unpack_to(&mut rmut);
-        }
-        let mut any_nonfinite = false;
-        for r in 0..nrhs {
-            if !active[r] { continue; }
-            for i in 0..h { for sp in 0..4 { for co in 0..3 {
-                re64[r][i][sp][co] = csub(bts[r][i][sp][co], re64[r][i][sp][co]);
-            }}}
-            let sc = scaled_norm(&re64[r]);
-            let rel = sc / bns[r];
-            if !rel.is_finite() { any_nonfinite = true; break; }
-            if rel <= tol * 0.5 || sc == 0.0 { active[r] = false; scales[r] = 0.0; }
-            else { scales[r] = sc; max_rel = fmax_nan(max_rel, rel); }
-        }
-        if any_nonfinite || active.iter().all(|&a| !a) { break; }
-
-        // Pack scaled residuals into W=8 AVX2 tiles
-        for ti in 0..nb {
-            let br = ti * 8; let lim = (nrhs - br).min(8);
-            r_v[ti].data.fill(0.0); r0_v[ti].data.fill(0.0); p_v[ti].data.fill(0.0); vv_v[ti].data.fill(0.0); dx_v[ti].data.fill(0.0);
-            for l in 0..lim {
-                let r = br + l;
-                if !active[r] { continue; }
-                let inv_sc = 1.0 / scales[r];
-                for s in 0..h {
-                    let off = s * 192;
-                    for sp in 0..4 { for co in 0..3 {
-                        let k = (sp*3 + co)*2;
-                        let z = re64[r][s][sp][co];
-                        let (vr, vi) = ((z[0]*inv_sc) as f32, (z[1]*inv_sc) as f32);
-                        r_v[ti].data[off + k*8 + l] = vr; r0_v[ti].data[off + k*8 + l] = vr;
-                        r_v[ti].data[off + (k+1)*8 + l] = vi; r0_v[ti].data[off + (k+1)*8 + l] = vi;
-                    }}
+        // At the first restart x is exactly zero, so the residual is b.
+        // On later restarts reuse one four-lane FP64 workspace per group.
+        if restarts > 1 {
+            for b0 in (0..nrhs).step_by(4) {
+                let end = (b0 + 4).min(nrhs);
+                if !active[b0..end].contains(&true) {
+                    continue;
                 }
+                let sources: Vec<_> = xes[b0..end].iter().map(Vec::as_slice).collect();
+                x64.pack_from(&sources);
+                op.apply_schur_f64_w4(&x64, &mut y64, &mut o64);
+                let lanes = re64[b0..end].iter_mut().enumerate();
+                par_rhs(end - b0, lanes, |(lane, residual)| {
+                    let rows = residual.iter_mut().zip(&bts[b0 + lane]);
+                    for ((out, b), y) in rows.zip(y64.data.chunks_exact(96)) {
+                        let values = b.iter().flatten().flatten().zip(y.chunks_exact(4));
+                        for (dst, (&v, row)) in out.iter_mut().flatten().flatten().zip(values) {
+                            *dst = v - row[lane];
+                        }
+                    }
+                });
             }
+        }
+        let residual = if restarts == 1 { &bts } else { &re64 };
+        par_rhs(nrhs, scales.iter_mut().enumerate(), |(r, sc)| {
+            if active[r] {
+                *sc = scaled_norm(&residual[r]);
+            }
+        });
+        for r in 0..nrhs {
+            if active[r] {
+                let rel = scales[r] / bns[r];
+                active[r] = rel > tol * 0.5;
+                max_rel = fmax_nan(max_rel, rel);
+            }
+        }
+        if !max_rel.is_finite() || !active.contains(&true) {
+            break;
+        }
+
+        // Fill consecutive site groups once, including inactive and padding lanes.
+        const WORDS: usize = 192 * 256;
+        for ti in 0..nb {
+            let br = ti * 8;
+            let end = (br + 8).min(nrhs);
+            let tiles = r_v[ti]
+                .data
+                .chunks_mut(WORDS)
+                .zip(r0_v[ti].data.chunks_mut(WORDS))
+                .zip(p_v[ti].data.chunks_mut(WORDS))
+                .zip(vv_v[ti].data.chunks_mut(WORDS))
+                .zip(dx_v[ti].data.chunks_mut(WORDS));
+            par_rhs(h.div_ceil(256), tiles.enumerate(), |(j, buffers)| {
+                let ((((out, r0), p), v), dx) = buffers;
+                out.fill(0.0);
+                for r in (br..end).filter(|&r| active[r]) {
+                    let inv = 1.0 / scales[r];
+                    for (site, x) in out.chunks_exact_mut(192).zip(&residual[r][j * 256..]) {
+                        let values = x.iter().flatten().flatten();
+                        for (row, &value) in site.chunks_exact_mut(8).zip(values) {
+                            row[r - br] = (value * inv) as f32;
+                        }
+                    }
+                }
+                r0.copy_from_slice(out);
+                p.fill(0.0);
+                v.fill(0.0);
+                dx.fill(0.0);
+            });
         }
 
         let mut rho = vec![[1.0, 0.0]; nrhs];
@@ -521,18 +547,15 @@ pub fn solve_mrhs_bicgstab(op: &DiracOp, bs: &[Vec<Spinor>], tol: f64, max_iters
             if inner_act.iter().all(|&a| !a) { break; }
         }
         // Unpack f32 increments back into exact f64 solution xes
-        for ti in 0..nb {
-            let br = ti * 8; let lim = (nrhs - br).min(8);
-            for l in 0..lim {
-                let r = br + l; if !active[r] { continue; }
-                let sc = scales[r];
-                for s in 0..h { let off = s * 192; for sp in 0..4 { for co in 0..3 {
-                    let k = (sp*3 + co)*2;
-                    xes[r][s][sp][co][0] += sc * dx_v[ti].data[off + k*8 + l] as f64;
-                    xes[r][s][sp][co][1] += sc * dx_v[ti].data[off + (k+1)*8 + l] as f64;
-                }}}
+        par_rhs(nrhs, xes.iter_mut().enumerate(), |(r, x)| {
+            if active[r] {
+                for (site, dx) in x.iter_mut().zip(dx_v[r / 8].data.chunks_exact(192)) {
+                    for (v, row) in site.iter_mut().flatten().flatten().zip(dx.chunks_exact(8)) {
+                        *v += scales[r] * row[r % 8] as f64;
+                    }
+                }
             }
-        }
+        });
     }
 
     drop((r_v, r0_v, p_v, vv_v, s_v, t_v, dx_v, to_v, x64, y64, o64)); // free the Krylov work before allocating x
