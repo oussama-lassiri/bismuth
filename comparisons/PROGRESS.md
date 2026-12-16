@@ -1513,7 +1513,7 @@ overall goal remains open; no merge.
 ## 16 December 2026 · CPU telemetry integrity
 
 [Draft #24](https://github.com/oussama-lassiri/bismuth/pull/24) at
-`1ba4afda45cc30d03aa405478f0428c319bc5555` stacks on the PR #1 evidence
+`82fded6a7d59ba412a0aa1a281aa6039073f7496` stacks on the PR #1 evidence
 branch and changes only the offline CPU return reviewer and its mutation test.
 The reviewer now validates telemetry shape, timestamps, load averages, sensor
 maps and nonnegative throttle counters before using a return. It independently
@@ -1523,9 +1523,12 @@ raw before/after counters and requires the CSV summary to match.
 The saved `Bismuth-BUW-CPU-v4-local-evidence.zip` quick return and four-round
 return still pass numerical and structural review. Both remain thermally
 ineligible because the saved host exposed neither temperature sensors nor
-throttle counters; the reviewer reports `thermal=['unavailable']`. The
-existing 17 corruptions and five new load/temperature/throttle/field/assessment
-mutations all fail closed. This fixes evidence integrity only: no numerical
+throttle counters; the reviewer reports `thermal=['unavailable']` and now exits
+with unresolved status 2. Quick runs, reset/increased/unavailable counters,
+insufficient independent returns and unstable leaders can no longer exit as a
+successful ranking. The existing 17 corruptions and five new
+load/temperature/throttle/field/assessment mutations all fail closed, and the
+new unresolved-exit assertion passes. This fixes evidence integrity only: no numerical
 source, output, timing, threshold or frozen file changed, and there is no Em1
 or speed claim.
 
