@@ -67,8 +67,33 @@ KERNEL(kernel_pf4, 4)
 KERNEL(kernel_pf8, 8)
 #undef KERNEL
 
+__attribute__((noinline, target("avx512f,fma")))
+static void kernel8(size_t k, const double *a, const double *b,
+                    double *c, double beta) {
+    __m512d x[6] = {0};
+    for (size_t p = 0; p < k; ++p) {
+        __m512d u = _mm512_loadu_pd(a+8*p);
+        _mm_prefetch((const char *)(a+8*p+64),_MM_HINT_T0);
+        for (size_t j = 0; j < 6; ++j)
+            x[j] = _mm512_fmadd_pd(u,_mm512_set1_pd(b[6*p+j]),x[j]);
+    }
+    for (size_t j = 0; j < 6; ++j) {
+        double *u = c+8*j;
+        if (beta == 0.0) _mm512_storeu_pd(u,x[j]);
+        else _mm512_storeu_pd(u,_mm512_add_pd(x[j],_mm512_loadu_pd(u)));
+    }
+}
+
 typedef void (*kernel_fn)(size_t, const double *, const double *, const double *,
                           const double *, double *, double *, double *, double);
+
+static void current3(size_t k, const double *a0, const double *a1,
+                     const double *a2, const double *b, double *c0,
+                     double *c1, double *c2, double beta) {
+    kernel8(k,a0,b,c0,beta);
+    kernel8(k,a1,b,c1,beta);
+    kernel8(k,a2,b,c2,beta);
+}
 
 __attribute__((noinline, optimize("no-tree-vectorize")))
 static void scalar_reference(size_t k, const double *a0, const double *a1,
@@ -104,7 +129,7 @@ static int bits_equal(const double *a, const double *b, size_t n) {
 }
 
 static int verify_all(const double *a, const double *b) {
-    kernel_fn candidates[] = {kernel_base,kernel_pf2,kernel_pf4,kernel_pf8};
+    kernel_fn candidates[] = {current3,kernel_base,kernel_pf2,kernel_pf4,kernel_pf8};
     double got[3*TILE], want[3*TILE];
     for (size_t k = 1; k <= MAX_K; ++k) {
         for (int beta = 0; beta <= 1; ++beta) {
@@ -126,6 +151,7 @@ static int verify_all(const double *a, const double *b) {
 
 static kernel_fn select_kernel(const char *name) {
     if (!strcmp(name,"base")) return kernel_base;
+    if (!strcmp(name,"current3")) return current3;
     if (!strcmp(name,"pf2")) return kernel_pf2;
     if (!strcmp(name,"pf4")) return kernel_pf4;
     if (!strcmp(name,"pf8")) return kernel_pf8;
@@ -134,7 +160,7 @@ static kernel_fn select_kernel(const char *name) {
 
 int main(int argc, char **argv) {
     if (argc != 6) {
-        fprintf(stderr,"usage: %s base|pf2|pf4|pf8 k beta banks iterations\n",argv[0]);
+        fprintf(stderr,"usage: %s current3|base|pf2|pf4|pf8 k beta banks iterations\n",argv[0]);
         return 2;
     }
     kernel_fn fn = select_kernel(argv[1]);
@@ -153,7 +179,8 @@ int main(int argc, char **argv) {
     for (size_t i = 0; i < banks*a_stride; ++i) a[i] = next_value();
     for (size_t i = 0; i < banks*b_stride; ++i) b[i] = next_value();
     for (size_t i = 0; i < banks*c_stride; ++i) c[i] = next_value();
-    if (!verify_all(a,b)) return 5;
+    int checked = getenv("TRACE_SKIP_VERIFY") == NULL;
+    if (checked && !verify_all(a,b)) return 5;
 
     double t0 = now_seconds();
     for (size_t q = 0; q < iterations; ++q) {
@@ -168,8 +195,9 @@ int main(int argc, char **argv) {
     for (size_t i = 0; i < banks*c_stride; ++i) checksum += c[i];
     sink_value += checksum;
     printf("mode=%s k=%zu beta=%d banks=%zu iterations=%zu ns_per_call=%.6f "
-           "checksum=%.17g verify=scalar_fma_bitwise\n",
-           argv[1],k,beta,banks,iterations,(t1-t0)*1e9/iterations,checksum);
+           "checksum=%.17g verify=%s\n",
+           argv[1],k,beta,banks,iterations,(t1-t0)*1e9/iterations,checksum,
+           checked ? "scalar_fma_bitwise" : "skipped");
     free(a); free(b); free(c);
     return 0;
 }

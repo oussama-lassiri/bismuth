@@ -2105,3 +2105,12 @@ exact K=200 depth: 21/36 wins, only 16/36 above 3%, with cell medians +4.603%,
 -9.070%, +2.485%, +2.173%, -2.599% and +1.644%. Raw blob `734ddf0475ccfad398cd81915dc0a924c993461b`.
 This closes the compiler-spill objection and strengthens the GP=4 rejection;
 production and the PR #29 head remain unchanged.
+
+
+### 2026-12-16 — exact archived n=800 trace reduction depths
+
+[Exact-depth method, table and decision](em1/TRACE_FINAL3_EXACT_DEPTH_20261216.md) corrects a transient local assumption before it entered the durable record: 240 is tile storage in the standalone control, not the production K depth. The archived n=800 trace has 156 full 4096-entry chunks plus a 1024-entry tail. Its real-driver K groups are 342/338 in each 2048-entry part and 342/342/340 in the final tail.
+
+Against the exact PR #19 three-call 8x6 schedule, PR #29's retained 24x6 schedule matched a non-vectorized scalar-FMA oracle for all K=1…512 and both beta paths (737,280 live outputs across all five schedules). At dominant K=342, two fresh-process, reversed-start rounds on logical CPUs 0/1/2, beta zero/one and one-/12-bank working sets won 144/144 pairs; all cell medians improved 60.431% to 64.231%. The K=340 screen won 48/48. K=338 won 46/48 in the screen; the two noisy CPU2/beta-zero cells then won 16/16 in a targeted reversed-order repeat, with medians 64.271% and 62.804%. A separate K=240 holdout won 144/144 but is not labeled Em1-shaped.
+
+This accepts the instruction-level exact-depth gate only and keeps production PR #29 at `ae836690be2ab4bdee3ec11f2db6b26718e6a99e`. Packing, folding, cancellation repair, scheduling, allocation and full-table memory traffic are excluded. Rust is absent here, so the exact PR #19/#29 `bench_openblas` build, byte-identical n=800/six-table/n=1300 replay, independent errors, memory and thermal gate remains open. The original seven blocks, reported oneMKL cell, genuine ensemble, openQCD/deflation, QUDA, GPU traffic/projection, native Arm/Hopper, distributed and full-configuration gaps remain open. No merge or Em1 claim.

@@ -1,0 +1,36 @@
+# trace 24x6 K=338 CPU2 beta0 targeted repeat
+# compiler: gcc 14.2.0; flags: -O3 -march=native -std=c11 -Wall -Wextra -Werror
+# banks 1,12; 8 alternating-order pairs; starting order reversed from screen; 60000 iterations/process
+cpu=2 pair=1 mode=base k=338 beta=0 banks=1 iterations=60000 ns_per_call=1628.432500 checksum=-10.405709798821213 verify=skipped
+cpu=2 pair=1 mode=current3 k=338 beta=0 banks=1 iterations=60000 ns_per_call=3989.357033 checksum=-10.405709798821213 verify=skipped
+cpu=2 pair=2 mode=current3 k=338 beta=0 banks=1 iterations=60000 ns_per_call=3836.144817 checksum=-10.405709798821213 verify=skipped
+cpu=2 pair=2 mode=base k=338 beta=0 banks=1 iterations=60000 ns_per_call=1398.210983 checksum=-10.405709798821213 verify=skipped
+cpu=2 pair=3 mode=base k=338 beta=0 banks=1 iterations=60000 ns_per_call=1354.016950 checksum=-10.405709798821213 verify=skipped
+cpu=2 pair=3 mode=current3 k=338 beta=0 banks=1 iterations=60000 ns_per_call=3990.932133 checksum=-10.405709798821213 verify=skipped
+cpu=2 pair=4 mode=current3 k=338 beta=0 banks=1 iterations=60000 ns_per_call=4091.511517 checksum=-10.405709798821213 verify=skipped
+cpu=2 pair=4 mode=base k=338 beta=0 banks=1 iterations=60000 ns_per_call=1460.292067 checksum=-10.405709798821213 verify=skipped
+cpu=2 pair=5 mode=base k=338 beta=0 banks=1 iterations=60000 ns_per_call=1287.043817 checksum=-10.405709798821213 verify=skipped
+cpu=2 pair=5 mode=current3 k=338 beta=0 banks=1 iterations=60000 ns_per_call=4110.493533 checksum=-10.405709798821213 verify=skipped
+cpu=2 pair=6 mode=current3 k=338 beta=0 banks=1 iterations=60000 ns_per_call=3923.492483 checksum=-10.405709798821213 verify=skipped
+cpu=2 pair=6 mode=base k=338 beta=0 banks=1 iterations=60000 ns_per_call=1403.359117 checksum=-10.405709798821213 verify=skipped
+cpu=2 pair=7 mode=base k=338 beta=0 banks=1 iterations=60000 ns_per_call=1429.674150 checksum=-10.405709798821213 verify=skipped
+cpu=2 pair=7 mode=current3 k=338 beta=0 banks=1 iterations=60000 ns_per_call=3869.107117 checksum=-10.405709798821213 verify=skipped
+cpu=2 pair=8 mode=current3 k=338 beta=0 banks=1 iterations=60000 ns_per_call=3699.426333 checksum=-10.405709798821213 verify=skipped
+cpu=2 pair=8 mode=base k=338 beta=0 banks=1 iterations=60000 ns_per_call=1257.809033 checksum=-10.405709798821213 verify=skipped
+cpu=2 pair=1 mode=base k=338 beta=0 banks=12 iterations=60000 ns_per_call=1854.411467 checksum=0.43384055423537093 verify=skipped
+cpu=2 pair=1 mode=current3 k=338 beta=0 banks=12 iterations=60000 ns_per_call=4005.053300 checksum=0.43384055423537093 verify=skipped
+cpu=2 pair=2 mode=current3 k=338 beta=0 banks=12 iterations=60000 ns_per_call=4106.648500 checksum=0.43384055423537093 verify=skipped
+cpu=2 pair=2 mode=base k=338 beta=0 banks=12 iterations=60000 ns_per_call=1321.122917 checksum=0.43384055423537093 verify=skipped
+cpu=2 pair=3 mode=base k=338 beta=0 banks=12 iterations=60000 ns_per_call=1248.416800 checksum=0.43384055423537093 verify=skipped
+cpu=2 pair=3 mode=current3 k=338 beta=0 banks=12 iterations=60000 ns_per_call=3908.735467 checksum=0.43384055423537093 verify=skipped
+cpu=2 pair=4 mode=current3 k=338 beta=0 banks=12 iterations=60000 ns_per_call=3684.509250 checksum=0.43384055423537093 verify=skipped
+cpu=2 pair=4 mode=base k=338 beta=0 banks=12 iterations=60000 ns_per_call=1495.106567 checksum=0.43384055423537093 verify=skipped
+cpu=2 pair=5 mode=base k=338 beta=0 banks=12 iterations=60000 ns_per_call=1373.709267 checksum=0.43384055423537093 verify=skipped
+cpu=2 pair=5 mode=current3 k=338 beta=0 banks=12 iterations=60000 ns_per_call=3743.485083 checksum=0.43384055423537093 verify=skipped
+cpu=2 pair=6 mode=current3 k=338 beta=0 banks=12 iterations=60000 ns_per_call=3922.695467 checksum=0.43384055423537093 verify=skipped
+cpu=2 pair=6 mode=base k=338 beta=0 banks=12 iterations=60000 ns_per_call=1342.802667 checksum=0.43384055423537093 verify=skipped
+cpu=2 pair=7 mode=base k=338 beta=0 banks=12 iterations=60000 ns_per_call=1456.552733 checksum=0.43384055423537093 verify=skipped
+cpu=2 pair=7 mode=current3 k=338 beta=0 banks=12 iterations=60000 ns_per_call=3863.938367 checksum=0.43384055423537093 verify=skipped
+cpu=2 pair=8 mode=current3 k=338 beta=0 banks=12 iterations=60000 ns_per_call=3622.036683 checksum=0.43384055423537093 verify=skipped
+cpu=2 pair=8 mode=base k=338 beta=0 banks=12 iterations=60000 ns_per_call=1505.172350 checksum=0.43384055423537093 verify=skipped
+
