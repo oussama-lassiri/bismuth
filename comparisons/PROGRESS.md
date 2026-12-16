@@ -1747,7 +1747,7 @@ test-scope changes only; no rival timing or ranking changed.
 ## 16 December 2026 · Fresh fixed-chunk Dirac replay
 
 [Raw fresh-process evidence](em1/DIRAC_CHUNK_FRESH_20261216.md), blob
-`3e343f508633432925bdcc13201b54c90953f74e`, compares the exact #22 and
+`ee0f766aa3c029c2627b9b11ddb711dc11637658`, compares the exact #22 and
 #23 Dirac binaries on six pinned CPUs. Two reversed-order process pairs at each
 size reproduced identical iterations, independent full residuals and solution
 checksums between builds. #23 cleared the 3% paired-win gate in both orders at
