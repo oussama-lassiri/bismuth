@@ -6,7 +6,7 @@ import sys
 import tempfile
 import numpy as np
 from pathlib import Path
-from review import SOURCE_IDS, compare_errors, load_reference, provenance_pending, read, review, sha
+from review import BUILD_SOURCES, SOURCE_IDS, compare_errors, load_reference, provenance_pending, read, review, sha
 
 
 def test(path):
@@ -26,6 +26,7 @@ def test(path):
         metadata = folder/'metadata.json'
         data = json.loads(metadata.read_text())
         data['source_ids'] = SOURCE_IDS
+        data['build_sources'] = BUILD_SOURCES
         metadata.write_text(json.dumps(data,indent=2))
         for log in folder.glob('[0-9]*.*.log'):
             name = log.name.split('.')[1]
@@ -128,6 +129,11 @@ def test(path):
             data['source_ids']['stream']='0'*64
             return json.dumps(data,indent=2)
         reject('metadata.json',wrong_source_identity,'source identity manifest mismatch')
+        def wrong_build_sources(s):
+            data=json.loads(s)
+            data['build_sources']='0'*64
+            return json.dumps(data,indent=2)
+        reject('metadata.json',wrong_build_sources,'build source manifest mismatch')
         reject('0.stream.log',lambda s:s+'\n'+s,'duplicate driver result')
         for key, new, why in [
             ('median_ms','0.001','log timing mismatch'), ('peak_mib','0.01','log peak mismatch'),
@@ -164,3 +170,4 @@ def test(path):
 
 if __name__=='__main__':
     test(Path(sys.argv[1]))
+
