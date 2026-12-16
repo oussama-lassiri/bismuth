@@ -5,6 +5,43 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-16 · CPU plan after the matched loss
+
+Research, not a merge. Detailed plan and reproducer logs under
+`~/.t3/scratch/bismuth-coordinator/persistent/cpu-win-249/CPU_OPENQCD_PLAN.md`.
+BENCHLOG 249–250. Provisional targets: **186.3 ms charm, 1053 ms light**
+(10% less time than the first openQCD sample). Replace those thresholds with
+90% of the fastest verified rival time for each case as evidence arrives.
+Even 7.5× faster across the board would lose charm. Test in this order:
+
+1. Reuse the CPU replay below, not another GPU job. Price fixed costs,
+   updates, operator and checks individually. Test one 64-worker team
+   against two simultaneous socket-local teams of 32 solving disjoint sets
+   of eight. Include duplication and the slower team's finish. [wn21xxx
+   has two sockets](https://pleiadesbuw.github.io/PleiadesUserDocumentation/hardware).
+   Separate clean timings and instrumented ones. No assumptions about locality.
+2. Measure stock SAP and [deflated SAP](https://luscher.web.cern.ch/luscher/openQCD/index.html)
+   on identical inputs. Include generation of the deflation space; the ms4
+   per-source timer omits it. Check random stream identity after setup.
+   The [group used improved deflated SAP](https://arxiv.org/pdf/2205.11564#page=4).
+3. Before using the reference SAP on open boundaries, reconcile disabled
+   temporal neighbours in mg.rs and op.rs, test both surfaces, projection,
+   odd block counts and original FP64 residual. The PLEIADES control is unaffected.
+4. Prototype [domain decomposition](https://arxiv.org/abs/hep-lat/0310048):
+   mixed-precision even/odd patch solves with persistent worker-local scratch,
+   face exchanges instead of field copies, and flexible GCR. Return correction
+   **and its operator image** via incoming minus remaining residual. Validate
+   against explicit products; recompute true residuals at restarts and exit.
+   Do not substitute the scalar FP64 smoother into the batch solver. It cut
+   steps but still lost to the existing code. Time full solves, not steps.
+5. Test [four shared search directions](https://arxiv.org/abs/1104.0737)
+   against independent batching with the same layout, using four spins of
+   genuine Laplacian inputs as well as random controls. Handle rank loss
+   without dropping inputs. Test [reusable two-grid corrections](https://arxiv.org/abs/1303.1377)
+   on light first, with batched coarse work. Charge setup to both sides for
+   16/64/800 inputs. Hold out configurations, alternate order, report peak
+   memory and every failure. No production claim from a synthetic test.
+
 ## 2026-12-16 · First PLEIADES matched CPU result
 
 BENCHLOG row 249: both passed every residual check. On one batch per mass,

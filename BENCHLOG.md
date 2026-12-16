@@ -4253,6 +4253,43 @@ inputs in `pair.yB2FmHhY`. Build SHA-256 from the unmodified build job,
 ms4 `f9e4673e35e63a111e85b8475d2de516ccd84a4f3980678e7f5f77a70dc7e660`,
 invert_test `272ebe0ff4b1d6a0ccfc1b0b9bb71abb3b1ad456c864848896f6b9c4af058de7`.
 
+### Row 250 — CPU method screen, not PLEIADES timings (16 December 2026)
+
+Isolated source export of 2ab8a44. Rust 1.88 -O, local i9-14900KF CPUs
+16–23, bench_openblas, initial loads 1.20/1.36/1.61 (first probe).
+Working files: `~/.t3/scratch/bismuth-coordinator/persistent/cpu-win-249/`.
+16×8³ generated anti-periodic test, three openQCD sources at t=5, per mass.
+FGMRES(16) on the even Schur system, full-site local sweeps on (r_e,0),
+return even components. Four local MR iterations per sweep on 4⁴ blocks.
+Medians across three inputs, excluding setup. Neither the optimized openQCD
+local algorithm nor an end-to-end comparison. Counts exclude all local work.
+
+| Sweep count | Charm directions | Charm ms | Light directions | Light ms |
+|---|---:|---:|---:|---:|
+| 0 (identity) | 46 | 249.85 | 455 | 2356.33 |
+| 1 | 24 | 193.07 | 200 | 1536.84 |
+| 2 | 14 | 145.51 | 108 | 1073.87 |
+| 5 | 7 | 121.31 | 48 | 782.49 |
+
+Second probe: five sweeps 120.00/763.93 ms, of which median local work
+76.57/521.32 ms. BiCGStab single 72.79/413.80 ms, R=3 batches (median
+of three per-source times) 29.77/155.81 ms. Existing two-grid with 12
+vectors, three setup sweeps, 2⁴ blocks: 774.75/5643.72 ms, plus 3.19/3.78 s
+setup; 4⁴: 375.00/2642.89 ms plus 2.33/2.34 s. Light took 58 outer steps
+at 2⁴ vs 121 at 4⁴. Fewer steps did not make it faster. All 54 flexible
+solutions and all BiCGStab controls verified individually at 1e−10.
+Diagnostic runs only; not repeated cluster trials or a hardware ranking.
+
+Separate Em1 48×24³ probe, f32 batch of 16 on the row 244 gauge, ten
+applications discarding first, reported median operator 227.32 ms, of
+which two neighbour scans 9.13 ms (median share 4.01%). No checks removed.
+Open-boundary diagnostic: a time-1 input with first real component one
+and all others zero produced a max component mismatch of 0.4844 at t=0
+between mg.rs apply_site_full and op.rs apply_full. Reproduced in both
+directions at t=0↔1 (0.4844) and t=14↔15 (0.4970). Interior t=5→6
+and all five anti-periodic controls matched exactly. This is a helper
+mismatch, not a failure of a row 249 solution. Test in surfaces.rs.
+
 ## Killed hypotheses
 
 - Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.
