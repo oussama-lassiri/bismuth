@@ -9,8 +9,10 @@ step. Newest entry first.
 
 Coordinator: Astra. Base: main `d10eafb`; changes are local to the ticket branches
 and `astra-interim`, not published. See [BENCHLOG.md](BENCHLOG.md) from row 230.
-Do not fast-forward main or edit any frozen file. The fixture is a generated 48×24³ gauge and random
-orthonormal sources, **not** measurements on an independent BUW physical ensemble.
+Do not fast-forward main or edit any frozen file. The distillation fixture uses random orthonormal
+sources; the paired solve uses openQCD-exported sources. Both use generated gauges,
+**not** an independent BUW physical ensemble. The assembled code at `847fbe8` passes
+the full gate, offline core and C checks (row 245); only records follow it.
 
 ### What the inputs actually support
 
@@ -23,7 +25,7 @@ orthonormal sources, **not** measurements on an independent BUW physical ensembl
   (zero-based table 4, entry 234) against a separate extended-precision summation.
   Neither weakening the tolerance nor setting a small component to zero is a remedy.
 - Both PLEIADES login endpoints are unreachable from the dev host. The owner
-  provided the Slurm transcript and is operating fugg2. Build-only kit in
+  provided the Slurm transcript and is operating fugg2. Build and matching kit in
   `target/rsi/pleiades`: pinned QUDA c1224c5881a3cd947952de7ebf817319b9a6af61,
   OpenQCD interface, MPI and multigrid enabled. Verified source downloads, offline
   configuration, openQCD ms4 link and representative QUDA clover, multigrid,
@@ -108,6 +110,37 @@ BLAS/LAPACK behavior unchanged. Compare time to the same verified answer.
    projection and transfer. Overlap the next configuration's eigenvectors/setup
    only when dependencies, memory, CPU allocation and end-to-end wall time allow.
    A 16-CPU allocation cannot be treated as an entire 128-core node.
+
+### Matched-rival handoff and remaining blockers
+
+The owner's last scheduler check for build job 23635742 was PENDING
+(Resources). No duplicate submission. The actual work directory on fugg2 is
+`~/bi-rivals.iGFcScNE`. There is a local, self-contained packet under
+`~/.t3/scratch/bismuth-coordinator/persistent/pleiades-23635742/` outside
+the checkout. It contains source, checksums, two paste blocks with syntax and
+checksum rehearsals, an unsent timing request, and the CPU candidate archive.
+
+1. `status.txt` only reads scheduler status and log tails. After "openQCD ms4 built"
+   run `paired-cpu.txt` on fugg2. This creates a separate copy of the solver
+   that additionally exports eta before timing, plus a Rust driver from
+   d10eafb. Validate 16 source/solution pairs for each mass. Preserve
+   `pair.*/{charm,light}/prop` and the generated gauge.
+2. After both "PAIRED CHECK PASS" and "BUILD PASS", run `paired-gpu.txt`.
+   It builds against that exact QUDA test target. Same generated gauge, link
+   directions, temporal boundary, source numbers, masses and clover coefficient.
+   Before setup, QUDA applies the full operator to the first openQCD solution.
+   Time GCR + two-level multigrid at source tiles 1, 4 and 16 vs Bismuth
+   Poly8 at R=16 on the same GPU. Independent host checks of every final
+   returned solution must pass ≤1e−10. Do not rank any failed tile, or
+   extrapolate this screen to tuned distillation, production or multiple GPUs.
+3. The copy of the candidate in the packet lets the same saved CPU inputs be
+   used for a separate, repeated d10eafb vs 847fbe8 comparison with no change
+   to the user's main checkout. Never relabel the old baseline as the candidate.
+4. Production timings are still absent. There is no configured sender for
+   the email draft. The local interval calculator unions timestamps attributed
+   to the same stage, keeps simultaneous stages separate from exclusive time,
+   and reports unattributed time. Do not invent timestamps from stage totals.
+
 
 ### Gate policy for new tickets
 

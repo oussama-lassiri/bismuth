@@ -4044,6 +4044,59 @@ default Rust build. Both triangles of a padded 257×257 factor coupling row
 Exact answers and guards verified on one and four CPUs, with ASan/UBSan on
 the C caller and Memcheck (0 errors).
 
+**Row 244 — matched-rival preflight, not a performance result** (Dec 16).
+Generated 48×24³ periodic gauge SHA-256
+`1a0286f297d18a2c30444d75b31296c5f7f8b7a6c05f8fe5bf239c061ef8cb84`
+(β=5.8, 12 sweeps, seed 0x5017). This is not the random-mode distillation
+fixture of row 235. openQCD 2.4.3 ms4, seed 73099, source time 16, SAP_GCR
+blocks 6×6×4×4, csw 1.769, antiperiodic time. The two mass runs exported
+the same input byte for byte. One RHS, two local MPICH ranks on 24⁴ subdomains
+and the assembled CPU library from 09a392d (same src tree as 847fbe8).
+Residuals evaluated on the returned fields by unpreconditioned FP64 D:
+
+| m0 | openQCD x | Bismuth x |
+|---:|---:|---:|
+| +0.15 | 1.690124e−11 | 1.162424e−11 |
+| −0.33 | 4.332990e−11 | 2.130786e−11 |
+
+- Different CPU allocations, not a speed comparison. The oversubscribed 64-rank
+  local checks reached gauge input but were stopped during the serial transfer;
+  no claim of a completed 64-core run. On 16×8³ light, all three returned
+  openQCD spinors matched the unmodified solver byte for byte after adding
+  the diagnostic source export. Independent smaller checks covered both masses.
+- Tested the QUDA-side host conversion on the full gauge. All 2,654,208 links
+  equal an independent lexicographic reconstruction after the temporal sign and
+  QDP permutation. Spinor payload round-trips exactly. QUDA driver object builds
+  with both invertQuda and invertMultiSrcQuda from c1224c5; no QUDA solve run.
+  Bismuth GPU companion on the smaller 16×8³ matched inputs verified all four
+  RHS per mass. Cluster comparison and actual 30-day breakdown still outstanding.
+
+**Row 245 — integration, 847fbe8** (Dec 16). Seven source files, one test
+and one tool integrated from independently gated tickets. Extra cumulative
+check vs d10eafb: `GATE PASS (loc=1231/1231)`, 106 tests, 0 failures, 0
+ignored. All six frozen files unchanged. 25/25 CPU kernels, zero spills;
+no change to CUDA sources since the row 230 sm_80/sm_90 scans. Gate load
+4.75/11.93/14.15, Bismuth 2048³ f64/f32 GFLOP/s 78.87/166.49 1T,
+606.78/1694.77 24T, diagnostic only.
+
+- Offline core 85/85. The expanded C client passed natively, with C-side
+  ASan/UBSan and under Memcheck, zero errors. No runtime BLAS dependency in
+  the core shared library. Allocation suite rerun on CPUs 3,17: four rows,
+  two threads and peak n/a. No unsupported instruction in QEMU Nehalem Schur
+  and 14 mixed-boundary/source-count cases each on Nehalem and Sandy Bridge.
+- Assembled solver repeated all eight independent mixed-column checks,
+  both signed-adjoint one-bit controls and the seven archived tables (outputs
+  identical to row 238). A further four paired fresh-process rounds of row 237
+  at 1T, reversing test order each round, gave new/main time ratios on
+  n=1024,2048,4096 of 0.989/0.991/0.997 dominant and 0.945/1.050/0.993 general.
+- Rebuilt the archived candidate using **Rust 1.88.0** in a separate local
+  toolchain. 85 offline tests passed. Rehearsed the optional CPU job locally
+  with four CPUs, local OpenBLAS, 16×8³ and four matched RHS: all 12 processes
+  (two revisions, two masses, three rounds) passed and four allocated BLAS
+  rows printed. Also compiled both d10eafb paired drivers with 1.88.0,
+  linked the GPU library, and rechecked the four charm inputs on CPU.
+  These are local compatibility checks, not Slurm results.
+
 ## Killed hypotheses
 
 - Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.
