@@ -68,11 +68,14 @@ A quick check, a shared timing window, unknown throttling, missing local
 evidence or different leaders leaves the comparison open. A nonzero exit
 means at least one result failed or evidence was incomplete.
 Every staged library also embeds the SHA-256 identity of the exact source
-tree that produced it. Each timed `RESULT` line reports the identity read
-from the linked library, and `metadata.json` pins the five expected source
-trees. The reviewer rejects a renamed or copied executable whose embedded
-identity does not match its engine. Older returns without this attestation
-remain reviewable for diagnostics but are deliberately unresolved.
+tree that produced it. Before compilation, `build.sh` verifies
+`BUILD_SOURCES.sha256` over all 117 staged Rust sources after identity
+injection; the reviewer pins that manifest's digest. Each timed `RESULT` line
+reports the identity read from the linked library, and `metadata.json` pins
+the five expected source trees. The reviewer rejects changed staged sources,
+a renamed or copied executable, or an embedded identity that does not match
+its engine. Older returns without both attestations remain reviewable for
+diagnostics but are deliberately unresolved.
 
 The pilot always records observations before the numerical verdict.
 Never send raw matrices. Review local site and data permissions before
