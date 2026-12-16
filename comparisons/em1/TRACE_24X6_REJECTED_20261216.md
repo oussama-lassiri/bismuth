@@ -94,3 +94,26 @@ Objdump SHA-256: `81b9b0719333f4b6ea1cbf3794bacd518917fb9b0df7752b37cd56c53766df
 Production PR #29 remains unchanged at `ae836690...`. Keep its final-three-only 24x6 route and do not revive either experiment without a materially different code-generation result.
 
 Resume with an exact Rust 1.100.1 build of PR #29, all #19 tests, byte-identical n=800/batch6/n=1216/n=1300 captures and strict reference replay, followed by alternating fresh-process `bench_openblas` runs against a source-attested #19 binary. The original seven scientific blocks, 4525.449 vs 95.638 ms oneMKL cell, physical thermal gate, genuine ensemble, openQCD deflation, matched QUDA, GPU traffic/projection, native Arm/Hopper, distributed and full-configuration gaps remain open.
+
+
+## Independent scalar-FMA oracle extension
+
+The comparison was then strengthened so the SIMD baseline was no longer its
+own oracle. A non-vectorized scalar routine uses `fma(a, b, accumulator)` for
+each lane in the same increasing-K order and reproduces the beta epilogue.
+
+It matched every live SIMD result bit for bit for K=1…512 and beta zero/one:
+**147,456 independent live-output comparisons**. Three additional adversarial
+families covered signed zero, positive and negative minimum subnormals,
+alternating exact powers of two, cancellation, values at the production
+`1e145` operand bound and `DBL_TRUE_MIN`. At
+K={1,2,3,383,384,385,511,512} and both beta values, all **6,912** additional
+live results matched bit for bit. Untouched tile gaps were checked too.
+
+This raises the independent-oracle total to **154,368 live outputs** without
+changing the rejection decisions or production. Final verifier source
+SHA-256: `64bc1d68b3c222049813e64d26229c8fa45744f90d50b94039e6a4adc99294a8`.
+Verifier binary SHA-256:
+`795dde71fe7662dc7506ad8556506b3714763a3a41f24fcbfc039390924e7ad7`.
+Final objdump SHA-256:
+`00ac071b2c92987c628f5d4e1626aba3f3fc69d5dda41f9bc62d97f132baf1d5f`.
