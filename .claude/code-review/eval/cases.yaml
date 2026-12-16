@@ -1,0 +1,43 @@
+cases:
+  - name: sha-40c0f7b
+    base: be2b7b188ae4bfb1086ce882cc6aaefb41a612d9
+    head: 40c0f7b6b35da9554672d1cd20471bb38582a2b8
+    expected_findings:
+      - file: src/capi.rs
+        line: 48
+        severity: important
+        summary: "With `alpha == 0` and `k > 0`, the wrapper passes empty A and B slices, but `gemm` still checks their length and panics. `ffi` swallows the panic, so C is never scaled by beta and the caller gets no error. The trsm and syrk wrappers fail the same way on `alpha == 0`."
+        failure_scenario: "`cblas_dgemm` on 2x2 matrices with alpha 0, beta 0.5 and C all 2.0 returns with C still 2.0 instead of 1.0."
+    source: fixed in 03eaf24
+  - name: sha-d5c95db
+    base: 0a3928ca077870336aa364a04d3ccc6be3154fc9
+    head: d5c95dbd1a15b7944794e827888cf390a31995e3
+    expected_findings:
+      - file: src/refine.rs
+        line: 27
+        severity: important
+        summary: "The f32 result is accepted on a small residual alone, which does not show that A is invertible. Rounding A to f32 can turn an exactly zero pivot into a small nonzero one, so with a consistent right-hand side `solve_f64_ir` returns `Ok` for a singular A, although its doc promises `Err(j)`."
+        failure_scenario: "With q = 1 + 2^-24, A = [[1, q], [0.75, 0.75q]] and b = [1, 0.75], `getrf_f64` returns `Err(1)`, but `solve_f64_ir` returns `Ok` with residual 0."
+    source: fixed in 449ba73
+  - name: sha-0ca627d
+    base: 8d970d3495c338699013f2600a0ffbdac764be37
+    head: 0ca627d17fd009b6b9b4677b0046b4ab85521e0f
+    expected_findings:
+      - file: src/cholesky.rs
+        line: 124
+        severity: important
+        summary: "`diag_k` is set with a plain store after the tile's state is published, so a delayed worker can overwrite a newer, higher value with its older one. `diag_k` then never reaches `nt` again, the worker loop never exits, and `potrf_f64` hangs."
+        failure_scenario: For n = 512 there are 11 tile columns. One worker finishes the second-to-last diagonal tile and is paused before it stores 10. Another finishes the last tile and stores 11. The first then stores 10 and spins forever.
+    source: fixed in 9340273
+  - name: sha-16a31b5
+    base: da6fd78338984a45408fdbc6575f99acc07bf874
+    head: 16a31b599df7ead66edd5af2f77ce6932fd09eec
+    expected_findings: []
+  - name: sha-606d354
+    base: 61fba1aaa14d84efbb28c2381fde1fc6516a9d44
+    head: 606d3545cb54afbd2d9561978ee8f587e699c051
+    expected_findings: []
+  - name: sha-04722e8
+    base: a6347f7004660d805d19c18074ed04d276f059ae
+    head: 04722e8dd8f6e5da084de6e24434cebba2b2346b
+    expected_findings: []
