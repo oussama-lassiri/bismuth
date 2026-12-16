@@ -66,8 +66,13 @@ def test(path):
         finally:
             error_path.unlink()
 
-        reference = folder.parent/'reference.npy'
-        np.save(reference,want.reshape(1,441),allow_pickle=False)
+        reference = folder.parent/'reference.csv'
+        fmt = lambda x: np.format_float_scientific(
+            x,precision=36,unique=False,trim='k')
+        with reference.open('x') as out:
+            print('real,imag',file=out)
+            for z in want:
+                print(fmt(z.real)+','+fmt(z.imag),file=out)
         loaded = load_reference(folder,{'reference_sha256':sha(reference)},1)
         assert np.array_equal(loaded,want.reshape(1,441))
         try:
