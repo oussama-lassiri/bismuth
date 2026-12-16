@@ -752,6 +752,56 @@ unsafe fn meson_ukr_f64_16x6(k: usize, a0: *const f64, a1: *const f64, b: *const
         }
     }
 }
+/// Two adjacent 16x6 products that share both packed A panels. Each output
+/// lane traverses K in the same order as the independent 16x6 calls.
+///
+/// # Safety
+/// AVX-512F+FMA. Both A panels hold 8*K doubles, both B panels hold 6*K,
+/// and all four destinations expose disjoint 8x6 column-major tiles.
+#[inline(never)]
+#[target_feature(enable = "avx512f,fma")]
+unsafe fn meson_ukr_f64_16x12(k: usize, a0: *const f64, a1: *const f64,
+                              b0: *const f64, b1: *const f64,
+                              c00: *mut f64, c10: *mut f64,
+                              c01: *mut f64, c11: *mut f64,
+                              ldc: usize, beta: f64) {
+    use core::arch::x86_64::*;
+    let (mut x0,mut x1,mut x2,mut x3,mut x4,mut x5) = (_mm512_setzero_pd(),_mm512_setzero_pd(),_mm512_setzero_pd(),_mm512_setzero_pd(),_mm512_setzero_pd(),_mm512_setzero_pd());
+    let (mut x6,mut x7,mut x8,mut x9,mut x10,mut x11) = (_mm512_setzero_pd(),_mm512_setzero_pd(),_mm512_setzero_pd(),_mm512_setzero_pd(),_mm512_setzero_pd(),_mm512_setzero_pd());
+    let (mut y0,mut y1,mut y2,mut y3,mut y4,mut y5) = (_mm512_setzero_pd(),_mm512_setzero_pd(),_mm512_setzero_pd(),_mm512_setzero_pd(),_mm512_setzero_pd(),_mm512_setzero_pd());
+    let (mut y6,mut y7,mut y8,mut y9,mut y10,mut y11) = (_mm512_setzero_pd(),_mm512_setzero_pd(),_mm512_setzero_pd(),_mm512_setzero_pd(),_mm512_setzero_pd(),_mm512_setzero_pd());
+    for p in 0..k {
+        // SAFETY: every packed panel contains its complete K step.
+        unsafe {
+            let (u, v) = (_mm512_loadu_pd(a0.add(8*p)), _mm512_loadu_pd(a1.add(8*p)));
+            macro_rules! step { ($x:ident,$y:ident,$b:expr,$j:expr) => {{
+                let w = _mm512_set1_pd(*$b.add(6*p+$j));
+                $x = _mm512_fmadd_pd(u,w,$x); $y = _mm512_fmadd_pd(v,w,$y);
+            }} }
+            step!(x0,y0,b0,0); step!(x1,y1,b0,1); step!(x2,y2,b0,2);
+            step!(x3,y3,b0,3); step!(x4,y4,b0,4); step!(x5,y5,b0,5);
+            step!(x6,y6,b1,0); step!(x7,y7,b1,1); step!(x8,y8,b1,2);
+            step!(x9,y9,b1,3); step!(x10,y10,b1,4); step!(x11,y11,b1,5);
+        }
+    }
+    // SAFETY: every destination column contains eight writable doubles;
+    // beta zero deliberately does not read its previous value.
+    unsafe {
+        macro_rules! store { ($x:ident,$y:ident,$c0:expr,$c1:expr,$j:expr) => {{
+            let (u, v) = ($c0.add($j*ldc), $c1.add($j*ldc));
+            if beta == 0. {
+                _mm512_storeu_pd(u,$x); _mm512_storeu_pd(v,$y);
+            } else {
+                _mm512_storeu_pd(u,_mm512_add_pd($x,_mm512_loadu_pd(u)));
+                _mm512_storeu_pd(v,_mm512_add_pd($y,_mm512_loadu_pd(v)));
+            }
+        }} }
+        store!(x0,y0,c00,c10,0); store!(x1,y1,c00,c10,1); store!(x2,y2,c00,c10,2);
+        store!(x3,y3,c00,c10,3); store!(x4,y4,c00,c10,4); store!(x5,y5,c00,c10,5);
+        store!(x6,y6,c01,c11,0); store!(x7,y7,c01,c11,1); store!(x8,y8,c01,c11,2);
+        store!(x9,y9,c01,c11,3); store!(x10,y10,c01,c11,4); store!(x11,y11,c01,c11,5);
+    }
+}
 /// Three adjacent 8x6 packed products with one set of B broadcasts. This is
 /// used only for the final three panels, replacing three independent 8x6
 /// calls without reintroducing the rejected adjacent-pair trace route.
@@ -879,15 +929,30 @@ fn meson_fast(h: usize, n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], 
                         sw || (mr > 0. && mi > 0. && (mr > 1e6 * mi || mi > 1e6 * mr))
                     };
                     if use4m { meson_fast_4m_job(&ap, bp, spn, ks, kg, rows, m_g, w, sunk, cross, ks0, vw); return }
-                    let mut tile = [0.; GP * 144]; // panel jp: x, plane p, 8 x 6 tile at (x * 3 + p) * 48; every tile is written (beta 0) before it is read
+                    // Keep two adjacent B panels together only in the full two-A-panel AVX-512 job.
+                    // The second tile half is unused by every fallback and by a final odd B panel.
+                    let mut tile = [0.; GP * 288];
+                    let avx512 = rows == 2 && spn >= 24 && is_x86_feature_detected!("avx512f");
                     for blk in 0..2 { // Cross swaps the two row blocks and negates the second one
                         let (src, a) = if cross { (1 - blk, if blk == 0 { 1. } else { -1. }) } else { (blk, 1.) };
                         let b = &bp[src * spn * 18 * ks..];
-                        for jp in 0..spn {
+                        let mut jp = 0;
+                        while jp < spn {
+                            let paired = avx512 && jp + 1 < spn;
+                            let panels = if paired { 2 } else { 1 };
                             for p in 0..3 { for k0 in (0..ks).step_by(kg) {
                                 let (kk, pb) = (kg.min(ks - k0), &b[(jp * 3 + p) * 6 * ks + 6 * k0..]);
-                                if rows == 2 && is_x86_feature_detected!("avx512f") {
-                                    let (lo, hi) = tile.split_at_mut(144);
+                                if paired {
+                                    let pb1 = &b[((jp + 1) * 3 + p) * 6 * ks + 6 * k0..];
+                                    let (first, second) = tile.split_at_mut(GP * 144);
+                                    let (lo0, hi0) = first.split_at_mut(144);
+                                    let (lo1, hi1) = second.split_at_mut(144);
+                                    let (pa0, pa1) = (&ap[p * 8 * ks + 8 * k0..], &ap[(3 + p) * 8 * ks + 8 * k0..]);
+                                    // SAFETY: both A panels and both adjacent B panels contain kk K steps,
+                                    // and all four 8x6 destinations are disjoint.
+                                    unsafe { meson_ukr_f64_16x12(kk,pa0.as_ptr(),pa1.as_ptr(),pb.as_ptr(),pb1.as_ptr(),lo0[p*48..].as_mut_ptr(),hi0[p*48..].as_mut_ptr(),lo1[p*48..].as_mut_ptr(),hi1[p*48..].as_mut_ptr(),8,(k0>0) as u8 as f64) }
+                                } else if avx512 {
+                                    let (lo, hi) = tile[..GP * 144].split_at_mut(144);
                                     let (pa0, pa1) = (&ap[p * 8 * ks + 8 * k0..], &ap[(3 + p) * 8 * ks + 8 * k0..]);
                                     // SAFETY: both A panels have 8*kk entries, B has 6*kk, and the two disjoint tiles are 8x6.
                                     unsafe { meson_ukr_f64_16x6(kk,pa0.as_ptr(),pa1.as_ptr(),pb.as_ptr(),lo[p*48..].as_mut_ptr(),hi[p*48..].as_mut_ptr(),8,(k0>0) as u8 as f64) }
@@ -898,17 +963,22 @@ fn meson_fast(h: usize, n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], 
                                     unsafe { crate::ukr::bismuth_ukr_f64_8x6_auto(kk,pa.as_ptr(),pb.as_ptr(),t.as_mut_ptr(),8,1.,(k0>0) as u8 as f64) }
                                 } }
                             } }
-                            let cw = 6.min(w - 6 * jp); // the last panel of a slab can hold fewer than 6 real columns
-                            for (x, v) in tile.chunks_exact(144).enumerate().take(rows) {
-                                let mr = 8.min(m_g - 8 * x);
-                                let z = |e: usize| { // planes (p1, p2, p3) -> (re, im), stored straight to dst
-                                    let (re, im) = (v[e] - v[48 + e], v[96 + e] - v[e] - v[48 + e]);
-                                    [0. + (a * re - 0. * im), 0. + (a * im + 0. * re)]
-                                };
-                                let put = |d: &mut [f64; 2], e: usize| { let val = z(e); if ks0 == 0 { *d = val } else { d[0] += val[0]; d[1] += val[1] } };
-                                if sunk { for jj in 0..cw { for (i, d) in vw[(6 * jp + jj) * 2 + blk][8 * x..][..mr].iter_mut().enumerate() { put(d, 8 * jj + i) } } }
-                                else { for i in 0..mr { for (jj, d) in vw[blk * m_g + 8 * x + i][6 * jp..][..cw].iter_mut().enumerate() { put(d, 8 * jj + i) } } }
+                            for offset in 0..panels {
+                                let panel = jp + offset;
+                                let current = &tile[offset * GP * 144..][..GP * 144];
+                                let cw = 6.min(w - 6 * panel); // the last panel of a slab can hold fewer than 6 real columns
+                                for (x, v) in current.chunks_exact(144).enumerate().take(rows) {
+                                    let mr = 8.min(m_g - 8 * x);
+                                    let z = |e: usize| { // planes (p1, p2, p3) -> (re, im), stored straight to dst
+                                        let (re, im) = (v[e] - v[48 + e], v[96 + e] - v[e] - v[48 + e]);
+                                        [0. + (a * re - 0. * im), 0. + (a * im + 0. * re)]
+                                    };
+                                    let put = |d: &mut [f64; 2], e: usize| { let val = z(e); if ks0 == 0 { *d = val } else { d[0] += val[0]; d[1] += val[1] } };
+                                    if sunk { for jj in 0..cw { for (i, d) in vw[(6 * panel + jj) * 2 + blk][8 * x..][..mr].iter_mut().enumerate() { put(d, 8 * jj + i) } } }
+                                    else { for i in 0..mr { for (jj, d) in vw[blk * m_g + 8 * x + i][6 * panel..][..cw].iter_mut().enumerate() { put(d, 8 * jj + i) } } }
+                                }
                             }
+                            jp += panels;
                         }
                     }
                 });
