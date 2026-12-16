@@ -90,11 +90,27 @@ loss; 1536 and 4096 each have two wins and two losses; and two of the four 2048
 wins fail the 3% gate. All four remain unresolved. None of these medians may be
 presented as an accepted speedup.
 
+## Four-pair winner follow-up
+
+The initially clean 512 and 1024 cells received the same two additional
+reversed-order pairs:
+
+| Half volume | Round/order | PR22 ms | PR23 ms | Paired delta |
+|---:|---|---:|---:|---:|
+| 512 | PR22, PR23 | 4114.205165 | 3881.344300 | +5.660% |
+| 512 | PR23, PR22 | 4787.686999 | 3423.929106 | +28.485% |
+| 1024 | PR22, PR23 | 4593.200473 | 4515.576136 | +1.690% |
+| 1024 | PR23, PR22 | 4047.517554 | 4129.020136 | -2.014% |
+
+The four-pair median reductions are +12.201% at 512 and +4.916% at 1024.
+Only 512 wins all four pairs above 3%. The 1024 cell is downgraded to
+unresolved because one new pair is below 3% and the other reverses.
+
 ## Decision and next experiment
 
 PR23 remains accepted only for its previously gated cells. The fresh data
-support preserving its 128-site choice at 512 and 1024, but do not validate a
-fixed chunk elsewhere. Compile PR27 head
+support preserving its 128-site choice at 512, but do not validate a fixed
+chunk elsewhere. Compile PR27 head
 `38c8dc5755dbb2d631a822f2266c9d513dc4ba70`, run all 84 correctness checks,
 then alternate PR23/PR27 at the same six sizes plus 256 and 1216. Require the
 same iterations, independent residuals and checksums, unchanged n=800/batch6/
