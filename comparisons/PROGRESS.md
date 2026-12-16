@@ -1858,7 +1858,7 @@ localization. The two-worker loss and order sensitivity reject any hardware
 claim. Full manifest, raw rows, accuracy and the invalid unpermuted comparison
 to avoid are in
 `comparisons/em1/TABLE_PROFILE_FRESH_20261216.md`, blob
-`98bc134a1c82107c7894e916d34a88cae7005611`.
+`e7908a42ce2b366883f7d6960d53f8fa66d5b4a4`.
 
 Draft #29 is a focused stacked implementation on exact #19 head
 `e416608f8ae7bfa5ddbfbaac39d604818f96b088`. The trace contraction now
@@ -1878,3 +1878,9 @@ alternating against an exact source-attested #19 build. Original scientific
 matrices, matched oneMKL, thermal, genuine ensemble, openQCD/deflation, QUDA,
 native Arm/Hopper, distributed and full-configuration gates remain open. No
 Em1 or speedup claim.
+
+The archived compensated alternative was rejected after a fresh six-CPU run:
+`27780.216 ms`, about an order of magnitude slower than the exact path here,
+and a different output hash despite staying below the `1e-12` tolerance. It
+does not preserve exact rounded-projection accumulation bytes. Do not retry
+this route without a materially different algorithm.
