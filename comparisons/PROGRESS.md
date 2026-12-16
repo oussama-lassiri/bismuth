@@ -1456,3 +1456,51 @@ n=1300 captures byte-for-byte before proposing anything. In parallel, prioritize
 a matched OpenBLAS 0.3.34 build and preserve the original seven-block, oneMKL,
 physical-i9 thermal, deflated-openQCD, QUDA, native Arm/Hopper, distributed and
 full-configuration gaps. The overall goal remains open.
+
+
+## 16 December 2026 · Original Em1 n=800 gap and thermal audit
+
+[The focused audit](em1/ORIGINAL_GAP_AUDIT_20261216.md) at
+`28a195d796e194deb59bc5c4d03afbb062e0d3f9` rechecks the archived real-input
+evidence at `a62b6a01031b18a9c609d12f0bdd1cf24fcd830a`. The harness explicitly
+targets export `4c86b70`, produces all 441 entries with the shared 42-product
+reuse algorithm and compares Bismuth's 24-worker pool with oneMKL
+`outer24x1`. The seven original matrix blocks are still absent, so this is an
+archive audit rather than a replay on current code.
+
+The raw single-table medians are 4525.449 ms for Bismuth and 95.638 ms for
+oneMKL, a 47.32x loss. Batch medians are 27086.680 versus 582.958 ms, a 46.46x
+loss. Bismuth saves 250.7 MiB peak memory in the single cell and 269.8 MiB in
+the batch. These timing ratios are diagnostic, not accepted results: Bismuth's
+package-throttle counter deltas are 0/0/0 for both cells, while oneMKL's are
++9/+20/+6 single and +141/+151/+119 batch. No oneMKL outer-mode n=800 round
+passes the unchanged-counter gate.
+
+The archive's floor-based batch field reports zero failures, but strict
+no-floor `rel > 1e-12` checking records six Bismuth failures and nine oneMKL
+failures over the three rounds (two and three per run respectively). Neither
+batch result passes the requested strict rule.
+
+Source inspection identifies the shared cause: after the 42 products, the
+`4c86b70` cancellation verifier revisits near-cancelled components with exact
+`inverse_dot` scans across all `n*n` elements. The archive reports a
+cancelling component in every entry. Bismuth single round 1 used only 39.0 CPU
+seconds over 27.4 wall seconds for five calls (about 1.42 effective cores);
+oneMKL used 10.7 CPU seconds over 0.8 wall seconds (about 13.38 effective
+cores). The loss is therefore dominated by a serial exact-verification tail,
+not merely the shared multiplication stage. Any replacement must preserve
+Bismuth's exact cancellation output.
+
+The generated n=1300 control remains useful only as localization evidence:
+Bismuth records 251.094 ms versus oneMKL 338.376 ms with no strict failures,
+showing that the catastrophic loss is cancellation-path-specific. It is not
+Em1 evidence.
+
+Resume by recovering and hash-verifying the exact seven blocks, then rerun the
+archived binary, last accepted binary and candidates in fresh alternating
+processes through `bench_openblas`. Require unchanged throttle counters,
+independent high-precision output checks, exact cancellation decisions, strict
+batch accuracy and retained raw telemetry. In implementation, prioritize a
+general parallel or fused exact-verification algorithm and validate it on
+randomized and unseen cancellation holdouts before the genuine replay. The
+overall goal remains open; no merge.
