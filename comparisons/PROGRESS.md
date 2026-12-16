@@ -2159,3 +2159,10 @@ The four-pair screen won 22/24 with +13.476% to +29.359% cell medians. The two l
 The exact supplied Stage 3 contract is six 800x800 complex-FP64 forward blocks `F_b0.bin` through `F_b5.bin` (t19..t24 from t16), one independently solved reverse `R_single.bin` (t16 from t24), and fourteen operator files for t16 and t19..t24. `F_single` is the final forward block and the six batch reverses are exact gamma-five derivatives; the independent single reverse must not be reconstructed. Each supplied matrix is 10,240,000 bytes.
 
 The archive's `inputs.sha256` authenticates only two gauge configurations and the openQCD 2.4.3 tarball. It contains no digest for the seven matrices or fourteen operators, and the archive excludes the approximately 3.6 GB data directory. Therefore the original data plus an independent 21-file SHA-256 manifest, ensemble/operator/solver provenance and matched reruns remain mandatory. Generated controls cannot establish an Em1 result.
+
+
+### 2026-12-16 — adjacent-B width holdout and safer dispatch gate
+
+[The width-gate report](em1/PROJECTION_16X12_WIDTH_GATE_20261216.md) closes an under-tested narrow-workload risk in draft PR #30. A production-K sweep first covered 2, 3, 4, 5, 6, 8, 12, 24, 50 and 67 six-column B panels on logical CPUs 0/1/2; every width matched the retained schedule bit for bit. Longer alternating fresh-process repeats showed that 2 and 12 panels retained losses despite positive cell medians. At 24 panels the candidate won all 18 pairs: CPU medians improved 15.045%, 22.820% and 26.829%, with +7.082% the worst individual pair.
+
+PR #30 head `30ca9adba99ec7c896a7926ab8dc06fd60e5c6f2` now requires `spn >= 24` before using the adjacent-B AVX-512 route. Narrower slabs keep the established 16x6 path. Current production-shaped n=800, n=1216 and n=1300 controls use 67, 50/51 and 52/55 panels, so the gate preserves the measured large-slab path while avoiding an unproven narrow dispatch. This is a standalone C gate only; Rust, full-table `bench_openblas`, exact repair, original inputs, vendor and hardware acceptance remain open.
