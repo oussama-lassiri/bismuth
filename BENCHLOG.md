@@ -3975,6 +3975,31 @@ both signs returned zero before the flip and ±2.22e−16 after.
   12.19× on the 24-core diagnostic. Do not rank the formerly failing batch.
   **120 ms not achieved**, still behind the archived MKL control.
 
+**Row 239 — T4, LAPACK C ABI** (Dec 16). Same local setup as row 236.
+Two gated versions; 25/25 zero spills each. Bismuth 2048³ f64/f32 GFLOP/s:
+
+- a0af634: `GATE PASS (loc=353/353)`, load 16.17/20.37/18.17,
+  77.90/162.20 1T, 727.45/1523.25 24T. Warm dgetrs/dpotrs 6.265/8.396 ms
+  at n=4096, one RHS. The first tiled Cholesky implementation regressed at
+  n=nrhs=2048: lower/upper warm 57.053/56.055 → 82.334/86.589 ms.
+- d7fa4d4: `GATE PASS (loc=373/373)`, +333/−40, load 11.83/16.69/17.11,
+  83.15/171.44 1T, 809.05/1276.82 24T. At 256+ RHS use one parallel
+  triangle-only copy and two native TRSM calls. Matched rerun, alternating
+  the two revisions (main vs final), three processes per revision with
+  three warm calls per triangle and exact solutions: 52.335/49.395 →
+  36.899/36.488 ms. This keeps a full private buffer for wide Cholesky.
+- Final row 236 single-RHS protocol: first dgetrs/dpotrs 5.783/8.488 ms,
+  warm 4.253/5.551 ms (9.85×/4.64×). Tax: 0.801/1.304 → 7.889/6.045
+  effective GFLOP/s. All exact. Process peak 288.23/255.52 → 159.89/175.85 MiB,
+  **−128.34/−79.67 MiB**. Only LU met the 128 MiB RSS target. Narrow Cholesky
+  uses bounded worker tiles, not an n² copy. Active triangles only for
+  factorization and inversion, never a slice spanning uninitialized cells.
+- Both the C conformance suite and explicit no-access padding/opposite
+  triangle and overlap probes passed. Memcheck: 0 errors on both, plus C
+  ASan/UBSan clients (not instrumented Rust). Padded and packed n=3,65,257,513,
+  both triangles including nrhs=256 at n=257. Packed in-place writes may be
+  visible if the underlying kernel panics. ABI and dependencies unchanged.
+
 ## Killed hypotheses
 
 - Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.

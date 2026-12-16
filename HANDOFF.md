@@ -127,6 +127,9 @@ BLAS/LAPACK behavior unchanged. Compare time to the same verified answer.
   finite signed-adjoint identities justify the zero imaginary shortcut. Do not
   add a tolerance. Still slower than the 120 ms target; not evidence to spend
   the next cycle on contractions without a production profile.
+- **T4** (`d7fa4d4`): row 239. Use direct packed aligned operands, private
+  copies for overlapping results, and read only defined triangular storage.
+  Preserve the 2048-RHS control as well as tiny RHS in future ABI changes.
 
 ### Section 8: experiments and constraints for the next tickets
 
