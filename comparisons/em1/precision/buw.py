@@ -100,8 +100,12 @@ if not cpu_flags or not all({'avx2','fma'} <= x for x in cpu_flags):
 if n==160:smoke(root)''')
     run = replace(run, 'expected=np.stack(list(audit(root,n,kind)))\nassert np.isfinite(expected).all()', '''expected=np.stack(list(audit(root,n,kind)))
 assert np.isfinite(expected).all()
-reference=out/'reference.npy'
-np.save(reference,expected,allow_pickle=False)
+reference=out/'reference.csv'
+fmt=lambda x:np.format_float_scientific(x,precision=36,unique=False,trim='k')
+with reference.open('x') as f:
+    print('real,imag',file=f)
+    for z in expected.ravel():
+        print(fmt(z.real)+','+fmt(z.imag),file=f)
 meta['reference_sha256']=sha(reference)
 (report/'metadata.json').write_text(json.dumps(meta,indent=2))''')
     (dest/'run.py').write_text(run)
