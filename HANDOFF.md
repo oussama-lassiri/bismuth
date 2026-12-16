@@ -167,6 +167,8 @@ evidence requirements. No frozen file was changed. Do not pack a change into
   needs more cold buffers; allocation is first-touch, not NUMA optimized.
 - **Architecture gate** (`4d19ccb`): row 242. Use the per-ticket policy
   above. Small tuning still has its original budget.
+- **C regression** (`aaf87a3`): row 243. The frozen gate does not run
+  the C client; compile it against the release core built with `--features capi`.
 
 ### Section 8: experiments and constraints for the next tickets
 

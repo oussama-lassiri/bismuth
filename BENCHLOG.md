@@ -4035,6 +4035,15 @@ after a local oversubscribed MPI check; not performance evidence. Bismuth
   headers. This was a tool fixture, not a benchmark exception or merged
   implementation. A tooling pass is never proof of a performance gain.
 
+**Row 243 — persistent tile regression, aaf87a3** (Dec 16). +38 lines.
+`GATE PASS (loc=38/120)`, 25 zero spills; load 8.45/15.23/15.35;
+2048³ f64/f32 GFLOP/s 84.53/173.56 1T, 804.74/1694.34 24T. Additionally
+compiled the C suite against the assembled library, not just the gate's
+default Rust build. Both triangles of a padded 257×257 factor coupling row
+0 to row 256, nrhs=3 and 256, NaNs in unstored cells, guarded RHS stride.
+Exact answers and guards verified on one and four CPUs, with ASan/UBSan on
+the C caller and Memcheck (0 errors).
+
 ## Killed hypotheses
 
 - Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.
