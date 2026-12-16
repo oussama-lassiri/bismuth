@@ -121,6 +121,37 @@ reference inside the loop. Its accumulator stores/loads occur only in the
 post-loop epilogue/alias dispatch. This is GCC control-code evidence, not proof
 of Rust/LLVM code generation.
 
+## Five-panel generalization holdout
+
+The production dispatcher can encounter a final group of three after earlier
+pairs. A five-panel control therefore compared the old pair+pair+tail schedule
+with the candidate pair+triple schedule across the same four W panels, three
+real planes and K=384. This exercises the triple at panel offset two rather
+than only at the start of a row.
+
+All 12 exactness cells matched all 2,880 stored doubles bit for bit: 34,560
+bit-pattern comparisons. Across 144 alternating pairs the candidate won 141.
+All three losses were retained in round one; the independent repeat won all
+72 pairs. Every CPU/beta cell median favored pair+triple by 19.242% to 34.218%
+in round one and 22.672% to 30.255% in round two. The smaller gain than the
+three-panel bank is expected because the first pair is identical in both
+schedules.
+
+| Round | CPU | beta | wins | old median ns/bank | candidate median ns/bank | paired median | individual range |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 0 | 0 | 12/12 | 90875.440 | 59373.319 | 34.218% | 12.514%..46.859% |
+| 1 | 0 | 1 | 11/12 | 85726.545 | 63474.780 | 21.929% | -27.835%..38.482% |
+| 1 | 1 | 0 | 12/12 | 69324.098 | 53312.456 | 23.624% | 2.842%..35.054% |
+| 1 | 1 | 1 | 12/12 | 75435.970 | 60152.723 | 19.242% | 1.464%..30.930% |
+| 1 | 2 | 0 | 11/12 | 71590.885 | 51486.205 | 27.710% | -14.334%..38.303% |
+| 1 | 2 | 1 | 11/12 | 68864.697 | 50975.162 | 25.537% | -30.363%..47.746% |
+| 2 | 0 | 0 | 12/12 | 86234.567 | 65469.027 | 22.672% | 8.898%..41.769% |
+| 2 | 0 | 1 | 12/12 | 91108.926 | 66081.208 | 24.420% | 9.400%..45.895% |
+| 2 | 1 | 0 | 12/12 | 70111.238 | 50274.528 | 30.255% | 12.854%..57.071% |
+| 2 | 1 | 1 | 12/12 | 66750.133 | 49651.558 | 26.535% | 17.790%..59.307% |
+| 2 | 2 | 0 | 12/12 | 68401.131 | 50499.221 | 25.335% | 13.795%..40.510% |
+| 2 | 2 | 1 | 12/12 | 78296.507 | 56890.350 | 29.474% | 9.729%..49.605% |
+
 ## Decision and remaining gate
 
 The result is strong enough to keep the general three-panel implementation in
@@ -147,3 +178,7 @@ Reject on any output-byte change or accepted-cell regression.
 - 21x21 executable: `bd4368bdd0d42ef0af0f8cb844327c65ce1d5c7813de52a6a3ec4b19530505d5`
 - 21x21 round 1 CPU0/1/2: `2dc079b4e7c853e460405601a4524fe52f2b02df137c0360daac03018058af15`, `b3ab13e07fc99903d95dd9cac571380c58278c2df61919924f6e089785f4328b`, `89e1e0a50c325883bf6e79c120af558cdf3e80ed8c1700047624ad2ce2bdd817`
 - 21x21 round 2 CPU0/1/2: `37dba109f9823666e633480728fc1e54dbc362d20d48f116f9543448f46538f0`, `3d27956a48a836bcef9ea963d5eaa8db684f8a6e657aeaf85589247e513f5395`, `f6297690b912fb111cb225fe99a08004df7662c58f64853a736e4a2a5abe041b`
+- five-panel source: `5fecf2cdbfde12e1dbafbcda1f72ec92600f1fc697fe1ff12f81e7a7dd4ed289`
+- five-panel executable: `1de5a9f98f3c9a551ac153ba0971a6ff270729f58cfad143783aa8762192a6ba`
+- five-panel round 1 CPU0/1/2: `fcd2c8a593d8b1b3e6710b93c24f6bcd8d9d91e9c65c797a48bdd14234345774`, `5176a16046184558306bbb218cc13acaf9b69fd866980148105595f36adbe0d1`, `35652a8e019cb3ee5be65cdc6a8817f91acda524ea88247e6cc9997e30fbc97a`
+- five-panel round 2 CPU0/1/2: `b8044a015509f290e186e91a85ecbbcf1ac763248aa5b17d8ea1f19dbda1c6f9`, `3989579c632a26045b09301057d602281f6f25390a5927642360698c3484d142`, `6b5b9300ccf3bd0306668439463727a78ae64b9026da26945bb2a6c92023b5aa`
