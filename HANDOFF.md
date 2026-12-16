@@ -9,9 +9,7 @@ step. Newest entry first.
 
 Coordinator: Astra. Base: main `d10eafb`; changes are local to the ticket branches
 and `astra-interim`, not published. See [BENCHLOG.md](BENCHLOG.md) from row 230.
-The frozen gate counts from the merge base with main. Keep each isolated ticket within
-120 changed lines on that base and verify the assembled tree as well. Do not fast-forward
-main to work around the gate. The fixture is a generated 48×24³ gauge and random
+Do not fast-forward main or edit any frozen file. The fixture is a generated 48×24³ gauge and random
 orthonormal sources, **not** measurements on an independent BUW physical ensemble.
 
 ### What the inputs actually support
@@ -24,9 +22,13 @@ orthonormal sources, **not** measurements on an independent BUW physical ensembl
   with strict maximum relative error ≤1e−12. Main already misses one complex value
   (zero-based table 4, entry 234) against a separate extended-precision summation.
   Neither weakening the tolerance nor setting a small component to zero is a remedy.
-- No local PLEIADES log. The BUW login endpoint was unreachable from this host
-  (IPv6 no route, IPv4 timeout). No A100, QUDA, MPI or EPYC result can be inferred
-  from local code generation. Check job 23634681 before dispatching or tuning on BUW.
+- Both PLEIADES login endpoints are unreachable from the dev host. The owner
+  provided the Slurm transcript and is operating fugg2. Build-only kit in
+  `target/rsi/pleiades`: pinned QUDA c1224c5881a3cd947952de7ebf817319b9a6af61,
+  OpenQCD interface, MPI and multigrid enabled. Verified source downloads, offline
+  configuration, openQCD ms4 link and representative QUDA clover, multigrid,
+  sm_80 Dslash and invert_test objects locally, not a linked QUDA run. openQCD
+  geometry 8×2×2×2 ranks, local 6×12³; use 6×6×4×4 SAP/deflation blocks, not 4⁴.
 - The separate site checkout is on `docs/verified-core-d10eafb`. The updated source
   pin, Rust and C installation paths were tested on the named main tree without OpenBLAS.
   The former dirty-binary chart was remeasured, not relabelled. The CSV, chart and
@@ -38,6 +40,74 @@ orthonormal sources, **not** measurements on an independent BUW physical ensembl
   rotate Bismuth/OpenBLAS/oneMKL across three rounds. 81/81 processes passed cold and
   repeated checks. Site commit `53df20c` verified on 390 px and 1260 px, 45 operation/
   metric combinations and 27 rows reconciled to CSV and static table at both sizes.
+
+### Production measurement comes first
+
+Use PLEIADES as the primary performance reference. Row 235 is an actual BUW A100
+run, not a projection from Ada/Blackwell. The i9 gate is a local regression
+fixture only. RTX is for rapid correctness development and consumer-GPU arithmetic
+experiments; GH200 needs its own native validation. Never combine unlike devices
+or jobs into a software speedup. Keep the 80/20 split of subsequent performance
+work between reducing algorithmic work and measured non-math costs. Correctness,
+portability and obtaining the actual profile come first.
+
+- **Missing production denominator.** Request redacted timings for the 30 days:
+  elapsed vs aggregate and queued time, resources, configuration count, HMC vs
+  gauge reuse, eigenvectors, solver setup and reuse, solves per mass, projection,
+  contractions, analysis and I/O. Capture overlap or wall-clock intervals, not a
+  sum of concurrent node times. Keep unaccounted time explicit. The roughly 1%
+  is for 288 estimated tables on a generated two-stage example only. Even reducing
+  that stage to zero there saves only about 1%. Saved-perambulator analyses are a
+  different workload. Do not rank new paths by those fractions for production.
+- **Rivals.** Build in the confirmed 2025 GCC 14.3.0 stack: CMake 3.31.8, OpenMPI
+  5.0.8, CUDA 12.9.1. OpenMPI 5.0.10 needs the different 2027 stack. CPU:
+  same EPYC 7452 node, 64 physical cores, openQCD 2.4.3 vs Bismuth. GPU: same
+  A100-SXM4-40GB allocation, QUDA Wilson-clover MG vs Bismuth. Compare against
+  the best *verified* incumbent configuration, not just an untuned default.
+  Record revisions, input hashes, link convention, spin and coordinate order,
+  mass normalization, clover, boundary phases and identical RHS. First compare
+  full FP64 D applied to the same test vectors. Check each returned x against
+  the original b using an independent unpreconditioned FP64 norm ≤1e−10.
+  Report setup/autotune, cold and at least three warm runs, memory, full solve
+  including transfers, projection and I/O separately. Amortize over a declared
+  number of sources. Native random test programs, or two programs that only share
+  dimensions, are smoke tests. For distillation match modes, source and all sink
+  times, gamma-five norm and which outputs are returned.
+- **Decision.** Only resume new performance paths after profiling and rival
+  controls identify avoidable critical-path time. Fix numerical failures without
+  waiting for either. Do not use the synthetic operator/solve gap as a portable
+  77–82% measurement: it includes other solver work and was measured at small volume.
+
+### Section 8.8: what each proposed win must demonstrate
+
+These are hypotheses, not commitments or measured speedups. Keep public dense
+BLAS/LAPACK behavior unchanged. Compare time to the same verified answer.
+
+1. **oneMKL / OpenBLAS:** for verified solves, charge the O(n²) structure scan
+   (target <1% of total), failed probes and retries. Compare safe Cholesky,
+   Jacobi, GMRES refinement and block low-rank paths against the best equivalent
+   vendor routine, including indefinite, ill-conditioned and unstructured inputs.
+   A fast rejection or a fallback must never bypass the per-column check.
+   Test persistent packed panels and a dependency graph across LU/solve/inverse
+   only if profiles show repacking or barriers. Count pivot propagation, memory,
+   P/E-core balance and NUMA traffic. Evaluate VNNI/AMX emulation only on CPUs
+   supporting it, with a portable reference.
+2. **cuBLAS:** on RTX compare whole Ozaki-II INT8/FP8 calculations including
+   conversion, range checks, reconstruction and fallback. Require a stated input
+   domain and independent high-precision reference before claiming exactness.
+   Compare fused contraction epilogues with the best applicable cuBLAS/cuBLASLt
+   chain and identical outputs; measure bytes transferred, not inferred peak.
+3. **openQCD / QUDA:** measure idle lane-time first. For continuous replacement,
+   track source identity across restarts, actual independent convergence, and
+   the final partial batch. Do not replace individual columns inside a coupled
+   Krylov recurrence without a valid restart. Compare four-spin blocks and
+   cross-batch deflation with duplicate and zero columns and account for setup.
+   SU(3) 12→8 stores a third fewer link scalars, not a third less total traffic;
+   check reconstruction near singular parameterizations and the true residual
+   with the original links. Compare resident distillation with the same final
+   projection and transfer. Overlap the next configuration's eigenvectors/setup
+   only when dependencies, memory, CPU allocation and end-to-end wall time allow.
+   A 16-CPU allocation cannot be treated as an entire 128-core node.
 
 ### Queue
 
@@ -142,6 +212,28 @@ orthonormal sources, **not** measurements on an independent BUW physical ensembl
   right preconditioner reduced condition number 1.026e6 → 2.95. LSQR reached
   5.12e−15 relative residual in 41 steps, with 1.13e−9 max solution error.
   No dependencies were added to the library; these are not throughput claims.
+- **INT8 device experiment.** Tested n=800/1300/2048 on the RTX 5080 with actual
+  INT8×INT8→INT32 GEMMs. Main is not changed. The system cuBLAS 12.0 rejected
+  the signed-byte call (status 15); a process-local cuBLAS 12.8.5.5 supported it.
+  Exact bounded test: seed 1283, two input arrays of signed integers in [−2^52,2^52)
+  scaled by 2^-53. Fifteen coprime moduli (255 to 197, 118-bit product) cover
+  twice the largest possible absolute sum. Dot products fit i32. Balanced residues,
+  CPU CRT in 128-bit integers, then one conversion to f64. Each of four passes
+  checked 400 direct i128 dot products plus **all** entries differing from DGEMM by
+  >1e−12 relative to the recovered value. Zero mismatches against those integer
+  checks. 198 / 721 / 2104 DGEMM entries exceeded that no-floor criterion; this
+  does not imply a BLAS contract violation. Not a general FP64 implementation.
+  Warm medians (ms, three passes, same n order): DGEMM calls 1.351/5.941/20.881,
+  sum of 15 INT8 calls 0.734/2.334/4.700, each including sync. With conversion,
+  transfers and reconstruction: 2.535/13.227/45.291 vs 101.009/416.588/1046.435.
+  **The prototype loses end to end.** The next experiment must keep conversion and
+  CRT on device. The board was shared, with zero observed utilization at launch
+  and adequate free memory for these small allocations. CPU contention was high.
+  Treat timings as diagnostic; no hardware-counter proof of tensor dispatch.
+  A second run starting on an unoccupied board confirmed the result: warm DGEMM
+  1.356/5.910/20.826 ms vs INT8 calls 0.782/1.359/3.450 ms. End to end,
+  DGEMM 2.794/8.977/28.398 ms vs host CRT 102.776/267.585/667.883 ms.
+  No CPU-vs-GPU or FP64-vs-table speedup follows from the integer kernels alone.
 
 ---
 

@@ -3833,6 +3833,91 @@ first solve 1011.59, repeated 991.35 / 977.73 / 994.50 ms/RHS, median 991.35 vs
   7, 8, 9, 16, 17 RHS, all solves verified ≤1.72e−11. This fixes unsupported
   x86 ISA dispatch; it is not a native Arm backend or a speed measurement under emulation.
 
+**Integration control.** Assembled `1174363`: `GATE PASS (loc=173/173)`,
+load 12.31 / 14.42 / 12.10, 25 kernels with zero spills. This additional check
+covers the sum of the two independently gated changes (120+53), not a 173-line
+ticket. Two further independent light runs on row 231 gave 4641.08 and 4698.01
+ms/RHS; median over three 4641.08, worst true 2.290e−11.
+
+**Row 234 — CPU polynomial experiments.** Two isolated builds, 2026-12-16.
+Both passed 25 CPU spill scans. No CUDA change. Gate at the proposed default
+degree 4, diagnostics with only the degree constant changed for 2 and 8.
+Bismuth GFLOP/s at 2048³ below are f64/f32, one then 24 physical threads.
+
+* `56da9fb` T2b, Aee(I−K^p): `GATE PASS (loc=31/120)`, +29/−2, load
+  9.94 / 12.95 / 11.75; 85.87/173.43 and 833.79/1307.50.
+* `6b3ca1b` T2c, I−K^p after mapping the active residual by the even inverse:
+  `GATE PASS (loc=51/120)`, +48/−3, load 26.05 / 21.63 / 15.66;
+  70.78/160.67 and 592.35/1266.92.
+* Reapplied each candidate separately on the row 233 tree. Seven of seven Dirac tests
+  passed for all six configurations. Fresh Em1 screening runs, 16 RHS, same problem
+  as row 231, CPU mask as row 230. Counts are inner polynomial applications, not
+  independent Schur matvecs. Degree p costs p hop pairs per application plus p−1
+  per map-back. Cases had different degrees of contention, including a large
+  increase in host I/O during light p=4. Treat as screens, not release timings.
+* T2b p=2,4,8: charm 877.87 / 973.31 / 1393.68 ms per RHS, light
+  4245.79 / 5031.64 / 5322.57. T2c charm p=2,4: 1595.72 / 1564.90.
+  Worst independent FP64 relative residual over these eight measurements 2.061e−11.
+  T2c sweep **stopped** before completing p=8 and light on the priority change.
+  Neither tree integrated. No degree met the relevant 700/3000 targets in the
+  completed samples. These are not two completed trials of the same algorithm.
+
+**Row 235 — first PLEIADES measurement, main d10eafb.** User-supplied Slurm
+transcript, 16 Dec 2026. Job 23634681 failed (2027 stack, CUDA absent).
+23634698 built 73 sm_80 Dirac kernels with zero reported spills, then failed
+to load the shared library (101:0). Job 23634713 completed (0:0, 8m28s)
+after setting CUDA and OpenBLAS runtime paths: gpu21003, zim_gpu/gpushort,
+A100-SXM4-40GB, 16 allocated EPYC 7763 CPUs, 2025/GCC 14.3.0, CUDA 12.9.1,
+Rust 1.88.0, OpenBLAS 0.3.30. One run only. **Not a QUDA result.**
+
+- Generated 48×24³ problem. Em1 Schur, R=16 FP32/scaled FP16: 0.270/0.202
+  ms/RHS on A100. Streaming mode 4 (64 RHS): charm 33.94, light 168.79
+  ms/RHS, reported max true residual 2.69e−11 and 1.94e−11. 38,400 not run.
+- Distillation uses 16 random modes (64 RHS), not 200 Laplacian modes.
+  First and second source slices, ms/RHS: charm 52.83/26.71, light
+  124.31/117.95. Max reported residual 1.79e−11; gamma-five errors 3.15e−11
+  and 6.59e−11. No CPU reference was computed; ignore printed zero difference
+  and speed ratio. Ignore hard-coded 24c/5080 labels on this revision.
+- Light, R=16, FP32 / scaled FP16 / Poly2 / **Poly8**: timed Schur call
+  233.74 / 300.71 / 198.64 / 197.68 ms/RHS, device 182.25 / 246.04 /
+  166.21 / 163.62. Full reconstructed FP64 residuals 2.78 / 1.91 / 1.97 /
+  1.66 × 10⁻¹¹. The call timer excludes host preparation, reconstruction and
+  verification. Mode 4 is mislabelled Poly4: dirac_gpu.cu uses eight steps.
+  The two polynomial times differ by <0.5%, insufficient to choose a default.
+
+**Row 236 — reliability baselines, main d10eafb, local i9, Dec 16.** Gate,
+compiler and hardware per row 230. These are matched comparisons for the next
+tickets. Measure duration for the same work; effective throughput uses the same
+nominal work count before and after. An invalid solution earns no speedup.
+
+* N01: one physical CPU (4), three fresh processes, first call then median of
+  three calls. Cyclic A[(j+1) mod n,j]=4, A[j,j]=1/8; B[i,j]=(1+i mod 3)×s[j].
+  Independently check each scaled residual. Nominal (2n³/3 + 6n²) operations.
+  s=[1e−309,5e−310,0] requires the old f64 fallback and passes. For n=1024,2048
+  cold 27.140/159.299 ms, warm 21.367/148.970 ms, 33.796/38.610 GFLOP/s.
+  Ordinary s=[1,0.875,0] warm 8.562/52.456 ms. Mixed s=[1,1e−50,0] fails
+  independently at 0.003936/0.005675 despite returning success. A separate six-RHS
+  control including 1e200 and 1e−310 failed with backward error 1 on all eight
+  API/size combinations. Do not compare speed on these invalid results.
+* Tables on archived inputs using BUW v5, mask per row 230. Single and batch
+  warm medians of three: Bismuth 4933.823 / 5055.244 ms per table, MKL outer
+  100.065 / 115.560. Package throttle counters changed during both Bismuth
+  runs, so diagnostic, not release timings. Evaluate against extended precision
+  per complex entry, no floor. Bismuth batch table 4 entry 234 (zero-based)
+  missed by 1.253e−12. An independent reordered extended-precision evaluation
+  agreed with the reference to 9.36e−16 relative. Replaying both trace components
+  exactly on the same rounded operands gives 4.898e−13 for that cell. This does
+  not repair every possible operator-product error. Preserving every output bit
+  from main and passing the strict test simultaneously is impossible here.
+* ABI: BUW bench_openblas test driver, NumPy column-major buffers, LD_PRELOAD
+  scoped to a child with symbol address checked via ctypes, not np.linalg.
+  4096² lower bidiagonal packed factors (diagonal 2, subdiagonal 1/4),
+  one RHS, three processes per routine with exact-result checks. dgetrs/dpotrs
+  first 46.6498/29.0803 ms, warm (3×3) 41.8981/25.7415 ms, extra high-water
+  memory 129.20/96.39 MiB. Both use nominal 2n² real operations per solve.
+  A 128 MiB reduction in measured high-water memory isn't available for the
+  second routine: allocated bytes and resident pages are different.
+
 ## Killed hypotheses
 
 - Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.
