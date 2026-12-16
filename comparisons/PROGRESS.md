@@ -2073,7 +2073,7 @@ changed.
 ### 2026-12-16 — rejected projection grouping and prefetch follow-ups
 
 [Standalone controls, exactness and raw decisions](em1/PROJECTION_GROUPING_REJECTED_20261216.md), blob
-`bb6602e92c5cdc859158811fc453d41b30597004`, tested three general continuations without changing production.
+`2e3b0b552bcc3ab1260346a45ef333053ac4e6bb`, tested three general continuations without changing production.
 Explicit 24x6 prefetch distances 2/4/8 changed sign with order and working-set
 size and were rejected. Raising projection grouping from two panels to three
 was bitwise exact for every K=1…512 and both beta paths but won every pair in
@@ -2089,7 +2089,7 @@ boundaries. That exact-depth result overrides the favorable nearby subset.
 Reject GP=3, GP=4, 32x6 projection and explicit prefetch; keep PR #29 exactly
 at `ae836690be2ab4bdee3ec11f2db6b26718e6a99e`.
 
-Reproducible sources: projection grouping blob `24b4760a5c5c613b7ae11ba5b2f0f0253450521b`, prefetch blob
+Reproducible sources: projection grouping blob `ae491d1196914e255008b737a39efac6f633019e`, prefetch blob
 `a4b197fcbc52ab7380a84b554af3ce5d3235f2a1`. Raw blobs: GP=3 K384 `a43345c41a4ac20cbcafacef643319e75603b924`, GP=4 K384
 `da9791d2a797aca2d55dd78cdd64502103c6899a`, GP=4 K200 `11ffb65bbc9845bc8f8026b7571404acf829d8f0`.
 No Rust build or integrated table result exists on this host. Resume with the
@@ -2097,3 +2097,11 @@ exact PR #29 Rust 1.100.1/#19/output/`bench_openblas` gate. Original blocks,
 reported oneMKL cell, physical thermal evidence, genuine ensemble,
 openQCD/deflation, QUDA, GPU traffic/projection, Arm/Hopper, distributed and
 full-configuration gaps remain open. No merge or Em1 claim.
+
+
+A spill-free named-register 32x6 follow-up removed the original GP=4
+kernel's 1.4 KiB accumulator epilogue stack traffic but still failed at the
+exact K=200 depth: 21/36 wins, only 16/36 above 3%, with cell medians +4.603%,
+-9.070%, +2.485%, +2.173%, -2.599% and +1.644%. Raw blob `734ddf0475ccfad398cd81915dc0a924c993461b`.
+This closes the compiler-spill objection and strengthens the GP=4 rejection;
+production and the PR #29 head remain unchanged.

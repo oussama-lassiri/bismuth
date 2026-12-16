@@ -28,21 +28,22 @@ retained 24x6 kernel's packed-panel latency without changing arithmetic.
   their output states this explicitly.
 - Source SHA-256:
   `projection_gp3_micro.c` =
-  `91e71944cac2f8f0c690768c1ea2b89b0e6805551f10e072f4c82109c3d5932f`.
+  `a97a2adaf630ee9b4c1eea2e282779593c6b86021501d2de50b91d477900f11d`.
 - Binary SHA-256:
-  `0884442ac8561cdf20d5c950ec2351a4a4e0088cb463a943236b391ef8b31b2b`.
+  `c0925a4df6f70007acda19ca465919f5740b4d7ef67e980850a7abd26bee8ef5`.
 - Disassembly SHA-256:
-  `8e5c58d8d8dd05d2b7e4779bdf29750137ebdb33e97e4870e25ddd32457d0dc7`.
+  `72897d99e6d4ff7bb61285c51d3f4b4221a43e1f6f2c722b7853fab8d1077d31`.
 
 ## Correctness
 
 For every K from 1 through 512 and both beta-zero and beta-one boundaries,
-the 50-panel GP=2, GP=3 and GP=4 schedules matched a separate non-vectorized
-scalar `fma` oracle bit for bit.  That is 2,457,600 live outputs per schedule
-and 7,372,800 equality comparisons in the full run.  Untouched output bytes
-were initialized independently.  GP=4 emitted 24 vector FMAs per K step and
-no stack reference inside its hot K loop; compiler stack traffic occurred
-only before and after the loop.
+the 50-panel GP=2, GP=3, GP=4 and named-register GP=4 schedules matched a
+separate non-vectorized scalar `fma` oracle bit for bit.  That is 2,457,600
+live outputs per schedule and 9,830,400 equality comparisons in the full run.
+Untouched output bytes were initialized independently.  Both GP=4 kernels
+emitted 24 vector FMAs per K step and no stack reference inside the hot K
+loop.  The named-register form also removed the original GP=4 kernel's
+1.4 KiB accumulator spill before the output epilogue.
 
 The prefetch control likewise matched its scalar-FMA oracle for K=1...512,
 both beta paths and all four modes (baseline and distances 2, 4 and 8):
@@ -103,6 +104,19 @@ Raw log SHA-256: K=384
 K=200
 `4b8b2bcb4cf77911abddd08e205302f6be8bb69c6773e3a5afe9c0b53f68110c`.
 
+### Spill-free GP=4 follow-up: reject
+
+The original 32x6 control kept all accumulators in registers inside K but
+stored them to a 1.4 KiB stack frame before its generic output loop.  A second
+kernel named all 24 accumulators and fully unrolled the output epilogue.  Its
+disassembly has no accumulator stack spill at all.  At K=200 it still won only
+21/36 pairs; cell medians were +4.603%, -9.070%, +2.485%, +2.173%, -2.599%
+and +1.644%.  Only 16/36 pairs exceeded the 3% gate.  Removing the compiler
+artifact therefore did not make four-panel grouping repeatable.
+
+Raw log SHA-256:
+`ee4b1bf1bf1b1cf5a713ec0cb59a92a74ae8f486e2b2266dea10db8f3ebbf27e`.
+
 ## Software-prefetch result: reject
 
 The initial CPU0 screen at K=384, beta one, four reversed-order pairs and
@@ -114,8 +128,8 @@ production patch.
 
 ## Decision and next gate
 
-Keep draft PR #29 exactly at `ae836690...`; do not change `GP`, add a 32x6
-kernel, or add explicit prefetch.  The next valid gate remains an exact Rust
+Keep draft PR #29 exactly at `ae836690...`; do not change `GP`, add either
+32x6 kernel, or add explicit prefetch.  The next valid gate remains an exact Rust
 1.100.1 build of PR #29, all #19 tests, byte-identical n=800/batch6/n=1216/
 n=1300 captures and strict reference replay, followed by alternating
 `bench_openblas` against a source-attested #19 build.  The original seven
