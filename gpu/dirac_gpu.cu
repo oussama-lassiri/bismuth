@@ -1350,6 +1350,35 @@ cleanup: if ((cudaStreamSynchronize(xf) != cudaSuccess) | (cudaStreamSynchronize
     if (out_max_res) *out_max_res = worst; if (out_total_ms) *out_total_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); return rc;
 }
 
+// Allocate after the solver and projection workspaces. Keep a margin for lazy CUDA/cuBLAS
+// allocations. The basis belongs to this call only: callers can change it between sources.
+static cudaError_t distill_alloc_basis(double **basis, size_t slice_bytes, size_t all_bytes,
+                                       bool &cache_all) {
+    size_t available, total;
+    cudaError_t status = cudaMemGetInfo(&available, &total);
+    if (status != cudaSuccess)
+        return status;
+
+    constexpr size_t reserve = 512ULL << 20;
+    cache_all = false;
+    if (available >= reserve && all_bytes <= available - reserve) {
+        double *full = nullptr;
+        status = cudaMalloc(&full, all_bytes);
+        if (status == cudaSuccess) {
+            *basis = full;
+            cache_all = true;
+            return cudaSuccess;
+        }
+        // Free memory can change between the query and allocation. Only recover from OOM.
+        if (status != cudaErrorMemoryAllocation)
+            return status;
+        status = cudaGetLastError();
+        if (status != cudaSuccess && status != cudaErrorMemoryAllocation)
+            return status;
+    }
+    return cudaMalloc(basis, slice_bytes);
+}
+
 // D19c: tau[t_sink] = V(t_sink)^H D^{-1} V(t_src) for all t_sink, fully on the GPU (build_perambulator_slice semantics). h_v_all = [lt][(3*v3) x n_ev] C64
 // col-major; h_taus = [lt][(4*n_ev) x (4*n_ev)] C64 col-major (row sp_sink*n_ev + k_sink, col sp_src*n_ev + k_src). rc and out_* as dirac_gpu_solve_stream_f64.
 int dirac_gpu_distill_slice(DiracGpuCtx *ctx, int t_src, int n_ev, int batch_R, int prec_mode, double tol, int max_iters,
@@ -1357,7 +1386,7 @@ int dirac_gpu_distill_slice(DiracGpuCtx *ctx, int t_src, int n_ev, int batch_R, 
     if (!ctx || !h_v_all || !h_taus || t_src < 0 || t_src >= ctx->lt || n_ev < 1 || n_ev > 3 * ctx->lx * ctx->ly * ctx->lz || !solve_args_ok(batch_R, prec_mode, tol, max_iters)) return -1;
     int v3 = ctx->lx * ctx->ly * ctx->lz, dim = 4 * n_ev, is_soa1 = (prec_mode == 2), rc = 0, rk = 0; cudaStream_t st = ctx->stream;
     size_t v_slice_d = (size_t)3 * v3 * n_ev * 2, v_slice_bytes = v_slice_d * 8, all_v_bytes = (size_t)ctx->lt * v_slice_bytes, proj_bytes = (size_t)n_ev * 4 * batch_R * 16;
-    bool cache_all = all_v_bytes <= (512ULL << 20);
+    bool cache_all = false;
     double worst = 0.0, mr = 0.0, *d_v = nullptr, *d_proj = nullptr, *d_x_slice = nullptr, *h_proj = (double*)malloc(proj_bytes);
     if (!h_proj) return -2;
     const cuDoubleComplex one = make_cuDoubleComplex(1.0, 0.0), zero = make_cuDoubleComplex(0.0, 0.0);
@@ -1366,7 +1395,8 @@ int dirac_gpu_distill_slice(DiracGpuCtx *ctx, int t_src, int n_ev, int batch_R, 
     if (!ctx->cublas && cublasCreate(&ctx->cublas) != CUBLAS_STATUS_SUCCESS) { ctx->cublas = nullptr; rc = -2; goto cleanup; }
     if (cublasSetStream(ctx->cublas, st) != CUBLAS_STATUS_SUCCESS || (size_t)3 * v3 * 4 * batch_R * 16 > (size_t)ctx->half_vol * 24 * ctx->ws_R * 8 * 4) { rc = -2; goto cleanup; }
     d_x_slice = (double*)ctx->ws_pool; // ws_pool is idle once solve_full_dev_locked returns (it ends with a stream sync); size checked above
-    CK_CLEAN(cudaMalloc(&d_v, cache_all ? all_v_bytes : v_slice_bytes)); CK_CLEAN(cudaMalloc(&d_proj, proj_bytes));
+    CK_CLEAN(cudaMalloc(&d_proj, proj_bytes));
+    CK_CLEAN(distill_alloc_basis(&d_v, v_slice_bytes, all_v_bytes, cache_all));
     if (cache_all) CK_CLEAN(cudaMemcpyAsync(d_v, h_v_all, all_v_bytes, cudaMemcpyHostToDevice, st)); // else one slice at a time (VRAM-safe for large n_ev)
     for (int r0 = 0; r0 < dim; r0 += batch_R) {
         int b_cur = (dim - r0 < batch_R) ? dim - r0 : batch_R, grd = (v3 * b_cur + 255) / 256; size_t nb = (size_t)ctx->half_vol * 24 * b_cur * 8;
