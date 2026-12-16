@@ -1,8 +1,12 @@
 //! Zero-dependency CBLAS and Fortran BLAS/LAPACK C ABI (`--features capi` -> `libbismuth.so`).
 #![allow(clippy::too_many_arguments, clippy::missing_safety_doc)]
-use crate::{cgemm, gemm_f32, gemm_f64, getrf_f32, getrf_f64, getri_f32, getri_f64, getrs_f32, getrs_f64, potrf_f32, potrf_f64, potri_f32, potri_f64, potrs_f32, potrs_f64, syrk_f32, syrk_f64, trsm_f32, trsm_f64, zgemm, zgetrf, zgetri, zgetrs, CTranspose, Diag, Layout, Side, Transpose, Uplo};
+use crate::{cgemm, gemm_f32, gemm_f64, getrf_f32, getrf_f64, getri_f32, getri_f64, getrs_f32, getrs_f64, potrf_f32, potrf_f64, potri_f32, potri_f64, syrk_f32, syrk_f64, trsm_f32, trsm_f64, zgemm, zgetrf, zgetri, zgetrs, CTranspose, Diag, Layout, Side, Transpose, Uplo};
+use std::borrow::Cow;
 use std::ffi::{c_char, c_int};
+use std::ops::{Range, Sub};
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering::Relaxed};
+use std::sync::Mutex;
 fn layout(o: c_int) -> Option<Layout> { match o { 101 => Some(Layout::RowMajor), 102 => Some(Layout::ColMajor), _ => None } }
 fn trans(t: c_int) -> Option<Transpose> { match t { 111 => Some(Transpose::NoTrans), 112 | 113 => Some(Transpose::Trans), _ => None } }
 fn ctrans(t: c_int) -> Option<CTranspose> { match t { 111 => Some(CTranspose::NoTrans), 112 => Some(CTranspose::Trans), 113 => Some(CTranspose::ConjTrans), _ => None } }
@@ -132,25 +136,153 @@ unsafe fn wr_piv(ipiv: *mut c_int, piv: &[usize]) {
     // SAFETY: caller passes writable `ipiv` for `piv.len()` c_ints (raw write handles uninitialized Fortran storage).
     for (i, &p) in piv.iter().enumerate() { unsafe { ipiv.add(i).write((p + 1) as c_int) } }
 }
-unsafe fn rd_rect<T: Copy + Default>(p: *const T, m: usize, n: usize, ld: usize) -> Vec<T> {
-    let mut v = vec![T::default(); m * n];
-    // SAFETY: reads only live m x n column-major cells; skips uninitialized stride padding.
-    for j in 0..n { unsafe { std::ptr::copy_nonoverlapping(p.add(j * ld), v.as_mut_ptr().add(j * m), m) } }
-    v
+/// Rows of column `j` that a LAPACK operand defines: all `m`, or just one triangle.
+fn live_rows(part: Option<Uplo>, m: usize, j: usize) -> Range<usize> {
+    match part {
+        None => 0..m,
+        Some(Uplo::Upper) => 0..j + 1,
+        Some(Uplo::Lower) => j..m,
+    }
 }
-unsafe fn wr_rect<T: Copy>(p: *mut T, v: &[T], m: usize, n: usize, ld: usize) {
-    // SAFETY: writes only live m x n column-major cells via raw pointer (safe for uninit padding).
-    for j in 0..n { unsafe { std::ptr::copy_nonoverlapping(v.as_ptr().add(j * m), p.add(j * ld), m) } }
+
+/// Copies the live cells of an `m x n` column-major operand, in parallel once it outgrows the caches.
+///
+/// # Safety
+/// The live cells are readable at `src` and writable at `dst` for their strides, and the two do not overlap.
+unsafe fn copy_cols<T: Copy>(
+    src: *const T,
+    lds: usize,
+    dst: *mut T,
+    ldd: usize,
+    part: Option<Uplo>,
+    m: usize,
+    n: usize,
+) {
+    const CHUNK: usize = 16;
+    // `AtomicPtr` only makes the two base addresses shareable between workers.
+    let (src, dst) = (AtomicPtr::new(src.cast_mut()), AtomicPtr::new(dst));
+    let next = AtomicUsize::new(0);
+    let work = || loop {
+        let first = next.fetch_add(CHUNK, Relaxed);
+        if first >= n {
+            break;
+        }
+        for j in first..n.min(first + CHUNK) {
+            let rows = live_rows(part, m, j);
+            // SAFETY: live cells only, per the caller; each column is claimed once, so writes are disjoint.
+            // A byte copy needs no alignment.
+            unsafe {
+                let from = src.load(Relaxed).add(j * lds + rows.start).cast::<u8>();
+                let to = dst.load(Relaxed).add(j * ldd + rows.start).cast::<u8>();
+                std::ptr::copy_nonoverlapping(from, to, rows.len() * size_of::<T>());
+            }
+        }
+    };
+    let threads = if m * n >= 1 << 18 {
+        crate::pool::threads().min(n.div_ceil(CHUNK))
+    } else {
+        1
+    };
+    if threads > 1 {
+        crate::pool::run(threads, &work);
+    } else {
+        work();
+    }
 }
-unsafe fn rd_tri<T: Copy + Default>(p: *const T, u: Uplo, n: usize, ld: usize) -> Vec<T> {
-    let mut v = vec![T::default(); n * n];
-    // SAFETY: reads only active uplo triangle; opposite triangle and stride padding may be uninitialized.
-    for j in 0..n { let rng = if u == Uplo::Upper { 0..j + 1 } else { j..n }; for i in rng { unsafe { v[j * n + i] = p.add(j * ld + i).read() } } }
-    v
+
+/// Whether `m x n` cells at `p` form one gap-free, aligned block that a slice may cover.
+fn is_packed<T>(p: *const T, m: usize, n: usize, ld: usize) -> bool {
+    let bytes = m
+        .checked_mul(n)
+        .and_then(|len| len.checked_mul(size_of::<T>()));
+    (ld == m || n == 1) && p.is_aligned() && bytes.is_some_and(|b| b <= isize::MAX as usize)
 }
-unsafe fn wr_tri<T: Copy>(p: *mut T, v: &[T], u: Uplo, n: usize, ld: usize) {
-    // SAFETY: writes only active uplo triangle via raw pointer; opposite triangle and padding untouched.
-    for j in 0..n { let rng = if u == Uplo::Upper { 0..j + 1 } else { j..n }; for i in rng { unsafe { p.add(j * ld + i).write(v[j * n + i]) } } }
+
+/// Read-only `m x n` operand with leading dimension `m`: borrowed if packed, else a compact copy.
+///
+/// # Safety
+/// All `m x n` cells are initialized and nothing writes to them while the result is in use.
+unsafe fn col_ref<'a, T: Copy + Default>(
+    p: *const T,
+    m: usize,
+    n: usize,
+    ld: usize,
+) -> Cow<'a, [T]> {
+    if is_packed(p, m, n, ld) {
+        // SAFETY: packed, aligned and initialized per the caller; there is no padding to expose.
+        return Cow::Borrowed(unsafe { std::slice::from_raw_parts(p, m * n) });
+    }
+    let mut copy = vec![T::default(); m * n];
+    // SAFETY: the caller's live cells go into a fresh buffer of exactly m * n elements.
+    unsafe { copy_cols(p, ld, copy.as_mut_ptr(), m, None, m, n) };
+    Cow::Owned(copy)
+}
+
+/// Mutable `m x n` operand with leading dimension `m`. Packed storage is used in place. Strided, triangular or
+/// aliased storage goes through a compact copy whose live cells are written back on drop, but not on unwind.
+struct ColMut<T: Copy> {
+    ptr: *mut T,
+    ld: usize,
+    part: Option<Uplo>,
+    m: usize,
+    n: usize,
+    copy: Option<Vec<T>>,
+}
+
+impl<T: Copy + Default> ColMut<T> {
+    /// # Safety
+    /// The live cells are initialized, writable and not accessed elsewhere while the guard lives. If another
+    /// operand may overlap them, `aliased` is set and that operand is no longer used when the guard drops.
+    unsafe fn new(
+        ptr: *mut T,
+        part: Option<Uplo>,
+        m: usize,
+        n: usize,
+        ld: usize,
+        aliased: bool,
+    ) -> Self {
+        let copy = (part.is_some() || aliased || !is_packed(ptr, m, n, ld)).then(|| {
+            let mut copy = vec![T::default(); m * n];
+            // SAFETY: the caller's live cells go into a fresh buffer of exactly m * n elements.
+            unsafe { copy_cols(ptr, ld, copy.as_mut_ptr(), m, part, m, n) };
+            copy
+        });
+        ColMut {
+            ptr,
+            ld,
+            part,
+            m,
+            n,
+            copy,
+        }
+    }
+
+    fn slice(&mut self) -> &mut [T] {
+        match &mut self.copy {
+            Some(copy) => copy,
+            // SAFETY: `new` found the block packed and aligned; the caller promised exclusive, initialized cells.
+            None => unsafe { std::slice::from_raw_parts_mut(self.ptr, self.m * self.n) },
+        }
+    }
+}
+
+impl<T: Copy> Drop for ColMut<T> {
+    fn drop(&mut self) {
+        if let Some(copy) = self.copy.as_ref().filter(|_| !std::thread::panicking()) {
+            // SAFETY: writes back exactly the live cells that `new` read; opposite triangle and padding stay untouched.
+            unsafe {
+                copy_cols(
+                    copy.as_ptr(),
+                    self.m,
+                    self.ptr,
+                    self.ld,
+                    self.part,
+                    self.m,
+                    self.n,
+                )
+            };
+        }
+    }
 }
 fn f32_work_ceil(n: usize) -> f32 { let f = n as f32; if (f as usize) < n { f32::from_bits(f.to_bits() + 1) } else { f } }
 unsafe fn rd_piv(p: *const c_int, n: usize) -> Option<Vec<usize>> {
@@ -180,9 +312,8 @@ macro_rules! fortran_getrf { ($name:ident, $ty:ty, $func:ident) => {
             let (m, n, lda) = (m as usize, n as usize, lda as usize);
             if m == 0 || n == 0 { set_info(info, 0); return }
             if a.is_null() || ipiv.is_null() { set_info(info, if a.is_null() { -3 } else { -5 }); return }
-            let (mut piv, mut sa) = (vec![0usize; m.min(n)], rd_rect(a, m, n, lda));
-            let r = $func(m, n, &mut sa, m, &mut piv);
-            wr_rect(a, &sa, m, n, lda);
+            let mut piv = vec![0usize; m.min(n)];
+            let r = $func(m, n, ColMut::new(a, None, m, n, lda, false).slice(), m, &mut piv);
             wr_piv(ipiv, &piv);
             set_info(info, match r { Ok(()) => 0, Err(j) => (j + 1) as c_int });
         });
@@ -191,7 +322,7 @@ macro_rules! fortran_getrf { ($name:ident, $ty:ty, $func:ident) => {
 fortran_getrf!(dgetrf_, f64, getrf_f64); fortran_getrf!(sgetrf_, f32, getrf_f32); fortran_getrf!(zgetrf_, [f64; 2], zgetrf);
 macro_rules! fortran_getrs { ($name:ident, $ty:ty, $func:ident, $tr:ident) => {
     #[no_mangle] pub unsafe extern "C" fn $name(tr: *const c_char, n: *const c_int, nrhs: *const c_int, a: *const $ty, lda: *const c_int, ipiv: *const c_int, b: *mut $ty, ldb: *const c_int, info: *mut c_int) {
-        ffi_info(info, || unsafe { // SAFETY: null-checked LAPACK args; `safe_in` resolves any `a`/`b` aliasing.
+        ffi_info(info, || unsafe { // SAFETY: null-checked LAPACK args; a `b` that overlaps `a` is solved in a copy, written back after the last use of `a`.
             let Some(tr) = f_tr(rd_ch(tr)).and_then($tr) else { set_info(info, -1); return };
             if [n, nrhs, lda, ldb].iter().any(|p| p.is_null()) { set_info(info, -2); return }
             let (n, nrhs, lda, ldb) = (*n, *nrhs, *lda, *ldb);
@@ -200,9 +331,10 @@ macro_rules! fortran_getrs { ($name:ident, $ty:ty, $func:ident, $tr:ident) => {
             if n == 0 || nrhs == 0 { set_info(info, 0); return }
             let Some(piv) = rd_piv(ipiv, n) else { set_info(info, -6); return };
             if a.is_null() || b.is_null() { set_info(info, if a.is_null() { -4 } else { -7 }); return }
-            let (sa, mut sb) = (rd_rect(a, n, n, lda), rd_rect(b, n, nrhs, ldb));
-            $func(tr, n, nrhs, &sa, n, &piv, &mut sb, n);
-            wr_rect(b, &sb, n, nrhs, ldb);
+            let aliased = overlaps(a, dims(Layout::ColMajor, n, n, lda), b, dims(Layout::ColMajor, n, nrhs, ldb));
+            let mut sb = ColMut::new(b, None, n, nrhs, ldb, aliased);
+            $func(tr, n, nrhs, &col_ref(a, n, n, lda), n, &piv, sb.slice(), n);
+            drop(sb);
             set_info(info, 0);
         });
     }
@@ -219,9 +351,7 @@ macro_rules! fortran_getri { ($name:ident, $ty:ty, $func:ident, $wset:expr) => {
             if n == 0 { if !work.is_null() { work.write(($wset)(1)) } set_info(info, 0); return }
             let Some(piv) = rd_piv(ipiv, n) else { set_info(info, -4); return };
             if a.is_null() { set_info(info, -2); return }
-            let mut sa = rd_rect(a, n, n, lda);
-            let r = $func(n, &mut sa, n, &piv);
-            wr_rect(a, &sa, n, n, lda);
+            let r = $func(n, ColMut::new(a, None, n, n, lda, false).slice(), n, &piv);
             if r.is_ok() && !work.is_null() { work.write(($wset)(n.max(1))) }
             set_info(info, match r { Ok(()) => 0, Err(j) => (j + 1) as c_int });
         });
@@ -238,11 +368,11 @@ macro_rules! fortran_gesv { ($name:ident, $ty:ty, $rf:ident, $rs:ident, $nt:expr
         if n == 0 { set_info(info, 0); return }
         let (alen, blen) = (dims(Layout::ColMajor, n, n, lda), dims(Layout::ColMajor, n, nrhs, ldb));
         if a.is_null() || ipiv.is_null() || (nrhs > 0 && (b.is_null() || overlaps(a, alen, b, blen))) { set_info(info, if a.is_null() { -3 } else if ipiv.is_null() { -5 } else { -6 }); return }
-        let (mut piv, mut sa) = (vec![0usize; n], rd_rect(a, n, n, lda));
-        let r = $rf(n, n, &mut sa, n, &mut piv);
-        wr_rect(a, &sa, n, n, lda);
+        let (mut piv, mut sa) = (vec![0usize; n], ColMut::new(a, None, n, n, lda, false));
+        let r = $rf(n, n, sa.slice(), n, &mut piv);
         wr_piv(ipiv, &piv);
-        if r.is_ok() && nrhs > 0 { let mut sb = rd_rect(b, n, nrhs, ldb); $rs($nt, n, nrhs, &sa, n, &piv, &mut sb, n); wr_rect(b, &sb, n, nrhs, ldb); }
+        if r.is_ok() && nrhs > 0 { $rs($nt, n, nrhs, sa.slice(), n, &piv, ColMut::new(b, None, n, nrhs, ldb, false).slice(), n); }
+        drop(sa);
         set_info(info, match r { Ok(()) => 0, Err(j) => (j + 1) as c_int });
     });
 } }; }
@@ -257,17 +387,178 @@ macro_rules! fortran_pot { ($name:ident, $ty:ty, $func:ident) => {
             let (n, lda) = (n as usize, lda as usize);
             if n == 0 { set_info(info, 0); return }
             if a.is_null() { set_info(info, -3); return }
-            let mut sa = rd_tri(a, u, n, lda);
-            let r = $func(u, n, &mut sa, n);
-            wr_tri(a, &sa, u, n, lda);
+            let r = $func(u, n, ColMut::new(a, Some(u), n, n, lda, false).slice(), n);
             set_info(info, match r { Ok(()) => 0, Err(j) => (j + 1) as c_int });
         });
     }
 }; }
 fortran_pot!(dpotrf_, f64, potrf_f64); fortran_pot!(dpotri_, f64, potri_f64); fortran_pot!(spotrf_, f32, potrf_f32); fortran_pot!(spotri_, f32, potri_f32);
-macro_rules! fortran_potrs { ($name:ident, $ty:ty, $func:ident) => {
+type Trsm<T> = fn(Layout, Side, Uplo, Transpose, Diag, usize, usize, T, &[T], usize, &mut [T], usize);
+type Gemm<T> = fn(Layout, Transpose, Transpose, usize, usize, usize, T, &[T], usize, &[T], usize, T, &mut [T], usize);
+
+/// Solves `A X = B` from a Cholesky factor whose opposite triangle and padding may be uninitialized, so only live
+/// cells are read. Many right-hand sides: copy the triangle once and run two full TRSMs. Few: go through bounded
+/// private tiles, solving one diagonal block, then subtracting its product from the rows still to be solved.
+/// `b` is packed `n x nrhs`.
+///
+/// # Safety
+/// The `uplo` triangle at `a` is initialized for stride `lda`, and nothing writes to it during the call.
+unsafe fn potrs_tiled<T>(
+    trsm: Trsm<T>,
+    gemm: Gemm<T>,
+    uplo: Uplo,
+    n: usize,
+    nrhs: usize,
+    a: *const T,
+    lda: usize,
+    b: &mut [T],
+) where
+    T: Copy + Default + From<i8> + Send + Sync + Sub<Output = T>,
+{
+    const NB: usize = 256;
+    let (one, zero, col) = (T::from(1), T::default(), Layout::ColMajor);
+    let passes = match uplo {
+        Uplo::Lower => [Transpose::NoTrans, Transpose::Trans],
+        Uplo::Upper => [Transpose::Trans, Transpose::NoTrans],
+    };
+    if nrhs >= NB {
+        let mut tri = vec![zero; n * n];
+        // SAFETY: the stored triangle is live, and `tri` is a fresh, initialized buffer of n * n elements.
+        unsafe { copy_cols(a, lda, tri.as_mut_ptr(), n, Some(uplo), n, n) };
+        for trans in passes {
+            trsm(
+                col,
+                Side::Left,
+                uplo,
+                trans,
+                Diag::NonUnit,
+                n,
+                nrhs,
+                one,
+                &tri,
+                n,
+                b,
+                n,
+            );
+        }
+        return;
+    }
+    let (mut tri, mut x) = (Vec::new(), Vec::new());
+    let spare = Mutex::new(Vec::<(Vec<T>, Vec<T>)>::new()); // tile and product buffers, reused by later blocks
+    let a = AtomicPtr::new(a.cast_mut()); // shared base address, only read
+    for (pass, trans) in passes.into_iter().enumerate() {
+        let blocks = n.div_ceil(NB);
+        for k in 0..blocks {
+            let start = NB * if pass == 0 { k } else { blocks - 1 - k };
+            let end = n.min(start + NB);
+            let w = end - start;
+            tri.resize(w * w, zero);
+            // SAFETY: the stored triangle of this diagonal block is live, and `tri` holds w * w elements.
+            unsafe {
+                copy_cols(
+                    a.load(Relaxed).add(start * lda + start),
+                    lda,
+                    tri.as_mut_ptr(),
+                    w,
+                    Some(uplo),
+                    w,
+                    w,
+                )
+            };
+            trsm(
+                col,
+                Side::Left,
+                uplo,
+                trans,
+                Diag::NonUnit,
+                w,
+                nrhs,
+                one,
+                &tri,
+                w,
+                &mut b[start..],
+                n,
+            );
+
+            let rest = if pass == 0 { end..n } else { 0..start };
+            if rest.is_empty() {
+                continue;
+            }
+            x.clear();
+            for solved in b.chunks(n) {
+                x.extend_from_slice(&solved[start..end]);
+            }
+            let (next, out) = (AtomicUsize::new(rest.start), Mutex::new(&mut *b));
+            let work = || {
+                let (mut tile, mut prod) = spare.lock().unwrap().pop().unwrap_or_default();
+                loop {
+                    let row = next.fetch_add(NB, Relaxed);
+                    if row >= rest.end {
+                        break;
+                    }
+                    let h = NB.min(rest.end - row);
+                    // Stored position and shape of the h x w block of op(A).
+                    let (i, j, r, c) = if trans == Transpose::NoTrans {
+                        (row, start, h, w)
+                    } else {
+                        (start, row, w, h)
+                    };
+                    if tile.len() < h * w {
+                        tile.resize(h * w, zero);
+                    }
+                    if prod.len() < h * nrhs {
+                        prod.resize(h * nrhs, zero);
+                    }
+                    // SAFETY: rows i..i + r of columns j..j + c lie strictly inside the stored triangle.
+                    unsafe {
+                        copy_cols(
+                            a.load(Relaxed).add(j * lda + i),
+                            lda,
+                            tile.as_mut_ptr(),
+                            r,
+                            None,
+                            r,
+                            c,
+                        )
+                    };
+                    gemm(
+                        col,
+                        trans,
+                        Transpose::NoTrans,
+                        h,
+                        nrhs,
+                        w,
+                        one,
+                        &tile,
+                        r,
+                        &x,
+                        w,
+                        zero,
+                        &mut prod,
+                        h,
+                    );
+                    let mut out = out.lock().unwrap();
+                    for (y, p) in out.chunks_mut(n).zip(prod.chunks(h)) {
+                        for (y, &p) in y[row..row + h].iter_mut().zip(p) {
+                            *y = *y - p;
+                        }
+                    }
+                }
+                spare.lock().unwrap().push((tile, prod));
+            };
+            let threads = crate::pool::threads().min(rest.len().div_ceil(NB));
+            if threads > 1 && rest.len() * w >= 1 << 18 {
+                crate::pool::run(threads, &work);
+            } else {
+                work();
+            }
+        }
+    }
+}
+
+macro_rules! fortran_potrs { ($name:ident, $ty:ty, $trsm:ident, $gemm:ident) => {
 #[no_mangle] pub unsafe extern "C" fn $name(up: *const c_char, n: *const c_int, nrhs: *const c_int, a: *const $ty, lda: *const c_int, b: *mut $ty, ldb: *const c_int, info: *mut c_int) {
-    ffi_info(info, || unsafe { // SAFETY: null-checked LAPACK args; `safe_in` resolves any `a`/`b` aliasing.
+    ffi_info(info, || unsafe { // SAFETY: null-checked LAPACK args; a `b` that overlaps `a` is solved in a copy, written back after the last use of `a`.
         let Some(u) = f_up(rd_ch(up)) else { set_info(info, -1); return };
         if [n, nrhs, lda, ldb].iter().any(|p| p.is_null()) { set_info(info, -2); return }
         let (n, nrhs, lda, ldb) = (*n, *nrhs, *lda, *ldb);
@@ -275,13 +566,15 @@ macro_rules! fortran_potrs { ($name:ident, $ty:ty, $func:ident) => {
         let (n, nrhs, lda, ldb) = (n as usize, nrhs as usize, lda as usize, ldb as usize);
         if n == 0 || nrhs == 0 { set_info(info, 0); return }
         if a.is_null() || b.is_null() { set_info(info, if a.is_null() { -4 } else { -6 }); return }
-        let (sa, mut sb) = (rd_tri(a, u, n, lda), rd_rect(b, n, nrhs, ldb));
-        $func(u, n, nrhs, &sa, n, &mut sb, n);
-        wr_rect(b, &sb, n, nrhs, ldb);
+        let aliased = overlaps(a, dims(Layout::ColMajor, n, n, lda), b, dims(Layout::ColMajor, n, nrhs, ldb));
+        let mut sb = ColMut::new(b, None, n, nrhs, ldb, aliased);
+        potrs_tiled($trsm, $gemm, u, n, nrhs, a, lda, sb.slice());
+        drop(sb);
         set_info(info, 0);
     });
 } }; }
-fortran_potrs!(dpotrs_, f64, potrs_f64); fortran_potrs!(spotrs_, f32, potrs_f32);
+fortran_potrs!(dpotrs_, f64, trsm_f64, gemm_f64);
+fortran_potrs!(spotrs_, f32, trsm_f32, gemm_f32);
 
 // --- Opaque 4D Wilson-Clover Multi-RHS Dirac C ABI (C/MPI drop-in for QCDlib/openQCD) ---
 pub struct BismuthDirac(crate::dirac::op::DiracOp);
