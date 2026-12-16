@@ -4409,6 +4409,39 @@ at 1e-10. No frozen changes or new run-time dependencies.
   solver checks. Its large-grid performance is unknown. The archived
   prototype, not this revision, produced the local pilot times above.
 
+### Row 255 — PLEIADES CPU comparison: two teams win within Bismuth, not vs openQCD
+
+16 December 2026. Jobs 23636300/301/302 on wn21250 all COMPLETED 0:0
+with CPU SCREEN COMPLETE. Load average not supplied. CPU251 kit (row 254),
+1b4a7a1 baseline; kit/restart.rs matches 499f3e3. Same generated 48×24³
+field, 16 saved inputs per mass, 64 physical cores available. Middle of
+three clean runs per setting, seconds for all 16, including method-specific
+setup, excluding file work, common setup and separate FP64 verification.
+Every ranked answer had to pass the original full equation at 1e-10.
+
+| Case | Prior | New 64 | New 32 | Fixed 64 | Two × 32 | Best openQCD 2.4.3 | Two / rival | 10% target |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Charm | 23.20637 | 12.73675 | 11.56319 | 9.77555 | 6.89012 | 3.33196 | 2.068× | 2.99876 |
+| Light | 116.00014 | 60.75989 | 61.49356 | 41.58299 | 35.51458 | 18.34100 | 1.936× | 16.50690 |
+
+- Prior → new 64 cut 45.1%/47.6% of solve time. Two simultaneous
+  processes, eight distinct inputs each, cut another 45.9%/41.5%.
+  Slower team determines the time. This changes batch size as well as
+  placement. No claim of automatic dispatch or measured memory locality.
+- Best SAP: 6×6×4×4 charm, 6×6×6×6 light, five cycles each. Deflated
+  light (6×6×4×4, three cycles, 20 modes) took 848.872 ms/input excluding
+  setup but 23.86655 s including setup for 16. Re-test on longer streams.
+- Pilot, separate single samples: best patch4 charm 27.71541 s and patch6
+  light 98.36784 s, including patch setup. Worst reported relative error
+  3.62e-11. Neither competitive. No rollout. PROFILE rows measure one
+  64-core process, not the two-team winner. The supplied excerpt does not
+  include all per-run memory and error rows or individual deflation setup
+  times. Calibration only; no production or GPU conclusion.
+- Extract and arithmetic check: `cpu-exec-251/cluster255/{results.txt,check.py}`
+  under the coordinator's persistent scratch directory. All 60 displayed
+  clean timings, the winning totals and ratios, and four pilot summaries
+  checked. No new library code or gate claim.
+
 ## Killed hypotheses
 
 - Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.

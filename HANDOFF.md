@@ -5,6 +5,24 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-16 · CPU251 finished on PLEIADES — no repeat submission
+
+BENCHLOG 255 supersedes the earlier CPU gap. Jobs 23636300–302 passed.
+Two teams of 32 take 2.068×/1.936× openQCD time for charm/light on 16
+inputs. Use 187.4/1031.7 ms per input as 10%-below-rival targets **only
+for this batch size**. The next comparison needs longer light runs with
+setup charged once. Do not promote the patch pilot or apply single-team
+stage percentages to two teams.
+
+`~/.t3/scratch/bismuth-coordinator/persistent/cpu-exec-251/cluster255/`
+contains the excerpt, check.py and PASTE-ON-FUGG2.txt. The last is a
+separate diagnostic, not yet submitted here: compare two teams with and
+without fixed site ranges, then measure stages for both. Four alternating
+samples per method and mass; one instrumented run per method kept out of
+the ranking. Local eight-CPU small-grid smoke test passed including both
+instrumented variants; no prediction for EPYC. Check cpu255.id before
+submission. GPU jobs 23635894/23635959 still pending in the last report.
+
 ## 2026-12-16 · CPU replay passed, restart change measured locally
 
 BENCHLOG 251–254. Use **23636121**, not the earlier one-sample CPU number.
