@@ -4,8 +4,9 @@ import json
 import shutil
 import sys
 import tempfile
+import numpy as np
 from pathlib import Path
-from review import provenance_pending, read, review
+from review import compare_errors, load_reference, provenance_pending, read, review, sha
 
 
 def test(path):
@@ -38,6 +39,50 @@ def test(path):
                     raise AssertionError('accepted '+why)
             finally:
                 p.write_bytes(original)
+
+        want = (np.arange(441,dtype=np.longdouble)+np.longdouble('0.1')).astype(np.clongdouble)
+        want += np.clongdouble('0.2j')
+        got = want.astype(np.complex128)
+        absolute = np.abs(got.astype(np.clongdouble)-want)
+        relative = absolute/np.abs(want)
+        error_path = folder/'replay.errors.csv'
+        np.savetxt(error_path,np.column_stack([absolute,relative]),delimiter=',',
+                   header='absolute,relative',comments='')
+        compare_errors(error_path,got,want)
+        original = error_path.read_text()
+        try:
+            rows = original.splitlines()
+            fields = rows[1].split(',')
+            fields[0] = str(float(fields[0])+1)
+            rows[1] = ','.join(fields)
+            error_path.write_text('\n'.join(rows)+'\n')
+            try:
+                compare_errors(error_path,got,want)
+            except ValueError as err:
+                assert 'error evidence mismatch' in str(err), err
+                print('rejected error evidence mismatch')
+            else:
+                raise AssertionError('accepted forged error evidence')
+        finally:
+            error_path.unlink()
+
+        reference = folder.parent/'reference.csv'
+        fmt = lambda x: np.format_float_scientific(
+            x,precision=36,unique=False,trim='k')
+        with reference.open('x') as out:
+            print('real,imag',file=out)
+            for z in want:
+                print(fmt(z.real)+','+fmt(z.imag),file=out)
+        loaded = load_reference(folder,{'reference_sha256':sha(reference)},1)
+        assert np.array_equal(loaded,want.reshape(1,441))
+        try:
+            load_reference(folder,{'reference_sha256':'0'*64},1)
+        except ValueError as err:
+            assert 'reference digest mismatch' in str(err), err
+            print('rejected reference digest mismatch')
+        else:
+            raise AssertionError('accepted forged reference digest')
+        reference.unlink()
 
         capture = folder.parent/'0.stream.bin'
         capture.write_bytes(b'forged output')
