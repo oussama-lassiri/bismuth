@@ -1513,7 +1513,7 @@ overall goal remains open; no merge.
 ## 16 December 2026 · CPU telemetry integrity
 
 [Draft #24](https://github.com/oussama-lassiri/bismuth/pull/24) at
-`82fded6a7d59ba412a0aa1a281aa6039073f7496` stacks on the PR #1 evidence
+`ed9df9fe8ab726311097d6822933e5c595191eb3` stacks on the PR #1 evidence
 branch and changes only the offline CPU return reviewer and its mutation test.
 The reviewer now validates telemetry shape, timestamps, load averages, sensor
 maps and nonnegative throttle counters before using a return. It independently
@@ -1523,14 +1523,17 @@ raw before/after counters and requires the CSV summary to match.
 The saved `Bismuth-BUW-CPU-v4-local-evidence.zip` quick return and four-round
 return still pass numerical and structural review. Both remain thermally
 ineligible because the saved host exposed neither temperature sensors nor
-throttle counters; the reviewer reports `thermal=['unavailable']` and now exits
+throttle counters; the reviewer reports `thermal=['unavailable']` and exits
 with unresolved status 2. Quick runs, reset/increased/unavailable counters,
 insufficient independent returns and unstable leaders can no longer exit as a
-successful ranking. The existing 17 corruptions and five new
-load/temperature/throttle/field/assessment mutations all fail closed, and the
-new unresolved-exit assertion passes. This fixes evidence integrity only: no numerical
-source, output, timing, threshold or frozen file changed, and there is no Em1
-or speed claim.
+successful ranking. The reviewer now also fails closed when an `n=800` input
+is merely labelled `supplied, provenance requires review`; a thermally clean
+run on unverified matrices therefore cannot be accepted as Em1 evidence. The
+existing 17 corruptions and five telemetry mutations all fail closed, the
+unresolved-exit assertion passes, and direct provenance-gate coverage rejects
+the unverified-supplied label while accepting the generated-control label.
+This fixes evidence integrity only: no numerical source, output, timing,
+threshold or frozen file changed, and there is no Em1 or speed claim.
 
 Use #24 for the next physical CPU return and require nonempty, unchanged
 throttle counters before ranking. The Rust 1.100.1 build environment is still
