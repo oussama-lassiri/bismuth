@@ -5,10 +5,12 @@ import shutil
 import sys
 import tempfile
 from pathlib import Path
-from review import read, review
+from review import provenance_pending, read, review
 
 
 def test(path):
+    assert provenance_pending({'source':'supplied, provenance requires review'})
+    assert not provenance_pending({'source':'generated control'})
     meta = read(path)[0]
     assert meta['case']=='smoke' and meta['quick'] and len(meta['affinity'])==4 and 'ob' in meta['libs']
     try:
