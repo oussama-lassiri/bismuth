@@ -4221,7 +4221,37 @@ outputs passed the matching case and rejected a deliberate mismatch.
 The log inspector passed a complete fixture and rejected ten negative
 controls. Archive SHA-256:
 `9e07dab4d3312bc8736a281320e3722aad22bc1e21230cacf19b7af85ea87ebf`.
-No job submitted and no PLEIADES performance claim.
+Subsequently submitted as PLEIADES job 23635894; no result in this row.
+
+### Row 249 — PLEIADES: matched CPU solves, openQCD vs d10eafb (16 December 2026)
+
+User-supplied scheduler and log excerpts. Build 23635897 passed in 18:19 on
+wn21250 (openQCD 2.4.3 ms4, QUDA c1224c5 invert_test). This is not a GPU
+timing. CPU job 23635940 on wn21250 completed in 5:36, exit 0. Load and
+exact CPU placement not recorded in the excerpts. 64 MPI ranks with one
+thread each vs Bismuth reporting 64 available CPUs. One generated 48×24³
+field, 16 identical inputs per mass, one batch per mass. See row 244 for
+the field and solver parameters. No change to either solve algorithm.
+
+| Solve only, ms/source | openQCD SAP_GCR | Bismuth d10eafb BiCGStab | Bismuth time / openQCD time | Bismuth inner matvecs |
+|---|---:|---:|---:|---:|
+| Charm +0.15 | 207 | 2123.07040 | 10.26× | 53 |
+| Light −0.33 | 1170 | 8184.61487 | 7.00× | 370 |
+
+openQCD reports seconds per source (three significant figures), not
+seconds per batch. For the 32 solves combined: approximately 22.03 s vs
+164.92 s, 7.49×. Bismuth setup including input, 5.09502 and 5.13151 s,
+is outside those numbers. Its solve includes internal certification.
+The separate replay verified all 32 answers from each implementation with
+the same Bismuth full FP64 operator and relative residual ≤1e−10. Not a
+comparison of tuned methods, the updated CPU solver, GPU performance or
+an end-to-end production run. No speed attribution from this sample.
+
+Reproduction on fugg2: `~/bi-rivals.iGFcScNE/paired-23635940.log`,
+inputs in `pair.yB2FmHhY`. Build SHA-256 from the unmodified build job,
+**not** the input-exporting paired ms4:
+ms4 `f9e4673e35e63a111e85b8475d2de516ccd84a4f3980678e7f5f77a70dc7e660`,
+invert_test `272ebe0ff4b1d6a0ccfc1b0b9bb71abb3b1ad456c864848896f6b9c4af058de7`.
 
 ## Killed hypotheses
 

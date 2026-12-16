@@ -5,6 +5,12 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-16 · First PLEIADES matched CPU result
+
+BENCHLOG row 249: both passed every residual check. On one batch per mass,
+openQCD beat Bismuth **d10eafb** by 10.26× on charm and 7.00× on light.
+Not an A100 result. Keep the two pending A100 jobs and their inputs intact.
+
 ## 2026-12-16 · Reuse implemented on astra-interim
 
 Code at `2ab8a44`, measurements in BENCHLOG rows 247–248. Both tickets
@@ -174,16 +180,13 @@ after marking only the MPI include directory as a system path. The full ms4
 build linked with -Werror retained. The corrected build and paired CPU scripts
 are in `~/.t3/scratch/bismuth-coordinator/persistent/pleiades-mpi-fix/`.
 On fugg2 in `~/bi-rivals.iGFcScNE`, build retry 23635897 and CPU job 23635940
-left the queue. A100 comparison 23635959 moved from Dependency to Priority;
-both prerequisites appear successful, pending accounting and log confirmation.
-Separate Bismuth reuse job 23635894 was also waiting on Priority. Do not resubmit.
+both passed on wn21250. A100 comparison 23635959 and separate Bismuth
+reuse job 23635894 were pending at the last check. Do not resubmit.
 
-1. CPU check 23635940 ran on wn21250. All three input checksums passed.
-   Read `paired-23635940.log` for openQCD seconds per source vs Bismuth
-   milliseconds per RHS for each mass. This uses a separate copy of the solver
-   that additionally exports eta before timing, plus a Rust driver from
-   d10eafb. Validate 16 source/solution pairs for each mass. Preserve
-   `pair.*/{charm,light}/prop` and the generated gauge.
+1. CPU check 23635940: `paired-23635940.log`. The openQCD copy exported
+   eta before timing. The driver verified all 16 source/solution pairs per
+   mass for both solvers. Preserve `pair.yB2FmHhY` including the gauge,
+   paired ms4 executable, driver and both sets of fields.
 2. Job 23635959 uses `~/.t3/scratch/bismuth-coordinator/persistent/pleiades-23635940/queue-gpu.txt`.
    It checks "PAIRED CHECK PASS" and "BUILD PASS" before running.
    Read `quda-paired-23635959.log` when available.
@@ -194,9 +197,13 @@ Separate Bismuth reuse job 23635894 was also waiting on Priority. Do not resubmi
    Poly8 at R=16 on the same GPU. Independent host checks of every final
    returned solution must pass ≤1e−10. Do not rank any failed tile, or
    extrapolate this screen to tuned distillation, production or multiple GPUs.
-3. The copy of the candidate in the packet lets the same saved CPU inputs be
-   used for a separate, repeated d10eafb vs 847fbe8 comparison with no change
-   to the user's main checkout. Never relabel the old baseline as the candidate.
+3. Use `~/.t3/scratch/bismuth-coordinator/persistent/pleiades-cpu-23635940/cpu-replay.txt`
+   for this exact pair, not the old optional candidate job. Three matched
+   repetitions of openQCD vs d10eafb vs d10eafb with the two updated Dirac
+   files from 2ab8a44. Clean timings exclude the separate breakdown runs.
+   Local 16×8³ rehearsal: Rust 1.88, two MPICH ranks, three inputs per
+   mass. All 96 checks ≤7.10e−11 and four timer breakdowns reconciled.
+   The job ID goes to `cpu-gap.id`; no cluster replay result yet.
 4. Production timings are still absent. Do not send the old email draft.
    The local interval calculator unions timestamps attributed
    to the same stage, keeps simultaneous stages separate from exclusive time,
