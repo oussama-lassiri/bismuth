@@ -1,0 +1,73 @@
+# Fresh PR22/PR23 Dirac chunk diagnostic · 16 December 2026
+
+Status: diagnostic only. These are fresh-process generated-lattice runs, not
+openQCD, a genuine Em1 ensemble or an accepted hardware result. The host
+exposed no temperature or throttle counters. PR27 was not compiled and is not
+represented by any timing below.
+
+## Exact inputs and controls
+
+- host: Intel Xeon Platinum 8573C, Linux 6.18.64, x86-64
+- per-process affinity: CPUs 0-5; no system setting was changed
+- PR22 source commit: `843b78f94e4492a6d7adee351e5f0a1988d38f8b`
+- PR23 source commit: `626259a07a4384c57ff924f763666791e933936e`
+- PR22 `bench_dirac_scale`: `e24e8386a79f85135ded9bf2a3df082129e22107a95402d80df69a2518755e01`
+- PR23 `bench_dirac_scale`: `44ff9334f234f65304c06e14203ef9dda9e61b8b7166bb7470da9ba1ebcaf5e0`
+- PR22 solver source: `b9c8f04cd02d3880fd9169b6d8b5824c0c0af945b69b6db60b9d926cc7c3bdba`
+- PR23 solver source: `859e7e1c5cda6c671b24503ed9c2560f547f8c19a193ebdacc19413455e7176`
+- each cell used two fresh processes per build with reversed order
+- every build/size pair had identical iterations, restarts, independent
+  residual and solution checksum
+
+## Raw Dirac results
+
+Times are milliseconds. A positive paired delta means PR23 was faster.
+
+| Half volume | Round/order | PR22 | PR23 | Paired delta | Iterations | Independent residual | Checksum |
+|---:|---|---:|---:|---:|---:|---:|---|
+| 512 | PR22, PR23 | 3909.588572 | 3517.066857 | +10.040% | 381 | 1.55646879308512959e-13 | f41d6808609681bf |
+| 512 | PR23, PR22 | 4100.428585 | 3695.305531 | +9.880% | 381 | 1.55646879308512959e-13 | f41d6808609681bf |
+| 768 | PR22, PR23 | 5612.985607 | 4802.387895 | +14.441% | 479 | 2.03050857530911209e-13 | b718bb059a70a93a |
+| 768 | PR23, PR22 | 5745.170764 | 6061.961154 | -5.514% | 479 | 2.03050857530911209e-13 | b718bb059a70a93a |
+| 1024 | PR22, PR23 | 4129.751844 | 3881.623523 | +6.008% | 330 | 1.21538509900829136e-13 | 9e6f6f39f3bd0560 |
+| 1024 | PR23, PR22 | 5090.527741 | 4165.113402 | +18.179% | 330 | 1.21538509900829136e-13 | 9e6f6f39f3bd0560 |
+| 1536 | PR22, PR23 | 5772.965214 | 6388.044697 | -10.654% | 459 | 2.01233095511106637e-13 | b6b75c24908f44ba |
+| 1536 | PR23, PR22 | 6835.651669 | 6443.634976 | +5.735% | 459 | 2.01233095511106637e-13 | b6b75c24908f44ba |
+| 2048 | PR22, PR23 | 5169.365916 | 5114.779096 | +1.056% | 309 | 1.97027646242028712e-13 | 244a76f1f8083711 |
+| 2048 | PR23, PR22 | 6047.555646 | 5777.352319 | +4.468% | 309 | 1.97027646242028712e-13 | 244a76f1f8083711 |
+| 4096 | PR22, PR23 | 14407.081365 | 11321.554465 | +21.417% | 458 | 1.72598782694970172e-13 | e7a2bf5007475380 |
+| 4096 | PR23, PR22 | 12402.240571 | 13014.475868 | -4.936% | 458 | 1.72598782694970172e-13 | e7a2bf5007475380 |
+
+Median-of-two reductions for PR23 were 9.958% at 512, 4.348% at 768,
+12.728% at 1024, -1.769% at 1536, 2.896% at 2048 and 9.225% at 4096.
+Only 512 and 1024 won both reversed-order pairs and cleared 3% in both.
+The other sizes remain unresolved; the medians are descriptive, not an
+acceptance score.
+
+## `bench_openblas` n=1300 invariance control
+
+Generated data were created once by the exact PR22 executable. Both builds
+were then run in fresh processes in reversed order, two timed calls per
+process. All four 441-entry captures were byte-identical:
+
+`f5c51457d71b9022b2b20f809492b336d681c4aa87bc3aa605bb2a0916856c37`
+
+| Round/order | PR22 median ms | PR23 median ms | PR22 samples | PR23 samples | Peak MiB |
+|---|---:|---:|---|---|---:|
+| PR22, PR23 | 5338.740 | 5351.474 | 5430.555, 5246.924 | 5504.024, 5198.925 | 1051.6 / 1051.5 |
+| PR23, PR22 | 5344.991 | 5658.590 | 5503.358, 5186.624 | 5905.080, 5412.100 | 1051.4 / 1051.5 |
+
+The table timing is intentionally not ranked: this old PR22/PR23 table path is
+not the current contraction candidate and the host lacks thermal telemetry.
+The useful result is exact output invariance across the Dirac-only change.
+
+## Decision and next experiment
+
+PR23 remains accepted only for its previously gated cells. The fresh data
+support preserving its 128-site choice at 512 and 1024, but do not validate a
+fixed chunk elsewhere. Compile PR27 head
+`38c8dc5755dbb2d631a822f2266c9d513dc4ba70`, run all 84 correctness checks,
+then alternate PR23/PR27 at the same six sizes plus 256 and 1216. Require the
+same iterations, independent residuals and checksums, unchanged n=800/batch6/
+n=1300 table captures, non-increasing throttle counters and both paired wins
+above 3% before accepting a cell.
