@@ -14,6 +14,32 @@ def check(ok, why):
         raise ValueError(why)
 
 
+def validate_telemetry(sample):
+    check(isinstance(sample, dict), 'invalid telemetry sample')
+    check(set(sample) == {'time','load','thermal','throttle'}, 'invalid telemetry fields')
+    check(type(sample['time']) in (float,int) and math.isfinite(sample['time']) and sample['time'] > 0,
+          'invalid telemetry time')
+    load = sample['load']
+    check(isinstance(load, list) and len(load) == 3 and
+          all(type(x) in (float,int) and math.isfinite(x) and x >= 0 for x in load),
+          'invalid load telemetry')
+    for name in ('thermal','throttle'):
+        values = sample[name]
+        check(isinstance(values, dict) and
+              all(isinstance(k, str) and k and type(v) is int for k,v in values.items()),
+              'invalid '+name+' telemetry')
+    check(all(v >= 0 for v in sample['throttle'].values()), 'invalid throttle telemetry')
+
+
+def assess_thermal(before, after):
+    a,b = before['throttle'],after['throttle']
+    if not a or a.keys() != b.keys():
+        return 'unavailable'
+    if any(b[k] < a[k] for k in a):
+        return 'reset'
+    return 'increased' if any(b[k] > a[k] for k in a) else 'unchanged'
+
+
 def validate_manifest(meta):
     case, n = meta['case'], meta['n']
     check({'smoke':160,'single':800,'batch6':800,'control':1300}.get(case)==n, 'case or dimension mismatch')
@@ -88,6 +114,10 @@ def read(folder):
     check(len(engines)>6,'missing vendor')
     telemetry = [json.loads(l) for l in (folder/'telemetry.jsonl').read_text().splitlines()]
     check(len(telemetry)==rounds*len(engines),'missing telemetry')
+    for row in telemetry:
+        check(isinstance(row,list) and len(row)==5, 'invalid telemetry row')
+        validate_telemetry(row[3])
+        validate_telemetry(row[4])
     check(len(set(meta['affinity']))==len(meta['affinity'])>0,'empty or repeated CPU')
     check(all(a[4]['time'] <= b[3]['time'] for a,b in zip(telemetry,telemetry[1:])), 'overlapping processes')
     seen, timings, hashes, bad, thermal = set(), {}, {}, set(), set()
@@ -106,6 +136,7 @@ def read(folder):
             tr,tp,tn,before,after = telemetry[r*len(engines)+pos]
             check((tr,tp,tn)==(r,pos,name) and before['time']<after['time'],'telemetry mismatch')
             a,b = before['throttle'],after['throttle']
+            check(row['throttle']==assess_thermal(before,after), 'throttle assessment mismatch')
             if row['throttle']!='unchanged' or not a or a!=b:
                 thermal.add(row['throttle'] if row['throttle']!='unchanged' else 'inconsistent')
             check(len(digest)==64 and all(c in '0123456789abcdef' for c in digest),'invalid digest')
