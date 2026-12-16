@@ -1059,11 +1059,22 @@ fn trace_with(s: usize, t: usize, len: usize, u: &[[f64; 2]], w: &[[f64; 2]], ld
                     }
                 }
                 if !ok { return false } // out of range: nothing was published
-                for c in 0..3 { for (q, tile) in tiles.iter_mut().enumerate() { // plane c, tile q: W panel q / sp (JR), U panel q % sp (IR)
-                    let (pa, pb) = (&ap[(q % sp * 3 + c) * 8 * kk..][..8 * kk], &bp[(q / sp * 3 + c) * 6 * kk..][..6 * kk]);
-                    // SAFETY: AVX2/FMA detected above. pa holds 8kk and pb 6kk packed doubles (checked slices), and tile[48c..][..48] is
-                    // an exclusive 8x6 block with ldc 8. k0 > 0 accumulates onto this part's earlier groups; beta 0 never reads it.
-                    unsafe { crate::ukr::bismuth_ukr_f64_8x6_auto(kk, pa.as_ptr(), pb.as_ptr(), tile[48 * c..][..48].as_mut_ptr(), 8, 1., (k0 > 0) as u8 as f64) }
+                let avx512 = is_x86_feature_detected!("avx512f");
+                for c in 0..3 { for (jp, row) in tiles.chunks_mut(sp).enumerate() { // one W panel, adjacent U panels
+                    let pb = &bp[(jp * 3 + c) * 6 * kk..][..6 * kk];
+                    for ip in (0..sp).step_by(2) {
+                        if ip + 1 < sp && avx512 {
+                            let (lo, hi) = row.split_at_mut(ip + 1);
+                            let (a0, a1) = (&ap[(ip * 3 + c) * 8 * kk..][..8 * kk], &ap[((ip + 1) * 3 + c) * 8 * kk..][..8 * kk]);
+                            // SAFETY: the two disjoint tiles expose 8x6 blocks, both packed A panels hold 8kk doubles,
+                            // and the shared packed B panel holds 6kk. Each lane keeps the established increasing-K order.
+                            unsafe { meson_ukr_f64_16x6(kk, a0.as_ptr(), a1.as_ptr(), pb.as_ptr(), lo[ip][48 * c..].as_mut_ptr(), hi[0][48 * c..].as_mut_ptr(), 8, (k0 > 0) as u8 as f64) }
+                        } else {
+                            let pa = &ap[(ip * 3 + c) * 8 * kk..][..8 * kk];
+                            // SAFETY: AVX2/FMA detected above. The packed panels and exclusive 8x6 destination have the required bounds.
+                            unsafe { crate::ukr::bismuth_ukr_f64_8x6_auto(kk, pa.as_ptr(), pb.as_ptr(), row[ip][48 * c..].as_mut_ptr(), 8, 1., (k0 > 0) as u8 as f64) }
+                        }
+                    }
                 } }
             }
             for v in tiles.iter_mut() { for e in 0..48 { // this part's planes (p1, p2, p3) join the (re, im) sums, +0 before the first
