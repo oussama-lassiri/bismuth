@@ -39,6 +39,19 @@ def test(path):
             finally:
                 p.write_bytes(original)
 
+        capture = folder.parent/'0.stream.bin'
+        capture.write_bytes(b'forged output')
+        try:
+            try:
+                read(folder)
+            except ValueError as err:
+                assert 'capture digest mismatch' in str(err), err
+                print('rejected capture digest mismatch')
+            else:
+                raise AssertionError('accepted forged raw capture')
+        finally:
+            capture.unlink()
+
         for file, before, after, why in [
             ('0.stream.log','engine=bismuth','engine=ob-outer','log cell mismatch'),
             ('0.stream.log','pool_threads=4','pool_threads=3','worker budget mismatch'),
