@@ -46,6 +46,8 @@ orthonormal sources, **not** measurements on an independent BUW physical ensembl
   small for its rounded solution to meet tolerance. See row 231.
 - **T1b** (`32e248e`): isolated trial only. Passed its gate but not the speed
   requirement. See row 232; do not base T2 on this candidate.
+- **T2a** (`bc67db1`): public packed hop and multi-RHS paths now have a portable
+  fallback on older x86-64 CPUs. See row 233, including QEMU controls.
 
 ### Section 8: experiments and constraints for the next tickets
 
@@ -108,6 +110,38 @@ orthonormal sources, **not** measurements on an independent BUW physical ensembl
   1.956e−11 and 1.983e−11, peak device usage 12585 MiB. Two local full-slice
   attempts began with an idle GPU but a separate process took about 10 GiB
   during host basis setup; both stopped at workspace allocation (CUDA -2).
+- **Direct block test.** Exported the column responses of main's full FP64 D on 4⁴,
+  beta 5.8, 3 sweeps, seed 0x68a1, clover 1.769. Independent complex block GMRES
+  on the explicit even Schur complement: 16 spin-0 sources at time 0 from QR of
+  normal 192×16 complex draws (seed 1283). Reconstruct odd sites, test every
+  full residual. Charm 37 independent steps → 27 block steps, 592 → 432 vector
+  applications. Light 69–72 → 34, 1129 → 544. Worst full residual 1.64e−11.
+  Replacing the final two RHS with a duplicate and a zero gave rank 14, 27 and 35
+  steps, worst residual 1.57e−11. This is a true block solve, **not** a timing or
+  an Em1 prediction. Orthogonalization and storage may outweigh fewer hops.
+- **Ritz-space test.** For a second independently generated block, the first block's
+  approximate low-|λ| eigenvectors of projected γ5 S were used to project out their
+  Schur images throughout GMRES. Charm steps 27 → 26/26/26 for 16/32/64 vectors;
+  light 34 → 34/33/33. Worst full residual <1.6e−11. A 64-vector initial guess
+  still leaves >98% relative Schur residual. This particular recycle scheme saves
+  at most one application before paying for setup and projection.
+- **Shift experiment.** On that same field, ‖S_light − S_charm + 0.48 I‖F /
+  ‖S_light‖F = 0.04155. In contrast, an Arnoldi basis of the **full** light D
+  solved four masses for each of the first three RHS, needing 125–127 applications
+  at −0.33 and no further basis expansion for −0.20, 0, +0.15. All true residuals
+  ≤9.82e−11. Independent stopping indices for the heavier shifts were 100–101,
+  76, 64–65. Extra projected solves and verification are still required.
+- **Compression and sketch controls** (independent NumPy/SciPy numerical probes,
+  seed 1283). On 512 equally spaced points on [0,1] with Gaussian kernel width
+  0.18, sampled rank-32 SVD / 40-column Nyström gave 2.38e−15 / 3.92e−13
+  relative Frobenius error. Two-block Cholesky of K+0.01I using a rank-16
+  off-diagonal factor certified four RHS at worst backward error 6.89e−17.
+  On a full-rank random covariance control, errors were 0.886 / 0.888, and
+  truncated Cholesky failed: reject that approximation. On a consistent
+  4096×128 least-squares system, a 512-row signed bucket sketch and triangular
+  right preconditioner reduced condition number 1.026e6 → 2.95. LSQR reached
+  5.12e−15 relative residual in 41 steps, with 1.13e−9 max solution error.
+  No dependencies were added to the library; these are not throughput claims.
 
 ---
 

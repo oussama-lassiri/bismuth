@@ -3815,6 +3815,24 @@ cell. No absolute floor. Zero nonfinite values.
   ratios below 1e−6. Test high-accuracy recomputation of the underlying products,
   not just resumming an already rounded dot.
 
+**Row 233 — T2a, portable Dirac hops.** `bc67db1`, 2026-12-16, gate load
+11.99 / 12.72 / 10.92. `GATE PASS (loc=53/120)`, +47/−6, net +41,
+25/25 zero spills. At 2048³ 1T 86.23/174.38, 24 physical 608.66/1657.54
+GFLOP/s f64/f32. No CUDA change. No throughput claim for scalar fallback.
+Assembled with row 231, 81/81 offline tests. On the i9 (AVX path) Em1 charm
+first solve 1011.59, repeated 991.35 / 977.73 / 994.50 ms/RHS, median 991.35 vs
+990.51; worst true residual 1.854e−11, 56 applications.
+
+* QEMU user-mode x86-64 Nehalem reproduces main's panic at mrhs.rs:224 in both
+  dirac_avx2_mrhs_matches_reference_schur and a small solve. The test now passes.
+  Across 16 combinations (open/anti-periodic, either parity, inverse on/off,
+  diagonal present/absent), max relative Frobenius difference vs native AVX2
+  2.387e−16 for f64 W4 and 1.204e−7 for f32 2×W8; checked W8 single tile too.
+* Emulated Nehalem and Sandy Bridge: on the row 231 thermalized 4⁴ field with
+  open boundaries, both masses, mixed active/zero/boundary sources at 1, 2,
+  7, 8, 9, 16, 17 RHS, all solves verified ≤1.72e−11. This fixes unsupported
+  x86 ISA dispatch; it is not a native Arm backend or a speed measurement under emulation.
+
 ## Killed hypotheses
 
 - Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.
