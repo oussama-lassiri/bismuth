@@ -273,11 +273,44 @@ fn norm2_mrhs(a: &[MrhsHalf<f32, 8>], r_cnt: usize) -> Vec<f64> {
     sum
 }
 
+#[inline]
+fn mrhs_site_span(h: usize, nthr: usize, chunk: usize) -> usize {
+    let nthr = nthr.max(1);
+    if h == 0 || nthr == 1 { return h }
+    let (full, tail) = (h / chunk, h % chunk);
+    if full < nthr { return chunk.min(h).max(tail) }
+    let (waves, extra) = (full / nthr, full % nthr);
+    let full_span = (waves + usize::from(extra != 0)) * chunk;
+    if tail == 0 { full_span } else { full_span.max(waves * chunk + tail) }
+}
+
+#[inline]
+fn mrhs_site_chunk(h: usize, nthr: usize) -> usize {
+    if h <= 256 || nthr <= 1 { return 256 }
+    // The pool claims equal-sized jobs dynamically.  Minimize its predicted
+    // critical path over SIMD-friendly candidates; on a tie, take the larger
+    // chunk to reduce atomic claims and dispatch overhead.
+    let mut best = 128usize;
+    let mut best_span = mrhs_site_span(h, nthr, best);
+    for chunk in [192usize, 256] {
+        let span = mrhs_site_span(h, nthr, chunk);
+        if span < best_span || (span == best_span && chunk > best) {
+            best = chunk;
+            best_span = span;
+        }
+    }
+    best
+}
+
+#[inline]
+fn mrhs_site_workers(h: usize, requested: usize, chunk: usize) -> usize {
+    if h <= 256 { 1 } else { requested.max(1).min(h.div_ceil(chunk)) }
+}
+
 fn par_mrhs_sites<F: Fn(usize, usize) + Sync>(h: usize, f: F) {
-    // Retain #21's serial one-slice path at half volume 256 while exposing
-    // enough independent vector work to fill the pool on larger lattices.
-    let chunk = if h <= 256 { 256 } else { 128 };
-    let nthr = if h > 256 { pool::threads() } else { 1 };
+    let requested = if h > 256 { pool::threads() } else { 1 };
+    let chunk = mrhs_site_chunk(h, requested);
+    let nthr = mrhs_site_workers(h, requested, chunk);
     let next = AtomicUsize::new(0);
     pool::run(nthr, &|| {
         loop {
@@ -576,6 +609,44 @@ fn mrhs_dot_reduces_chunks_in_fixed_index_order() {
         let got = dot_mrhs(core::slice::from_ref(&a), core::slice::from_ref(&b), 1);
         assert_eq!(got[0][0].to_bits(), 1.0f64.to_bits());
         assert_eq!(got[0][1].to_bits(), 0.0f64.to_bits());
+    }
+}
+
+#[test]
+fn mrhs_site_chunks_balance_six_way_work_without_small_case_regression() {
+    for (h, expected_chunk, expected_jobs, expected_workers) in [
+        (256usize, 256usize, 1usize, 1usize),
+        (512, 128, 4, 4),
+        (768, 128, 6, 6),
+        (1024, 192, 6, 6),
+        (1216, 256, 5, 5),
+        (1536, 256, 6, 6),
+        (2048, 192, 11, 6),
+        (4096, 256, 16, 6),
+    ] {
+        let chunk = mrhs_site_chunk(h, 6);
+        assert_eq!(chunk, expected_chunk, "half volume {h}");
+        assert_eq!(h.div_ceil(chunk), expected_jobs, "half volume {h}");
+        assert_eq!(mrhs_site_workers(h, 6, chunk), expected_workers,
+                   "half volume {h}");
+        assert_eq!(chunk % 64, 0);
+        assert!((128..=256).contains(&chunk));
+    }
+    assert_eq!(mrhs_site_chunk(4096, 1), 256);
+
+    for nthr in [2usize, 4, 6, 8, 24, 64] {
+        for h in 257usize..=4096 {
+            let chosen = mrhs_site_chunk(h, nthr);
+            let chosen_span = mrhs_site_span(h, nthr, chosen);
+            let workers = mrhs_site_workers(h, nthr, chosen);
+            assert!((1..=nthr).contains(&workers));
+            assert!(workers <= h.div_ceil(chosen));
+            for candidate in [128usize, 192, 256] {
+                let span = mrhs_site_span(h, nthr, candidate);
+                assert!(chosen_span < span || (chosen_span == span && chosen >= candidate),
+                        "h={h} threads={nthr} chosen={chosen} candidate={candidate}");
+            }
+        }
     }
 }
 
