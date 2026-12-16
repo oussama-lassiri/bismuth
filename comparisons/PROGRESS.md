@@ -1362,3 +1362,42 @@ reported 4525 versus 95.6 ms oneMKL cell or provide matched openQCD/QUDA
 evidence. The original seven matrices, physical i9 thermal gate, genuine
 ensemble, deflation, GPU basis/projection/convergence, native Arm/Hopper,
 distributed and full configuration/operator gaps remain open. No merge.
+
+
+## 16 December 2026 · Smaller multi-RHS vector chunks
+
+[Draft #23](https://github.com/oussama-lassiri/bismuth/pull/23) at
+`626259a07a4384c57ff924f763666791e933936e` stacks on #22.
+Elementwise multi-RHS vector passes retain one 256-site serial slice at half
+volume 256, but use 128-site chunks above that boundary. This exposes four
+rather than two chunks at half volume 512 and eight rather than four at 1024.
+Deterministic reductions, arithmetic, convergence, the fused Dirac operator,
+public APIs and table cancellation code are unchanged.
+
+All 84 checks passed. The archived n=800 table capture stayed byte-identical
+to #22 for all 441 entries at
+`acd048c16c2ac3fe3e19dcfeb9a5d9dfc2bdcfbf3914b4acc634b4a77cde913f`.
+Every matched rough-field process at a given shape retained its exact iteration
+count, independent full residual and solution checksum; the worst observed
+residual was `2.03050857530911209e-13`.
+
+On the final guarded binary with six pinned Xeon Platinum 8573C CPUs, fresh
+alternating generated rough-field processes, eight RHS and tolerance
+`1e-12`, half volume 512 won 15/16 pairs. Its median fell from 413.331 to
+355.146 ms, 14.1%. This is the only accepted local cell. Half volume 256
+won 7/16 and was 1.5% slower by median; half volume 1024 won 12/16 but was
+0.9% slower by median. Both remain unresolved. Unseen half volumes 768, 1536
+and 4096 failed the paired gate at 5/8, 5/8 and 4/8 respectively, despite
+lower candidate medians. The shared host had severe outliers.
+
+Reject two additional exact-output fusions. Combining `dot(t,s)` and
+`norm²(t)` won 2/8 at half volume 2048 and regressed the median by 8.1%.
+Folding the residual norm into the vector update split 8/16 and improved the
+median only 1.0%, below gate. An unguarded 128-site policy lost 10/16 at half
+volume 256; the submitted guard restores its single-slice path. Do not repeat
+these variants without a new mechanism.
+
+This remains generated evidence, not Em1. The original seven matrices,
+reported oneMKL cell, physical i9 thermal gate, genuine ensemble, matched
+deflated openQCD and QUDA, GPU basis/projection/convergence, native Arm/Hopper,
+distributed and full configuration/operator evidence remain open. No merge.
