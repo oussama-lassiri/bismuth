@@ -6,6 +6,14 @@ from shutil import copyfile
 from stage import stage
 
 PILOT = "9cd00dee94438c0af7f321f4bce58b84794b3259ff9c80ef4a5bdea614e7b677"
+SOURCES = {
+    'candidate': '2161fa9197b50c1233adb6206f984a38d99e802d97421077fe1b3d174c74f644',
+    'previous': '9baf87acbc085c630a0a3fb325562089957542a79504f395ce459753df7611ab',
+    'prior': '483ce1c644ffcc31759c6614e35ed3068e15febf0510284287d4f1fa61cf11a2',
+    'related': '25ad0a8e87369816d277dde9b5aa79e39bde72c26459585c620c013f24b0ce91',
+    'stream': '33185266fb89322b6b28edcaa4622aaf7057609b498b2e653b43010d8e9f6a95'
+}
+
 DRAFTS = {
     'related': ('e65410f7961260b261f4708f6e236c45857116c5', '25ad0a8e87369816d277dde9b5aa79e39bde72c26459585c620c013f24b0ce91'),
     'stream': ('a56c9e7f6cc4b1f3ebb069223cd728d20fbb467a', '33185266fb89322b6b28edcaa4622aaf7057609b498b2e653b43010d8e9f6a95'),
@@ -52,12 +60,24 @@ def extend(pilot, related, stream, dest, scipy):
     copyfile(original['README.md'],dest/'PILOT_3_1.md')
     copyfile(Path(__file__).with_name('BUW.md'),dest/'README.md')
     copyfile(Path(__file__).with_name('review.py'),dest/'review.py')
+    source_ids = {}
+    for tag, expected in SOURCES.items():
+        root = dest/tag
+        src = list((root/'src').glob('*.rs')) + list((root/'src/dirac').glob('*.rs'))
+        source_ids[tag] = hashlib.sha256(manifest(root,src).encode()).hexdigest()
+        if source_ids[tag] != expected:
+            raise ValueError(f'Unexpected {tag} staged sources')
+        with (root/'src/lib.rs').open('a') as f:
+            f.write(f'\n#[doc(hidden)]\npub const BUW_SOURCE_ID: &str = "{expected}";\n')
     build = original['build.sh'].read_text()
     build = replace(build,'candidate previous prior profile','candidate previous prior profile related stream')
     build = replace(build,' bench_openblas.rs -o',' -C target-feature=+avx2,+fma bench_openblas.rs -o')
     (dest/'build.sh').write_text(build)
     bench = dest/'bench_openblas.rs'
     code = replace(bench.read_text(),'variant=compensated threads=', 'variant=compensated pool_threads=')
+    code = replace(code,'    let tstr: Vec<String> = times.iter()',
+                   '    let source_id = bismuth::BUW_SOURCE_ID;\n    let tstr: Vec<String> = times.iter()')
+    code = replace(code,'{verdict} {note}",','{verdict} source_id={source_id} {note}",')
     if scipy:
         i = code.index('// SAFETY: OpenBLAS exports with these exact signatures.')
         vendor = code[i:]
@@ -75,7 +95,7 @@ def extend(pilot, related, stream, dest, scipy):
                   "engines=['candidate','previous','prior','related','stream','compensated']")
     run = replace(run, "('previous','prior','candidate') else engine",
                   "('previous','prior','candidate','related','stream') else engine")
-    run = replace(run, 'source_manifest=sha(', f'drafts={DRAFTS!r},scipy_lp64={scipy},source_manifest=sha(')
+    run = replace(run, 'source_manifest=sha(', f'drafts={DRAFTS!r},source_ids={source_ids!r},scipy_lp64={scipy},source_manifest=sha(')
     run = replace(run, '        result=np.fromfile(dest,', '''        if engine in ('related','stream') and digest!=sha(out/'0.related.bin'):
             raise RuntimeError('Related and stream output bytes differ')
         if digest!=sha(out/f'0.{engine}.bin'):
