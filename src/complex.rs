@@ -752,6 +752,47 @@ unsafe fn meson_ukr_f64_16x6(k: usize, a0: *const f64, a1: *const f64, b: *const
         }
     }
 }
+/// Three adjacent 8x6 packed products with one set of B broadcasts. This is
+/// used only for the final three panels, where a 16x6 call would otherwise
+/// leave one independent 8x6 tail.
+///
+/// # Safety
+/// AVX-512F+FMA. Each A panel holds 8*K doubles, B holds 6*K, and each
+/// destination exposes an 8x6 column-major tile with the supplied stride.
+#[inline(never)]
+#[target_feature(enable = "avx512f,fma")]
+unsafe fn meson_ukr_f64_24x6(k: usize, a0: *const f64, a1: *const f64, a2: *const f64, b: *const f64,
+                             c0: *mut f64, c1: *mut f64, c2: *mut f64, ldc: usize, beta: f64) {
+    use core::arch::x86_64::*;
+    let (mut x, mut y, mut z) = ([_mm512_setzero_pd(); 6], [_mm512_setzero_pd(); 6], [_mm512_setzero_pd(); 6]);
+    for p in 0..k {
+        // SAFETY: the caller provides three packed 8-row panels and six B
+        // scalars for every K step.
+        unsafe {
+            let (u, v, q) = (_mm512_loadu_pd(a0.add(8*p)), _mm512_loadu_pd(a1.add(8*p)), _mm512_loadu_pd(a2.add(8*p)));
+            for j in 0..6 {
+                let w = _mm512_set1_pd(*b.add(6*p+j));
+                x[j] = _mm512_fmadd_pd(u,w,x[j]);
+                y[j] = _mm512_fmadd_pd(v,w,y[j]);
+                z[j] = _mm512_fmadd_pd(q,w,z[j]);
+            }
+        }
+    }
+    for j in 0..6 {
+        // SAFETY: all destination columns contain eight writable doubles;
+        // beta zero deliberately does not read their previous values.
+        unsafe {
+            let (u, v, q) = (c0.add(j*ldc), c1.add(j*ldc), c2.add(j*ldc));
+            if beta == 0. {
+                _mm512_storeu_pd(u,x[j]); _mm512_storeu_pd(v,y[j]); _mm512_storeu_pd(q,z[j]);
+            } else {
+                _mm512_storeu_pd(u,_mm512_add_pd(x[j],_mm512_loadu_pd(u)));
+                _mm512_storeu_pd(v,_mm512_add_pd(y[j],_mm512_loadu_pd(v)));
+                _mm512_storeu_pd(q,_mm512_add_pd(z[j],_mm512_loadu_pd(q)));
+            }
+        }
+    }
+}
 /// Pack one bank at a time in batches of up to NB non-diagonal operators.
 /// For each depth slab of up to KS and each column slab, share the two
 /// packed propagator halves across the batch. Each job packs up to GP
@@ -1062,17 +1103,28 @@ fn trace_with(s: usize, t: usize, len: usize, u: &[[f64; 2]], w: &[[f64; 2]], ld
                 let avx512 = is_x86_feature_detected!("avx512f");
                 for c in 0..3 { for (jp, row) in tiles.chunks_mut(sp).enumerate() { // one W panel, adjacent U panels
                     let pb = &bp[(jp * 3 + c) * 6 * kk..][..6 * kk];
-                    for ip in (0..sp).step_by(2) {
-                        if ip + 1 < sp && avx512 {
+                    let mut ip = 0;
+                    while ip < sp {
+                        if sp - ip == 3 && avx512 {
+                            let (lo, hi) = row.split_at_mut(ip + 2);
+                            let (first, second) = lo.split_at_mut(ip + 1);
+                            let (a0, a1, a2) = (&ap[(ip * 3 + c) * 8 * kk..][..8 * kk], &ap[((ip + 1) * 3 + c) * 8 * kk..][..8 * kk], &ap[((ip + 2) * 3 + c) * 8 * kk..][..8 * kk]);
+                            // SAFETY: the three disjoint tiles expose 8x6 blocks, all packed A panels hold 8kk doubles,
+                            // and the shared packed B panel holds 6kk. Each lane keeps the established increasing-K order.
+                            unsafe { meson_ukr_f64_24x6(kk, a0.as_ptr(), a1.as_ptr(), a2.as_ptr(), pb.as_ptr(), first[ip][48 * c..].as_mut_ptr(), second[0][48 * c..].as_mut_ptr(), hi[0][48 * c..].as_mut_ptr(), 8, (k0 > 0) as u8 as f64) }
+                            ip += 3;
+                        } else if ip + 1 < sp && avx512 {
                             let (lo, hi) = row.split_at_mut(ip + 1);
                             let (a0, a1) = (&ap[(ip * 3 + c) * 8 * kk..][..8 * kk], &ap[((ip + 1) * 3 + c) * 8 * kk..][..8 * kk]);
                             // SAFETY: the two disjoint tiles expose 8x6 blocks, both packed A panels hold 8kk doubles,
                             // and the shared packed B panel holds 6kk. Each lane keeps the established increasing-K order.
                             unsafe { meson_ukr_f64_16x6(kk, a0.as_ptr(), a1.as_ptr(), pb.as_ptr(), lo[ip][48 * c..].as_mut_ptr(), hi[0][48 * c..].as_mut_ptr(), 8, (k0 > 0) as u8 as f64) }
+                            ip += 2;
                         } else {
                             let pa = &ap[(ip * 3 + c) * 8 * kk..][..8 * kk];
                             // SAFETY: AVX2/FMA detected above. The packed panels and exclusive 8x6 destination have the required bounds.
                             unsafe { crate::ukr::bismuth_ukr_f64_8x6_auto(kk, pa.as_ptr(), pb.as_ptr(), row[ip][48 * c..].as_mut_ptr(), 8, 1., (k0 > 0) as u8 as f64) }
+                            ip += 1;
                         }
                     }
                 } }
@@ -2002,7 +2054,7 @@ fn meson_trace_matches_zgemm_bitwise() {
         else if i % 13 == m { [0., -0.] } // exact zeros, then im spread over 2^-18..2^18
         else { [((i * 7 + m * 13) % 29) as f64 / 14. - 1., (((i * 11 + m * 5) % 31) as f64 / 15. - 1.) * 2f64.powi((i % 5 * 9) as i32 - 18)] }).collect() };
     // One group, six groups, then tails of one and three groups. The last case has two full parts and two live columns in its last W panel.
-    crate::pool::run(1, &|| for (s, t, len) in [(8, 8, 256), (16, 12, 2048), (13, 11, 2049), (9, 31, 2830), (32, 32, 4096)] {
+    crate::pool::run(1, &|| for (s, t, len) in [(8, 8, 256), (16, 12, 2048), (13, 11, 2049), (21, 21, 2048), (9, 31, 2830), (32, 32, 4096)] {
         let (ld, h) = (len + 3, 2f64.powi(400));
         let (mut u, mut w, mut want, mut got) = (fill(ld, s, len, 1), fill(ld, t, len, 2), vec![[f64::NAN; 2]; s * t], vec![[f64::NAN; 2]; s * t]);
         if len > TILE { // both parts hold terms near 2^800 that cancel across the cut at 2048, and inside the first part
