@@ -133,6 +133,11 @@ BLAS/LAPACK behavior unchanged. Compare time to the same verified answer.
 - **Dirac harness** (`db9f9e2`): do not parse historical 5080 or Poly4
   strings as hardware or arithmetic metadata. Save the allocation, nvidia-smi,
   loaded library digest and application revision with every run.
+- **Dense harness** (`110ac8a`): use `bench_openblas allocated` by itself
+  on the Linux compute node, one Slurm task with `--hint=nomultithread` for
+  physical CPUs. Log the actual mask, model, sockets, NUMA policy, OpenBLAS
+  library/config and thread limit. Needs sysfs L3 data. A large shared L3
+  needs more cold buffers; allocation is first-touch, not NUMA optimized.
 
 ### Section 8: experiments and constraints for the next tickets
 

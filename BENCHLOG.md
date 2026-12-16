@@ -4010,6 +4010,15 @@ and light-solver output. Correct Poly8 labels, CPU comparison n/a when not
 run, device vs call elapsed and linear estimates distinguished. Stream and
 distill max reported true residual 3.15e−11. This is not a new A100 timing.
 
+**Row 241 — portable allocated CPU suite, 110ac8a** (Dec 16). +62/−15
+(net +47). `GATE PASS (loc=77/120)`, 25 zero spills, load 3.44/8.13/13.14.
+Bismuth 2048³ f64/f32 GFLOP/s 84.82/171.96 1T, 793.87/1682.74 24T.
+Default suites retain the original i9 check and kernel anchors. Opt-in
+`taskset -c 3,17 env OPENBLAS_NUM_THREADS=1 target/release/bench_openblas allocated`
+used the two requested CPUs, two library threads, no desktop peak. Local
+smoke 1024³ f64/f32 107.57/219.20 and 2048³ 109.24/218.21 GFLOP/s.
+No EPYC measurements inferred.
+
 ## Killed hypotheses
 
 - Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.
