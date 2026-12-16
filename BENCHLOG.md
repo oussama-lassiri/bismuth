@@ -4207,6 +4207,22 @@ not validate the input identity or checksum. No savings claimed if the full
 table was not needed, or if the application already reuses it. Logs, probes
 and replays are local under `target/rsi/reuse`.
 
+**Integration 2ab8a44.** 16 December, load 13.67/14.61/10.80. Frozen gate
+PASS (1,475 cumulative changed lines vs main), 109 tests passed including
+the usage example, 25 micro-kernels without spills. Bismuth 2048³ f64/f32
+75.93/159.25 GFLOP/s single-thread and 570.03/1159.80 on 24 cores. Offline
+core suite 88/88 including docs. Merged Rust tree and CUDA source compared
+byte-for-byte with the local replay sources. The only overlap between the
+table ticket and existing changes was in the API documentation.
+
+The separate PLEIADES diagnostic archive for this revision compiles locally
+with Rust 1.88 and CUDA 12.0 (73 sm_80 reports, no spills). Local mock
+outputs passed the matching case and rejected a deliberate mismatch.
+The log inspector passed a complete fixture and rejected ten negative
+controls. Archive SHA-256:
+`9e07dab4d3312bc8736a281320e3722aad22bc1e21230cacf19b7af85ea87ebf`.
+No job submitted and no PLEIADES performance claim.
+
 ## Killed hypotheses
 
 - Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.

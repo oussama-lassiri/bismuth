@@ -5,6 +5,34 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-16 · Reuse implemented on astra-interim
+
+Code at `2ab8a44`, measurements in BENCHLOG rows 247–248. Both tickets
+passed the architecture gate before integration. No change to frozen files.
+
+- New GPU results: `dirac_gpu_distill_slice` now decides after allocating
+  the required workspace. It uploads the full basis once per call when it
+  fits with headroom, otherwise streams one slice at a time. No flag needed.
+  At 200 vectors on the generated 16⁴ test this avoided 849 of 850 uploads
+  per source. It doesn't cache across calls. No full-size A100 result yet.
+- Saved results: [MesonTable](src/complex/table.rs) is opt-in. Pass the
+  already verified output of `meson_correlators` to `from_checked`, write
+  `encode()` to disk and supply the expected 32-byte input manifest digest
+  to `decode` when reading. Use `select` for any ordered subset of rows and
+  columns. Digest each time pair separately, including the actual reverse
+  bytes and operator order. Do not copy the ID out of the file when reading.
+  The checksum checks storage, not numerical accuracy or authorship. The
+  module example shows the four smaller analyses. Raw BUW .bin files have
+  no ID or checksum: verify them before importing their complex values.
+- A new, separate PLEIADES source kit is available locally at
+  `~/.t3/scratch/bismuth-coordinator/persistent/reuse-2ab8a44/pleiades-reuse.tar.gz`.
+  This compares the previous cutoff with the new allocator and exercises
+  saved selections. The older 222248c study forced the large branch and
+  assumed identical bits; even repeated calls to the same GPU binary showed
+  last-bit differences locally. The new diagnostic reports byte equality
+  and separately checks every projected column against the control, as
+  well as the solver residual. Neither replaces independent table checks.
+
 ## 2026-12-16 · Two different jobs at Em1 size
 
 The owner asked for an investigation **without contacting Knechtli**. No outreach.
