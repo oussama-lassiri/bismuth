@@ -5,12 +5,18 @@ import shutil
 import sys
 import tempfile
 from pathlib import Path
-from review import read
+from review import read, review
 
 
 def test(path):
     meta = read(path)[0]
     assert meta['case']=='smoke' and meta['quick'] and len(meta['affinity'])==4 and 'ob' in meta['libs']
+    try:
+        review([path])
+    except SystemExit as err:
+        assert err.code==2, err.code
+    else:
+        raise AssertionError('unresolved quick return exited successfully')
     with tempfile.TemporaryDirectory() as td:
         folder = Path(td)/'return'
         shutil.copytree(path,folder)
