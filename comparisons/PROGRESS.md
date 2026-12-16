@@ -1834,3 +1834,47 @@ identical iterations/residuals/checksums and n=800/batch6/n=1300 table
 captures, then alternating against #23 across worker budgets and all requested
 half volumes. Preserve thermal, original-matrix, genuine-ensemble, oneMKL,
 openQCD/QUDA, Arm/Hopper and distributed gates. No merge or Em1 claim.
+
+
+### 2026-12-16 — n=800 cancellation-profile localization and fused trace draft
+
+Reconstructed the archived fixed-seed `profile` surrogate at n=800 from its
+own generator and replayed the retained `build/pr19/bench_openblas` artifact
+in fresh processes at 1/2/4/6 logical-CPU budgets. All eight 441-entry captures
+were byte-identical to the historical synthetic hash
+`20ca9e39198c2f4534e14d187e4196ca21b297070b617e92433b40e25d949395`.
+The correctly permuted 63-bit extended-precision reference passed all entries:
+maximum relative error `2.523953059949317e-13`, zero above `1e-12`.
+
+The preserved executable is not accepted build evidence: SHA-256
+`19208e811b8b041c9a72b5a4ab7b98a12bc70b957e8429a6ed0c6cfc601acca8`
+differs from #19's reported
+`0641e293b77d411ec417b45680268a2e581802fb34d6633a81a11239f6db788a`.
+The host also exposes no physical-core topology or thermal/throttle counters.
+Times were volatile (1 CPU 4891.550/4610.156 ms, 2 CPU
+5731.647/5310.052 ms, 4 CPU 3707.516/2931.163 ms, 6 CPU
+4170.764/2853.010 ms) and are retained only as a parallel-efficiency
+localization. The two-worker loss and order sensitivity reject any hardware
+claim. Full manifest, raw rows, accuracy and the invalid unpermuted comparison
+to avoid are in
+`comparisons/em1/TABLE_PROFILE_FRESH_20261216.md`, blob
+`98bc134a1c82107c7894e916d34a88cae7005611`.
+
+Draft #29 is a focused stacked implementation on exact #19 head
+`e416608f8ae7bfa5ddbfbaac39d604818f96b088`. The trace contraction now
+uses the existing 16x6 AVX-512 kernel for adjacent 8-row panels so they share
+the packed six-column right panel; odd panels and non-AVX-512 retain the 8x6
+route. K order, three-plane arithmetic, exact repair, phase proof, thresholds
+and memory bounds are unchanged. Exact candidate head
+`8381c412e1b1447ac1219da1b59039451a71fe85`, source blob
+`1997539a654fc1b14383202513e5a00d8da8bc16`, SHA-256
+`267f2c3a9e2e99058b39c312e4d281f44609a6ad05bbb39d0d1c18b03c59c4ba`.
+An independent mapping mirror passed 1,875 coverage checks.
+
+#29 remains source-only: this host has no Rust compiler. Resume by building
+exact head with Rust 1.100.1, running all #19 tests, requiring byte-identical
+n=800/batch6/n=1216/n=1300 captures and strict reference replay, then
+alternating against an exact source-attested #19 build. Original scientific
+matrices, matched oneMKL, thermal, genuine ensemble, openQCD/deflation, QUDA,
+native Arm/Hopper, distributed and full-configuration gates remain open. No
+Em1 or speedup claim.
