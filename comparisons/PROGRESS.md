@@ -1401,3 +1401,13 @@ This remains generated evidence, not Em1. The original seven matrices,
 reported oneMKL cell, physical i9 thermal gate, genuine ensemble, matched
 deflated openQCD and QUDA, GPU basis/projection/convergence, native Arm/Hopper,
 distributed and full configuration/operator evidence remain open. No merge.
+
+
+### #23 additional table invariance
+
+Single fresh-process output checks, not speed claims: all 2646 six-table n=800
+entries matched #19 byte-for-byte at
+`7bbc4756961e44a4f152ea68fd3964670550cc1ebce8da3bbcb1815899349b38`.
+All 441 n=1300 entries matched #19 at
+`c0ea6254707d60e1874e831a8549f93e1f5ae5671c186800fb67db65b50a1b26`.
+These are still generated/substitute controls, not the missing original blocks.
