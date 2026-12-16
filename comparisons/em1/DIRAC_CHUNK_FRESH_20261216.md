@@ -130,7 +130,8 @@ than a thread-scaling score.
 
 PR23 remains accepted only for its previously gated cells. The fresh data
 support preserving its 128-site choice only in the existing six-worker 512
-cell; they reject treating it as a general CPU-budget improvement. Compile PR27 head
+cell; they reject treating it as a general CPU-budget improvement. Compile
+PR27 head
 `38c8dc5755dbb2d631a822f2266c9d513dc4ba70`, run all 84 correctness checks,
 then alternate PR23/PR27 at the same six sizes plus 256 and 1216. Require the
 same iterations, independent residuals and checksums, unchanged n=800/batch6/
