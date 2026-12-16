@@ -1461,7 +1461,7 @@ full-configuration gaps. The overall goal remains open.
 ## 16 December 2026 · Original Em1 n=800 gap and thermal audit
 
 [The focused audit](em1/ORIGINAL_GAP_AUDIT_20261216.md) at
-`28a195d796e194deb59bc5c4d03afbb062e0d3f9` rechecks the archived real-input
+`be46233c549d47d6f522619abdd585cb4ec4437c` rechecks the archived real-input
 evidence at `a62b6a01031b18a9c609d12f0bdd1cf24fcd830a`. The harness explicitly
 targets export `4c86b70`, produces all 441 entries with the shared 42-product
 reuse algorithm and compares Bismuth's 24-worker pool with oneMKL
