@@ -1728,3 +1728,17 @@ The exact current blobs are `buw.py`
 byte-for-byte. Python syntax checks and 29 fail-closed mutation cases passed,
 including changed compile-source manifest. This is still evidence plumbing,
 not a performance or Em1 claim.
+
+
+### Rival refresh: cuBLAS and current release controls
+
+The rival inventory advanced to blob
+`a446d012e4cbe7c35f60f0b192b4d6c70decc8f9` after a primary-source
+release check. The OpenBLAS 0.3.34, BLIS 2.1, faer 0.24.4, OxiBLAS 0.2.4,
+openQCD 2.4.3, tagged QUDA 1.1.0 and oneMKL 2026.2 targets remain current.
+NVIDIA's archive now identifies cuBLAS 13.10.1 (November 2026). Its patch
+notes also record a Hopper concurrent-GEMM correctness failure with nonzero
+beta fixed in 13.1.2, so the Hopper matrix now requires exact patch identity
+and concurrent-load correctness rather than accepting an unqualified CUDA 13
+run. CUDA 13.0 Update 2 opens refreshed Hopper SYRK/HERK cells. These are
+test-scope changes only; no rival timing or ranking changed.
