@@ -2052,3 +2052,12 @@ powers, cancellation and the production 1e145 operand bound. The independent
 total is 154,368 bitwise-equal live results. Updated report blob:
 `8c93ab52e041df5e31324fba0e0ff6c805cbe978`. This strengthens correctness
 evidence only; the Rust and full-table gates remain open.
+
+
+The archived Knechtli input manifest was rechecked at blob
+`d36446f5c5c5e38bfb9c3523a2e084f33e5fbb8b`. It authenticates only both
+gauge fields and openQCD 2.4.3; it contains no digest for the seven independent
+matrix blocks. Exact-name GitHub and web searches found no public payload.
+[Recovery record](em1/RECOVERY.md), blob
+`f62ec9f5fb3389f42cdcca7b8f07bc3fad334865`. Keep the original-host/backup
+recovery gap open and do not substitute regenerated matrices.
