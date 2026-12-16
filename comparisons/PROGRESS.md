@@ -1681,3 +1681,27 @@ raw/reference/thermal gates. PR #27 remains source-only and must be compiled fro
 its exact head before any timing. The original seven scientific matrix blocks,
 native Arm/Hopper, distributed runs and matched openQCD/QUDA hardware remain
 open evidence gaps.
+
+
+### PR #27 balanced-span correction
+
+PR #27 advanced to head `38c8dc5755dbb2d631a822f2266c9d513dc4ba70`
+after a source audit found that nearest-ideal chunk size is not the correct
+objective for the dynamic atomic work queue. The scheduler now evaluates the
+allowed 128/192/256-site jobs, minimizes predicted per-worker critical-path
+span and breaks ties toward the larger chunk to reduce dispatch and atomic
+overhead. At half volume 2048 on six workers this changes 256/8 jobs with a
+modelled 512-site span to 192/11 jobs with a 384-site span. Expected chunks at
+256/512/768/1024/1216/1536/2048/4096 are now
+256/128/128/192/256/256/192/256.
+
+The exact pushed solver blob is
+`af099c47ae03e2726fa5c3d82ba7796fdd509f40`, SHA-256
+`f7759734ff5ca6d8bd8be2e52d21fb92d6d3f2876b320488a56e7f3132c3996b`.
+The pushed bytes match the locally checked source. A Python mirror passed
+28,679 checks over thread counts 1/2/4/6/8/24/64 and every half volume 0
+through 4096, including exact coverage and discrete-optimum/tie-break checks.
+The Rust test contains the same exhaustive policy assertions, but has not run
+because Rust 1.100.1 is still unavailable. This is a more precise scheduler
+hypothesis, not a timing result; all correctness, table-invariance and fresh
+alternating-process acceptance gates remain open.
