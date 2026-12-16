@@ -2133,3 +2133,8 @@ Keep this avenue promising but unaccepted. No Rust compiler is available, and pa
 [The larger-shape replay](em1/PROJECTION_16X12_SHAPE_REPLAY_20261216.md) derives the exact projection widths from current `meson_fast`: n=1216 uses K=304+304 with 306-column/51-panel and 298-column/50-panel slabs; n=1300 uses K=325+325 with 330-column/55-panel and 310-column/52-panel slabs. The odd cells exercise the single 16x6 tail after adjacent 16x12 pairs. All four full-output comparisons were bitwise identical (119,808 stored doubles total).
 
 A fresh-process replay used CPUs 0/1/2, six alternating pairs per cell and 1,000 full schedules/process. The candidate won 66/72 pairs. Shape medians were +26.167%, +19.818%, +27.574% and +25.119%; six losses are retained, worst -20.306%. This strengthens but does not accept the avenue. Production remains unchanged because Rust, packing, recombination/publication, scheduling, exact repair, full tests and `bench_openblas` are not covered. The original Em1 inputs and all vendor/hardware/application gaps remain open.
+
+
+### 2026-12-16 — adjacent-B recombination/publication replay
+
+[The n=800 publication replay](em1/PROJECTION_16X12_PUBLICATION_REPLAY_20261216.md) adds the exact three-plane reconstruction and writes 51,456 final complex-output doubles. Baseline 16x6 and candidate 16x12 outputs matched bit for bit. Six alternating 1,000-schedule fresh-process pairs on each of CPUs 0/1/2 won 18/18; medians were +26.849%, +23.706% and +20.296%, with a +2.657% worst pair. This accepts the standalone generated control only and supports draft PR #30. Rust compilation/tests and full `bench_openblas` runs including packing, scans, scheduling, exact repair, memory/errors/thermal and original Em1 inputs remain mandatory.
