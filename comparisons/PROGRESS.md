@@ -1971,3 +1971,17 @@ Updated report blob is `d2c1329cb3d501ec337324feb02af83f5f4cf7c4`;
 21x21 source blob is `3582febb25e1dbc9f7d60393c6796044f7121f59`; all
 six raw logs are linked from the report. The exact Rust/full-output/
 `bench_openblas` gate and all scientific/hardware gaps above remain unchanged.
+
+A five-panel generalization holdout then placed the final triple after an
+unchanged leading pair, matching the dispatcher used when `sp = 5`. All 12
+exactness cells matched all 2,880 outputs bit for bit (34,560 comparisons).
+Across two rounds it won 141/144 alternating pairs; all three retained losses
+occurred in round one, while the independent repeat won 72/72. Every cell
+median favored pair+triple by 19.242%–34.218%. This supports the general
+final-three route beyond the 21-operator `sp = 3` case but remains prepacked
+micro evidence only.
+
+Updated report blob: `a103f45ab261e478d956f17fecc37f3bf9dfa84d`;
+five-panel source blob: `8b8ef410a2756fa6d97fdf7aa37fbba2013c44f1`.
+All six raw logs are linked from the report. Exact Rust/full-table acceptance
+and all original-data/hardware/competitor gaps remain open.
