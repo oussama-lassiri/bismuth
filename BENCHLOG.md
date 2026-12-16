@@ -4617,6 +4617,61 @@ not the median, not grid12 and not paired with this openQCD run.
 Use CPU259's own controls for that decision. GPU jobs 23635894 and
 23635959 were still PENDING in the same snapshot.
 
+### Row 261 — PLEIADES CPU259: three direct comparisons and a separate placement test
+
+16 December 2026. CPU259 kit (source ccfaf30), 64 cores per job, 32
+generated inputs, three rounds on one generated 48×24³ field per case.
+The Em1 label matches κ=0.13270 only, not a physical ensemble. The four
+jobs finished 0:0 with CPU259 COMPLETE and zero fallbacks. Operator-supplied
+status and MEDIAN excerpts; all 29 medians recomputed from 87 timings,
+including paired ratios from the corresponding run numbers. No raw
+per-answer files here. Timings include method preparation; common loading,
+writing and the additional accuracy checks aren't scored.
+
+| Job / node | Case | Elapsed | Maximum reported error | Bismuth s | Best openQCD s | Paired time ratio | 10% less time, s |
+|---|---|---|---:|---:|---:|---:|---:|
+| 23636652 / wn21212 | Light | 37:10 | 9.944607e-11 | 74.294709 | deflated 38.479982 | 1.9307 | 34.631984 |
+| 23636653 / wn21250 | Em1 setting | 24:27 | 9.977488e-11 | 33.049256 | sap3 17.880596 | 1.8483 | 16.092537 |
+| 23636654 / wn21220 | Charm | 18:21 | 9.937241e-11 | 14.133060 | sap 6.725050 | 2.1052 | 6.052545 |
+
+Bismuth batch had its best median in each direct screen. Each ratio is
+the median of three per-round ratios, not the ratio of medians. No win.
+Grid12 was slower than batch at all three settings (94.7651, 52.8059,
+29.2829 s respectively). The direct screens did not include spread or
+four-team placement.
+
+| Method | Light (s) | Em1 setting (s) | Charm (s) |
+|---|---:|---:|---:|
+| Bismuth batch | 74.2947 | 33.0493 | 14.1331 |
+| Bismuth shared | 89.8015 | 37.7647 | 15.6013 |
+| Bismuth wide | 76.9319 | 33.8588 | 15.2075 |
+| Bismuth grid12 | 94.7651 | 52.8059 | 29.2829 |
+| openQCD sap | 39.9814 | 18.4964 | 6.7250 |
+| openQCD sap3 | 41.3050 | 17.8806 | 7.1245 |
+| openQCD deflated | 38.4800 | 29.7060 | 21.7211 |
+| openQCD deflated12 | 42.2960 | 24.7917 | 13.8825 |
+
+**Separate diagnostic**, 23636651, wn21250, 20:10, maximum error
+8.012473e-11. Light medians in seconds for the same number of inputs:
+
+| Variant | Run 0 | Run 1 | Run 2 | Median |
+|---|---:|---:|---:|---:|
+| shared | 86.614402 | 86.719519 | 74.367690 | 86.614402 |
+| shared-spread | 45.883620 | 47.858819 | 45.770677 | 45.883620 |
+| shared-four | 46.987941 | 46.835356 | 46.751462 | 46.835356 |
+| grid12 | 90.424693 | 89.375883 | 90.188737 | 90.188737 |
+| grid12-four | 54.058645 | 49.666733 | 49.859346 | 49.859346 |
+
+Distributed initialization cut the shared median by 47.0%, with savings
+in all three rounds. Shared-four was 45.9% lower than shared, with a
+narrower range than shared-spread and one round ahead of it. Four teams
+helped grid12 by 44.7%, but grid12-four lost to shared-four in every
+round. No proof of a specific memory mechanism or a gain for batch.
+45.88 s vs 38.48 s is not a paired comparison: different nodes and
+diagnostic settings. No CPU259 promotion or GPU inference. CPU259.csv
+and check.py under persistent coordinator scratch cpu261 contain the
+transcribed times and arithmetic checks.
+
 ## Killed hypotheses
 
 - Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.

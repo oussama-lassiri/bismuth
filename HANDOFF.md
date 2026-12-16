@@ -5,6 +5,27 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-16 · CPU259 complete, no cluster win
+
+BENCHLOG 261 supersedes the pending CPU259 status. Jobs 23636651–654
+completed. The strongest memory variant was not in the direct screens.
+Keep the default. Do not mix the placement job on wn21250 with the
+direct Light comparison on wn21212. Recheck the transcribed timings via
+`python3 ~/.t3/scratch/bismuth-coordinator/persistent/cpu261/check.py`.
+The last queue excerpt still showed GPU jobs 23635894/23635959 pending;
+neither is part of the four CPU logs.
+
+CPU261 is a **prepared, not submitted** Light comparison. RUN-ON-FUGG2.txt
+and STATUS-FUGG2.txt in that same scratch directory reuse the verified
+CPU259 installation on fugg2 in a private copy. One new job, three rounds,
+32 generated inputs, six Bismuth methods including grid12-spread and
+batch-four against the fastest prior Light control (openQCD deflated).
+Both programs write answers, both check them, extra checks outside timing.
+The underlying driver still prints CPU259 COMPLETE. Use cpu261-light.id;
+do not infer submission from the local rehearsal. The 16×8³ eight-core
+rehearsal passed 21 trials and 18 reverse checks (576 Bismuth answers);
+job submission was mocked. No change to production code or dispatch.
+
 ## 2026-12-16 · CPU256 complete; CPU259 submitted
 
 BENCHLOG 260 supersedes 258. Bismuth batch won within CPU256 but took
