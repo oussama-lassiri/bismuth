@@ -274,12 +274,32 @@ fn norm2_mrhs(a: &[MrhsHalf<f32, 8>], r_cnt: usize) -> Vec<f64> {
 }
 
 #[inline]
+fn mrhs_site_span(h: usize, nthr: usize, chunk: usize) -> usize {
+    let nthr = nthr.max(1);
+    if h == 0 || nthr == 1 { return h }
+    let (full, tail) = (h / chunk, h % chunk);
+    if full < nthr { return chunk.min(h).max(tail) }
+    let (waves, extra) = (full / nthr, full % nthr);
+    let full_span = (waves + usize::from(extra != 0)) * chunk;
+    if tail == 0 { full_span } else { full_span.max(waves * chunk + tail) }
+}
+
+#[inline]
 fn mrhs_site_chunk(h: usize, nthr: usize) -> usize {
     if h <= 256 || nthr <= 1 { return 256 }
-    // Keep SIMD-friendly 64-site granularity.  Rounding the ideal per-worker
-    // share to the nearest multiple avoids both fixed-128 over-fragmentation
-    // on large lattices and fixed-256 pool underfill on mid-sized lattices.
-    h.div_ceil(nthr).saturating_add(32).div_euclid(64).saturating_mul(64).clamp(128, 256)
+    // The pool claims equal-sized jobs dynamically.  Minimize its predicted
+    // critical path over SIMD-friendly candidates; on a tie, take the larger
+    // chunk to reduce atomic claims and dispatch overhead.
+    let mut best = 128usize;
+    let mut best_span = mrhs_site_span(h, nthr, best);
+    for chunk in [192usize, 256] {
+        let span = mrhs_site_span(h, nthr, chunk);
+        if span < best_span || (span == best_span && chunk > best) {
+            best = chunk;
+            best_span = span;
+        }
+    }
+    best
 }
 
 fn par_mrhs_sites<F: Fn(usize, usize) + Sync>(h: usize, f: F) {
@@ -593,9 +613,10 @@ fn mrhs_site_chunks_balance_six_way_work_without_small_case_regression() {
         (512, 128, 4),
         (768, 128, 6),
         (1024, 192, 6),
-        (1216, 192, 7),
+        (1216, 256, 5),
         (1536, 256, 6),
-        (2048, 256, 8),
+        (2048, 192, 11),
+        (4096, 256, 16),
     ] {
         let chunk = mrhs_site_chunk(h, 6);
         assert_eq!(chunk, expected_chunk, "half volume {h}");
@@ -604,6 +625,18 @@ fn mrhs_site_chunks_balance_six_way_work_without_small_case_regression() {
         assert!((128..=256).contains(&chunk));
     }
     assert_eq!(mrhs_site_chunk(4096, 1), 256);
+
+    for nthr in [2usize, 4, 6, 8, 24, 64] {
+        for h in 257usize..=4096 {
+            let chosen = mrhs_site_chunk(h, nthr);
+            let chosen_span = mrhs_site_span(h, nthr, chosen);
+            for candidate in [128usize, 192, 256] {
+                let span = mrhs_site_span(h, nthr, candidate);
+                assert!(chosen_span < span || (chosen_span == span && chosen >= candidate),
+                        "h={h} threads={nthr} chosen={chosen} candidate={candidate}");
+            }
+        }
+    }
 }
 
 /// Right-preconditioned FGMRES(m) on the even-odd Schur complement with FP64 MGS2 Gram.
