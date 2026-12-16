@@ -167,12 +167,16 @@ BLAS/LAPACK behavior unchanged. Compare time to the same verified answer.
 
 ### Matched-rival handoff and remaining blockers
 
-The owner's last scheduler check for build job 23635742 was PENDING
-(Resources). No duplicate submission. The actual work directory on fugg2 is
-`~/bi-rivals.iGFcScNE`. There is a local, self-contained packet under
-`~/.t3/scratch/bismuth-coordinator/persistent/pleiades-23635742/` outside
-the checkout. It contains source, checksums, two paste blocks with syntax and
-checksum rehearsals, an unsent timing request, and the CPU candidate archive.
+Job 23635742 failed (exit 1 after 10 s on wn21195) in openQCD before QUDA
+started. The compiler tail points to a warning in the OpenMPI header. A local
+reproduction with the same trailing enum comma failed under C89 and passed
+after marking only the MPI include directory as a system path. The full ms4
+build linked with -Werror retained. The corrected build and paired CPU scripts
+are in `~/.t3/scratch/bismuth-coordinator/persistent/pleiades-mpi-fix/`.
+On fugg2, retry 23635897 in `~/bi-rivals.iGFcScNE` passed the openQCD ms4
+executable check and reached QUDA configuration (Eigen, 36 s on wn21250).
+No QUDA build result yet. Separate Bismuth reuse job 23635894 was still
+queued. Do not resubmit either job.
 
 1. `status.txt` only reads scheduler status and log tails. After "openQCD ms4 built"
    run `paired-cpu.txt` on fugg2. This creates a separate copy of the solver
