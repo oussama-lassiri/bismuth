@@ -2020,3 +2020,26 @@ builds pass all #19 checks, output bytes and alternating `bench_openblas`
 full-table gates. Original matrices, matched oneMKL, physical thermal, genuine
 ensemble, openQCD/deflation, QUDA, GPU basis/projection, Arm/Hopper,
 distributed and full-configuration gaps remain open. No merge or Em1 claim.
+
+
+### 2026-12-16 — rejected 24x6 ABI and K-loop unroll
+
+[Exact controls and raw timings](em1/TRACE_24X6_REJECTED_20261216.md)
+extend PR #29's instruction-level gate without changing production. The trace
+scratch layout was verified as contiguous 240-double tiles. A reduced ABI that
+derived the later output pointers and a two-step K-loop unroll both matched the
+separate-pointer baseline bit for bit for every K from 1 through 512 and beta
+zero/one: 147,456 live outputs per alternative, plus untouched scratch gaps.
+
+Neither performance result passed. The derived-pointer ABI was 3.400% slower
+by median and won 4/10 alternating fresh-process pairs. The unroll changed sign
+across logical CPUs: median deltas -7.110%, +5.150% and -3.985%, with only
+4/8, 2/8 and 6/8 paired wins. Reject both and keep exact PR #29 head
+`ae836690be2ab4bdee3ec11f2db6b26718e6a99e` unchanged. The diagnostic
+source SHA-256 is
+`baae329155ad1b9268cf9ebede82e0b09541df49283fddca4bab27d2d7393370`.
+
+Resume with an exact Rust 1.100.1 build and integrated #19/output/table gate.
+The original seven blocks, reported oneMKL cell, physical thermal evidence,
+genuine ensemble, openQCD/deflation, QUDA, GPU traffic/projection, Arm/Hopper,
+distributed and full-configuration gaps remain open. No merge or Em1 claim.
