@@ -61,6 +61,13 @@ The table timing is intentionally not ranked: this old PR22/PR23 table path is
 not the current contraction candidate and the host lacks thermal telemetry.
 The useful result is exact output invariance across the Dirac-only change.
 
+## Fresh parent correctness replay
+
+The exact PR22 and PR23 binary sets were each re-executed after the timings.
+Both passed 84/84 checks: 67 library tests, four cancellation-torture tests,
+seven Dirac correctness tests and six solver correctness tests. This revalidates
+the two measured parent binaries only; it is not a PR27 test result.
+
 ## Decision and next experiment
 
 PR23 remains accepted only for its previously gated cells. The fresh data
