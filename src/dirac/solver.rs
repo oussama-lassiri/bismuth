@@ -197,10 +197,13 @@ pub fn solve_single_bicgstab(op: &DiracOp, b: &[Spinor], tol: f64, max_iters: us
 
 fn dot_mrhs(a: &[MrhsHalf<f32, 8>], b: &[MrhsHalf<f32, 8>], r_cnt: usize) -> Vec<C64> {
     let h = a[0].half;
-    let nthr = if h >= 256 { pool::threads() } else { 1 };
+    let chunk = 256usize;
+    // A one-chunk reduction has no parallel work to expose.  Running it on
+    // the caller avoids publishing a pool job whose other participants can
+    // only contend for an already-claimed chunk.
+    let nthr = if h > chunk { pool::threads() } else { 1 };
     let next = AtomicUsize::new(0);
     let acc = Mutex::new(vec![[0.0f64; 2]; r_cnt]);
-    let chunk = 256usize;
     pool::run(nthr, &|| {
         let mut loc = vec![[0.0f64; 2]; r_cnt];
         loop {
@@ -230,10 +233,10 @@ fn dot_mrhs(a: &[MrhsHalf<f32, 8>], b: &[MrhsHalf<f32, 8>], r_cnt: usize) -> Vec
 
 fn norm2_mrhs(a: &[MrhsHalf<f32, 8>], r_cnt: usize) -> Vec<f64> {
     let h = a[0].half;
-    let nthr = if h >= 256 { pool::threads() } else { 1 };
+    let chunk = 256usize;
+    let nthr = if h > chunk { pool::threads() } else { 1 };
     let next = AtomicUsize::new(0);
     let acc = Mutex::new(vec![0.0f64; r_cnt]);
-    let chunk = 256usize;
     pool::run(nthr, &|| {
         let mut loc = vec![0.0f64; r_cnt];
         loop {
@@ -258,9 +261,9 @@ fn norm2_mrhs(a: &[MrhsHalf<f32, 8>], r_cnt: usize) -> Vec<f64> {
 }
 
 fn par_mrhs_sites<F: Fn(usize, usize) + Sync>(h: usize, f: F) {
-    let nthr = if h >= 256 { pool::threads() } else { 1 };
-    let next = AtomicUsize::new(0);
     let chunk = 256usize;
+    let nthr = if h > chunk { pool::threads() } else { 1 };
+    let next = AtomicUsize::new(0);
     pool::run(nthr, &|| {
         loop {
             let s0 = next.fetch_add(chunk, Ordering::Relaxed);
