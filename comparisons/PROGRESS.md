@@ -1574,20 +1574,21 @@ The original seven blocks and all performance/hardware gates remain open.
 ## 16 December 2026 · Independent per-entry replay
 
 [Draft #26](https://github.com/oussama-lassiri/bismuth/pull/26) at
-`2ef7debeeb69177d925835079f4486c0c0de1030` is stacked on #25. Future BUW
-jobs retain the independent extended-precision table reference locally as
-`reference.npy`, record its SHA-256 in metadata and keep it beside the raw
-captures rather than inside the shareable return directory. The offline
-reviewer loads it with pickles disabled, validates its shape/type/finiteness
-and recomputes every absolute and relative error for every 441-entry table
-from each actual raw capture.
+`aca8f0222f8b1b70bb68245785c86770c8704dc2` is stacked on #25. Future BUW
+jobs retain the independent extended-precision table reference locally as a
+deterministic 36-digit `reference.csv`, record its SHA-256 in metadata and
+keep it beside the raw captures rather than inside the shareable return
+directory. The offline reviewer parses it as long doubles, validates its shape
+and finiteness and recomputes every absolute and relative error for every
+441-entry table from each actual raw capture.
 
 The exact pushed files pass all prior 23 mutation cases plus direct forged
 error-summary and forged-reference-digest checks (25 checks total). A forged
 entry fails with `error evidence mismatch`; a forged reference digest fails
-with `reference digest mismatch`. The staging replacement matches exactly
-once and the generated `run.py` passes Python syntax compilation. The timed
-Rust binary and cancellation arithmetic are unchanged.
+with `reference digest mismatch`. The 36-digit representation round-trips
+exactly to `np.clongdouble`. The staging replacement matches exactly once and
+the generated `run.py` passes Python syntax compilation. The timed Rust binary
+and cancellation arithmetic are unchanged.
 
 Old saved returns remain unresolved because they predate this reference and
 their archived bundles omit raw captures. This improves only future on-site
