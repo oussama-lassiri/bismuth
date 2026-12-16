@@ -3780,6 +3780,41 @@ tax, 25/25 zero spills. 2048³ f64/f32 GFLOP/s 83.82/173.60 (1T),
   1.977e−11. This clears the 5× boundary goal, not a 5× full solve. No claim of
   throttle-free operation: package reached 100 °C in some trials.
 
+**Row 232 — T1b trial, not merged.** `32e248e` on main, 2026-12-16, gate load
+9.01 / 11.13 / 9.35. `GATE PASS (loc=119/120)`, +55/−64, 25/25 zero spills;
+2048³ Bismuth f64/f32 86.37/174.40 (1T), 623.90/1744.92 (24 physical).
+Combined reduction and next-direction passes removed one work vector; four pool
+calls still remain beyond the operator, not two. This is not a new AVX2 kernel.
+No CUDA change. The timed diagnostic overlays this on row 231 and removes the
+now-absent s_v from the explicit drop. 81/81 tests, plus open-boundary mixtures of
+zero, exact identity and interior sources across 1, 2, 7, 8, 9, 16 and 17 lanes.
+
+* Charm first solve 971.95 → 938.90 ms/RHS, repeated 931.51 / 936.04 / 918.46,
+  median 990.51 → 931.51 (**1.06×**), max FP64 residual 1.901e−11, peak 10919 MiB.
+  Light screening run 4337.96 → 3870.84 ms/RHS (364 applications, 2.325e−11).
+  No 2× gain. First measured attempt at this hypothesis. Keep the candidate off
+  astra-interim; pivot to polynomial conditioning instead of accepting on gate alone.
+
+**Table replay controls, 2026-12-16.** Same main host and BUW v5 kit as row 230.
+24 physical CPUs, or one RTX 5080. Single 441-cell and six-table 2646-cell workloads
+are distinct. First call excluded from three warm samples. Local diagnostics, not
+throttle-free leaderboard data. Strict error here is the complex modulus of the
+difference divided by the modulus of that individual extended-precision reference
+cell. No absolute floor. Zero nonfinite values.
+
+* Main 4933.823 / 30331.462 ms; oneMKL outer 100.065 / 693.358 ms; archived
+  integrated candidate 68.907 / 424.227 ms. Each has one strict miss on the
+  batch, at table 4, entry 234. Worst relative errors 1.2522e−12, 2.5435e−12
+  and 1.5001e−12 respectively. The compensated kit control had zero failures
+  (433.843 / 3185.51 ms). RTX main medians over three rounds 94.876 /
+  577.436 ms; four batch misses, max 3.572e−12.
+* Independent re-evaluation of that cell, contracting (R D) F first in complex
+  extended precision, agreed with the original extended reference within
+  9.36e−16 relative. Main had 1.253e−12 error against that ordering too.
+  |trace| / (‖U‖F ‖W‖F) = 4.923e−7, smallest of 3087 cells; only two
+  ratios below 1e−6. Test high-accuracy recomputation of the underlying products,
+  not just resumming an already rounded dot.
+
 ## Killed hypotheses
 
 - Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.

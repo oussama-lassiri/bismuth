@@ -44,6 +44,8 @@ orthonormal sources, **not** measurements on an independent BUW physical ensembl
 - **T1a** (`9ee38ed`): passed the gate and boundary target. The solver now certifies
   the representable answer, including the case where a finite subnormal source is too
   small for its rounded solution to meet tolerance. See row 231.
+- **T1b** (`32e248e`): isolated trial only. Passed its gate but not the speed
+  requirement. See row 232; do not base T2 on this candidate.
 
 ### Section 8: experiments and constraints for the next tickets
 
@@ -94,6 +96,18 @@ orthonormal sources, **not** measurements on an independent BUW physical ensembl
   Hermiticity. All seven had 0/14 exactly Hermitian or anti-Hermitian blocks. The single
   reverse differs from gamma5 F† gamma5 at all 640000 entries (max 1.742e-14);
   the six batch reverses match by construction. Do not zero an imaginary part on tolerance.
+- **Recycling control.** The span of the first 16/32/64 projected columns at t=24
+  from t=16 captures 58.2/73.3/84.9% of the squared norm of the next 16 columns
+  for light, vs 9.7/21.4/35.2% for charm. This is a reduced-space diagnostic,
+  not a speedup or a Ritz-vector calculation. Rechecked gamma5 directly from the
+  two 800-column files per mass: light self blocks 4.506e−12 and 4.614e−12,
+  cross block 2.335e−9; charm 1.080e−12, 1.070e−12 and 1.045e−8. The weak
+  cross blocks already miss 1e−10 on their own scale. Always state which norm
+  and which pair; do not normalize the cross-block test to a self block.
+  Archived light runs reported 173.096 and 173.491 ms/RHS with max residuals
+  1.956e−11 and 1.983e−11, peak device usage 12585 MiB. Two local full-slice
+  attempts began with an idle GPU but a separate process took about 10 GiB
+  during host basis setup; both stopped at workspace allocation (CUDA -2).
 
 ---
 
