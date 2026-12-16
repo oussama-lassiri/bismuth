@@ -126,6 +126,12 @@ both pairs, and one four-CPU pair is below 3%. Absolute scaling on this shared
 host is also non-monotonic, so these holdouts are rejection evidence rather
 than a thread-scaling score.
 
+At this same half volume, exact PR27 source blob
+`af099c47ae03e2726fa5c3d82ba7796fdd509f40` predicts a 256-site chunk for
+one and two workers and a 128-site chunk for four and six. That policy directly
+targets the newly exposed budget dependence, but it remains an uncompiled
+scheduler hypothesis rather than measured evidence.
+
 ## Decision and next experiment
 
 PR23 remains accepted only for its previously gated cells. The fresh data
