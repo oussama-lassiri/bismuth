@@ -5,6 +5,41 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-16 · CPU replay passed, restart change measured locally
+
+BENCHLOG 251–254. Use **23636121**, not the earlier one-sample CPU number.
+On PLEIADES, the updated solver still took 6.882×/6.048× as long as
+openQCD for charm/light. Targets at 10% below that opponent are now
+190.8/1053 ms per verified input. The open time fix (3a9f2d4) was not
+responsible for this gap. The later CPU restart change (499f3e3) was
+**not** in 23636121; do not apply desktop savings to the cluster.
+
+Evidence and runnable CPU kit:
+`~/.t3/scratch/bismuth-coordinator/persistent/cpu-exec-251/` →
+`REPORT.md`, `LOCAL.md`, `pleiades-cpu251.tar.gz`, `RUN-WINDOWS.txt`.
+SHA-256 of archive:
+`3fa342e4d924fc24a85e9fdea7bd28e229d65feaea17fe6c9b890edb21414857`.
+The PowerShell transfer and submission were tested with local substitutes.
+The comparison ran end to end using a smaller local CPU allocation.
+No remote submission by the coordinator. No direct network route to
+PLEIADES. In `~/bi-rivals.iGFcScNE`, look for `cpu-251-{charm,light,pilot}.id`
+before considering any submission. The kit never repeats 23636121. Do
+not resubmit or change A100 jobs 23635894 or 23635959.
+
+- Compare “prior” against “all” to isolate the new change. “two” uses
+  disjoint socket-bound processes; “fixed” assigns stable inner site
+  ranges. Use the clean three-round measurements and include setup for
+  deflated openQCD. Do not rank the instrumented run. Any failure means
+  missing evidence, not a speed result.
+- Experimental patch solver, four-spin sharing, saved directions and
+  batched coarse work are in the kit only. None is a confirmed overall
+  win. No new library dependency or default dispatch. Pilot memory
+  mattered: up to 21 GiB for eight inputs locally.
+- If the cluster screen is favorable, test separate fields and nodes as
+  specified in CPU_OPENQCD_PLAN.md before changing policy. The local
+  800-input charm result is encouraging, not evidence for light, for
+  the group's production configuration, or for QUDA.
+
 ## 2026-12-16 · CPU plan after the matched loss
 
 Research, not a merge. Detailed plan and reproducer logs under

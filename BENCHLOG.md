@@ -4301,6 +4301,114 @@ PASS 47/120; 102 tests, 25 kernels with zero spills. Load at benchmark
 start 2.46/1.34/1.44. 2048³ f64/f32 Bismuth GFLOP/s 83.55/172.12 (1T),
 804.96/1784.97 (24 physical). Correctness ticket, not a speed claim.
 
+### Row 252 — PLEIADES replay 23636121, before the restart change
+
+16 December 2026. User-supplied log excerpt: COMPLETED 0:0 in 29:14 on
+wn21250, CPU REPLAY PASS. Directory `~/bi-rivals.iGFcScNE/gap.UZP57QDm`.
+No A100 timing. Same generated field and 16 saved inputs per mass as row
+249, alternating original vs updated build order for three rounds. The
+updated build is d10eafb with the two Dirac files from 2ab8a44. The open
+time fix in row 251 does not apply to this periodic-gauge comparison.
+
+| Clean median seconds/input | openQCD SAP | d10eafb | Updated | Updated/openQCD | 90% of openQCD |
+|---|---:|---:|---:|---:|---:|
+| Charm | 0.212 | 2.125340 | 1.459058 | 6.882× | 0.1908 |
+| Light | 1.170 | 8.009934 | 7.076687 | 6.048× | 1.0530 |
+
+31.35% and 11.65% less time respectively than the older build. Equal
+weights: ratio of summed medians 7.334× → 6.176×; not the production
+mix or the median of paired ratios. The earlier 7.49× was a single sample.
+Individual clean times and load not in the excerpt.
+
+Separate instrumented runs, **ms/input**, not part of those medians:
+
+| Updated | Prepare | Outer + packing | Operator | Dots/norms | Updates | Finish + check | Total |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Charm | 31.55 | 446.41 | 524.90 | 185.88 | 296.70 | 67.13 | 1552.59 |
+| Light | 32.99 | 372.28 | 3337.53 | 1338.41 | 2070.26 | 71.50 | 7223.22 |
+
+Totals include <0.3 ms/input of other inner work. Preparation plus finish
+fell from 769.04 to 98.68 ms (charm) and 766.37 to 104.49 ms (light).
+The measured work outside the inner loop alone takes 545.09 ms for charm,
+more than twice the entire SAP solve. Light needs both less operator work
+and fewer full-field passes. Inactive sample counts 37/848 and 598/6144
+are not recoverable percentages. Stage sums agree with profile totals
+within 5 microseconds per batch. Do not mix profile times with clean rows.
+
+### Row 253 — CPU restart and residual packing, 499f3e3
+
+16 December 2026, `src/dirac/solver.rs` only. +71/−48, 119 changed,
++23 net. Skip the first application to the zero initial guess, subtract
+directly when reading the FP64 result, and parallelize checks and
+conversion to and from the eight-lane working buffers. Unchanged final
+full-equation check, tolerance and public interface. No new unsafe.
+Changed-line format check passed. Locked gate PASS (1641 cumulative
+vs main, 1522 before the ticket); six frozen files unchanged, 110 tests
+and 25 spill-free kernels. Offline core suite 89 passed. Repeat gate
+after measurements to exclude contention: load 5.79/9.20/9.49 at benchmark
+start, 2048³ f64/f32 85.97/174.74 GFLOP/s at 1T and 835.71/1777.21 at 24 cores. The
+first gate overlapped another local run; excluded from performance claims.
+
+- Same one-core solutions byte-for-byte across 36 cases (57,507,840
+  bytes); four-core checks passed as well. Two boundary types, two masses,
+  1/3/4/7/8/9/11/16/19 inputs including zero and mixed magnitudes. Also
+  checked NaN rejection and insufficient budget.
+- Local i9-14900KF Rust 1.88 bench_openblas, generated 16×8³, CPUs 24–31,
+  load 14.42/12.69/10.28, 16 inputs, three alternating rounds. Median
+  ms/input 17.079 → 14.024 charm and 84.944 → 82.872 light. Small
+  controls, not PLEIADES. A separate 48×24³ charm profile on CPUs
+  16–23 showed outer + packing 9.975 → 3.639 s per batch. Instrumented
+  times are not clean solve times.
+- Full-grid charm, same 16 inputs on CPUs 16–23, fresh processes
+  (load 8.60/10.73/9.97). One additional pair outside the gate:
+  2.0170 → 1.6072 s per input, 20.3% less time. 1.453e-11 worst full residual.
+  No new large-grid light or EPYC speed claim; require the paired replay.
+
+### Row 254 — CPU approach screen; local only, no promotion of research code
+
+16 December 2026. Rust 1.88 -O and openQCD 2.4.3/MPICH; i9-14900KF,
+separate bench_openblas driver and disposable builds of 1b4a7a1.
+Results and reproducer under
+`~/.t3/scratch/bismuth-coordinator/persistent/cpu-exec-251/`.
+These tests precede row 253's restart change. Different loads, some
+overlap with work on other cores. No local time is a cluster estimate.
+Every accepted answer checked against the original full FP64 equation
+at 1e-10. No frozen changes or new run-time dependencies.
+
+- Full 48×24³, 16 inputs, CPUs 16–23, one sample per setting:
+  SAP 1.555/9.592 s per charm/light input; single Bismuth team
+  2.281/10.859, two simultaneous teams 1.821/9.812. Two teams solve
+  disjoint halves and report the slower team's solve divided by 16,
+  not total CPU time. Not a two-socket host. Deflated openQCD light:
+  91.971 s setup + 6.679 s/input, so 198.83 s vs SAP's 153.48 s for 16.
+  Estimated break-even 32 inputs on that test.
+- First eight inputs only, same cores: Bismuth 2.433/11.026 s per input.
+  Flexible patch pilot including setup: 6×6×4×4 1.919/10.691,
+  4⁴ 2.095/10.139. Best sampled charm/light reductions 21.2%/8.0%,
+  but 9.6/21.0 GiB peak vs 6.86 GiB. Not a matched victory over SAP.
+  Small random-input 12-setting sweep per mass rejected three light
+  settings at 128 steps. Smaller two/four-input trials underfill the
+  eight-lane implementation; not separate site-vectorized kernels.
+- 16×8³, four spins of the first 200 spatial Laplacian modes of a generated
+  field. Three rotating rounds on CPUs 24–31 (initial load 11.60/12.79/8.55).
+  For 800 charm inputs: SAP 14.631 s, one team 17.870 s, two teams 12.456 s
+  (paired time ratios 0.846/0.954/0.851). For 64 light: deflated SAP
+  including setup 4.769 s, one team 7.058 s, two teams 6.349 s
+  (1.512/1.299/1.299). These are medians, excluding file work and extra
+  independent validation. No held-out claim. The first team split beat
+  the rival in this small charm screen only.
+- Other small tests: genuine four-way sharing on four related light inputs
+  took 1.42 s vs 1.53 for independent patch solves, but existing batching
+  took 0.61. On 16 related light inputs, adaptive coarse correction
+  took 5.39/6.69 s with 2⁴/4⁴ blocks vs 3.52 for the corresponding patch
+  baseline. Saving two directions did not reduce steps across 800 inputs.
+  A separate fused-reduction trial on CPUs 0,2,…,14 was flat on charm
+  and slower on light (57.81 → 60.49 ms/input). No default changes.
+- The cluster pilot reuses storage across restarts and reports face time
+  separately; the small-grid final build passed 69 tests and four additional
+  solver checks. Its large-grid performance is unknown. The archived
+  prototype, not this revision, produced the local pilot times above.
+
 ## Killed hypotheses
 
 - Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.
