@@ -5,6 +5,16 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-16 · CPU256 complete; CPU259 submitted
+
+BENCHLOG 260 supersedes 258. Bismuth batch won within CPU256 but took
+roughly twice openQCD's time for both masses. No resubmission needed.
+CPU259 jobs 23636651–654 are already submitted. Check with
+`bash /beegfs/<user>/cpu259.0tJppGPX/cpu259/status.sh` on fugg2.
+The placement test does not combine grid12 with shared-spread.
+Wait for complete paired results before changing defaults. GPU jobs
+23635894 and 23635959 were still queued at the last update.
+
 ## 2026-12-16 · CPU259 is a candidate; do not replace the default solver
 
 Source ccfaf30, branch rsi-cpu-two-grid-259. BENCHLOG rows 256–259.

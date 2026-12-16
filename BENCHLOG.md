@@ -4583,6 +4583,40 @@ method-specific setup + verified solving, not just iteration counts.
   python3 -B evaluate.py. Raw runs, exact settings and caveats in
   RESULTS.md, comparisons.csv, gate.log, and the validation archive.
 
+### Row 260 — Final PLEIADES CPU256 results, superseding the partial row 258
+
+16 December 2026. CPU256, **not CPU259**. Jobs 23636566 (Light, 22:54)
+and 23636567 (Charm, 07:33) on wn21250, both COMPLETED 0:0 with CPU256
+COMPLETE. Operator-supplied logs. Seconds per 32 generated inputs, including
+method-specific preparation. The first three methods are Bismuth; SAP and
+deflated are openQCD. Methods rotated between rounds. Not process wall time.
+
+| Case | Method | Run 0 | Run 1 | Run 2 | Median |
+|---|---|---:|---:|---:|---:|
+| Light | batch | 74.198019 | 75.738667 | 79.338456 | 75.738667 |
+| Light | shared4 | 90.049034 | 88.625169 | 81.425331 | 88.625169 |
+| Light | learn4 | 63.515785 | 86.338568 | 76.488254 | 76.488254 |
+| Light | sap | 40.105706432 | 40.018444736 | 39.976500896 | 40.018444736 |
+| Light | deflated | 38.939386906 | 38.697243338 | 40.16513091 | 38.939386906 |
+| Charm | batch | 14.116442 | 14.025721 | 14.155646 | 14.116442 |
+| Charm | shared4 | 15.282524 | 15.237535 | 13.569851 | 15.237535 |
+| Charm | learn4 | 16.027022 | 16.155787 | 16.488282 | 16.155787 |
+| Charm | sap | 6.715465696 | 6.710942912 | 6.754624256 | 6.715465696 |
+
+Recomputed all nine medians and all nine openQCD totals (32 times solve
+seconds per input plus setup). Light deflation setup alone cost 10.352123,
+10.297004 and 10.353911 s. Worst reported openQCD error 9.937241e-11.
+Bismuth's runner checks each team before scoring; this excerpt lacks the
+complete team records, so no aggregate error, memory or fallback claim.
+
+Batch had the best Bismuth median in both cases. Its time divided by the
+best openQCD median was 1.945 on Light and 2.102 on Charm. The 10%-less
+time targets against these older results are 35.0454 and 6.0439 s.
+CPU259's 45.883620 s shared-spread observation was one diagnostic run,
+not the median, not grid12 and not paired with this openQCD run.
+Use CPU259's own controls for that decision. GPU jobs 23635894 and
+23635959 were still PENDING in the same snapshot.
+
 ## Killed hypotheses
 
 - Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.
