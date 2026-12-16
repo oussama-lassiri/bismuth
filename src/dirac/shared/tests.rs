@@ -1,0 +1,186 @@
+use super::*;
+use crate::dirac::{solver::true_rel_residual, BoundaryCond, GaugeField};
+
+#[test]
+fn patch_image_matches_direct() {
+    if !has_avx2_fma() {
+        return;
+    }
+    let gf = GaugeField::thermalized(Lattice::new([12, 8, 4, 4]), 5.8, 2, 123);
+    for bc in [BoundaryCond::AntiPeriodic, BoundaryCond::Open] {
+        let op = DiracOp::new_with_bc(&gf, 0.15, 1.769, bc);
+        for shape in [[4; 4], [6, 4, 4, 4]] {
+            let mut p = Patches::new(&op, shape);
+            let mut r = vec![ZERO; gf.lat.vol];
+            for (i, u) in r.iter_mut().flatten().flatten().enumerate() {
+                *u = ((i * 1037 + 7) % 131) as f32 / 64. - 1.;
+            }
+            let mut z = vec![ZERO; r.len()];
+            let mut image = z.clone();
+            for cycles in [1, 3] {
+                p.apply(&r, &mut z, &mut image, cycles, 4, None);
+                for l in [0, 3, 7] {
+                    let mut x = vec![[[[0.; 2]; 3]; 4]; gf.lat.vol];
+                    let mut y = x.clone();
+                    for (i, &id) in p.ids.iter().enumerate() {
+                        for (v, row) in x[id].iter_mut().flatten().flatten().zip(&z[i]) {
+                            *v = row[l] as f64;
+                        }
+                    }
+                    op.apply_full(&x, &mut y);
+                    let mut err = 0.;
+                    let mut den = 0.;
+                    for (i, &id) in p.ids.iter().enumerate() {
+                        for (v, row) in y[id].iter().flatten().flatten().zip(&image[i]) {
+                            err += (v - row[l] as f64).powi(2);
+                            den += v * v;
+                        }
+                    }
+                    assert!((err / den).sqrt() < 2e-6, "{}", (err / den).sqrt());
+                }
+            }
+        }
+    }
+}
+
+fn check(op: &DiracOp, b: &[Vec<crate::dirac::op::Spinor>], solver: &mut Solver<'_>) -> Report {
+    let (x, info) = solver.solve(b, 1e-10);
+    assert!(info.converged, "{info:?}");
+    assert_eq!(x.len(), b.len());
+    for (answer, input) in x.iter().zip(b) {
+        assert!(true_rel_residual(op, answer, input) <= 1e-10);
+    }
+    info
+}
+
+#[test]
+fn response_projection_combines_distinct_spins() {
+    if !has_avx2_fma() {
+        return;
+    }
+    let gf = GaugeField::thermalized(Lattice::new([8, 4, 4, 4]), 5.8, 3, 121);
+    for mass in [0.15, -0.33] {
+        let op = DiracOp::new(&gf, mass, 1.769);
+        let mut engine = Solver::new(&op, Config::default());
+        let mut b = vec![vec![[[[0.; 2]; 3]; 4]; gf.lat.vol]; 8];
+        for (i, u) in b.iter_mut().enumerate() {
+            u[20 + i / 4][i % 4][1][0] = 1.;
+        }
+        let cold = check(&op, &b, &mut engine);
+        assert_eq!(cold.history_checked, 0);
+        assert!(!cold.fallback);
+        // No incoming column equals a retained one: a real contribution
+        // from one lane plus an imaginary contribution from a different one.
+        for (i, u) in b.iter_mut().enumerate() {
+            u[20 + i / 4][(i + 1) % 4][1][1] = 0.5;
+        }
+        let warm = check(&op, &b[..7], &mut engine);
+        assert!(warm.history_used > 0 && !warm.fallback, "{warm:?}");
+        engine.reset();
+        let cleared = check(&op, &b[..7], &mut engine);
+        assert_eq!(cleared.history_checked, 0);
+        assert!(warm.steps < cleared.steps, "{warm:?} vs {cleared:?}");
+    }
+}
+
+#[test]
+fn dependent_partial_and_invalid() {
+    let gf = GaugeField::thermalized(Lattice::new([8, 4, 4, 4]), 5.8, 2, 123);
+    for bc in [BoundaryCond::AntiPeriodic, BoundaryCond::Open] {
+        let op = DiracOp::new_with_bc(&gf, 0.15, 1.769, bc);
+        let mut engine = Solver::new(&op, Config::default());
+        let mut b = vec![vec![[[[0.; 2]; 3]; 4]; gf.lat.vol]; 8];
+        for (j, a) in [0., 1., 1., 1., 1e150, 1e-180, 0., 1.]
+            .into_iter()
+            .enumerate()
+        {
+            b[j][40][1][2][0] = a;
+        }
+        b[3][44][1][0][1] = 1e-8;
+        b[7][33][2][0][1] = 1.;
+        for n in [0, 1, 3, 5, 8, 2] {
+            check(&op, &b[..n], &mut engine);
+        }
+        for tol in [-1., 0., f64::NAN, f64::INFINITY] {
+            assert!(!engine.solve(&b, tol).1.converged);
+        }
+        b[1][10][0][0][0] = f64::NAN;
+        assert!(!engine.solve(&b, 1e-10).1.converged);
+        b[1][10][0][0][0] = 0.;
+        let cleared = check(&op, &b, &mut engine);
+        assert_eq!(cleared.history_checked, 0);
+    }
+}
+
+#[test]
+fn unsupported_shape_and_exhausted_trial_use_checked_fallback() {
+    let gf = GaugeField::thermalized(Lattice::new([8, 4, 4, 4]), 5.8, 2, 148);
+    let op = DiracOp::new(&gf, 0.15, 1.769);
+    let mut b = vec![vec![[[[0.; 2]; 3]; 4]; gf.lat.vol]; 2];
+    b[0][13][3][0][1] = 1.;
+    for shape in [[6; 4], [0; 4], [4; 4]] {
+        let cfg = Config {
+            shape,
+            max_steps: 1,
+            cycles: 1,
+            local_iters: 1,
+            ..Config::default()
+        };
+        let mut engine = Solver::new(&op, cfg);
+        let report = check(&op, &b, &mut engine);
+        assert!(report.fallback && report.fallback_matvecs > 0);
+        assert_eq!(check(&op, &b, &mut engine).history_checked, 0);
+    }
+}
+
+#[test]
+fn streamed_answers_keep_spin_major_columns_and_abort_on_failure() {
+    use crate::dirac::distill::{build_perambulator_slice, DistillationBasis};
+    use crate::dirac::solver::solve_mrhs_bicgstab;
+    let gf = GaugeField::thermalized(Lattice::new([8, 4, 4, 4]), 5.8, 3, 736);
+    let op = DiracOp::new(&gf, 0.15, 1.769);
+    let mut engine = Solver::new(&op, Config::default());
+    // An odd number of spatial vectors leaves one group in the last tile.
+    let mut basis = DistillationBasis::random_orthonormal(&gf.lat, 3, 110);
+    for t in [2, 5] {
+        let expected = build_perambulator_slice(&op, &basis, t, 8, |b| {
+            let (x, info) = solve_mrhs_bicgstab(&op, b, 1e-11, 1500);
+            assert!(info.converged);
+            x
+        });
+        let result = engine.perambulator_slice(&basis, t, 1e-10).unwrap();
+        assert_eq!(result.len(), expected.len());
+        for (u, v) in result.iter().zip(&expected) {
+            assert_eq!(u.len(), v.len());
+            for (&a, &b) in u.iter().flatten().zip(v.iter().flatten()) {
+                assert!((a - b).abs() < 1e-9, "{a} vs {b}");
+            }
+        }
+    }
+    basis.vecs[5].last_mut().unwrap()[0] = f64::NAN;
+    assert!(engine.perambulator_slice(&basis, 5, 1e-10).is_err());
+}
+
+#[test]
+fn multiple_tiles_commit_only_verified_outputs() {
+    let gf = GaugeField::thermalized(Lattice::new([8, 4, 4, 4]), 5.8, 2, 1024);
+    let op = DiracOp::new(&gf, 0.15, 1.769);
+    let mut engine = Solver::new(&op, Config::default());
+    let mut b = vec![vec![[[[0.; 2]; 3]; 4]; gf.lat.vol]; 17];
+    for (j, src) in b.iter_mut().enumerate() {
+        src[50 + j % 8][j % 4][0][0] = 1.;
+    }
+    let report = check(&op, &b, &mut engine);
+    if has_avx2_fma() {
+        assert!(report.history_used > 0);
+    }
+    b[16][50][0][0][0] = f64::INFINITY;
+    let (x, failed) = engine.solve(&b, 1e-10);
+    assert!(!failed.converged && x.is_empty());
+    assert_eq!(check(&op, &b[..1], &mut engine).history_checked, 0);
+    b[16].clear();
+    assert!(!engine.solve(&b, 1e-10).1.converged);
+    b[0][50][0][0][0] = f64::from_bits(1);
+    let (x, tiny) = engine.solve(&b[..1], 1e-10);
+    assert!(!tiny.converged && x.is_empty() && tiny.worst > 1e-10);
+}

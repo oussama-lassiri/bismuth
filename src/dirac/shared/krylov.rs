@@ -1,0 +1,389 @@
+use super::history::Direction;
+use super::vector::norm;
+use super::*;
+use crate::dirac::solver::{solve_mrhs_bicgstab, true_rel_residual};
+use std::collections::VecDeque;
+use std::time::Instant;
+
+#[derive(Clone, Copy, Debug)]
+pub struct Config {
+    /// Local dimensions in [t, x, y, z] order. Non-tiling shapes fall back.
+    pub shape: [usize; 4],
+    /// Upper bound on alternating region sweeps for one correction.
+    pub cycles: usize,
+    pub local_iters: usize,
+    /// Jointly minimize error in each group of four adjacent inputs.
+    pub shared: bool,
+    /// Project onto the previous verified tile and its late direction.
+    pub recycle: bool,
+    /// Trial budget per tile. The fallback has its own 1500-apply limit.
+    pub max_steps: usize,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            shape: [4; 4],
+            cycles: 12,
+            local_iters: 3,
+            shared: true,
+            recycle: true,
+            max_steps: 128,
+        }
+    }
+}
+
+#[derive(Default, Debug)]
+pub struct Report {
+    pub steps: usize,
+    pub sweeps: usize,
+    pub restarts: usize,
+    pub history_checked: usize,
+    pub history_used: usize,
+    pub fallback: bool,
+    pub fallback_matvecs: usize,
+    pub local_s: f64,
+    pub projection_s: f64,
+    pub worst: f64,
+    pub converged: bool,
+}
+
+/// Reuse geometry and bounded history only for this exact operator.
+/// Each tile contains one or two groups of up to four related sources.
+pub struct Solver<'a> {
+    op: &'a DiracOp,
+    patches: Option<Patches<'a>>,
+    cfg: Config,
+    responses: Option<Direction>,
+    slow: Option<Direction>,
+}
+
+fn peak(b: &[Spinor]) -> f64 {
+    let mut m = f64::MIN_POSITIVE;
+    for &v in b.iter().flatten().flatten().flatten() {
+        if !v.is_finite() {
+            return f64::NAN;
+        }
+        m = m.max(v.abs());
+    }
+    m
+}
+
+fn verify(op: &DiracOp, x: &[Vec<Spinor>], b: &[Vec<Spinor>]) -> f64 {
+    let mut errors = vec![0.; b.len()];
+    parallel(errors.iter_mut().enumerate(), |(j, v)| {
+        *v = true_rel_residual(op, &x[j], &b[j]);
+    });
+    if errors.iter().all(|v| v.is_finite()) {
+        errors.into_iter().fold(0., f64::max)
+    } else {
+        f64::INFINITY
+    }
+}
+
+impl<'a> Solver<'a> {
+    pub fn new(op: &'a DiracOp, cfg: Config) -> Self {
+        let fits = cfg
+            .shape
+            .iter()
+            .zip(op.lat.dims)
+            .all(|(&s, d)| s >= 2 && s % 2 == 0 && d % s == 0);
+        let eligible =
+            fits && has_avx2_fma() && cfg.cycles > 0 && cfg.local_iters > 0 && cfg.max_steps > 0;
+        Self {
+            op,
+            cfg,
+            patches: eligible.then(|| Patches::new(op, cfg.shape)),
+            responses: None,
+            slow: None,
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.responses = None;
+        self.slow = None;
+    }
+
+    /// Solve in tiles of eight. For long streams pass consecutive tiles
+    /// separately to avoid storing every returned answer at once.
+    /// Check `converged` before using the result. A failed trial retries
+    /// from zero; a failed fallback or malformed input returns no answers.
+    pub fn solve(&mut self, b: &[Vec<Spinor>], tol: f64) -> (Vec<Vec<Spinor>>, Report) {
+        if !tol.is_finite() || tol <= 0. || b.iter().any(|u| u.len() != self.op.lat.vol) {
+            self.reset();
+            return (Vec::new(), Report::failed());
+        }
+        let mut results = Vec::with_capacity(b.len());
+        let mut total = Report {
+            converged: true,
+            ..Report::default()
+        };
+        for tile in b.chunks(8) {
+            let (x, info) = self.solve_tile(tile, tol);
+            total.steps += info.steps;
+            total.sweeps += info.sweeps;
+            total.restarts += info.restarts;
+            total.history_checked += info.history_checked;
+            total.history_used += info.history_used;
+            total.fallback |= info.fallback;
+            total.fallback_matvecs += info.fallback_matvecs;
+            total.local_s += info.local_s;
+            total.projection_s += info.projection_s;
+            total.worst = total.worst.max(info.worst);
+            if !info.converged {
+                total.converged = false;
+                return (Vec::new(), total);
+            }
+            results.extend(x);
+        }
+        (results, total)
+    }
+
+    fn solve_tile(&mut self, b: &[Vec<Spinor>], tol: f64) -> (Vec<Vec<Spinor>>, Report) {
+        let n = self.op.lat.vol;
+        let mut info = Report::default();
+        let mut scales = vec![0.; b.len()];
+        parallel(scales.iter_mut().enumerate(), |(j, s)| *s = peak(&b[j]));
+        if scales.iter().any(|v| !v.is_finite()) {
+            self.reset();
+            return (Vec::new(), Report::failed());
+        }
+        if let Some(patches) = &mut self.patches {
+            let (x, norms, last) = iterate(
+                patches,
+                b,
+                tol,
+                &scales,
+                self.cfg,
+                [&self.responses, &self.slow],
+                &mut info,
+            );
+            info.worst = verify(self.op, &x, b);
+            if info.worst <= tol {
+                info.converged = true;
+                if self.cfg.recycle && norms.iter().any(|&v| v > 0.) {
+                    let responses = self.responses.get_or_insert_with(|| Direction::new(n));
+                    if !responses.learn(&patches.ids, b, &x, &scales, &norms) {
+                        self.responses = None;
+                    }
+                    self.slow = last;
+                }
+                return (x, info);
+            }
+        }
+        self.reset();
+        info.fallback = true;
+        let (x, stats) = solve_mrhs_bicgstab(self.op, b, tol, 1500);
+        info.fallback_matvecs = stats.inner_matvecs;
+        info.worst = verify(self.op, &x, b);
+        info.converged = stats.converged && info.worst <= tol;
+        (x, info)
+    }
+}
+
+impl Report {
+    fn failed() -> Self {
+        Self {
+            worst: f64::INFINITY,
+            ..Self::default()
+        }
+    }
+}
+
+// Recompute the full defect in f64 after each short inner solve.
+// Only two preceding directions survive within each restart, so both
+// storage and work per step stay bounded independent of iteration count.
+fn iterate(
+    patches: &mut Patches<'_>,
+    b: &[Vec<Spinor>],
+    tol: f64,
+    scales: &[f64],
+    cfg: Config,
+    saved: [&Option<Direction>; 2],
+    info: &mut Report,
+) -> (Vec<Vec<Spinor>>, Vec<f64>, Option<Direction>) {
+    let n = patches.ids.len();
+    let op = patches.op;
+    let mut x = vec![vec![[[[0.; 2]; 3]; 4]; n]; b.len()];
+    let mut defects = x.clone();
+    let mut norms = vec![0.; b.len()];
+    let mut sizes = norms.clone();
+    let mut r = vec![ZERO; n];
+    let mut delta = vec![ZERO; n];
+    let mut basis = VecDeque::<Direction>::new();
+    let mut spare = Vec::new();
+    let mut last = None;
+    for restart in 0..12 {
+        let parts = defects.iter_mut().zip(&mut sizes).zip(&mut norms);
+        parallel(parts.enumerate(), |(j, ((defect, size), bn))| {
+            if restart != 0 {
+                op.apply_full(&x[j], defect);
+            }
+            let mut err = 0.;
+            for (dst, &src) in defect
+                .iter_mut()
+                .flatten()
+                .flatten()
+                .flatten()
+                .zip(b[j].iter().flatten().flatten().flatten())
+            {
+                *dst = src / scales[j] - *dst;
+                err += *dst * *dst;
+            }
+            *size = err.sqrt();
+            if restart == 0 {
+                *bn = *size;
+            }
+            if *size <= 0.9 * tol * *bn {
+                *size = 0.;
+            }
+        });
+        if sizes.iter().any(|v| !v.is_finite())
+            || sizes.iter().all(|&s| s == 0.)
+            || info.steps >= cfg.max_steps
+        {
+            break;
+        }
+        info.restarts += 1;
+        let ids = &patches.ids;
+        parallel(
+            r.chunks_mut(128).zip(delta.chunks_mut(128)).enumerate(),
+            |(i, (part, d))| {
+                d.fill(ZERO);
+                for (site, &id) in part.iter_mut().zip(&ids[i * 128..]) {
+                    *site = ZERO;
+                    for l in 0..b.len() {
+                        if sizes[l] == 0. {
+                            continue;
+                        }
+                        for (row, &v) in site
+                            .iter_mut()
+                            .zip(defects[l][id].iter().flatten().flatten())
+                        {
+                            row[l] = (v / sizes[l]) as f32;
+                        }
+                    }
+                }
+            },
+        );
+        let done = |rho: [f64; 8]| {
+            (0..b.len()).all(|j| {
+                sizes[j] == 0. || rho[j] < 2e-5 || rho[j] * sizes[j] < tol * 0.6 * norms[j]
+            })
+        };
+        let start = Instant::now();
+        let mut predicted = false;
+        for old in saved.into_iter().flatten() {
+            info.history_checked += 1;
+            if old.project(&mut r, &mut delta, true, false, true) {
+                info.history_used += 1;
+                predicted = true;
+            }
+        }
+        let mut ready = predicted && done(norm(&r));
+        let goal = std::array::from_fn(|l| {
+            if l >= sizes.len() || sizes[l] == 0. {
+                0.
+            } else {
+                (tol * 0.5 * norms[l] / sizes[l]).max(1.7e-5)
+            }
+        });
+        info.projection_s += start.elapsed().as_secs_f64();
+        for _ in 0..16 {
+            if ready || info.steps >= cfg.max_steps {
+                break;
+            }
+            let clock = Instant::now();
+            let mut w = spare.pop().unwrap_or_else(|| Direction::new(n));
+            info.sweeps += patches.apply(
+                &r,
+                &mut w.z,
+                &mut w.image,
+                cfg.cycles,
+                cfg.local_iters,
+                Some(goal),
+            );
+            info.local_s += clock.elapsed().as_secs_f64();
+            info.steps += 1;
+            let clock = Instant::now();
+            for old in &basis {
+                old.project(&mut w.image, &mut w.z, cfg.shared, true, false);
+            }
+            if w.factor(cfg.shared) == 0 {
+                break;
+            }
+            w.project(&mut r, &mut delta, cfg.shared, false, false);
+            if basis.len() == 2 {
+                spare.push(basis.pop_front().unwrap());
+            }
+            basis.push_back(w);
+            ready = done(norm(&r));
+            info.projection_s += clock.elapsed().as_secs_f64();
+        }
+        if basis.is_empty() && !predicted {
+            break;
+        }
+        parallel(x.iter_mut().enumerate(), |(l, out)| {
+            if sizes[l] == 0. {
+                return;
+            }
+            for (&id, site) in patches.ids.iter().zip(&delta) {
+                for (v, row) in out[id].iter_mut().flatten().flatten().zip(site) {
+                    *v += sizes[l] * row[l] as f64;
+                }
+            }
+        });
+        // The end of the first cycle is dominated by harder-to-remove
+        // error. Keep it as a candidate, not an unconditional correction.
+        if cfg.recycle && restart == 0 {
+            last = basis.pop_back();
+            if let Some(w) = &mut last {
+                if !cfg.shared && w.factor(true) == 0 {
+                    last = None;
+                }
+            }
+        }
+        spare.extend(basis.drain(..));
+    }
+    parallel(x.iter_mut().enumerate(), |(l, out)| {
+        for v in out.iter_mut().flatten().flatten().flatten() {
+            *v *= scales[l];
+        }
+    });
+    (x, norms, last)
+}
+
+impl Solver<'_> {
+    /// Build one source slice, grouping spins of the same spatial vector.
+    /// Each answer is checked before projection. On failure discard the
+    /// entire slice rather than exposing a partially computed table.
+    pub fn perambulator_slice(
+        &mut self,
+        basis: &crate::dirac::distill::DistillationBasis,
+        t_src: usize,
+        tol: f64,
+    ) -> Result<Vec<Vec<crate::dirac::C64>>, Report> {
+        let lat = &self.op.lat;
+        if t_src >= lat.dims[0]
+            || basis.lt != lat.dims[0]
+            || basis.v3 != lat.vol / lat.dims[0]
+            || basis.vecs.len() != basis.lt
+            || basis.n_ev == 0
+            || basis.n_ev > 3 * basis.v3
+            || basis.vecs.iter().any(|v| {
+                v.len() != 3 * basis.v3 * basis.n_ev || v.iter().flatten().any(|x| !x.is_finite())
+            })
+        {
+            self.reset();
+            return Err(Report::failed());
+        }
+        crate::dirac::distill::stream_slice(self.op, basis, t_src, 8, true, |b| {
+            let (x, info) = self.solve(b, tol);
+            if info.converged {
+                Ok(x)
+            } else {
+                Err(info)
+            }
+        })
+    }
+}

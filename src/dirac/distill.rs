@@ -62,6 +62,29 @@ pub fn build_perambulator_slice<F>(
 where
     F: FnMut(&[Vec<Spinor>]) -> Vec<Vec<Spinor>>,
 {
+    let Ok(result) = stream_slice(op, basis, t_src, batch_size, false, |b| {
+        Ok::<_, std::convert::Infallible>(solve_batch(b))
+    });
+    result
+}
+
+/// Preserve public spin-major column numbering even when sources are
+/// visited in groups of four spins of the same spatial vector.
+pub(crate) fn stream_slice<E>(
+    op: &DiracOp,
+    basis: &DistillationBasis,
+    t_src: usize,
+    batch_size: usize,
+    group_spins: bool,
+    mut solve_batch: impl FnMut(&[Vec<Spinor>]) -> Result<Vec<Vec<Spinor>>, E>,
+) -> Result<Vec<Vec<C64>>, E> {
+    let output_column = |index: usize| {
+        if group_spins {
+            (index % 4) * basis.n_ev + index / 4
+        } else {
+            index
+        }
+    };
     let lat = &op.lat;
     let (lt, v3, n_ev) = (basis.lt, basis.v3, basis.n_ev);
     let nrow = 3 * v3;
@@ -75,7 +98,7 @@ where
         let b_cur = (total_rhs - r0).min(batch_size);
         let mut bs = vec![vec![[[[0.0; 2]; 3]; 4]; lat.vol]; b_cur];
         for j in 0..b_cur {
-            let rhs_idx = r0 + j;
+            let rhs_idx = output_column(r0 + j);
             let sp_src = rhs_idx / n_ev;
             let k_src = rhs_idx % n_ev;
             let vcol = &basis.vecs[t_src][k_src * nrow..(k_src + 1) * nrow];
@@ -86,7 +109,7 @@ where
             }
         }
         // Solve batch of b_cur RHS (CPU AVX2 or RTX 5080 GPU!) and immediately discard full 4D propagators after projection!
-        let xs = solve_batch(&bs);
+        let xs = solve_batch(&bs)?;
         for t_sink in 0..lt {
             for sp_sink in 0..4 {
                 for j in 0..b_cur {
@@ -102,7 +125,7 @@ where
                       &basis.vecs[t_sink], nrow, &x_slice[..nrow * b_cur], nrow,
                       [0.0, 0.0], &mut proj[..n_ev * b_cur], n_ev);
                 for j in 0..b_cur {
-                    let col_idx = r0 + j;
+                    let col_idx = output_column(r0 + j);
                     for k_sink in 0..n_ev {
                         let row_idx = sp_sink * n_ev + k_sink;
                         taus[t_sink][col_idx * dim + row_idx] = proj[j * n_ev + k_sink];
@@ -111,7 +134,7 @@ where
             }
         }
     }
-    taus
+    Ok(taus)
 }
 
 /// Check exact perambulator gamma5-Hermiticity: `tau(t1, t0) == gamma5 * tau(t0, t1)^H * gamma5`.

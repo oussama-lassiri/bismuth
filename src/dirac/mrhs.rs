@@ -642,3 +642,6 @@ fn clover_single_f32(cl: &CloverF32, x: &[f32; 24]) -> [f32; 24] {
     }
     y
 }
+
+#[path = "shared/mod.rs"]
+pub mod shared;
