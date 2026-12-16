@@ -61,6 +61,20 @@ The output is stable but scaling is not: two CPUs lost to one in both sweeps,
 four and six varied substantially, and the fastest budget changed. That is a
 parallel-efficiency/shared-host signal, not a basis for a speed claim.
 
+## Rejected compensated control
+
+The harness's archived compensated algorithm was also run in a fresh six-CPU
+process on the same generated input. It took `27780.216 ms`, used `165.8 MiB`
+VmHWM, and produced capture SHA-256
+`c9da2cb645978688868961c1ddc01259c33ea8b6cfe3bbfe2fbfc713d4e55c4a`.
+Against Bismuth's exact-cancellation capture its maximum relative difference
+was `2.5234619443316506e-13`, with zero entries above `1e-12`.
+
+This avenue is rejected: it was roughly an order of magnitude slower on this
+host and did not preserve Bismuth's exact rounded-projection accumulation
+bytes. Its small tolerance error is not permission to weaken the required
+cancellation behavior.
+
 ## Independent accuracy replay
 
 The archived dense reference was evaluated in 63-bit extended precision and
