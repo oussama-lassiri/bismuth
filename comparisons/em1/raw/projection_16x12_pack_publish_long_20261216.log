@@ -1,0 +1,34 @@
+# projection_16x12 packed published pipeline long replay
+# date=2026-12-16
+# same build and conservative one-job pipeline as the 200-iteration screen
+# four fresh-process alternating pairs per CPU; 500 full pipelines/process
+cpu=0 pair=1 mode=candidate iterations=500 ns_per_pipeline=4832204.512000 checksum=2252.1651876824039 scan=1999.9183164759359 verify=skipped
+cpu=0 pair=1 mode=baseline iterations=500 ns_per_pipeline=5006838.108000 checksum=2252.1651876824039 scan=1999.9183164759359 verify=skipped
+cpu=0 pair=2 mode=baseline iterations=500 ns_per_pipeline=4603726.117999 checksum=2252.1651876824039 scan=1999.9183164759359 verify=skipped
+cpu=0 pair=2 mode=candidate iterations=500 ns_per_pipeline=4337529.268001 checksum=2252.1651876824039 scan=1999.9183164759359 verify=skipped
+cpu=0 pair=3 mode=candidate iterations=500 ns_per_pipeline=4780893.756000 checksum=2252.1651876824039 scan=1999.9183164759359 verify=skipped
+cpu=0 pair=3 mode=baseline iterations=500 ns_per_pipeline=5066731.960000 checksum=2252.1651876824039 scan=1999.9183164759359 verify=skipped
+cpu=0 pair=4 mode=baseline iterations=500 ns_per_pipeline=4799787.808000 checksum=2252.1651876824039 scan=1999.9183164759359 verify=skipped
+cpu=0 pair=4 mode=candidate iterations=500 ns_per_pipeline=4882411.819999 checksum=2252.1651876824039 scan=1999.9183164759359 verify=skipped
+cpu=1 pair=1 mode=candidate iterations=500 ns_per_pipeline=4733023.901999 checksum=2252.1651876824039 scan=1999.9183164759359 verify=skipped
+cpu=1 pair=1 mode=baseline iterations=500 ns_per_pipeline=4689624.246001 checksum=2252.1651876824039 scan=1999.9183164759359 verify=skipped
+cpu=1 pair=2 mode=baseline iterations=500 ns_per_pipeline=4932928.556000 checksum=2252.1651876824039 scan=1999.9183164759359 verify=skipped
+cpu=1 pair=2 mode=candidate iterations=500 ns_per_pipeline=5160311.096000 checksum=2252.1651876824039 scan=1999.9183164759359 verify=skipped
+cpu=1 pair=3 mode=candidate iterations=500 ns_per_pipeline=4920229.097999 checksum=2252.1651876824039 scan=1999.9183164759359 verify=skipped
+cpu=1 pair=3 mode=baseline iterations=500 ns_per_pipeline=5155855.887999 checksum=2252.1651876824039 scan=1999.9183164759359 verify=skipped
+cpu=1 pair=4 mode=baseline iterations=500 ns_per_pipeline=5517790.208001 checksum=2252.1651876824039 scan=1999.9183164759359 verify=skipped
+cpu=1 pair=4 mode=candidate iterations=500 ns_per_pipeline=4393348.964000 checksum=2252.1651876824039 scan=1999.9183164759359 verify=skipped
+cpu=2 pair=1 mode=candidate iterations=500 ns_per_pipeline=4802424.166000 checksum=2252.1651876824039 scan=1999.9183164759359 verify=skipped
+cpu=2 pair=1 mode=baseline iterations=500 ns_per_pipeline=4644940.823999 checksum=2252.1651876824039 scan=1999.9183164759359 verify=skipped
+cpu=2 pair=2 mode=baseline iterations=500 ns_per_pipeline=4839899.772000 checksum=2252.1651876824039 scan=1999.9183164759359 verify=skipped
+cpu=2 pair=2 mode=candidate iterations=500 ns_per_pipeline=4987260.348002 checksum=2252.1651876824039 scan=1999.9183164759359 verify=skipped
+cpu=2 pair=3 mode=candidate iterations=500 ns_per_pipeline=6045219.712001 checksum=2252.1651876824039 scan=1999.9183164759359 verify=skipped
+cpu=2 pair=3 mode=baseline iterations=500 ns_per_pipeline=6333229.300000 checksum=2252.1651876824039 scan=1999.9183164759359 verify=skipped
+cpu=2 pair=4 mode=baseline iterations=500 ns_per_pipeline=4849673.410001 checksum=2252.1651876824039 scan=1999.9183164759359 verify=skipped
+cpu=2 pair=4 mode=candidate iterations=500 ns_per_pipeline=4415078.224001 checksum=2252.1651876824039 scan=1999.9183164759359 verify=skipped
+
+# aggregate speedup=(baseline/candidate-1)*100
+# cpu=0 wins=3/4 median=4.796% worst=-1.692% best=6.137%
+# cpu=1 wins=2/4 median=1.936% worst=-4.406% best=25.594%
+# cpu=2 wins=2/4 median=0.905% worst=-3.279% best=9.843%
+

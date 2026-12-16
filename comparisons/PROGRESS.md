@@ -2138,3 +2138,8 @@ A fresh-process replay used CPUs 0/1/2, six alternating pairs per cell and 1,000
 ### 2026-12-16 — adjacent-B recombination/publication replay
 
 [The n=800 publication replay](em1/PROJECTION_16X12_PUBLICATION_REPLAY_20261216.md) adds the exact three-plane reconstruction and writes 51,456 final complex-output doubles. Baseline 16x6 and candidate 16x12 outputs matched bit for bit. Six alternating 1,000-schedule fresh-process pairs on each of CPUs 0/1/2 won 18/18; medians were +26.849%, +23.706% and +20.296%, with a +2.657% worst pair. This accepts the standalone generated control only and supports draft PR #30. Rust compilation/tests and full `bench_openblas` runs including packing, scans, scheduling, exact repair, memory/errors/thermal and original Em1 inputs remain mandatory.
+
+
+### 2026-12-16 — conservative packing-inclusive adjacent-B replay
+
+[The no-amortization control](em1/PROJECTION_16X12_PACKING_REPLAY_20261216.md) adds A/B packing, production range/imbalance scans, projection, 3M reconstruction and publication, deliberately charging the complete shared B pack to every IC job. Outputs remained bitwise identical. The 200-pipeline screen had positive +1.427% to +4.608% CPU medians but retained severe outliers. The longer 500-pipeline replay had +0.905% to +4.796% medians, only 7/12 wins and a -4.406% worst pair. This rejects an end-to-end claim from kernel-only timing. It does not reject the kernel because production amortizes B packing and the packed projection-plus-publication gate won 18/18. Keep PR #30 unaccepted until the integrated Rust path passes full tests, byte-identical captures and exact production-cost `bench_openblas` gates.
