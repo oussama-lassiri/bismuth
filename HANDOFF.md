@@ -5,6 +5,21 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-16 · Supervisor 262, isolated local candidate
+
+f4604bb on rsi-supervisor-262. See BENCHLOG row 262 and
+comparisons/supervisor/README.md. No promotion. CPU and CUDA report
+sharing, project order and three-sample auto activation are optional.
+The GPU C entry points require the new distill_series.h and .cuh alongside
+dirac_gpu.cu and dirac_mg.cuh. No GPU pointer is kept across series calls.
+
+The PLEIADES kit was extracted and run locally a second time: both PASS,
+larger repeated report 88.6943 vs 48.0570 ms. Not submitted. No A100
+result here, no new evidence on production duplication. Keep watching
+actual manifest IDs before enabling reuse for production; a reduction in
+transfers alone was not a meaningful local win. No change to prior CPU259
+or queued GPU job status.
+
 ## 2026-12-16 · CPU259 complete, no cluster win
 
 BENCHLOG 261 supersedes the pending CPU259 status. Jobs 23636651–654

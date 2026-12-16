@@ -4672,6 +4672,48 @@ diagnostic settings. No CPU259 promotion or GPU inference. CPU259.csv
 and check.py under persistent coordinator scratch cpu261 contain the
 transcribed times and arithmetic checks.
 
+### Row 262 — Optional local supervisor and immutable CUDA series, f4604bb
+
+16 December 2026, experimental branch rsi-supervisor-262, parent b132d7a.
+One opt-in project manager, one per-environment CPU/GPU register with passive,
+advisory and active modes, and an adaptive switch after three verified
+matching samples. Existing callers need not opt in. No library dependencies.
+The IDs must come from immutable manifests, not addresses. No fleet service.
+
+- Frozen gate PASS, six frozen files unchanged. 125 tests including six new
+  supervisor tests. 25 CPU kernels, zero spills. nvcc sm_80: 73 spill
+  reports, all zero. Load before gate 1.07/0.97/1.58; at benchmark start
+  2.61/1.40/1.70. 2048³ OpenBLAS/Bismuth GFLOP/s: 1T f64 76.05/85.68,
+  f32 166.98/174.28; 24 cores f64 571.07/846.68, f32 1149.69/1780.08.
+- 1758 added / 71 removed, net +1687 including tests and the replay driver.
+  All ticket hunks pass the formatter checks relative to b132d7a. Cumulative
+  gate_arch.py still stops at inherited bench_dirac.rs lines. Ran unchanged
+  scripts/gate.sh separately with measured cumulative count 5532.
+- RTX 5080, CPU mask 24–31, comparisons/supervisor/run.sh. Generated
+  charm-like 0.15, starts 0 and 3. Six alternating-order trials, fresh GPU
+  context through destruction, excludes driver warmup and reference creation.
+  Each complete answer checked against CPU (absolute component delta <1e-9);
+  worst recorded series residual 2.960e-11 vs 1e-10 limit. Compared the
+  legacy entry point compiled from b132d7a against this build separately:
+  maximum absolute differences 5.88e-14 and 4.15e-14 (not bit-identical).
+
+| Delivery, median ms | 8×4³, 3 vectors | 16×8³, 7 vectors |
+|---|---:|---:|
+| One report, ordinary calls | 9.4148 | 46.9341 |
+| Observe | 9.4253 | 47.1131 |
+| Share one upload | 9.4119 | 47.0255 |
+| Share and group returns | 9.1187 | 46.2343 |
+| Two identical reports, recalculate | 17.7160 | 88.2269 |
+| Two identical reports, reuse and recheck | 9.3866 | 47.0530 |
+
+Larger case, upload 5,505,024 → 2,752,512 bytes. Grouped return waits
+128 → 8, median host delivery 4.402 → 3.435 ms including prior stream work.
+One report gained only 1.5% with both changes; sharing alone did not
+show a reliable gain. Two matching requests saved 46.7% elapsed time;
+this does not predict actual duplicate frequency or higher arithmetic
+throughput. No prior matched GFLOP/s row for this service: Complexity Tax
+not certified, no promotion or default change. No PLEIADES or rival claim.
+
 ## Killed hypotheses
 
 - Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.
