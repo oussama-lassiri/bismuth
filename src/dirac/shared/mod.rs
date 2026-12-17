@@ -44,6 +44,23 @@ fn parallel<I: Iterator + Send>(parts: I, f: impl Fn(I::Item) + Sync) {
 /// scratch allocation and input/output copies. Setup is charged separately.
 #[derive(Default, Debug, Clone, Copy)]
 pub struct Profile {
+    /// Subintervals of local_s outside the grid and region sweeps.
+    pub direction_s: f64,
+    pub copy_s: f64,
+    pub clear_s: f64,
+    pub image_s: f64,
+    /// Outside both local_s and projection_s, exclusive of method setup.
+    pub scale_s: f64,
+    pub workspace_s: f64,
+    pub defect_s: f64,
+    pub pack_s: f64,
+    pub scatter_s: f64,
+    pub unscale_s: f64,
+    pub release_s: f64,
+    pub verify_s: f64,
+    /// Subinterval of projection_s, and number of old directions tried.
+    pub orthogonalize_s: f64,
+    pub old_directions: usize,
     pub interior_s: f64,
     /// Sum over phases of the average and maximum chunk times. The
     /// difference includes load imbalance, not just scheduler waiting.
@@ -71,6 +88,20 @@ pub struct Profile {
 
 impl Profile {
     fn merge(&mut self, other: Self) {
+        self.direction_s += other.direction_s;
+        self.copy_s += other.copy_s;
+        self.clear_s += other.clear_s;
+        self.image_s += other.image_s;
+        self.scale_s += other.scale_s;
+        self.workspace_s += other.workspace_s;
+        self.defect_s += other.defect_s;
+        self.pack_s += other.pack_s;
+        self.scatter_s += other.scatter_s;
+        self.unscale_s += other.unscale_s;
+        self.release_s += other.release_s;
+        self.verify_s += other.verify_s;
+        self.orthogonalize_s += other.orthogonalize_s;
+        self.old_directions += other.old_directions;
         self.interior_s += other.interior_s;
         self.mean_chunk_s += other.mean_chunk_s;
         self.max_chunk_s += other.max_chunk_s;
@@ -324,9 +355,11 @@ impl<'a> Patches<'a> {
         assert_eq!(rhs.len(), self.ids.len());
         assert_eq!(rhs.len(), z.len());
         assert_eq!(rhs.len(), image.len());
+        let copy = std::time::Instant::now();
         parallel(image.chunks_mut(128).zip(rhs.chunks(128)), |(v, b)| {
             v.copy_from_slice(b)
         });
+        self.profile.copy_s += copy.elapsed().as_secs_f64();
         if let Some(grid) = self
             .grid
             .as_ref()
@@ -336,7 +369,9 @@ impl<'a> Patches<'a> {
             grid.correct(self, image, z, &mut stats);
             self.profile.merge(stats);
         } else {
+            let clear = std::time::Instant::now();
             parallel(z.chunks_mut(128), |part| part.fill(ZERO));
+            self.profile.clear_s += clear.elapsed().as_secs_f64();
         }
         let mut performed = 0;
         for i in 0..cycles {
@@ -356,11 +391,13 @@ impl<'a> Patches<'a> {
                 }
             }
         }
+        let finish = std::time::Instant::now();
         parallel(image.chunks_mut(128).zip(rhs.chunks(128)), |(v, b)| {
             for (dst, src) in v.iter_mut().zip(b) {
                 *dst = sub(src, dst);
             }
         });
+        self.profile.image_s += finish.elapsed().as_secs_f64();
         performed
     }
 }

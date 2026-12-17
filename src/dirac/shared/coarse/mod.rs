@@ -38,8 +38,26 @@ pub(super) struct Grid {
 
 impl Grid {
     pub(super) fn build(p: &mut Patches, vectors: usize, seed: Option<&[Site]>) -> Option<Self> {
-        let basis = Basis::build(p, vectors, seed)?;
-        let n = 2 * vectors;
+        let basis = Basis::build(p, vectors, seed, None)?;
+        Some(Self::assemble(p, basis))
+    }
+
+    pub(super) fn adaptive(p: &mut Patches, vectors: usize) -> Result<Self, &'static str> {
+        let basis = {
+            let mut probes = Vec::new();
+            let initial = Basis::build(p, vectors, None, Some(&mut probes))
+                .ok_or("invalid initial probes")?;
+            let mut guide = Self::assemble(p, initial);
+            guide.reduce(&p.blocks)?;
+            Basis::improve(p, &guide, &probes).ok_or("invalid improved probes")?
+        };
+        let mut grid = Self::assemble(p, basis);
+        grid.reduce(&p.blocks)?;
+        Ok(grid)
+    }
+
+    fn assemble(p: &Patches, basis: Basis) -> Self {
+        let n = 2 * basis.vectors;
         let mut rows: Vec<_> = (0..p.blocks.len())
             .map(|i| Row {
                 neighbours: [i; 9],
@@ -77,13 +95,13 @@ impl Grid {
                 }
             });
         }
-        Some(Self {
+        Self {
             basis,
             rows,
             reduced: None,
             restart_only: false,
             diagnostics: false,
-        })
+        }
     }
 
     pub(super) fn reduce(&mut self, blocks: &[Block]) -> Result<(), &'static str> {

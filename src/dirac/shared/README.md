@@ -151,3 +151,38 @@ message identifies the failed check. The original matrix remains intact.
   exchange alone. `exchange_passes` counts stand-alone exchange loops;
   `face_bytes` counts outgoing site bytes, including zeroed sites. Neither
   measures cache misses or physical memory traffic.
+
+### Where the time goes (CPU265)
+
+For an accepted non-recycling tile with no fallback, record solve-call
+time externally. Use these non-overlapping groups, in seconds:
+
+* Inside `local_s`: `direction_s` gets/reuses the two correction
+  buffers, `copy_s` copies the input residual, `clear_s` clears the
+  direction on a non-grid step, and `image_s` computes the final image
+  from the change in residual. Also count `interior_s`, `exchange_s`,
+  `norm_s`, `transfer_s`, and `coarse_s` once.
+* Inside `projection_s`: `orthogonalize_s` is the part spent removing
+  earlier directions. `old_directions` counts those attempts, not the
+  nominal window times the number of steps. Every restart empties the
+  window. Do not add these seconds to `projection_s`.
+* Outside both: `scale_s` scans sources, `workspace_s` initializes
+  storage, `defect_s` forms and measures the double-precision residual
+  (no matrix multiply on the initial pass), `pack_s` prepares the inner
+  tile, `scatter_s` applies corrections, `unscale_s` restores source
+  scale, `release_s` frees scratch, and `verify_s` checks the returned
+  answers on the original equation. These are elapsed times including
+  any synchronization in that operation, not CPU utilization or wait
+  measurements. Report the remainder; do not label it as idle time.
+  History fitting and fallback time are not covered by this decomposition.
+
+`solver.enable_adaptive_grid(12)` is an alternative to building the grid
+then calling `enable_grid_schur()`. The initial reduced map helps solve
+one approximate inverse step on each original smoothed global probe,
+followed by four local sweeps. Rebuild the map from the improved samples,
+keeping the same number of columns. Both setups count toward elapsed
+time. This adds temporary storage during setup (two extra full packed
+fields for twelve global probes). It uses neither the measured right-hand
+sides nor earlier answers. An unsuccessful setup leaves the existing
+grid and history intact; successful setup clears history and resets grid
+options. A new solver is required for a different operator.

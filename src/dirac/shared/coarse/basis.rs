@@ -51,15 +51,15 @@ fn orthogonalize(rows: &mut [Complex], n: usize, half: usize) -> bool {
 }
 
 impl Basis {
-    pub(super) fn build(p: &mut Patches, n: usize, seed: Option<&[Site]>) -> Option<Self> {
-        let width = p.width;
-        let vol = p.ids.len();
-        let mut data = vec![[0.; 2]; vol * 12 * n];
-        // Smooth random guesses for D x = 0. What remains after the local
-        // solves is precisely the error that the local solver removes slowly.
-        let mut sample = vec![ZERO; vol];
-        let mut r = vec![ZERO; vol];
-        for start in (0..n).step_by(8) {
+    pub(super) fn build(
+        p: &mut Patches,
+        n: usize,
+        seed: Option<&[Site]>,
+        mut save: Option<&mut Vec<Field>>,
+    ) -> Option<Self> {
+        Self::from_samples(p, n, seed, |p, start, sample, r| {
+            // Smooth random guesses for D x = 0. Keep the global probes
+            // only for the optional inverse iteration, before local QR.
             parallel(sample.chunks_mut(128).enumerate(), |(j, part)| {
                 let mut rng = Rng(118 + (j + 1) as u64 * 7919 + start as u64);
                 for a in part.iter_mut().flatten().flatten() {
@@ -67,10 +67,41 @@ impl Basis {
                 }
             });
             r.fill(ZERO);
-            p.subtract_image(&sample, &mut r);
+            p.subtract_image(sample, r);
             for _ in 0..18 {
-                p.sweep(&mut r, &mut sample, 3);
+                p.sweep(r, sample, 3);
             }
+            if let Some(fields) = save.as_mut() {
+                fields.push(sample.clone());
+            }
+        })
+    }
+
+    pub(super) fn improve(p: &mut Patches, grid: &Grid, probes: &[Field]) -> Option<Self> {
+        Self::from_samples(p, grid.basis.vectors, None, |p, start, sample, r| {
+            // One approximate inverse iteration per global probe. Expansion
+            // overwrites sample; region repairs then add to that solution.
+            r.copy_from_slice(&probes[start / 8]);
+            grid.correct(p, r, sample, &mut Profile::default());
+            for _ in 0..4 {
+                p.sweep(r, sample, 3);
+            }
+        })
+    }
+
+    fn from_samples(
+        p: &mut Patches,
+        n: usize,
+        seed: Option<&[Site]>,
+        mut make: impl FnMut(&mut Patches, usize, &mut Field, &mut Field),
+    ) -> Option<Self> {
+        let width = p.width;
+        let vol = p.ids.len();
+        let mut data = vec![[0.; 2]; vol * 12 * n];
+        let mut sample = vec![ZERO; vol];
+        let mut r = vec![ZERO; vol];
+        for start in (0..n).step_by(8) {
+            make(p, start, &mut sample, &mut r);
             parallel(
                 data.chunks_mut(128 * 12 * n).enumerate(),
                 |(part, chunk)| {

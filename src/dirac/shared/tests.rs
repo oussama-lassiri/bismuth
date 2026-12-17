@@ -327,3 +327,49 @@ fn reduced_grid_is_opt_in_and_checked_on_the_full_equation() {
         assert_eq!(info.profile.coarse_checks, 0);
     }
 }
+
+#[test]
+fn adaptive_build_is_transactional_and_setup_counts_stay_separate() {
+    if !has_avx2_fma() {
+        return;
+    }
+    let gf = GaugeField::thermalized(Lattice::new([12, 8, 4, 4]), 5.8, 3, 184);
+    for bc in [BoundaryCond::AntiPeriodic, BoundaryCond::Open] {
+        let op = DiracOp::new_with_bc(&gf, -0.33, 1.769, bc);
+        let mut solver = Solver::new(
+            &op,
+            Config {
+                cycles: 4,
+                recycle: false,
+                ..Config::default()
+            },
+        );
+        assert!(solver.enable_two_grid(8, false));
+        assert!(solver.set_grid_diagnostics(true));
+        assert!(solver.enable_adaptive_grid(10).is_err());
+        let open = matches!(bc, BoundaryCond::Open);
+        assert_eq!(solver.enable_adaptive_grid(12).is_ok(), open);
+        let mut b = vec![vec![[[[0.; 2]; 3]; 4]; gf.lat.vol]; 9];
+        for i in [0, 1, 6, 8] {
+            b[i][560 + i][i % 4][0][1] = 1.;
+        }
+        let info = check(&op, &b, &mut solver);
+        assert!(!info.fallback);
+        let t = info.profile;
+        assert_eq!(t.coarse_calls, info.steps);
+        assert_eq!(t.coarse_checks == 0, open);
+        assert_eq!(t.exchange_passes, 2 * info.sweeps);
+        assert!(t.old_directions < 2 * info.steps);
+        let local = t.direction_s
+            + t.copy_s
+            + t.clear_s
+            + t.image_s
+            + t.interior_s
+            + t.exchange_s
+            + t.norm_s
+            + t.transfer_s
+            + t.coarse_s;
+        assert!(local <= info.local_s + 1e-6);
+        assert!(t.orthogonalize_s <= info.projection_s + 1e-6);
+    }
+}

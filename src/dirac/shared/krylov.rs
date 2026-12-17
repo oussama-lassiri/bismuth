@@ -128,6 +128,22 @@ impl<'a> Solver<'a> {
         true
     }
 
+    /// Build a reduced grid, apply it once to improve the global probes
+    /// and rebuild at the same rank. No user sources or saved answers are
+    /// used. A failed request does not replace the previous grid.
+    pub fn enable_adaptive_grid(&mut self, vectors: usize) -> Result<(), &'static str> {
+        if !matches!(vectors, 8 | 12) {
+            return Err("expected eight or twelve probes");
+        }
+        let p = self
+            .patches
+            .as_mut()
+            .ok_or("unsupported patch configuration")?;
+        p.grid = Some(coarse::Grid::adaptive(p, vectors)?);
+        self.reset();
+        Ok(())
+    }
+
     /// Apply incoming faces as the receiving region starts work. Reject
     /// same-color wraps: those require a separate exchange barrier.
     pub fn enable_fused_exchange(&mut self) -> bool {
@@ -229,6 +245,7 @@ impl<'a> Solver<'a> {
     fn solve_tile(&mut self, b: &[Vec<Spinor>], tol: f64) -> (Vec<Vec<Spinor>>, Report) {
         let n = self.op.lat.vol;
         let mut info = Report::default();
+        let scale = Instant::now();
         let mut scales = vec![0.; b.len()];
         parallel(scales.iter_mut().enumerate(), |(j, s)| *s = peak(&b[j]));
         if scales.iter().any(|v| !v.is_finite()) {
@@ -237,6 +254,7 @@ impl<'a> Solver<'a> {
         }
         if let Some(patches) = &mut self.patches {
             patches.profile = Profile::default();
+            patches.profile.scale_s = scale.elapsed().as_secs_f64();
             let (x, norms, last) = iterate(
                 patches,
                 b,
@@ -247,7 +265,9 @@ impl<'a> Solver<'a> {
                 &mut info,
             );
             info.profile = patches.profile;
+            let check = Instant::now();
             info.worst = verify(self.op, &x, b);
+            info.profile.verify_s = check.elapsed().as_secs_f64();
             if info.worst <= tol {
                 info.converged = true;
                 if self.cfg.recycle && norms.iter().any(|&v| v > 0.) {
@@ -292,6 +312,7 @@ fn iterate(
     info: &mut Report,
 ) -> (Vec<Vec<Spinor>>, Vec<f64>, Option<Direction>) {
     let n = patches.ids.len();
+    let init = Instant::now();
     let op = patches.op;
     let mut x = vec![vec![[[[0.; 2]; 3]; 4]; n]; b.len()];
     let mut defects = x.clone();
@@ -302,7 +323,9 @@ fn iterate(
     let mut basis = VecDeque::<Direction>::new();
     let mut spare = Vec::new();
     let mut last = None;
+    patches.profile.workspace_s += init.elapsed().as_secs_f64();
     for restart in 0..12 {
+        let defect_clock = Instant::now();
         let parts = defects.iter_mut().zip(&mut sizes).zip(&mut norms);
         parallel(parts.enumerate(), |(j, ((defect, size), bn))| {
             if restart != 0 {
@@ -327,6 +350,7 @@ fn iterate(
                 *size = 0.;
             }
         });
+        patches.profile.defect_s += defect_clock.elapsed().as_secs_f64();
         if sizes.iter().any(|v| !v.is_finite())
             || sizes.iter().all(|&s| s == 0.)
             || info.steps >= cfg.max_steps
@@ -334,6 +358,7 @@ fn iterate(
             break;
         }
         info.restarts += 1;
+        let packing = Instant::now();
         let ids = &patches.ids;
         parallel(
             r.chunks_mut(128).zip(delta.chunks_mut(128)).enumerate(),
@@ -355,6 +380,7 @@ fn iterate(
                 }
             },
         );
+        patches.profile.pack_s += packing.elapsed().as_secs_f64();
         let done = |rho: [f64; 8]| {
             (0..b.len()).all(|j| {
                 sizes[j] == 0. || rho[j] < 2e-5 || rho[j] * sizes[j] < tol * 0.6 * norms[j]
@@ -384,6 +410,7 @@ fn iterate(
             }
             let clock = Instant::now();
             let mut w = spare.pop().unwrap_or_else(|| Direction::new(n));
+            patches.profile.direction_s += clock.elapsed().as_secs_f64();
             info.sweeps += patches.apply(
                 &r,
                 &mut w.z,
@@ -396,10 +423,13 @@ fn iterate(
             info.local_s += clock.elapsed().as_secs_f64();
             info.steps += 1;
             let clock = Instant::now();
+            patches.profile.old_directions += basis.len();
             for old in &basis {
                 old.project(&mut w.image, &mut w.z, cfg.shared, true, false);
             }
+            patches.profile.orthogonalize_s += clock.elapsed().as_secs_f64();
             if w.factor(cfg.shared) == 0 {
+                info.projection_s += clock.elapsed().as_secs_f64();
                 break;
             }
             w.project(&mut r, &mut delta, cfg.shared, false, false);
@@ -413,6 +443,7 @@ fn iterate(
         if basis.is_empty() && !predicted {
             break;
         }
+        let scatter = Instant::now();
         parallel(x.iter_mut().enumerate(), |(l, out)| {
             if sizes[l] == 0. {
                 return;
@@ -423,6 +454,7 @@ fn iterate(
                 }
             }
         });
+        patches.profile.scatter_s += scatter.elapsed().as_secs_f64();
         // The end of the first cycle is dominated by harder-to-remove
         // error. Keep it as a candidate, not an unconditional correction.
         if cfg.recycle && restart == 0 {
@@ -435,11 +467,16 @@ fn iterate(
         }
         spare.extend(basis.drain(..));
     }
+    let unscale = Instant::now();
     parallel(x.iter_mut().enumerate(), |(l, out)| {
         for v in out.iter_mut().flatten().flatten().flatten() {
             *v *= scales[l];
         }
     });
+    patches.profile.unscale_s += unscale.elapsed().as_secs_f64();
+    let release = Instant::now();
+    drop((spare, basis, delta, r, sizes, defects));
+    patches.profile.release_s += release.elapsed().as_secs_f64();
     (x, norms, last)
 }
 
