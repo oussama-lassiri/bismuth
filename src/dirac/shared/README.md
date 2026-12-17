@@ -106,3 +106,48 @@ times are parts of region time, not additional costs. Chunk differences
 measure uneven work, not necessarily waiting by a particular thread.
 Costs outside these timers include allocation and copying. Count setup
 and any fallback, and compare the same verified results, not step counts.
+
+### Optional Light experiments (CPU264)
+
+The default algorithms and the final full-equation test are unchanged.
+For the reduced-grid trial use a solver with four sweeps, three local steps,
+no recycling and four retained directions:
+
+```rust,ignore
+let cfg = Config { cycles: 4, local_iters: 3, recycle: false, ..Config::default() };
+let mut solver = Solver::new(&op, cfg);
+assert!(solver.set_window(4));
+assert!(solver.enable_two_grid(12, false));
+solver.enable_grid_schur().expect("required for this experiment");
+let (x, report) = solver.solve(&inputs, 1e-10);
+assert!(report.converged && !report.fallback);
+```
+
+The check above is for a benchmark: an application may handle the error
+and keep the plain grid. For each region write the small equation as
+`D x + H y = b` where `y` is the opposite color. Form `u = inv(D)b` and
+`T = -inv(D)H`. Solve `(I - Te To) xe = ue + Te uo` then recover
+`xo = uo + To xe`. Inversion and link products use double precision at
+setup; the stored correction is single precision. Reject one-color
+layouts, nonzero same-color links, singular blocks (including discarded
+probe columns), nonfinite blocks and blocks whose infinity norm times
+the inverse norm times single-precision epsilon exceeds 0.001. The error
+message identifies the failed check. The original matrix remains intact.
+
+* `set_grid_restart_only(true)` applies the map on the first correction of
+  a restart only. Other corrections still repair regions. Rebuilding the
+  grid resets this switch, reduction and diagnostics.
+* `set_grid_diagnostics(true)` recomputes the original small equation in
+  double precision from the stored coefficients after reconstruction.
+  `coarse_checks`, `coarse_misses` and `coarse_worst` count active columns,
+  misses of the 2% work goal and worst relative error. `coarse_at_limit`
+  counts calls at 16 steps, not misses. The check is included in
+  `coarse_s`; never rank diagnostic timings.
+* `enable_fused_exchange()` is independent of the map. It returns false on
+  same-color edges or unavailable patches. A second face buffer (about
+  456 MiB per team for periodic 48×24³ with 4⁴ regions) lets a worker read
+  the preceding color as it begins a region. Remaining updates are flushed
+  before each norm check and exit. Compare `interior_s + exchange_s`, not
+  exchange alone. `exchange_passes` counts stand-alone exchange loops;
+  `face_bytes` counts outgoing site bytes, including zeroed sites. Neither
+  measures cache misses or physical memory traffic.

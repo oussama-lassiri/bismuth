@@ -5,10 +5,13 @@ use super::*;
 use std::time::Instant;
 
 mod basis;
+mod schur;
 mod solve;
 use basis::Basis;
 type Complex = [f32; 2];
 type Batch = [Lane; 2];
+const MAX_STEPS: usize = 16;
+const TARGET: f64 = 0.02;
 const EMPTY: Batch = [[0.; 8]; 2];
 
 #[inline]
@@ -28,6 +31,9 @@ struct Row {
 pub(super) struct Grid {
     basis: Basis,
     rows: Vec<Row>,
+    reduced: Option<schur::Schur>,
+    pub(super) restart_only: bool,
+    pub(super) diagnostics: bool,
 }
 
 impl Grid {
@@ -71,7 +77,23 @@ impl Grid {
                 }
             });
         }
-        Some(Self { basis, rows })
+        Some(Self {
+            basis,
+            rows,
+            reduced: None,
+            restart_only: false,
+            diagnostics: false,
+        })
+    }
+
+    pub(super) fn reduce(&mut self, blocks: &[Block]) -> Result<(), &'static str> {
+        let colors: Vec<_> = blocks.iter().map(|b| b.color).collect();
+        self.reduced = Some(schur::Schur::build(
+            &self.rows,
+            2 * self.basis.vectors,
+            &colors,
+        )?);
+        Ok(())
     }
 
     fn apply(&self, x: &[Batch], y: &mut [Batch]) {
@@ -96,7 +118,16 @@ impl Grid {
         let rhs = self.basis.restrict(r);
         stats.transfer_s += start.elapsed().as_secs_f64();
         let start = Instant::now();
-        let (x, steps) = self.solve(rhs);
+        let original = self.diagnostics.then(|| rhs.clone());
+        let (x, steps) = match &self.reduced {
+            Some(s) => s.solve(rhs),
+            None => solve::gcr(rhs, |d, y| self.apply(d, y)),
+        };
+        stats.coarse_calls += 1;
+        stats.coarse_at_limit += usize::from(steps == MAX_STEPS);
+        if let Some(b) = original {
+            self.measure(&b, &x, stats);
+        }
         stats.coarse_steps += steps;
         stats.coarse_s += start.elapsed().as_secs_f64();
         let start = Instant::now();

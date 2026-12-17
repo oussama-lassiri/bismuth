@@ -128,6 +128,49 @@ impl<'a> Solver<'a> {
         true
     }
 
+    /// Apply incoming faces as the receiving region starts work. Reject
+    /// same-color wraps: those require a separate exchange barrier.
+    pub fn enable_fused_exchange(&mut self) -> bool {
+        let Some(p) = self.patches.as_mut() else {
+            return false;
+        };
+        if p.blocks.iter().any(|b| !b.receive[b.color].is_empty()) {
+            return false;
+        }
+        let n = p.face.len();
+        p.inbox.get_or_insert_with(|| vec![ZERO; n]);
+        true
+    }
+
+    /// Eliminate odd regions. On failure report the setup reason and leave
+    /// the existing grid intact. Call after each successful grid rebuild.
+    pub fn enable_grid_schur(&mut self) -> Result<(), &'static str> {
+        let p = self
+            .patches
+            .as_mut()
+            .ok_or("unsupported patch configuration")?;
+        p.grid.as_mut().ok_or("no coarse grid")?.reduce(&p.blocks)
+    }
+
+    /// Consult the grid only on the first actual correction of each restart.
+    /// Rebuilding the grid restores the default (every correction).
+    pub fn set_grid_restart_only(&mut self, enabled: bool) -> bool {
+        let Some(g) = self.patches.as_mut().and_then(|p| p.grid.as_mut()) else {
+            return false;
+        };
+        g.restart_only = enabled;
+        true
+    }
+
+    /// Diagnostic only: include the cost of checking each small solve in coarse_s.
+    pub fn set_grid_diagnostics(&mut self, enabled: bool) -> bool {
+        let Some(g) = self.patches.as_mut().and_then(|p| p.grid.as_mut()) else {
+            return false;
+        };
+        g.diagnostics = enabled;
+        true
+    }
+
     /// Maximum number of earlier corrections retained within a solve.
     pub fn set_window(&mut self, width: usize) -> bool {
         let Some(p) = self.patches.as_mut() else {
@@ -335,7 +378,7 @@ fn iterate(
             }
         });
         info.projection_s += start.elapsed().as_secs_f64();
-        for _ in 0..16 {
+        for correction in 0..16 {
             if ready || info.steps >= cfg.max_steps {
                 break;
             }
@@ -348,6 +391,7 @@ fn iterate(
                 cfg.cycles,
                 cfg.local_iters,
                 Some(goal),
+                correction == 0,
             );
             info.local_s += clock.elapsed().as_secs_f64();
             info.steps += 1;

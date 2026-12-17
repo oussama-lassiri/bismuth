@@ -40,53 +40,100 @@ fn update(y: &mut [Batch], x: &[Batch], coeff: Coeff, sign: f32) {
 }
 
 impl Grid {
-    pub(super) fn solve(&self, mut r: Vec<Batch>) -> (Vec<Batch>, usize) {
-        let mut x = vec![EMPTY; r.len()];
-        let mut d = x.clone();
-        let mut y = x.clone();
-        let mut old_d = x.clone();
-        let mut old_y = x.clone();
-        let mut prev = [0.; 8];
-        let mut left = products(&r, &r).1;
-        let goal = left.map(|a| a * 0.02_f64.powi(2));
-        let mut steps = 0;
-        while steps < 16 && (0..8).any(|l| left[l] > goal[l]) {
-            d.copy_from_slice(&r);
-            self.apply(&d, &mut y);
-            if steps != 0 {
-                let mut h = products(&old_y, &y).0;
-                for row in &mut h {
-                    for l in 0..8 {
-                        row[l] = if prev[l] > 1e-40 && left[l] > goal[l] {
-                            row[l] / prev[l]
-                        } else {
-                            0.
-                        };
+    // Reapply the original projected matrix in f64, including after reconstruction.
+    // The test is per active column, not the recursive norm estimate used by GCR.
+    pub(super) fn measure(&self, b: &[Batch], x: &[Batch], stats: &mut Profile) {
+        let n = 2 * self.basis.vectors;
+        let mut sums = vec![([0.; 8], [0.; 8]); self.rows.len()];
+        parallel(sums.iter_mut().enumerate(), |(i, (err, den))| {
+            let row = &self.rows[i];
+            for j in 0..n {
+                let rhs = &b[i * n + j];
+                let mut r = rhs.map(|v| v.map(f64::from));
+                for (&k, block) in row.neighbours.iter().zip(row.matrix.chunks_exact(n * n)) {
+                    for (a, u) in block[j * n..][..n].iter().zip(&x[k * n..]) {
+                        let [ar, ai] = a.map(f64::from);
+                        for lane in 0..8 {
+                            let re = u[0][lane] as f64;
+                            let im = u[1][lane] as f64;
+                            r[0][lane] -= ar * re - ai * im;
+                            r[1][lane] -= ai * re + ar * im;
+                        }
                     }
                 }
-                update(&mut d, &old_d, h, -1.);
-                update(&mut y, &old_y, h, -1.);
-            }
-            let (mut h, den) = products(&y, &r);
-            for l in 0..8 {
-                if left[l] > goal[l] && den[l] > 1e-40 {
-                    // Estimated remaining squared norm is only a work budget.
-                    left[l] -= (h[0][l] * h[0][l] + h[1][l] * h[1][l]) / den[l];
-                    h[0][l] /= den[l];
-                    h[1][l] /= den[l];
-                } else {
-                    left[l] = 0.;
-                    h[0][l] = 0.;
-                    h[1][l] = 0.;
+                for l in 0..8 {
+                    for k in 0..2 {
+                        err[l] += r[k][l].powi(2);
+                        den[l] += (rhs[k][l] as f64).powi(2);
+                    }
                 }
             }
-            update(&mut x, &d, h, 1.);
-            update(&mut r, &y, h, -1.);
-            std::mem::swap(&mut d, &mut old_d);
-            std::mem::swap(&mut y, &mut old_y);
-            prev = den;
-            steps += 1;
+        });
+        for l in 0..8 {
+            let den = sums.iter().map(|s| s.1[l]).sum::<f64>();
+            if den > 0. {
+                let ratio = (sums.iter().map(|s| s.0[l]).sum::<f64>() / den).sqrt();
+                stats.coarse_checks += 1;
+                stats.coarse_misses += usize::from(!ratio.is_finite() || ratio > TARGET);
+                stats.coarse_worst = if ratio.is_finite() {
+                    stats.coarse_worst.max(ratio)
+                } else {
+                    f64::INFINITY
+                };
+            }
         }
-        (x, steps)
     }
+}
+
+pub(super) fn gcr(
+    mut r: Vec<Batch>,
+    mut apply: impl FnMut(&[Batch], &mut [Batch]),
+) -> (Vec<Batch>, usize) {
+    let mut x = vec![EMPTY; r.len()];
+    let mut d = x.clone();
+    let mut y = x.clone();
+    let mut old_d = x.clone();
+    let mut old_y = x.clone();
+    let mut prev = [0.; 8];
+    let mut left = products(&r, &r).1;
+    let goal = left.map(|a| a * TARGET.powi(2));
+    let mut steps = 0;
+    while steps < MAX_STEPS && (0..8).any(|l| left[l] > goal[l]) {
+        d.copy_from_slice(&r);
+        apply(&d, &mut y);
+        if steps != 0 {
+            let mut h = products(&old_y, &y).0;
+            for row in &mut h {
+                for l in 0..8 {
+                    row[l] = if prev[l] > 1e-40 && left[l] > goal[l] {
+                        row[l] / prev[l]
+                    } else {
+                        0.
+                    };
+                }
+            }
+            update(&mut d, &old_d, h, -1.);
+            update(&mut y, &old_y, h, -1.);
+        }
+        let (mut h, den) = products(&y, &r);
+        for l in 0..8 {
+            if left[l] > goal[l] && den[l] > 1e-40 {
+                // Estimated remaining squared norm is only a work budget.
+                left[l] -= (h[0][l] * h[0][l] + h[1][l] * h[1][l]) / den[l];
+                h[0][l] /= den[l];
+                h[1][l] /= den[l];
+            } else {
+                left[l] = 0.;
+                h[0][l] = 0.;
+                h[1][l] = 0.;
+            }
+        }
+        update(&mut x, &d, h, 1.);
+        update(&mut r, &y, h, -1.);
+        std::mem::swap(&mut d, &mut old_d);
+        std::mem::swap(&mut y, &mut old_y);
+        prev = den;
+        steps += 1;
+    }
+    (x, steps)
 }

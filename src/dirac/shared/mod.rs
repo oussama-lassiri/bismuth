@@ -51,11 +51,22 @@ pub struct Profile {
     pub max_chunk_s: f64,
     pub active_blocks: usize,
     pub peak_blocks: usize,
+    /// Incoming updates performed in the region pass count toward interior_s.
     pub exchange_s: f64,
+    /// Separate parallel exchange passes, excluding folded updates.
+    pub exchange_passes: usize,
+    /// Logical outgoing payload including cleared sites, not hardware traffic.
+    pub face_bytes: u64,
     pub norm_s: f64,
     pub transfer_s: f64,
     pub coarse_s: f64,
     pub coarse_steps: usize,
+    pub coarse_calls: usize,
+    pub coarse_at_limit: usize,
+    /// Optional recomputations of the unmodified small equation (not full solves).
+    pub coarse_checks: usize,
+    pub coarse_misses: usize,
+    pub coarse_worst: f64,
 }
 
 impl Profile {
@@ -66,10 +77,17 @@ impl Profile {
         self.active_blocks += other.active_blocks;
         self.peak_blocks += other.peak_blocks;
         self.exchange_s += other.exchange_s;
+        self.exchange_passes += other.exchange_passes;
+        self.face_bytes += other.face_bytes;
         self.norm_s += other.norm_s;
         self.transfer_s += other.transfer_s;
         self.coarse_s += other.coarse_s;
         self.coarse_steps += other.coarse_steps;
+        self.coarse_calls += other.coarse_calls;
+        self.coarse_at_limit += other.coarse_at_limit;
+        self.coarse_checks += other.coarse_checks;
+        self.coarse_misses += other.coarse_misses;
+        self.coarse_worst = self.coarse_worst.max(other.coarse_worst);
     }
 }
 
@@ -80,6 +98,9 @@ struct Patches<'a> {
     ids: Vec<usize>,
     blocks: Vec<Block>,
     face: Field,
+    // Optional second buffer for disjoint incoming and outgoing updates.
+    inbox: Option<Field>,
+    bytes_per_sweep: u64,
     scratch: Vec<Scratch>,
     width: usize,
     stride: usize,
@@ -187,9 +208,11 @@ impl<'a> Patches<'a> {
         Self {
             op,
             ids,
+            bytes_per_sweep: blocks.iter().map(|b| b.send.len() as u64).sum::<u64>()
+                * std::mem::size_of::<Site>() as u64,
             blocks,
-
             face: vec![ZERO; count * stride],
+            inbox: None,
             scratch,
             width,
             stride,
@@ -199,14 +222,27 @@ impl<'a> Patches<'a> {
         }
     }
 
-    /// The two phases are deliberately separate. Even when an odd number of
-    /// blocks wraps to the same color, no peer can observe a partial update.
     fn sweep(&mut self, r: &mut [Site], z: &mut [Site], iters: usize) {
+        self.sweep_phases(r, z, iters, false, false);
+    }
+
+    // Only defer to a region of the opposite color. Finish both phases
+    // before every norm check, early exit or use by a different caller.
+    fn sweep_phases(
+        &mut self,
+        r: &mut [Site],
+        z: &mut [Site],
+        iters: usize,
+        pending: bool,
+        defer: bool,
+    ) {
         let n = self.blocks.len().div_ceil(self.scratch.len());
         let w = self.width;
         let stride = self.stride;
+        self.profile.face_bytes += self.bytes_per_sweep;
         for color in 0..2 {
             let start = std::time::Instant::now();
+            let incoming = self.inbox.as_deref().filter(|_| color == 1 || pending);
             let parts = self
                 .blocks
                 .chunks(n)
@@ -222,6 +258,11 @@ impl<'a> Patches<'a> {
                         continue;
                     }
                     let span = j * w..(j + 1) * w;
+                    if let Some(previous) = incoming {
+                        for (idx, e) in &b.receive[1 - color] {
+                            e.accumulate(&previous[e.source], &mut res[j * w + idx]);
+                        }
+                    }
                     // A localized source often cannot yet reach this region.
                     // Clear the outbound face: last sweep's data must not leak.
                     if res[span.clone()]
@@ -249,6 +290,13 @@ impl<'a> Patches<'a> {
             self.profile.max_chunk_s += chunks.iter().map(|w| w.elapsed).fold(0., f64::max);
             self.profile.interior_s += start.elapsed().as_secs_f64();
             let start = std::time::Instant::now();
+            if let Some(previous) = &mut self.inbox {
+                if color == 0 || defer {
+                    std::mem::swap(&mut self.face, previous);
+                    continue;
+                }
+            }
+            self.profile.exchange_passes += 1;
             let face = &self.face;
             parallel(
                 self.blocks.chunks(n).zip(r.chunks_mut(w * n)),
@@ -271,6 +319,7 @@ impl<'a> Patches<'a> {
         cycles: usize,
         iters: usize,
         goal: Option<[f64; 8]>,
+        first_in_restart: bool,
     ) -> usize {
         assert_eq!(rhs.len(), self.ids.len());
         assert_eq!(rhs.len(), z.len());
@@ -278,7 +327,11 @@ impl<'a> Patches<'a> {
         parallel(image.chunks_mut(128).zip(rhs.chunks(128)), |(v, b)| {
             v.copy_from_slice(b)
         });
-        if let Some(grid) = &self.grid {
+        if let Some(grid) = self
+            .grid
+            .as_ref()
+            .filter(|g| first_in_restart || !g.restart_only)
+        {
             let mut stats = Profile::default();
             grid.correct(self, image, z, &mut stats);
             self.profile.merge(stats);
@@ -287,7 +340,8 @@ impl<'a> Patches<'a> {
         }
         let mut performed = 0;
         for i in 0..cycles {
-            self.sweep(image, z, iters);
+            let defer = i % 2 == 0 && i + 1 < cycles;
+            self.sweep_phases(image, z, iters, i % 2 == 1, defer);
             performed += 1;
             // image still stores the remaining local error. Avoid extra
             // sweeps once it already meets every active lane's budget.

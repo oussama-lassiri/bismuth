@@ -18,7 +18,7 @@ fn patch_image_matches_direct() {
             let mut z = vec![ZERO; r.len()];
             let mut image = z.clone();
             for cycles in [1, 3] {
-                p.apply(&r, &mut z, &mut image, cycles, 4, None);
+                p.apply(&r, &mut z, &mut image, cycles, 4, None, true);
                 for l in [0, 3, 7] {
                     let mut x = vec![[[[0.; 2]; 3]; 4]; gf.lat.vol];
                     let mut y = x.clone();
@@ -236,5 +236,94 @@ fn two_grid_checks_cold_seeded_partial_and_retried_answers() {
         assert!(retry.enable_two_grid(8, false));
         let report = check(&op, &b[..4], &mut retry);
         assert!(report.fallback && report.fallback_matvecs > 0);
+    }
+}
+
+#[test]
+fn deferred_faces_match_explicit_exchange_even_on_early_exit() {
+    if !has_avx2_fma() {
+        return;
+    }
+    let gf = GaugeField::thermalized(Lattice::new([8, 8, 4, 4]), 5.8, 2, 666);
+    for bc in [BoundaryCond::AntiPeriodic, BoundaryCond::Open] {
+        let op = DiracOp::new_with_bc(&gf, -0.33, 1.769, bc);
+        let mut fused = Patches::new(&op, [4; 4]);
+        fused.inbox = Some(fused.face.clone());
+        let mut plain = Patches::new(&op, [4; 4]);
+        let mut rhs = vec![ZERO; gf.lat.vol];
+        rhs[47][1][5] = 1.;
+        rhs[901][6][1] = -0.5;
+        let mut z = rhs.clone();
+        let mut image = rhs.clone();
+        let mut other = rhs.clone();
+        let mut other_image = rhs.clone();
+        for (limit, goal) in [
+            (1, None),
+            (3, None),
+            (4, None),
+            (5, Some([1e10; 8])),
+            (2, None),
+        ] {
+            if limit == 2 {
+                rhs.fill(ZERO);
+            }
+            let count = plain.apply(&rhs, &mut z, &mut image, limit, 3, goal, true);
+            assert_eq!(count, if goal.is_some() { 2 } else { limit });
+            assert_eq!(
+                count,
+                fused.apply(&rhs, &mut other, &mut other_image, limit, 3, goal, true)
+            );
+            assert_eq!(fused.profile.face_bytes, plain.profile.face_bytes);
+            assert!(fused.profile.exchange_passes < plain.profile.exchange_passes);
+            for (a, b) in z.iter().chain(&image).zip(other.iter().chain(&other_image)) {
+                assert_eq!(a, b);
+            }
+        }
+    }
+}
+
+#[test]
+fn reduced_grid_is_opt_in_and_checked_on_the_full_equation() {
+    if !has_avx2_fma() {
+        return;
+    }
+    let gf = GaugeField::thermalized(Lattice::new([12, 8, 4, 4]), 5.8, 2, 181);
+    for bc in [BoundaryCond::AntiPeriodic, BoundaryCond::Open] {
+        let op = DiracOp::new_with_bc(&gf, -0.33, 1.769, bc);
+        let mut solver = Solver::new(
+            &op,
+            Config {
+                cycles: 4,
+                recycle: false,
+                ..Config::default()
+            },
+        );
+        assert!(solver.enable_grid_schur().is_err());
+        assert!(!solver.set_grid_diagnostics(true));
+        assert!(solver.enable_two_grid(12, false));
+        let open = matches!(bc, BoundaryCond::Open);
+        assert_eq!(solver.enable_grid_schur().is_ok(), open);
+        assert_eq!(solver.enable_fused_exchange(), open);
+        assert!(solver.set_grid_diagnostics(true));
+        let mut b = vec![vec![[[[0.; 2]; 3]; 4]; gf.lat.vol]; 5];
+        for i in [0, 2, 4] {
+            b[i][510 + i][i % 4][0][1] = 1.;
+        }
+        for once in [false, true] {
+            assert!(solver.set_grid_restart_only(once));
+            let info = check(&op, &b, &mut solver);
+            assert!(!info.fallback);
+            assert!(info.profile.coarse_checks > 0 && info.profile.coarse_worst.is_finite());
+            assert!(info.steps > info.restarts);
+            assert_eq!(
+                info.profile.coarse_calls,
+                if once { info.restarts } else { info.steps }
+            );
+        }
+        assert!(solver.enable_two_grid(8, false));
+        let info = check(&op, &b, &mut solver);
+        assert!(!info.fallback);
+        assert_eq!(info.profile.coarse_calls, info.steps);
+        assert_eq!(info.profile.coarse_checks, 0);
     }
 }
