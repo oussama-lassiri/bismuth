@@ -5,6 +5,21 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-17 · CPU265, Light phase timings and one map rebuild
+
+rsi-light-265, 34765b9; see BENCHLOG row 265 and
+[local results](comparisons/em1/light-20261217/CPU265.md). Keep
+Manager and defaults unchanged. Rebuilding the map once saved 5.36%
+after setup on one small local 800-input trial. The extra setup lost
+on the 32-input trial. Do not rank by iteration count. CPU264 jobs
+23657209–11 and QUDA retry 23657072 were submitted; no results here.
+Read those before scheduling the optional single CPU265 diagnostic.
+Check full errors, actual work counts, elapsed time after setup and
+time in the full error calculation. Do not impute local timings to
+CPU261. Retain the matched validation requirements below. No merge.
+
+---
+
 ## 2026-12-17 · CPU264, optional Light experiment
 
 rsi-light-264, 1329889; see BENCHLOG row 264 and

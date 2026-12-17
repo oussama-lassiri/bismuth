@@ -4788,6 +4788,28 @@ GFLOP/s: 1T f64 76.15/85.08, f32 167.07/173.34; 24 cores f64
 cumulative gate_arch.py stops at inherited bench_dirac.rs formatting.
 No historical +3% Complexity Tax approval, merge or default change.
 
+### Row 265 — Light CPU timers and one map rebuild 34765b9 (17 December 2026)
+
+Parent a4bb4b3, Rust +184/−15 including tests. See
+[CPU265](comparisons/em1/light-20261217/CPU265.md) for phase timings,
+source types and comparisons. Local i9-14900KF CPUs 16–23, 16×8³.
+After setup, 32 smoothed inputs, three rounds: four/six/eight sweeps
+with elimination took 41.55/47.18/48.48 ms per input. More sweeps
+increased time despite fewer visits. On one complete 800-input pair
+using spatial modes, rebuilding the map once reduced time after setup
+from 40.30 to 38.14 ms/input and total time from 32.485 to 30.871 s.
+Deflated openQCD took 38.289 s here. The control already led locally.
+Both codes verified all 4,192 answers across completed measurements;
+no fallback. No new PLEIADES timings. No claim about production rates.
+
+Unmodified frozen gate PASS at cumulative cap 9101, 142 tests, 6 frozen
+files unchanged, 25 CPU kernels, zero spills. Load before gate
+7.53/7.04/5.72, benchmark start 5.72/6.60/5.64. 2048³ OpenBLAS/Bismuth
+GFLOP/s: 1T f64 75.63/80.54, f32 162.29/165.07; 24 cores f64
+558.83/625.72, f32 1147.61/1745.22. Changed Rust files pass rustfmt;
+cumulative gate_arch.py stops at inherited bench_dirac.rs formatting.
+No historical +3% Complexity Tax approval, merge or default change.
+
 ## Killed hypotheses
 
 - Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.
