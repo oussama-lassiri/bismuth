@@ -5,6 +5,22 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-17 · CPU264, optional Light experiment
+
+rsi-light-264, 1329889; see BENCHLOG row 264 and
+[local evidence](comparisons/em1/light-20261217/CPU264.md). Keep
+production and Manager unchanged. The new small solve helped locally;
+consulting the map only at restarts lost. Do not select by pass count.
+Independent full operator checks passed. The earlier CPU261 cluster
+gap remains unresolved. Run pleiades-cpu264.tar.gz after maintenance:
+control-light, math-light, diagnostic-light. Check every answer, count
+method setup and keep process elapsed separate. No ranking from the
+diagnostic job. A cluster screen is not confirmation: recheck the best
+verified rival and use three new fields, two machines and five pairs
+before a win claim. QUDA retry 23657072 had no supplied result. No merge.
+
+---
+
 ## 2026-12-17 · Manager 263, isolated candidate
 
 61ea646 on rsi-manager-263. See BENCHLOG row 263 and

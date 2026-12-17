@@ -4760,6 +4760,34 @@ No physical multi-GPU or multi-node verification. No previous matched
 BENCHLOG row for the new service workload; same-run controls do not
 clear the historical Complexity Tax. No promotion or production claim.
 
+### Row 264 — Light CPU map 1329889 (isolated candidate, 17 December 2026)
+
+Parent 3e6afdd, Rust +555/−50 including tests. See
+[CPU264](comparisons/em1/light-20261217/CPU264.md) for all settings,
+scope, evidence and the transfer archive digest. User-supplied CPU261
+job 23637847, wn21205: 32 fresh 48×24³ Light inputs, shared-spread
+45.09756 s vs deflated openQCD 38.54744 s, grid12-spread 54.08585 s.
+These are the **previous** methods. No CPU264 PLEIADES measurements.
+
+Local i9-14900KF CPUs 16–23, 16×8³, 32 smoothed Light inputs, 3
+alternating rounds with identical distributed initialization. Medians
+including method setup: shared 2.3343 s, wide 2.1948, fused 2.3326,
+grid12 1.6410, narrow 1.6642, once 3.1517, schur 1.5673, schur2 1.5907;
+openQCD deflated 2.4433, deflated12 2.9400, SAP 3.5747, SAP3 3.6349.
+Paired schur/grid12 0.95507. Five alternating pairs on each of three
+additional small fields with computed spatial modes: schur vs deflated
+0.641/0.618/0.647 by median paired time. One 800-input Light pair
+31.9470 vs 37.7404 s. All 4,224 answers including controls, repeats and
+diagnostics checked at 1e-10 in both implementations; no fallback.
+
+Unmodified frozen gate PASS at cumulative cap 8932, 141 tests, 6 frozen
+files unchanged, 25 CPU kernels, zero spills. Load before gate
+7.53/7.13/5.06, benchmark start 5.93/6.74/5.05. 2048³ OpenBLAS/Bismuth
+GFLOP/s: 1T f64 76.15/85.08, f32 167.07/173.34; 24 cores f64
+563.69/844.80, f32 1140.83/1757.49. Changed Rust files pass rustfmt;
+cumulative gate_arch.py stops at inherited bench_dirac.rs formatting.
+No historical +3% Complexity Tax approval, merge or default change.
+
 ## Killed hypotheses
 
 - Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.
