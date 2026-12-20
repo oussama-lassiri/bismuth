@@ -1,0 +1,873 @@
+{
+ "V": {
+  "n_light": 17,
+  "table_held_light": "| Field | Solver | Run 1 (s) | Run 2 (s) | Run 3 (s) | Median (s) | Duet / this | Duet saves |\n| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: |\n| 0x527611 | **Duet** (Bismuth) | 51.83 | 51.96 | 51.93 | 51.93 | 1 |  |\n| 0x527611 | BiCGStab, half | 97.46 | 97.21 | 97.29 | 97.29 | 0.5337 | 46.6% |\n| 0x527611 | Multigrid, 4 inputs, restart 24, post-smoothing 8 | 103.28 | 103.34 | 102.95 | 103.28 | 0.5028 | 49.7% |\n| 0x527611 | Multigrid, default | 119.03 | 118.69 | 118.76 | 118.76 | 0.4373 | 56.3% |\n| 0x527612 | **Duet** (Bismuth) | 52.16 | 52.09 | 52.14 | 52.14 | 1 |  |\n| 0x527612 | BiCGStab, half | 97.23 | 97.09 | 97.09 | 97.09 | 0.5365 | 46.3% |\n| 0x527612 | Multigrid, 4 inputs, restart 24, post-smoothing 8 | 102.47 | 102.28 | 102.36 | 102.36 | 0.5092 | 49.1% |\n| 0x527612 | Multigrid, default | 116.79 | 116.50 | 116.49 | 116.50 | 0.4471 | 55.3% |",
+  "worst_light": "0.5365",
+  "save_light": "46.3%",
+  "cut_light": "6.8%",
+  "speed_light": "1.86",
+  "n_charm": 20,
+  "table_held_charm": "| Field | Solver | Run 1 (s) | Run 2 (s) | Run 3 (s) | Median (s) | Duet / this | Duet saves |\n| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: |\n| 0x527611 | **Duet** (Bismuth) | 11.17 | 11.19 | 11.18 | 11.18 | 1 |  |\n| 0x527611 | BiCGStab, half, full links | 21.22 | 21.11 | 21.10 | 21.11 | 0.5298 | 47.0% |\n| 0x527611 | BiCGStab, half, 8 inputs | 21.35 | 21.30 | 21.39 | 21.35 | 0.5232 | 47.7% |\n| 0x527611 | BiCGStab, single | 26.59 | 26.62 | 26.62 | 26.62 | 0.4202 | 58.0% |\n| 0x527611 | BiCGStab, half | 21.30 | 21.30 | 21.32 | 21.30 | 0.5244 | 47.6% |\n| 0x527612 | **Duet** (Bismuth) | 11.17 | 11.20 | 11.14 | 11.17 | 1 |  |\n| 0x527612 | BiCGStab, half, full links | 20.94 | 21.00 | 20.97 | 20.97 | 0.5331 | 46.7% |\n| 0x527612 | BiCGStab, half, 8 inputs | 21.37 | 21.28 | 21.29 | 21.29 | 0.5234 | 47.7% |\n| 0x527612 | BiCGStab, single | 26.56 | 26.56 | 26.59 | 26.56 | 0.4205 | 58.0% |\n| 0x527612 | BiCGStab, half | 21.25 | 21.26 | 21.23 | 21.25 | 0.5256 | 47.4% |",
+  "worst_charm": "0.5331",
+  "save_charm": "46.7%",
+  "cut_charm": "6.2%",
+  "speed_charm": "1.88",
+  "distinct": 33,
+  "n_total": 37,
+  "cpu_max": "7.58 × 10⁻¹¹",
+  "cpu_checks": "14,400",
+  "spread_max": "0.56%",
+  "k_light_duet": "336",
+  "msk_light_duet": "3.10",
+  "inner_light": "49.49",
+  "outer_light": "2.53",
+  "total_light": "52.02",
+  "k_light_quda": "321",
+  "msk_light_quda": "6.05",
+  "perstep_light": "2.0",
+  "k_charm_duet": "45",
+  "msk_charm_duet": "4.97",
+  "inner_charm": "8.66",
+  "outer_charm": "2.51",
+  "total_charm": "11.18",
+  "k_charm_quda": "45",
+  "msk_charm_quda": "9.42",
+  "perstep_charm": "1.9",
+  "table_work": "| Mass | Solver | K applications per batch | ms per batch | ms per application |\n| :--- | :--- | ---: | ---: | ---: |\n| Light | **Duet** (Bismuth) | 336 | 1040 | 3.10 |\n| Light | BiCGStab, half | 321 | 1944 | 6.05 |\n| Charm | **Duet** (Bismuth) | 45 | 224 | 4.97 |\n| Charm | BiCGStab, half, full links | 45 | 421 | 9.42 |",
+  "duet_res": "2.29 × 10⁻¹¹",
+  "quda_res": "9.997 × 10⁻¹¹",
+  "overshoot": "4.4",
+  "table_replay": "| Teacher | Light: learning (s) | Light: K | Light: time / Duet | Charm: learning (s) | Charm: K | Charm: time / Duet |\n| :--- | ---: | ---: | ---: | ---: | ---: | ---: |\n| Original rule: teach on the largest input | 0.84 | 463 | 1.149 | 0.10 | 45 | 0.983 |\n| Teach on the lowest Laplacian mode | 0.83 | 416 | 1.078 | 0.10 | 45 | 0.928 |\n| Teach on a random input | 0.73 | 412 | 1.050 | 0.10 | 43 | 0.919 |\n| Random input, long stretches between checks | 0.73 | 395 | 1.025 | 0.10 | 85 | 1.173 |\n| Lowest mode, frequent checks | 0.83 | 374 | 1.138 | 0.10 | 53 | 0.962 |\n| GMRES teacher on the lowest mode | 11.16 | 331 | 0.932 | 0.45 | 83 | 1.185 |",
+  "replay_best_light": "0.932",
+  "replay_best_charm": "0.919",
+  "rank_checks": "4,224",
+  "rank_worst": "7.61 × 10⁻¹¹",
+  "table_lineage_a100": "| Solver | Experiment | ms per input, by field | Ratio to QUDA multigrid/16, same job |\n| :--- | :--- | ---: | ---: |\n| Poly8 | GPU274 | 179.0 / 171.8 | 1.155 / 1.036 |\n| Crest12 | GPU273 | 124.3 / 121.9 | 0.759 / 0.753 |\n| Flow | GPU273 | 96.8 / 95.9 | 0.598 / 0.592 |\n| Flow | GPU274 | 99.8 / 95.9 | 0.637 / 0.580 |\n| **Duet** | GPU274 | 75.7 / 76.3 | 0.494 / 0.460 |\n| QUDA multigrid, 16 inputs | GPU273 | 163.7 / 162.0 | 1 |\n| QUDA multigrid, 16 inputs | GPU274 | 154.9 / 165.8 | 1 |",
+  "duet_flow": "0.764 / 0.797",
+  "charm_delivery": "24.0 / 23.3",
+  "charm_delivery_bicg": "42.1 / 41.7",
+  "charm_delivery_ratio": "0.565 / 0.560",
+  "half_vs_single": "20.0%",
+  "table_history": "| Experiment | Mass | Bismuth solver | Time (s) | QUDA setting | Time (s) | Ratio | Time change |\n| :--- | :--- | :--- | ---: | :--- | ---: | ---: | ---: |\n| GPU269 | Light | Poly8 | 129.0 | Multigrid, default | 116.1 | 1.110 | +11.0% |\n| GPU269 | Charm | Poly8 | 20.8 | BiCGStab, single | 26.6 | 0.781 | −21.9% |\n| GPU273 | Light | Flow | 68.9 | Multigrid, default | 121.1 | 0.569 | −43.1% |\n| GPU274 | Light | Duet | 52.9 | Multigrid, default | 117.2 | 0.452 | −54.8% |\n| GPU274 | Charm | Duet | 11.2 | BiCGStab, single | 26.6 | 0.419 | −58.1% |\n| Charm16 | Charm | Poly8 | 20.8 | BiCGStab, half | 21.3 | 0.978 | −2.2% |\n| Charm16 | Charm | Duet | 11.2 | BiCGStab, half | 21.3 | 0.525 | −47.5% |\n| GPU276 | Light | Duet | 52.1 | BiCGStab, half | 97.1 | 0.537 | −46.3% |\n| GPU276 | Charm | Duet | 11.2 | BiCGStab, half, full links | 21.0 | 0.533 | −46.7% |\n| **GPU278** | **Em1-like** | **Duet2** | **16.2** | **Multigrid, 8 inputs, restart 24** | **47.9** | **0.339** | **−66.1%** |\n| **GPU278** | **Light** | **Duet2** | **32.3** | **BiCGStab, half, 8 inputs, full links** | **95.3** | **0.339** | **−66.1%** |\n| **GPU278** | **Charm** | **Duet2** | **7.2** | **BiCGStab, half, 8 inputs, full links** | **20.9** | **0.344** | **−65.6%** |",
+  "table_cpu": "| Node | Method | 32 inputs incl. setup (s) | After setup (s per input) | Ratio, total | Ratio, after setup |\n| :--- | :--- | ---: | ---: | ---: | ---: |\n| wn21249 | Shared solver, folded neighbour updates | 42.37 | 1.305 | 1.100 | 1.481 |\n| wn21249 | **openQCD 2.4.3, deflated** | 38.52 | 0.881 | 1.000 | 1.000 |\n| wn21206 | Shared solver, four stored corrections | 43.80 | 1.351 | 1.135 | 1.529 |\n| wn21206 | Two-level solver, old map solve | 54.68 | 1.573 | 1.401 | 1.761 |\n| wn21206 | Two-level solver, new map solve | 46.38 | 1.314 | 1.205 | 1.489 |\n| wn21206 | **openQCD 2.4.3, deflated** | 38.47 | 0.882 | 1.000 | 1.000 |",
+  "em1_csw": "1.9095",
+  "em1_m0": "−0.2321",
+  "config_light": "42",
+  "config_charm": "9",
+  "table_final_em1": "| Field | Solver | Run 1 (s) | Run 2 (s) | Run 3 (s) | Median (s) | Duet2 / this | Duet2 saves |\n| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: |\n| `em1-t48` | **Duet2** (Bismuth) | 16.09 | 16.08 | 16.10 | 16.09 | 1 |  |\n| `em1-t48` | Multigrid, 8 inputs, restart 24 | 47.82 | 47.79 | 47.80 | 47.80 | 0.3366 | 66.3% |\n| `em1-t48` | BiCGStab, half, full links | 48.76 | 48.74 | 48.76 | 48.76 | 0.3300 | 67.0% |\n| `em1-t48` | Multigrid, 4 inputs, restart 24 | 49.60 | 49.61 | 49.66 | 49.61 | 0.3242 | 67.6% |\n| `em1-t48` | BiCGStab, half | 49.85 | 49.80 | 49.79 | 49.80 | 0.3230 | 67.7% |\n| `em1-t58` | **Duet2** (Bismuth) | 16.23 | 16.23 | 16.24 | 16.23 | 1 |  |\n| `em1-t58` | Multigrid, 8 inputs, restart 24 | 47.95 | 47.93 | 47.85 | 47.93 | 0.3385 | 66.1% |\n| `em1-t58` | BiCGStab, half, full links | 49.61 | 49.62 | 49.61 | 49.61 | 0.3271 | 67.3% |\n| `em1-t58` | Multigrid, 4 inputs, restart 24 | 49.56 | 49.69 | 49.67 | 49.67 | 0.3270 | 67.3% |\n| `em1-t58` | BiCGStab, half | 50.81 | 50.76 | 50.80 | 50.80 | 0.3196 | 68.0% |",
+  "final_worst_em1": "0.3385",
+  "final_save_em1": "66.1%",
+  "final_speed_em1": "2.95",
+  "final_field_em1": "em1-t58",
+  "final_rival_em1": "Multigrid, 8 inputs, restart 24",
+  "final_s_em1": "16.2",
+  "final_quda_s_em1": "47.9",
+  "final_minutes_em1": "13",
+  "final_audit_em1": "7.7 × 10⁻¹¹",
+  "final_audit_quda_em1": "1.14 × 10⁻¹⁰",
+  "final_n_em1": 21,
+  "final_blocks_em1": "4",
+  "duet12_em1": "0.618",
+  "duet12_s_em1": "26.3 → 16.3",
+  "duet12_k_em1": "150 → 144",
+  "table_final_light": "| Field | Solver | Run 1 (s) | Run 2 (s) | Run 3 (s) | Median (s) | Duet2 / this | Duet2 saves |\n| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: |\n| `0x527641` | **Duet2** (Bismuth) | 32.28 | 32.31 | 32.29 | 32.29 | 1 |  |\n| `0x527641` | BiCGStab, half, 8 inputs, full links | 95.38 | 95.28 | 95.26 | 95.28 | 0.3390 | 66.1% |\n| `0x527641` | BiCGStab, half, full links | 95.59 | 95.64 | 95.53 | 95.59 | 0.3379 | 66.2% |\n| `0x527641` | BiCGStab, half | 97.54 | 97.44 | 97.43 | 97.44 | 0.3314 | 66.9% |\n| `0x527641` | Multigrid, 4 inputs, restart 24 | 103.54 | 103.33 | 103.40 | 103.40 | 0.3123 | 68.8% |\n| `0x527641` | Multigrid, default | 121.42 | 121.40 | 121.39 | 121.40 | 0.2660 | 73.4% |\n| `0x527642` | **Duet2** (Bismuth) | 31.99 | 32.02 | 32.01 | 32.01 | 1 |  |\n| `0x527642` | BiCGStab, half, full links | 95.19 | 95.14 | 95.14 | 95.14 | 0.3364 | 66.4% |\n| `0x527642` | BiCGStab, half, 8 inputs, full links | 95.26 | 95.19 | 95.19 | 95.19 | 0.3363 | 66.4% |\n| `0x527642` | BiCGStab, half | 97.53 | 97.43 | 97.41 | 97.43 | 0.3286 | 67.1% |\n| `0x527642` | Multigrid, 4 inputs, restart 24 | 107.09 | 106.97 | 107.01 | 107.01 | 0.2991 | 70.1% |\n| `0x527642` | Multigrid, default | 125.33 | 125.34 | 125.21 | 125.33 | 0.2555 | 74.5% |",
+  "final_worst_light": "0.3390",
+  "final_save_light": "66.1%",
+  "final_speed_light": "2.95",
+  "final_field_light": "0x527641",
+  "final_rival_light": "BiCGStab, half, 8 inputs, full links",
+  "final_s_light": "32.3",
+  "final_quda_s_light": "95.3",
+  "final_minutes_light": "26",
+  "final_audit_light": "6.7 × 10⁻¹¹",
+  "final_audit_quda_light": "7.6 × 10⁻¹¹",
+  "final_n_light": 13,
+  "final_blocks_light": "3",
+  "duet12_light": "0.608",
+  "duet12_s_light": "51.7 → 31.4",
+  "duet12_k_light": "334 → 314",
+  "table_final_charm": "| Field | Solver | Run 1 (s) | Run 2 (s) | Run 3 (s) | Median (s) | Duet2 / this | Duet2 saves |\n| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: |\n| `0x527641` | **Duet2** (Bismuth) | 7.20 | 7.21 | 7.22 | 7.21 | 1 |  |\n| `0x527641` | BiCGStab, half, 8 inputs, full links | 20.95 | 21.01 | 20.97 | 20.97 | 0.3436 | 65.6% |\n| `0x527641` | BiCGStab, half, full links | 21.10 | 21.08 | 21.12 | 21.10 | 0.3419 | 65.8% |\n| `0x527641` | BiCGStab, half, 8 inputs | 21.28 | 21.30 | 21.25 | 21.28 | 0.3386 | 66.1% |\n| `0x527641` | BiCGStab, half | 21.30 | 21.34 | 21.29 | 21.30 | 0.3380 | 66.2% |\n| `0x527642` | **Duet2** (Bismuth) | 7.22 | 7.19 | 7.19 | 7.19 | 1 |  |\n| `0x527642` | BiCGStab, half, 8 inputs, full links | 20.92 | 20.91 | 20.91 | 20.91 | 0.3441 | 65.6% |\n| `0x527642` | BiCGStab, half, full links | 20.95 | 20.94 | 20.93 | 20.94 | 0.3437 | 65.6% |\n| `0x527642` | BiCGStab, half | 21.19 | 21.18 | 21.18 | 21.18 | 0.3397 | 66.0% |\n| `0x527642` | BiCGStab, half, 8 inputs | 21.23 | 21.22 | 21.18 | 21.22 | 0.3396 | 66.0% |",
+  "final_worst_charm": "0.3441",
+  "final_save_charm": "65.6%",
+  "final_speed_charm": "2.91",
+  "final_field_charm": "0x527642",
+  "final_rival_charm": "BiCGStab, half, 8 inputs, full links",
+  "final_s_charm": "7.2",
+  "final_quda_s_charm": "20.9",
+  "final_minutes_charm": "6",
+  "final_audit_charm": "2.7 × 10⁻¹¹",
+  "final_audit_quda_charm": "7.5 × 10⁻¹¹",
+  "final_n_charm": 6,
+  "final_blocks_charm": "6",
+  "duet12_charm": "0.644",
+  "duet12_s_charm": "11.1 → 7.2",
+  "duet12_k_charm": "45 → 40",
+  "final_spread": "0.32%",
+  "final_round_gap": "0.0014",
+  "final_pairs": 26,
+  "final_n_duet": 6,
+  "final_audits": 32,
+  "final_audit_solutions": "25,600",
+  "work_duet_em1": "2.27",
+  "work_bicg_em1": "6.64",
+  "work_ratio_em1": "2.9",
+  "work_duet_light": "2.01",
+  "work_bicg_light": "5.97",
+  "work_ratio_light": "3.0",
+  "work_duet_charm": "3.60",
+  "work_bicg_charm": "9.52",
+  "work_ratio_charm": "2.6",
+  "table_final_work": "| Case | Solver | K applications per batch | ms per batch | ms per application |\n| :--- | :--- | ---: | ---: | ---: |\n| Em1-like | **Duet2** (Bismuth) | 143 | 323 | 2.27 |\n| Em1-like | BiCGStab, half, full links | 148 | 984 | 6.64 |\n| Light | **Duet2** (Bismuth) | 319 | 643 | 2.01 |\n| Light | BiCGStab, half, 8 inputs, full links | 319 | 1905 | 5.97 |\n| Charm | **Duet2** (Bismuth) | 40 | 144 | 3.60 |\n| Charm | BiCGStab, half, 8 inputs, full links | 44 | 419 | 9.52 |",
+  "lab_duet2_em1": "1.00",
+  "lab_duet3_em1": "1.07",
+  "lab_comet_em1": "1.18",
+  "lab_comet_spectrum_em1": "1.05",
+  "lab_duet2_light": "1.00",
+  "lab_duet3_light": "1.11",
+  "lab_comet_light": "1.21",
+  "lab_comet_spectrum_light": "1.14",
+  "lab_duet2_charm": "1.00",
+  "lab_duet3_charm": "1.05",
+  "lab_comet_charm": "1.12",
+  "lab_comet_spectrum_charm": "0.88",
+  "table_lab": "| Case | Solver | K per batch | 64-bit checks | Solver (ms) | Whole batch (ms) | Times faster than Duet2 |\n| :--- | :--- | ---: | ---: | ---: | ---: | ---: |\n| Em1-like | **Duet2** (raced) | 144 | 5 | 298.6 | 324.2 | 1.00 |\n| Em1-like | Duet3 (lean arithmetic) | 145 | 6 | 277.4 | 303.3 | 1.07 |\n| Em1-like | Comet (8-bit vectors) | 148 | 7 | 249.8 | 275.4 | 1.18 |\n| Em1-like | Comet with 8-bit projection | 148 | 7 | 249.6 | 308.8 | 1.05 |\n| Light | **Duet2** (raced) | 315 | 6 | 602.3 | 627.8 | 1.00 |\n| Light | Duet3 (lean arithmetic) | 325 | 6 | 541.9 | 567.5 | 1.11 |\n| Light | Comet (8-bit vectors) | 320 | 8 | 494.2 | 519.8 | 1.21 |\n| Light | Comet with 8-bit projection | 320 | 8 | 493.6 | 552.8 | 1.14 |\n| Charm | **Duet2** (raced) | 40 | 5 | 118.0 | 143.3 | 1.00 |\n| Charm | Duet3 (lean arithmetic) | 40 | 5 | 111.0 | 136.3 | 1.05 |\n| Charm | Comet (8-bit vectors) | 42 | 7 | 103.2 | 128.5 | 1.12 |\n| Charm | Comet with 8-bit projection | 42 | 7 | 103.2 | 161.9 | 0.88 |",
+  "lab_worst": "8.6 × 10⁻¹¹",
+  "lab_runs": 21,
+  "table_step": "| Step, 16 inputs, 48 × 24³ | ms per application of K |\n| :--- | ---: |\n| Duet (18 Dec.) step | 2.762 |\n| Duet2 step, as raced | 1.768 |\n| Duet2 step with the lean arithmetic | 1.525 |\n| Duet2 layout, memory traffic alone | 0.914 |\n| Comet step (8-bit vectors) | 1.431 |\n| Comet layout, memory traffic alone | 0.543 |",
+  "step_duet2": "1.768",
+  "step_lean": "1.525",
+  "step_comet": "1.431",
+  "step_copy_duet2": "0.914",
+  "step_copy_comet": "0.543",
+  "step_copy_share": "52%",
+  "step_lean_gain": "14%"
+ },
+ "F": {
+  "screen_light": [
+   [
+    "DUET",
+    "**Duet** (Bismuth)",
+    51.735177737499995
+   ],
+   [
+    "REPLAY",
+    "Replay (Bismuth)",
+    65.6016372305
+   ],
+   [
+    "bicg-h16",
+    "BiCGStab, half",
+    96.7794669625
+   ],
+   [
+    "mg-k24",
+    "Multigrid, 4 inputs, restart 24, post-smoothing 8",
+    101.5655412375
+   ],
+   [
+    "mg-relaxed",
+    "Multigrid, looser coarse solve",
+    109.46835105
+   ],
+   [
+    "mg-coarse",
+    "Multigrid, coarse MMA",
+    110.60126351250001
+   ],
+   [
+    "mg-r18",
+    "Multigrid, full links",
+    115.25752605
+   ],
+   [
+    "mg-base",
+    "Multigrid, default",
+    116.057334575
+   ],
+   [
+    "mg-w8",
+    "Multigrid, 8 inputs",
+    117.68712503750001
+   ],
+   [
+    "mg-32",
+    "Multigrid, 32 vectors, 8 inputs",
+    118.6768526875
+   ],
+   [
+    "mg-r8",
+    "Multigrid, 8-number links",
+    118.84483347499999
+   ],
+   [
+    "mg-packed",
+    "Multigrid, all MMA paths",
+    119.04482687499998
+   ],
+   [
+    "mg-mma",
+    "Multigrid, coarse + transfer MMA",
+    121.0091877375
+   ],
+   [
+    "mg-w4",
+    "Multigrid, 4 inputs",
+    121.45965943750002
+   ],
+   [
+    "GPU8",
+    "Poly8 (Bismuth)",
+    129.833244625
+   ],
+   [
+    "mg-fast",
+    "Multigrid, 32 vectors, loose, MMA",
+    136.248767
+   ],
+   [
+    "mg-fp32",
+    "Multigrid, single preconditioner",
+    144.599536825
+   ],
+   [
+    "mg-three",
+    "Multigrid, three levels",
+    146.493848875
+   ],
+   [
+    "mg-three-mma",
+    "Multigrid, three levels, MMA",
+    157.7529907875
+   ],
+   [
+    "mg-fp32-mma",
+    "Multigrid, single preconditioner, MMA",
+    167.5768804375
+   ]
+  ],
+  "held_light": {
+   "0x527611": [
+    [
+     "DUET",
+     "**Duet** (Bismuth)",
+     51.927556425000006
+    ],
+    [
+     "bicg-h16",
+     "BiCGStab, half",
+     97.288625264
+    ],
+    [
+     "mg-k24",
+     "Multigrid, 4 inputs, restart 24, post-smoothing 8",
+     103.282419203
+    ],
+    [
+     "mg-base",
+     "Multigrid, default",
+     118.75873173
+    ]
+   ],
+   "0x527612": [
+    [
+     "DUET",
+     "**Duet** (Bismuth)",
+     52.141095063
+    ],
+    [
+     "bicg-h16",
+     "BiCGStab, half",
+     97.091184075
+    ],
+    [
+     "mg-k24",
+     "Multigrid, 4 inputs, restart 24, post-smoothing 8",
+     102.356439557
+    ],
+    [
+     "mg-base",
+     "Multigrid, default",
+     116.498800294
+    ]
+   ]
+  },
+  "screen_charm": [
+   [
+    "DUET",
+    "**Duet** (Bismuth)",
+    11.1207812875
+   ],
+   [
+    "REPLAY",
+    "Replay (Bismuth)",
+    11.438292596500002
+   ],
+   [
+    "GPU8",
+    "Poly8 (Bismuth)",
+    20.735715700000004
+   ],
+   [
+    "bicg-h16-r18",
+    "BiCGStab, half, full links",
+    20.9065887875
+   ],
+   [
+    "bicg-h8",
+    "BiCGStab, half, 8 inputs",
+    21.071881724999997
+   ],
+   [
+    "bicg-h16",
+    "BiCGStab, half",
+    21.384732787500003
+   ],
+   [
+    "bicg-h4",
+    "BiCGStab, half, 4 inputs",
+    21.557624987499995
+   ],
+   [
+    "bicg-h16-r8",
+    "BiCGStab, half, 8-number links",
+    21.833389049999997
+   ],
+   [
+    "gcr-h16-r18",
+    "GCR, half, full links",
+    22.460066575
+   ],
+   [
+    "gcr-h16",
+    "GCR, half",
+    22.711587575
+   ],
+   [
+    "gcr-h8",
+    "GCR, half, 8 inputs",
+    22.913034787499996
+   ],
+   [
+    "gcr-h8-k24",
+    "GCR, half, 8 inputs, restart 24",
+    22.92550625
+   ],
+   [
+    "gcr-h16-r8",
+    "GCR, half, 8-number links",
+    23.41568195
+   ],
+   [
+    "gcr-h4",
+    "GCR, half, 4 inputs",
+    23.6829050375
+   ],
+   [
+    "bicg-s8",
+    "BiCGStab, single, 8 inputs",
+    26.4091917625
+   ],
+   [
+    "bicg-s16",
+    "BiCGStab, single",
+    26.588054112499997
+   ],
+   [
+    "bicg-s4",
+    "BiCGStab, single, 4 inputs",
+    27.070679325000004
+   ],
+   [
+    "gcr-s16",
+    "GCR, single",
+    30.8861271
+   ],
+   [
+    "gcr-s8",
+    "GCR, single, 8 inputs",
+    31.084170024999995
+   ],
+   [
+    "gcr-s4",
+    "GCR, single, 4 inputs",
+    32.100936600000004
+   ],
+   [
+    "mg-base",
+    "Multigrid, default",
+    33.36602132499999
+   ],
+   [
+    "mg-mma",
+    "Multigrid, coarse + transfer MMA",
+    35.356574325
+   ],
+   [
+    "mg-fp32",
+    "Multigrid, single preconditioner",
+    288.93906616249996
+   ]
+  ],
+  "held_charm": {
+   "0x527611": [
+    [
+     "DUET",
+     "**Duet** (Bismuth)",
+     11.178705145
+    ],
+    [
+     "bicg-h16-r18",
+     "BiCGStab, half, full links",
+     21.107353415000002
+    ],
+    [
+     "bicg-h8",
+     "BiCGStab, half, 8 inputs",
+     21.352860991
+    ],
+    [
+     "bicg-s16",
+     "BiCGStab, single",
+     26.618044159
+    ],
+    [
+     "bicg-h16",
+     "BiCGStab, half",
+     21.304353107
+    ]
+   ],
+   "0x527612": [
+    [
+     "DUET",
+     "**Duet** (Bismuth)",
+     11.167345114
+    ],
+    [
+     "bicg-h16-r18",
+     "BiCGStab, half, full links",
+     20.970597313
+    ],
+    [
+     "bicg-h8",
+     "BiCGStab, half, 8 inputs",
+     21.292199218999997
+    ],
+    [
+     "bicg-s16",
+     "BiCGStab, single",
+     26.561223594999998
+    ],
+    [
+     "bicg-h16",
+     "BiCGStab, half",
+     21.245208532
+    ]
+   ]
+  },
+  "lineage": [
+   [
+    "Poly8",
+    175.41422246874998
+   ],
+   [
+    "Crest12",
+    123.09641259375
+   ],
+   [
+    "Flow",
+    97.107243515625
+   ],
+   [
+    "Duet",
+    76.04038453125
+   ],
+   [
+    "QUDA multigrid, 16 inputs",
+    161.584138296875
+   ]
+  ],
+  "final_em1": [
+   [
+    "DUET2-z4",
+    "Duet2 (Bismuth)",
+    16.2274
+   ],
+   [
+    "mg-k24-w8",
+    "Multigrid, 8 inputs, restart 24",
+    47.9302
+   ],
+   [
+    "bicg-h16-r18",
+    "BiCGStab, half, full links",
+    49.6148
+   ],
+   [
+    "bicg-h16",
+    "BiCGStab, half",
+    50.7991
+   ],
+   [
+    "mg-k24",
+    "Multigrid, 4 inputs, restart 24",
+    49.6741
+   ]
+  ],
+  "final_screen_em1": [
+   [
+    "DUET2-z4",
+    "Duet2 (Bismuth)",
+    16.254
+   ],
+   [
+    "DUET1",
+    "Duet (Bismuth, 18 Dec.)",
+    26.306
+   ],
+   [
+    "mg-k24-w8",
+    "Multigrid, 8 inputs, restart 24",
+    47.806
+   ],
+   [
+    "bicg-h16-r18",
+    "BiCGStab, half, full links",
+    49.177
+   ],
+   [
+    "bicg-h8-r18",
+    "BiCGStab, half, 8 inputs, full links",
+    49.45
+   ],
+   [
+    "mg-k24",
+    "Multigrid, 4 inputs, restart 24",
+    49.58
+   ],
+   [
+    "bicg-h16",
+    "BiCGStab, half",
+    50.12
+   ],
+   [
+    "bicg-h8",
+    "BiCGStab, half, 8 inputs",
+    50.168
+   ],
+   [
+    "bicg-h4",
+    "BiCGStab, half, 4 inputs",
+    50.947
+   ],
+   [
+    "bicg-h16-r8",
+    "BiCGStab, half, 8-number links",
+    52.461
+   ],
+   [
+    "mg-relaxed",
+    "Multigrid, looser coarse solve",
+    55.608
+   ],
+   [
+    "mg-coarse",
+    "Multigrid, coarse MMA",
+    60.53
+   ],
+   [
+    "mg-r18",
+    "Multigrid, full links",
+    62.442
+   ],
+   [
+    "mg-base",
+    "Multigrid, default",
+    62.651
+   ],
+   [
+    "mg-w8",
+    "Multigrid, 8 inputs",
+    63.786
+   ],
+   [
+    "mg-w4",
+    "Multigrid, 4 inputs",
+    66.28
+   ],
+   [
+    "bicg-s8",
+    "BiCGStab, single, 8 inputs",
+    67.697
+   ],
+   [
+    "gcr-h16-r18",
+    "GCR, half, full links",
+    67.787
+   ],
+   [
+    "bicg-s16",
+    "BiCGStab, single",
+    68.276
+   ],
+   [
+    "gcr-h16",
+    "GCR, half",
+    68.845
+   ],
+   [
+    "gcr-h8-k24",
+    "GCR, half, 8 inputs, restart 24",
+    86.416
+   ],
+   [
+    "gcr-s16",
+    "GCR, single",
+    106.433
+   ]
+  ],
+  "final_field_em1": "em1-t58",
+  "final_light": [
+   [
+    "DUET2-z3",
+    "Duet2 (Bismuth)",
+    32.2894
+   ],
+   [
+    "bicg-h16-r18",
+    "BiCGStab, half, full links",
+    95.5945
+   ],
+   [
+    "bicg-h8-r18",
+    "BiCGStab, half, 8 inputs, full links",
+    95.2776
+   ],
+   [
+    "bicg-h16",
+    "BiCGStab, half",
+    97.4402
+   ],
+   [
+    "mg-k24",
+    "Multigrid, 4 inputs, restart 24",
+    103.3963
+   ],
+   [
+    "mg-base",
+    "Multigrid, default",
+    121.3966
+   ]
+  ],
+  "final_screen_light": [
+   [
+    "DUET2-z3",
+    "Duet2 (Bismuth)",
+    31.444
+   ],
+   [
+    "DUET1",
+    "Duet (Bismuth, 18 Dec.)",
+    51.716
+   ],
+   [
+    "bicg-h16-r18",
+    "BiCGStab, half, full links",
+    94.485
+   ],
+   [
+    "bicg-h8-r18",
+    "BiCGStab, half, 8 inputs, full links",
+    94.906
+   ],
+   [
+    "bicg-h16",
+    "BiCGStab, half",
+    97.267
+   ],
+   [
+    "bicg-h8",
+    "BiCGStab, half, 8 inputs",
+    97.398
+   ],
+   [
+    "bicg-h4",
+    "BiCGStab, half, 4 inputs",
+    98.439
+   ],
+   [
+    "mg-k24-w8",
+    "Multigrid, 8 inputs, restart 24",
+    98.864
+   ],
+   [
+    "mg-k24",
+    "Multigrid, 4 inputs, restart 24",
+    101.545
+   ],
+   [
+    "bicg-h16-r8",
+    "BiCGStab, half, 8-number links",
+    103.783
+   ],
+   [
+    "mg-relaxed",
+    "Multigrid, looser coarse solve",
+    109.276
+   ],
+   [
+    "mg-base",
+    "Multigrid, default",
+    115.767
+   ],
+   [
+    "bicg-s8",
+    "BiCGStab, single, 8 inputs",
+    132.928
+   ],
+   [
+    "bicg-s16",
+    "BiCGStab, single",
+    133.224
+   ]
+  ],
+  "final_field_light": "0x527641",
+  "final_charm": [
+   [
+    "DUET2-z6",
+    "Duet2 (Bismuth)",
+    7.1935
+   ],
+   [
+    "bicg-h8-r18",
+    "BiCGStab, half, 8 inputs, full links",
+    20.9141
+   ],
+   [
+    "bicg-h8",
+    "BiCGStab, half, 8 inputs",
+    21.2248
+   ],
+   [
+    "bicg-h16",
+    "BiCGStab, half",
+    21.185
+   ],
+   [
+    "bicg-h16-r18",
+    "BiCGStab, half, full links",
+    20.9429
+   ]
+  ],
+  "final_screen_charm": [
+   [
+    "DUET2-z6",
+    "Duet2 (Bismuth)",
+    7.171
+   ],
+   [
+    "DUET1",
+    "Duet (Bismuth, 18 Dec.)",
+    11.131
+   ],
+   [
+    "bicg-h8-r18",
+    "BiCGStab, half, 8 inputs, full links",
+    20.993
+   ],
+   [
+    "bicg-h8",
+    "BiCGStab, half, 8 inputs",
+    20.994
+   ],
+   [
+    "bicg-h16-r18",
+    "BiCGStab, half, full links",
+    21.068
+   ],
+   [
+    "bicg-h16",
+    "BiCGStab, half",
+    21.369
+   ],
+   [
+    "bicg-h4",
+    "BiCGStab, half, 4 inputs",
+    21.739
+   ],
+   [
+    "bicg-s16",
+    "BiCGStab, single",
+    26.593
+   ]
+  ],
+  "final_field_charm": "0x527642",
+  "lab": {
+   "em1": [
+    [
+     "duet2",
+     "Duet2 (raced)",
+     324.25
+    ],
+    [
+     "duet3",
+     "Duet3 (lean arithmetic)",
+     303.29
+    ],
+    [
+     "comet",
+     "Comet (8-bit vectors)",
+     275.4
+    ],
+    [
+     "comet+spectrum",
+     "Comet with 8-bit projection",
+     308.75
+    ]
+   ],
+   "light": [
+    [
+     "duet2",
+     "Duet2 (raced)",
+     627.78
+    ],
+    [
+     "duet3",
+     "Duet3 (lean arithmetic)",
+     567.45
+    ],
+    [
+     "comet",
+     "Comet (8-bit vectors)",
+     519.8
+    ],
+    [
+     "comet+spectrum",
+     "Comet with 8-bit projection",
+     552.76
+    ]
+   ],
+   "charm": [
+    [
+     "duet2",
+     "Duet2 (raced)",
+     143.29
+    ],
+    [
+     "duet3",
+     "Duet3 (lean arithmetic)",
+     136.3
+    ],
+    [
+     "comet",
+     "Comet (8-bit vectors)",
+     128.49
+    ],
+    [
+     "comet+spectrum",
+     "Comet with 8-bit projection",
+     161.95
+    ]
+   ]
+  }
+ }
+}
