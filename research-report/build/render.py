@@ -28,7 +28,7 @@ def table(rows):
     align = ["right" if a.endswith(":") and not a.startswith(":") else "center" if a.startswith(":") and a.endswith(":") else "left" for a in cells[1]]
     def row(r, tag):
         return "<tr>" + "".join(f'<{tag} class="{a}">{inline(c)}</{tag}>' for c, a in zip(r, align)) + "</tr>"
-    cls = "long" if len(cells) > 11 else ""
+    cls = "long" if len(cells) > 11 else "short" if len(cells) <= 8 else ""
     if cells[0][0] == "" or len(cells[0]) >= 8: cls += " wide" if len(cells[0]) >= 7 else ""
     body = []
     for i, r in enumerate(cells[2:]):
@@ -86,7 +86,7 @@ a { color: #1d4f91; text-decoration: none; } sup, sub { font-size: .72em; line-h
 table { border-collapse: collapse; width: 100%; font-size: 8.4pt; line-height: 1.32; margin: 3pt 0 11pt; font-variant-numeric: tabular-nums; border-top: 1pt solid #222; border-bottom: 1pt solid #222; }
 th { font-weight: 600; border-bottom: .6pt solid #222; vertical-align: bottom; } th, td { padding: 3pt 7pt 3pt 0; text-align: left; vertical-align: top; }
 td { border-bottom: .4pt solid #dcdcdc; } th:last-child, td:last-child { padding-right: 0; } tr { break-inside: avoid; } thead { display: table-header-group; }
-th.right, td.right { text-align: right; } th.center, td.center { text-align: center; } tr.group td { border-top: .8pt solid #777; } table.wide { font-size: 7.9pt; } td.right { white-space: nowrap; }
+th.right, td.right { text-align: right; } th.center, td.center { text-align: center; } tr.group td { border-top: .8pt solid #777; } table.wide { font-size: 7.9pt; } td.right, table.wide td:first-child { white-space: nowrap; } table.short { break-inside: avoid; }
 figure { margin: 9pt 0 11pt; } figure.keep, figure.fig { break-inside: avoid; } figcaption { font-size: 8.6pt; line-height: 1.38; color: #333; break-after: avoid; } .tab figcaption strong { font-weight: 400; }
 .fig img { width: 100%; display: block; margin-bottom: 4pt; } .refs { font-size: 9.2pt; line-height: 1.38; }
 """

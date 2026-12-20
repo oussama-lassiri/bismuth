@@ -10,12 +10,12 @@ Physicists who study charmonium with distillation must solve the same large equa
 
 - **What we found on the GPU.** On one NVIDIA A100, Bismuth's solver Duet2 finished a verified batch of 800 solves in about **one third of the time** of the fastest setting we could find of QUDA, the established GPU library. Our goal was less than half. It was met in all three test cases, including one built with the published parameters of the group's Em1 calculation and with real distillation vectors.
 - **What we found on CPUs.** On a 64-core node, Bismuth's new CPU solver was faster than the fastest openQCD setting in all four tests and all twelve rounds, taking 44% to 51% of its time. Three days earlier openQCD had been faster.
-- **What did not work.** After the race we looked for a much faster solver. The best one measured on the A100 is 12% to 21% faster than Duet2, not several times. One idea that helped on our own graphics card made things slower on the A100. A further version is built and checked, but not yet timed on an A100.
+- **What did not work.** After the race we looked for a much faster solver. The best one measured on the A100 is 15% to 31% faster than Duet2, not several times, and it has not been raced. One idea that helped on our own graphics card made things slower on the A100.
 - **What we cannot say yet.** The gauge fields are ours, not the group's. The rivals ran with settings we chose. The group's own programs were not in the scored race: one of them, QUDA-LapH, ran beside it on a different clock. We tested one GPU, one lattice size and one source time per field.
 
 ## Abstract
 
-Distillation needs the solution of the Wilson–clover Dirac equation for many right-hand sides on each gauge field. We describe Duet, a batched GPU solver that replaces the inner Krylov iteration by a fixed two-weight polynomial, stores its working vectors in 16-bit precision, and accepts a result only after a double-precision check of the full equation, and Duet2, the same iteration with cheaper kernels. We compared Duet2 with the QUDA library (revision c1224c5) on one NVIDIA A100 with 48 × 24³ fields, 800 right-hand sides per report, and a tolerance of 10⁻¹⁰. One case uses fields generated at the published Em1 parameters with Laplacian eigenvectors as sources; two cases use generated fields at a lighter and a heavier test mass. For each case we screened 21, 13 and 6 QUDA settings on a tuning field, froze the finalists, and timed them on two unseen fields. The largest paired median time ratio, Duet2 over QUDA, was 0.3385 (Em1-like), 0.3390 (Light) and 0.3441 (Charm), against a predeclared target of less than 0.50. Duet2 performs about as many operator applications as QUDA's BiCGStab; each costs about a third. On one 64-core CPU node a new Bismuth solver took 0.44 to 0.51 of the time of the fastest of four openQCD 2.4.3 settings for 32 inputs. A solver test after the race found gains of 5% to 21% over Duet2 from leaner arithmetic and 8-bit vectors, far short of the factor a simple cost model had predicted, and a loss from an 8-bit projection. A step that combines both gains is built and verified locally but has not been timed on an A100. The Em1-like fields are our own, from one short Markov chain, and the rivals ran with settings we chose, so the result is not yet a statement about the group's production workload. We list what separates the two.
+Distillation needs the solution of the Wilson–clover Dirac equation for many right-hand sides on each gauge field. We describe Duet, a batched GPU solver that replaces the inner Krylov iteration by a fixed two-weight polynomial, stores its working vectors in 16-bit precision, and accepts a result only after a double-precision check of the full equation, and Duet2, the same iteration with cheaper kernels. We compared Duet2 with the QUDA library (revision c1224c5) on one NVIDIA A100 with 48 × 24³ fields, 800 right-hand sides per report, and a tolerance of 10⁻¹⁰. One case uses fields generated at the published Em1 parameters with Laplacian eigenvectors as sources; two cases use generated fields at a lighter and a heavier test mass. For each case we screened 21, 13 and 6 QUDA settings on a tuning field, froze the finalists, and timed them on two unseen fields. The largest paired median time ratio, Duet2 over QUDA, was 0.3385 (Em1-like), 0.3390 (Light) and 0.3441 (Charm), against a predeclared target of less than 0.50. Duet2 performs about as many operator applications as QUDA's BiCGStab; each costs about a third. On one 64-core CPU node a new Bismuth solver took 0.44 to 0.51 of the time of the fastest of four openQCD 2.4.3 settings for 32 inputs. A solver test after the race found gains of 5% to 21% over Duet2 from leaner arithmetic and 8-bit vectors, far short of the factor a simple cost model had predicted, and a loss from an 8-bit projection. A step that combines both, timed in a second job on the tuning fields, makes a batch 1.26, 1.31 and 1.15 times faster than Duet2's, less than the two gains taken together. The Em1-like fields are our own, from one short Markov chain, and the rivals ran with settings we chose, so the result is not yet a statement about the group's production workload. We list what separates the two.
 
 ## 1 · Introduction
 
@@ -30,7 +30,7 @@ Distillation [1] projects quark fields onto the lowest eigenvectors of the gauge
 | Q1 | On one A100, can Bismuth deliver a verified 800-solve report sooner than the strongest QUDA setting we can find? | Yes, in all three cases | 4.2 |
 | Q2 | Can it do so in less than half the time? | Yes: 0.34 of QUDA's time. On 18 December: no, 0.53 to 0.54 | 4.2 |
 | Q3 | Is Bismuth faster than openQCD on the same CPU cores? | Yes in four tests with 32 inputs. On 17 December: no | 6 |
-| Q4 | Is there a solver much faster than Duet2 on the A100? | Not found. Best measured gain: 12% to 21% | 7 |
+| Q4 | Is there a solver much faster than Duet2 on the A100? | Not found. Best measured gain: 15% to 31%, in an unscored test | 7 |
 | Q5 | Do the GPU results carry over to the group's Em1 calculation? | Tested at the Em1 parameters on our own fields, not on the group's | 2, 9 |
 
 ### 1.3 Contributions
@@ -433,15 +433,39 @@ Each solver ran on the tuning field of each case, on four batches timed three ti
 
 **On the A100, half of a step is memory traffic.** Moving the data without any arithmetic takes 52% of Duet2's step. Before the test, a model that ties the step time to the number of floating-point instructions put the lean step at up to 1.8 times faster than Duet2's; the range we wrote down was from no gain to 1.8 times. It measured 1.16 times, that is 14% less time. The same model gave Comet's step 1.1 times; it measured 1.24. The model is refuted, and we no longer use instruction counts to predict A100 times.
 
-### 7.3 A combined step: built, not yet timed on an A100
+### 7.3 A combined step, timed on the A100
 
 The two gains act on different parts of the step. Comet lowers the traffic (0.914 to 0.543 ms per application); the lean arithmetic lowers what sits above it. We therefore built a step with both: Comet's 8-bit storage, unchanged, with all arithmetic on pairs of 16-bit numbers. Because the storage is the same, Comet's solver runs with it unmodified.
 
-**What is verified (class L).** On the local RTX 5080 at 48 × 24³, the combined solver solved all 800 inputs of each tuning field, and every answer was recomputed on the CPU. Over the 800 inputs it needed 146 to 148 applications on Em1-like, 318 to 322 on Light and 42 on Charm, and its worst residuals were 5.9, 6.6 and 4.6 × 10⁻¹¹. On the twelve batches where Comet ran beside it, the medians were equal: 148, 320 and 42 applications and 7, 8 and 7 checks. Single Light batches ranged from 318 to 320 with Comet and from 318 to 322 with the combined step. The step has 1,440 machine instructions per site against Comet's 1,776.
+**Checked locally first (class L).** On the local RTX 5080 at 48 × 24³, the combined solver solved all 800 inputs of each tuning field, and every answer was recomputed on the CPU. Over the 800 inputs it needed 146 to 148 applications on Em1-like, 318 to 322 on Light and 42 on Charm, and its worst residuals were 5.9, 6.6 and 4.6 × 10⁻¹¹. The local card is limited by memory traffic and showed no gain at full size (302 against 304 ms per Em1-like batch), so only an A100 could show what the step is worth.
 
-**What is not known.** The local card is limited by memory traffic and shows no gain at full size: 302 against 304 ms per Em1-like batch. Only an A100 can show what the step is worth. If the two savings of Table 12 simply add, a batch would be about 1.3 times faster than Duet2's on Em1-like, 1.4 on Light and 1.2 on Charm (class E). Section 7.2 shows how unreliable such a projection is, and the gain may be close to nothing. A job that times the step and the complete solver beside Duet2 and Comet is prepared and has not run. The step has not been compiled with the cluster's compiler version.
+**Timed on the A100 (class B, job 23722526).** One job ran Duet2, Comet and Comet with the combined step side by side, on the tuning fields and with the method of Section 7.2. We had set a condition for reading it: its Duet2 and Comet times had to agree with the first job within 2%. They agree within 1%. All 18 runs passed their checks; the worst residual was 8.6 × 10⁻¹¹.
 
-**An upper bound.** If the arithmetic of Comet's step cost nothing at all, a batch would be 2.0 (Em1-like), 2.4 (Light) and 1.4 (Charm) times faster than Duet2's at the same number of steps and checks (class E). No change of arithmetic can give more.
+**Table 13. The combined step in the complete solver, class B. Medians over 12 timed batches per run. All comparisons are inside this job.**
+
+| Case | Solver | K per batch | 64-bit checks | Solver (ms) | Whole batch (ms) | Times faster than Duet2 | Less time than Comet |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Em1-like | **Duet2** (raced) | 144 | 5 | 298.7 | 324.3 |  |  |
+| Em1-like | Comet (8-bit vectors) | 148 | 7 | 249.6 | 275.1 | 1.18 |  |
+| Em1-like | Comet with the combined step | 148 | 7 | 232.3 | 258.0 | 1.26 | 6.2% |
+| Light | **Duet2** (raced) | 315 | 6 | 605.1 | 630.7 |  |  |
+| Light | Comet (8-bit vectors) | 320 | 8 | 495.3 | 521.0 | 1.21 |  |
+| Light | Comet with the combined step | 320 | 8 | 455.7 | 481.3 | 1.31 | 7.6% |
+| Charm | **Duet2** (raced) | 40 | 5 | 118.0 | 143.2 |  |  |
+| Charm | Comet (8-bit vectors) | 42 | 7 | 103.1 | 128.3 | 1.12 |  |
+| Charm | Comet with the combined step | 42 | 7 | 99.1 | 124.4 | 1.15 | 3.1% |
+
+- **The combined solver is 1.26, 1.31 and 1.15 times faster than Duet2 for the whole batch**, against 1.18, 1.21 and 1.12 for Comet alone. It is the fastest solver we have measured on the A100.
+- **It needs the same number of steps and checks as Comet.** The new arithmetic costs no convergence.
+- **On Charm the gain over Comet is at the edge of what we count.** We had set 3% as the smallest difference to call a gain. Em1-like and Light are clear of it; Charm has 3.1%. The timings of the two runs do not overlap, so the difference is real, but it is small.
+
+**The two savings do not add.** Alone, the combined step takes 1.31 ms per application against Comet's 1.44 in the same job, that is 9.3% less, and it is 1.36 times faster than Duet2's. The lean arithmetic saves 0.25 ms on Duet2's storage but only 0.13 ms on Comet's. The likely reason is the cost of turning 8-bit numbers into 16-bit ones and back; this job does not isolate it. In the complete solver the step's gain carries over in full, and nothing else changes. The batch gains less than the step because the steps are 65% of it on Em1-like, 80% on Light and 30% on Charm.
+
+**Against what we wrote down.** Before the run we estimated a batch about 1.3 times faster than Duet2's on Em1-like, 1.4 on Light and 1.2 on Charm if the savings added, and warned that the gain could be close to nothing (class E). All three results are below the estimate. Of the three step times we had listed as possible, the slowest came true.
+
+**An upper bound.** If the arithmetic of Comet's step cost nothing at all, a batch would be 2.0 (Em1-like), 2.4 (Light) and 1.4 (Charm) times faster than Duet2's at the same number of steps and checks (class E). No change of arithmetic can give more. The combined step covers about a seventh of the distance from Comet to that bound on Em1-like.
+
+**What this test does not show.** It was unscored and used the tuning fields only. The combined solver has no fallback when a batch stalls, and its constants were tuned on one field. Duet2 stays the raced solver.
 
 ## 8 · Supporting components
 
@@ -466,7 +490,7 @@ Section 8 of the 18 December version listed tools that had been built but not us
 
 **QUDA-LapH on the same field.** QUDA-LapH ran in separate jobs on field `em1-t48` with the same 200 vectors, κ, c_sw and tolerance as the first unseen Em1-like job, on one A100 per job. Its clock is its own, so the comparison is class D.
 
-**Table 13. QUDA-LapH, seconds per 800 solves at source time 24, class D. Settings are ours.**
+**Table 14. QUDA-LapH, seconds per 800 solves at source time 24, class D. Settings are ours.**
 
 | Setting | Solves only | Sources, solves and projection |
 |:---|---:|---:|
@@ -507,8 +531,9 @@ Our own forecasts for the runs of 20 December were written down before each run.
 | New CPU solver: 0.2 to 0.6 of openQCD with setup | 0.44 to 0.51 |
 | Lean arithmetic: between no gain and 1.8 times on the step | 1.16 times |
 | 8-bit projection: a gain of at most 8% on the A100 | The Em1-like batch became 12% slower |
+| Combined step: a batch about 1.3, 1.4 and 1.2 times faster than Duet2's, or close to no gain | 1.26, 1.31 and 1.15 times |
 
-The first three landed inside or better than their ranges. The fourth landed at the low end of a range too wide to be useful, and the fifth was wrong. Both concern what limits the A100, which is why Section 7.3 gives its projection little weight.
+The first three landed inside or better than their ranges. The fourth landed at the low end of a range too wide to be useful, and the fifth was wrong. The sixth landed below its estimate in all three cases, though well above no gain. The last three concern what limits the A100, which we predicted poorly throughout.
 
 ## 11 · Threats to validity
 
@@ -544,7 +569,7 @@ In order of how much each could change the conclusions:
 1. **Run on a configuration of the group's ensemble**, with its eigenvectors, if one can be shared. This is the largest remaining gap.
 2. **Time a full configuration**: all 48 source times, with file output inside the clock.
 3. **Race QUDA-LapH on the same clock**, with settings from its authors and without the repeated transfer of the eigenvectors.
-4. **Time the combined step on an A100** (Section 7.3). The job is prepared. It decides whether a solver about 1.3 times faster than Duet2 exists or not.
+4. **Race the combined solver on unseen fields** (Section 7.3). It first needs a fallback and constants tuned on more than one field. The race would show whether the 15% to 31% measured on the tuning fields holds.
 5. **Test a genuinely light quark** on the public PACS-CS field. We expect multigrid to be much stronger there, and Duet2 may lose.
 6. **Agree on a fair measure against openQCD on CPUs** with the group, such as cost per node-hour or energy, and repeat the CPU test with hundreds of inputs.
 7. **Put both solvers through the project's release gate.**
@@ -555,7 +580,7 @@ In order of how much each could change the conclusions:
 
 On one A100, Duet2 returned verified 800-solve reports in 66.1% (Em1-like), 66.1% (Light) and 65.6% (Charm) less time than the fastest of the QUDA settings we screened, on fields it had not seen. The half-time target, missed on 18 December, is met in all three cases. The solver does so by making each operator application cheaper, not by needing fewer of them, and its step count is within 8% of the best any polynomial method can reach. On one 64-core node the same iteration beats openQCD in four tests with 32 inputs.
 
-After the race we found no solver that is several times faster. The best measured candidate gains 12% to 21% on the A100, and a combined step that might gain more is built but not yet timed there.
+After the race we found no solver that is several times faster. The best measured candidate, Comet's solver with the combined step, gains 15% to 31% on the A100. That was measured on the tuning fields in an unscored test.
 
 If every source time cost the same as the one we measured, all 48 source times of one Em1-like configuration would take about 13 minutes on one A100, 26 minutes at the Light test mass and 6 at the Charm one (class E; solves and projection only). The Em1-like fields are our own, so whether this holds for the group's ensemble depends on the first experiment in Section 12.
 
@@ -591,11 +616,11 @@ Background that shaped the design but is not cited above:
 | “Bismuth is faster than what Professor Knechtli's group uses.” | No. The group's fields were not used, QCDlib with openQCD was not raced on the GPU workload, and QUDA-LapH ran unscored with our settings |
 | “QUDA-LapH takes eight times as long as Bismuth.” | No. That figure mixes two clocks. Its solves alone took 4.3 times Duet2's whole report, with our settings |
 | “Bismuth is faster for light quarks.” | No. Our Light test is an easy, generated problem |
-| “A newer Bismuth solver is 1.3 times faster than Duet2.” | No. The measured gain on the A100 is 1.12 to 1.21 times (Comet). 1.3 is a projection for a step that has not been timed there |
+| “A newer Bismuth solver is 1.3 times faster than Duet2.” | Only for one case, and not as a race result. In an unscored test on the tuning fields the combined solver was 1.26 (Em1-like), 1.31 (Light) and 1.15 (Charm) times faster per batch |
 
 ## Appendix B · Provenance
 
-**Table 14. Experiments on PLEIADES. Archives are identified by the first 16 digits of their SHA-256 checksum.**
+**Table 15. Experiments on PLEIADES. Archives are identified by the first 16 digits of their SHA-256 checksum.**
 
 | Experiment | Slurm jobs | Content | Evidence archive |
 |:---|:---|:---|:---|
@@ -611,8 +636,9 @@ Background that shaped the design but is not cited above:
 | QUDA-LapH | 23719629 to 23719631 | Build and two run jobs on `em1-t48` | In the GPU278 archive |
 | CPU278 | 23681049 to 23681052 | Final CPU race, four jobs | a4264abd25ee78a5 |
 | Solver test | 23720926 | Duet2, Duet3 and Comet side by side | 1fb967bf19f06fa2 |
+| Combined step | 23722526 | Duet2, Comet and the combined solver side by side | 2cdd80be41a4988c |
 
-- **Recomputed for this report:** all numbers from GPU273, GPU274, Charm16 and GPU276, directly from the raw logs. GPU278 numbers come from the sealed kit's replay program, rerun on the returned logs; its output is identical to the cluster's. Solver-test numbers are read from the job log and agree with a separate recomputation from the 21 run logs. CPU278 numbers come from the sealed kit's report program, rerun on the four job logs with output identical to the cluster's, and were entered by hand in Table 9. QUDA-LapH numbers were entered by hand from its logs. GPU269 values come from its earlier audit tables. GPU266, CPU259 and CPU264 values come from summaries written at the time.
+- **Recomputed for this report:** all numbers from GPU273, GPU274, Charm16 and GPU276, directly from the raw logs. GPU278 numbers come from the sealed kit's replay program, rerun on the returned logs; its output is identical to the cluster's. Solver-test numbers are read from the job log and agree with a separate recomputation from the 21 run logs; the same holds for the combined-step job and its 18 run logs. CPU278 numbers come from the sealed kit's report program, rerun on the four job logs with output identical to the cluster's, and were entered by hand in Table 9. QUDA-LapH numbers were entered by hand from its logs. GPU269 values come from its earlier audit tables. GPU266, CPU259 and CPU264 values come from summaries written at the time.
 - **Local results** (class L) in Sections 7.1 and 7.3 are in the project's working records, not in the cluster archives.
 - **Not in the archives:** gauge fields, eigenvectors, full tables and programs. The archives allow timings and recorded checks to be recomputed, not the equations themselves.
 - **Input identifiers:** tuning field 0x526601; unseen fields 0x527611 and 0x527612 (GPU276), 0x527641 and 0x527642 (GPU278). These are random seeds for Bismuth's field generator.
@@ -633,7 +659,7 @@ Background that shaped the design but is not cited above:
 | Operator application (K) | One use of the reduced operator; two passes over the lattice |
 | Step | One operator application together with the vector update that goes with it |
 | Duet, Duet2 | Bismuth's solver as raced on 18 December, and the same iteration with a cheaper step as raced on 20 December |
-| Duet3, Comet | Experimental variants of Duet2: leaner arithmetic, and 8-bit working vectors |
+| Duet3, Comet, combined step | Experimental variants of Duet2: leaner arithmetic, 8-bit working vectors, and both together |
 | Em1-like | Generated by us at the published parameters of the group's Em1 ensemble |
 | Tuning field, unseen field | The field on which settings are chosen, and the fields on which the frozen settings are timed |
 | BiCGStab, GCR | Standard iterative solvers that choose their steps from inner products |
