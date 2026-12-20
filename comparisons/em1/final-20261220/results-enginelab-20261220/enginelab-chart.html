@@ -6,14 +6,14 @@
 <title>Solver test on one A100: time per tile as a share of Duet2's</title>
 <style>
 :root {
-  --ink2: var(--muted-foreground, color-mix(in oklab, var(--foreground) 62%, transparent));
-  --bar-new: var(--chart-1);
+  --ink2: var(--muted-foreground, color-mix(in oklab, var(--foreground, #191919) 62%, transparent));
+  --bar-new: var(--chart-1, #257de0);
   --labelw: 150px;
   --valw: 46px;
 }
 * { box-sizing: border-box; }
 body { margin: 0; }
-.page { font-family: var(--font-sans); font-size: 13px; line-height: 1.35; color: var(--foreground); }
+.page { font-family: var(--font-sans, system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif); font-size: 13px; line-height: 1.35; color: var(--foreground, #191919); }
 .fig { position: relative; margin: 0; }
 h2 { font-size: 15px; font-weight: 600; margin: 0 0 2px; }
 .sub { margin: 0 0 14px; color: var(--ink2); }
@@ -21,26 +21,26 @@ h2 { font-size: 15px; font-weight: 600; margin: 0 0 2px; }
 .layer { position: absolute; top: 24px; bottom: 0; left: var(--labelw); right: var(--valw); pointer-events: none; }
 .layer.grid { z-index: 0; }
 .layer.over { z-index: 2; }
-.grid i { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--border); }
+.grid i { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--border, #e0e0e0); }
 .ref { position: absolute; top: -4px; bottom: 0; left: 80%; border-left: 1.5px dashed var(--ink2); }
 .reflabel { position: absolute; top: -24px; left: 80%; transform: translateX(-50%); white-space: nowrap; color: var(--ink2); font-size: 12px; }
 .group { position: relative; height: 102px; margin-bottom: 12px; }
 .group:last-of-type { margin-bottom: 0; }
-.gtitle { position: relative; z-index: 3; display: inline-block; vertical-align: top; height: 24px; line-height: 24px; padding-right: 8px; background: var(--background); font-weight: 600; white-space: nowrap; }
+.gtitle { position: relative; z-index: 3; display: inline-block; vertical-align: top; height: 24px; line-height: 24px; padding-right: 8px; background: var(--background, #ffffff); font-weight: 600; white-space: nowrap; }
 .gtitle span { font-weight: 400; color: var(--ink2); margin-left: 8px; }
 .row { display: grid; grid-template-columns: var(--labelw) 1fr var(--valw); height: 26px; align-items: center; }
 .name { color: var(--ink2); white-space: nowrap; padding-right: 10px; }
 .track { position: relative; height: 26px; outline: none; cursor: default; }
-.track:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; border-radius: 4px; }
+.track:focus-visible { outline: 2px solid var(--ring, #257de0); outline-offset: 1px; border-radius: 4px; }
 .bar { position: absolute; z-index: 1; left: 0; top: 5px; height: 16px; border-radius: 0 4px 4px 0; background: var(--bar-new); }
 .track:hover .bar, .track:focus-visible .bar { filter: brightness(1.12); }
-.val { position: absolute; top: 5px; line-height: 16px; padding: 0 3px; background: var(--background); font-variant-numeric: tabular-nums; font-weight: 600; z-index: 4; }
+.val { position: absolute; top: 5px; line-height: 16px; padding: 0 3px; background: var(--background, #ffffff); font-variant-numeric: tabular-nums; font-weight: 600; z-index: 4; }
 .axis { position: relative; height: 20px; margin: 4px var(--valw) 0 var(--labelw); color: var(--ink2); font-size: 12px; font-variant-numeric: tabular-nums; }
 .axis span { position: absolute; top: 0; transform: translateX(-50%); }
 .axis span:first-child { transform: none; }
 .axtitle { margin: 2px 0 0 var(--labelw); color: var(--ink2); font-size: 12px; }
 .note { margin: 10px 0 0; color: var(--ink2); font-size: 12px; }
-.tip { position: absolute; z-index: 5; display: none; pointer-events: none; white-space: nowrap; background: var(--popover); color: var(--popover-foreground); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; box-shadow: 0 4px 14px rgb(0 0 0 / .16); }
+.tip { position: absolute; z-index: 5; display: none; pointer-events: none; white-space: nowrap; background: var(--popover, #ffffff); color: var(--popover-foreground, #191919); border: 1px solid var(--border, #e0e0e0); border-radius: var(--radius, 6px); padding: 10px 12px; box-shadow: 0 4px 14px rgb(0 0 0 / .16); }
 .tip b { display: block; font-size: 15px; font-weight: 600; }
 .tip span { display: block; font-size: 12px; opacity: .75; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
