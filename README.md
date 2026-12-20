@@ -4,7 +4,15 @@ Bismuth is a dense linear algebra library for Rust. It implements real and compl
 
 Speed depends on the calculation, matrix dimensions, number format and CPU. The [standard comparison with OpenBLAS](DOMINANCE.md) includes times, accuracy and thread counts. The [broader comparison](BREADTH.md) shows how the results changed on new matrix sizes and layouts, including what happened when each library ran first. The [experiment log](BENCHLOG.md) records accepted changes and unsuccessful attempts.
 
-The [December Knechtli-scale report](KNECHTLI_BENCH.md) records the generated test run. The [integration audit](comparisons/MAIN_AUDIT.md) records which draft changes were verified and the evidence still needed for the Knechtli comparisons.
+**Before benchmarking:** follow the [baseline and production evidence rules](comparisons/BASELINES.md). Verify current sources, tune the strongest compatible rivals, and separately establish what the research group used for that exact workload. The [GPU276 benchmark](comparisons/em1/gpu276/README.md) tunes direct QUDA and Bismuth on a separate gauge before comparing 800-input reports on two held-out fields.
+
+The [December Knechtli-scale report](KNECHTLI_BENCH.md) records a generated test, not a reproduction of the group's run. The [integration audit](comparisons/MAIN_AUDIT.md) records which draft changes were verified and the evidence still needed for the Knechtli comparisons.
+
+Start with the [plain-English project guide](BISMUTH_GUIDE.md). The [technical manual](BISMUTH_TECHNICAL.md) covers the Rust API, verification, storage and [offline workload analysis](comparisons/workload.py). The [17 December PLEIADES runbook](RUNBOOK-2026-12-17.md) contains the submitted jobs, log commands and acceptance criteria.
+
+For interruptible GPU distillation, use the [campaign crate and recovery protocol](campaign/README.md). The numerical core builds without the scheduler.
+
+Records written before 20 December 2026 cite twelve commit hashes that changed before publication. The newest entry of the [handoff ledger](HANDOFF.md) maps each one to its present hash.
 
 ## Multiply two matrices
 

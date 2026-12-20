@@ -5,6 +5,78 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-20 · Twelve commits rewritten before the first push; work of 17–18 December committed
+
+The owner asked for the repository to be published and clean.
+
+**History.** Twelve commits that had never been pushed carried one
+cluster login (user name and login node) in this file and in two
+supervisor guides. They were rewritten without it. Authors, dates and
+messages are unchanged, and the files are unchanged apart from the
+lines naming that login. astra-interim (67e4557) and the four commits
+above it keep their hashes. Entries below, BENCHLOG rows and the race
+kits cite the old hashes:
+
+| Cited | Now | Branch at this commit |
+|---|---|---|
+| 1b2f566 | fcfb43d | |
+| 4380b04 | 0a4d9ef | |
+| 59fb3c6 | b19fac0 | |
+| b132d7a | 541c18b | rsi-cpu-two-grid-259 |
+| f4604bb | 7b794ec | |
+| 51ec431 | 6f51757 | rsi-supervisor-262 |
+| 61ea646 | 89ef84b | |
+| 3e6afdd | f131c0d | rsi-manager-263 |
+| 1329889 | cc42d96 | |
+| a4bb4b3 | 2b163c2 | rsi-light-264 |
+| 34765b9 | 5fa30d7 | |
+| a6025ad | fc75843 | rsi-light-265, as pushed |
+
+The login now reads `<user>@<pleiades-login-node>`, the user name alone
+`<user>`. Put your own in when you copy a command. Cluster, node and
+account names stay.
+
+Source built "from a6025ad" is the source of fc75843. The src and gpu
+trees are the same git objects in both commits (777badda8b44 and
+1ce11b2e737d; check with `git rev-parse fc75843:src`). The kit
+packagers pin `rev=a6025adcb013...`, which a clone of the public
+repository does not have: use fc75843e4ff23a103b60d803e5c0be0d5a02b083
+there. The files come out identical. The archive checksum that a kit
+records in REVISION (0a6b52be... for src and gpu) does not, because
+git writes the commit id into the archive header.
+
+**Work of 17–18 December.** The uncommitted tree found on this branch
+(monitor moved out of the supervisor, campaign 268, the GPU269–276,
+A100 and SHAD kits, guides and the Light CPU records) is committed as
+found, in three commits above fc75843. Checked on that tree on
+20 December: cargo test --release 156 passed, 0 failed; the same
+without the supervisor feature 123 passed; core 102 passed; campaign
+33 passed; builds with no features, capi, supervisor alone and the
+campaign CUDA check all succeeded with no warnings; every unsafe block
+in the new Rust files has a SAFETY comment. On the local RTX 5080
+the campaign GPU program built with no reported spills and
+comparisons/supervisor/recovery.py ended RECOVERY PASS. The Python
+tests passed: comparisons 8, gpu276 7 (3 skipped), shad 3, and the
+a100 and gpu274 scripts exited 0. Not run here: the kit tests that
+need the output of a cluster job (gpu275 guard_tests, gpu276 ablation
+test_report), and nothing on an A100.
+
+**Known defect, debug builds.** With `cargo test --lib` (debug) 16 of
+the 112 unit tests fail on this tree: 14 stop at src/dirac/mrhs.rs:210
+with "attempt to subtract with overflow", and two campaign tests fail
+as a consequence. Release builds wrap to the intended index and all
+112 pass. The defect is older than this work: fc75843 fails 12 of 98
+the same way. The CPU278 solver patch removes it (120 of 120 pass in
+debug with the patch on this tree); that patch is not applied here.
+
+**Gate.** scripts/gate.sh fails at step 3: 24,204 changed lines against
+main, cap 120. With the cap lifted, for information only, the other
+six steps pass (frozen files, 7 correctness tests, OpenBLAS symbols,
+25 micro-kernels with 0 spills, bench). That is not a gate pass. No
+BENCHLOG row, no merge.
+
+---
+
 ## 2026-12-17 · CPU265, Light phase timings and one map rebuild
 
 rsi-light-265, 34765b9; see BENCHLOG row 265 and
