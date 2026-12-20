@@ -295,3 +295,21 @@ fn deadlines_pull_shared_preparation_ahead_and_failed_dependencies_stop_delivery
         .project(&stages[2..], |_, _| panic!("invalid plan ran"))
         .is_err());
 }
+
+#[test]
+fn disk_checksum_also_covers_the_requested_tolerance() {
+    let mut j = job(9);
+    let path = std::env::temp_dir().join(format!("bi-tolerance-{}", std::process::id()));
+    fs::create_dir(&path).unwrap();
+    let file = storage::path(&path, j.key());
+    Supervisor::new(0, Some(path.clone()))
+        .submit(Mode::Active, j, work, valid)
+        .unwrap();
+    let mut record = fs::read(&file).unwrap();
+    // Even when the caller now expects the tampered prefix, the hash must reject it.
+    j.tolerance = 0.1;
+    record[..8].copy_from_slice(&j.tolerance.to_le_bytes());
+    fs::write(&file, record).unwrap();
+    assert_eq!(storage::load(&file, j).err(), Some("wrong report digest"));
+    fs::remove_dir_all(path).unwrap();
+}

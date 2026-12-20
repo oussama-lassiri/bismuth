@@ -1,7 +1,7 @@
 #include "distill_series.h"
 
 // Allocate after the solver and projection workspaces. Keep a margin for lazy CUDA/cuBLAS
-// allocations. The basis belongs to this call only: callers can change it between sources.
+// allocations. Only an explicit strip session may retain a basis.
 static cudaError_t distill_alloc_basis(double **basis, size_t slice_bytes, size_t all_bytes,
                                        uint64_t limit, bool &cache_all) {
     size_t available, total;
@@ -36,7 +36,10 @@ static cudaError_t distill_alloc_basis(double **basis, size_t slice_bytes, size_
 static int distill_locked(DiracGpuCtx *ctx, int count, const int *starts, int n_ev, int batch_R,
                           int prec_mode, double tol, int max_iters, const double *h_v_all,
                           double *const *outputs, double *out_max_res, double *out_total_ms,
-                          uint64_t limit, bool group, DistillStats *stats) {
+                          uint64_t limit, bool group, DistillStats *stats, int first = 0,
+                          int columns = 0, double **resident = nullptr) {
+    if (!columns)
+        columns = 4 * n_ev;
     int v3 = ctx->lx * ctx->ly * ctx->lz, dim = 4 * n_ev, is_soa1 = (prec_mode == 2), rc = 0,
         rk = 0;
     cudaStream_t st = ctx->stream;
@@ -66,7 +69,12 @@ static int distill_locked(DiracGpuCtx *ctx, int count, const int *starts, int n_
     d_x_slice = (double *)ctx->ws_pool; // ws_pool is idle once solve_full_dev_locked returns (it
                                         // ends with a stream sync); size checked above
     CK_CLEAN(cudaMalloc(&d_proj, proj_bytes));
-    CK_CLEAN(distill_alloc_basis(&d_v, v_slice_bytes, all_v_bytes, limit, cache_all));
+    if (resident && *resident) {
+        cache_all = true;
+        d_v = *resident;
+    } else {
+        CK_CLEAN(distill_alloc_basis(&d_v, v_slice_bytes, all_v_bytes, limit, cache_all));
+    }
 
     if (group && cache_all && proj_bytes <= (64ULL << 20) / ctx->lt) {
         size_t free_bytes, total;
@@ -95,7 +103,7 @@ static int distill_locked(DiracGpuCtx *ctx, int count, const int *starts, int n_
             }
         }
     }
-    if (cache_all) {
+    if (cache_all && !(resident && *resident)) {
         CK_CLEAN(cudaMemcpyAsync(d_v, h_v_all, all_v_bytes, cudaMemcpyHostToDevice, st));
         if (stats)
             stats->basis_bytes += all_v_bytes;
@@ -105,8 +113,9 @@ static int distill_locked(DiracGpuCtx *ctx, int count, const int *starts, int n_
         double *h_taus = outputs[i];
         if (!cache_all && stats)
             ++stats->streamed_sources;
-        for (int r0 = 0; r0 < dim; r0 += batch_R) {
-            int b_cur = (dim - r0 < batch_R) ? dim - r0 : batch_R, grd = (v3 * b_cur + 255) / 256;
+        for (int r0 = 0; r0 < columns; r0 += batch_R) {
+            int b_cur = (columns - r0 < batch_R) ? columns - r0 : batch_R,
+                grd = (v3 * b_cur + 255) / 256;
             size_t nb = (size_t)ctx->half_vol * 24 * b_cur * 8;
             CK_CLEAN(cudaMemsetAsync(ctx->ws_be64, 0, nb, st));
             CK_CLEAN(cudaMemsetAsync(ctx->ws_bo64, 0, nb, st));
@@ -116,7 +125,7 @@ static int distill_locked(DiracGpuCtx *ctx, int count, const int *starts, int n_
             if (!cache_all && stats)
                 stats->basis_bytes += v_slice_bytes;
             distill_build_rhs_k<<<grd, 256, 0, st>>>(
-                ctx->lx, ctx->ly, ctx->lz, t_src, n_ev, r0, b_cur, is_soa1, ctx->half_vol,
+                ctx->lx, ctx->ly, ctx->lz, t_src, n_ev, first + r0, b_cur, is_soa1, ctx->half_vol,
                 d_v + (cache_all ? (size_t)t_src * v_slice_d : 0), ctx->ws_be64, ctx->ws_bo64);
             CK_CLEAN(cudaGetLastError());
             if ((rk = solve_full_dev_locked(ctx, b_cur, prec_mode, tol, max_iters, &mr, nullptr,
@@ -167,7 +176,7 @@ static int distill_locked(DiracGpuCtx *ctx, int count, const int *starts, int n_
                     size_t sink = t + 1 - delivery + k;
                     for (int sp = 0; sp < 4; ++sp) {
                         for (int j = 0; j < b_cur; ++j) {
-                            size_t dst = sink * dim * dim + (size_t)(r0 + j) * dim + sp * n_ev;
+                            size_t dst = sink * dim * columns + (size_t)(r0 + j) * dim + sp * n_ev;
                             size_t src = k * stride + (size_t)(sp * b_cur + j) * n_ev;
                             memcpy(h_taus + 2 * dst, h_proj + 2 * src, (size_t)n_ev * 16);
                         }
@@ -181,6 +190,11 @@ static int distill_locked(DiracGpuCtx *ctx, int count, const int *starts, int n_
 cleanup:
     if (cudaStreamSynchronize(st) != cudaSuccess)
         rc = -2; // no copy or GEMM outlives the call
+    if (resident && cache_all) {
+        *resident = rc ? nullptr : d_v;
+        if (!rc)
+            d_v = nullptr;
+    }
     if (cudaFree(d_v) != cudaSuccess)
         rc = -2;
     if (cudaFree(d_proj) != cudaSuccess)
@@ -241,4 +255,24 @@ int dirac_gpu_distill_series(DiracGpuCtx *ctx, int count, const int *starts, int
             return rc;
     }
     return 0;
+}
+
+int dirac_gpu_distill_strip(DiracGpuCtx *ctx, double **resident, int start, int n, int first,
+                            int columns, int width, double tol, int iters, const double *basis,
+                            double *output, uint64_t limit, DistillStats *stats) {
+    if (!ctx || !resident)
+        return -1;
+    std::lock_guard<std::mutex> lock(ctx->mtx);
+    if (!columns) {
+        cudaError_t status = cudaFree(*resident);
+        *resident = nullptr;
+        return status == cudaSuccess ? 0 : -2;
+    }
+    if (!distill_valid(ctx, n, width, 4, tol, iters) || !stats || !basis || !output || first < 0 ||
+        columns < 1 || columns > 4 * n - first || start < 0 || start >= ctx->lt)
+        return -1;
+    *stats = {};
+    return distill_locked(ctx, 1, &start, n, width, 4, tol, iters, basis, &output,
+                          &stats->worst_residual, nullptr, limit, true, stats, first, columns,
+                          resident);
 }

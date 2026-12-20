@@ -444,3 +444,102 @@ fn admission_bounds_lookahead_and_loading_overlaps_computation() {
         .is_err());
     fs::remove_dir_all(path).unwrap();
 }
+
+#[test]
+fn leads_combine_when_different_departments_finish_their_private_steps() {
+    let mut tasks = vec![
+        leaf(1, 1),
+        leaf(2, 2),
+        leaf(3, 1),
+        leaf(3, 2),
+        leaf(4, 1),
+        leaf(4, 2),
+    ];
+    tasks[3].job.class = 500;
+    tasks[5].job.class = 501;
+    let plan = Plan::new(&tasks, Mode::Auto).unwrap();
+    assert_eq!(plan.nodes.len(), 4);
+    let mut stats = Stats::default();
+    let mut roster = roster::Roster::new(&plan, &tasks, 3, &mut stats);
+    assert_eq!(roster.active, 2);
+    for id in 0..2 {
+        roster.completed(id, &plan, &tasks, 3, &mut stats);
+    }
+    assert_eq!(
+        (stats.regrouped_teams, stats.leads_released, roster.active),
+        (1, 1, 1)
+    );
+    assert!(roster.owns(0, 2) && roster.owns(0, 3));
+    tasks[3].job.tolerance = 1e-12;
+    assert_eq!(Plan::new(&tasks, Mode::Auto).unwrap().nodes.len(), 5);
+}
+
+#[test]
+fn cluster_prefers_own_stripe_then_steals_and_keeps_delivery_order() {
+    let path = dir();
+    let tasks: Vec<_> = (0..6).map(|i| leaf(i, 1)).collect();
+    let mut m = Manager::cluster(1, 0, path.clone(), 1, 2).unwrap();
+    m.max_supervisors = 1;
+    let order = std::sync::Mutex::new(vec![]);
+    let d = m
+        .run(
+            Mode::Auto,
+            &tasks,
+            &[Device::cpu(0)],
+            |_| {
+                Ok(|b: &[Work]| {
+                    order.lock().unwrap().push(b[0].index);
+                    calculate(b)
+                })
+            },
+            |i, t| t.view().2[0][0] == i as f64,
+        )
+        .unwrap();
+    assert_eq!(*order.lock().unwrap(), [1, 3, 5, 0, 2, 4]);
+    assert_eq!(d.reports.len(), 6);
+    let mut other = Manager::cluster(2, 0, path.clone(), 0, 2).unwrap();
+    other.max_item_bytes = 15;
+    assert!(other
+        .run(
+            Mode::Auto,
+            &tasks,
+            &[Device::cpu(0)],
+            |_| Ok(calculate),
+            |_, _| true
+        )
+        .is_err());
+    other.max_item_bytes = 16;
+    let second = other
+        .run(
+            Mode::Auto,
+            &tasks,
+            &[Device::cpu(0)],
+            |_| Ok(calculate),
+            |_, _| true,
+        )
+        .unwrap();
+    assert_eq!(second.stats.disk_hits, 6);
+    assert!(Manager::cluster(1, 0, path.clone(), 2, 2).is_err());
+    fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
+fn crashed_owner_is_not_displaced_or_polled_forever() {
+    let path = dir();
+    let task = leaf(0, 0);
+    let job = Plan::new(&[task.clone()], Mode::Auto).unwrap().nodes[0].job;
+    let claim = storage::path(&path, job.key()).with_extension("busy");
+    fs::create_dir(&claim).unwrap();
+    let mut m = Manager::new(1, 0, Some(path.clone()));
+    m.peer_timeout = Duration::from_millis(5);
+    let d = m.run(
+        Mode::Auto,
+        &[task],
+        &[Device::cpu(0)],
+        |_| Ok(calculate),
+        |_, _| true,
+    );
+    assert_eq!(d.err(), Some("peer did not publish before timeout"));
+    assert!(claim.is_dir());
+    fs::remove_dir_all(path).unwrap();
+}

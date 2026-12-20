@@ -33,6 +33,7 @@ impl Manager {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn execute<F>(
         &mut self,
+        started: Instant,
         mode: Mode,
         tasks: &[Task],
         devices: &[Device],
@@ -40,6 +41,7 @@ impl Manager {
         inspect: &(impl Fn(usize, &super::MesonTable) -> bool + Sync),
         plan: &mut Plan,
         stats: &mut Stats,
+        sink: Option<&mut super::Sink<'_>>,
     ) -> Result<(), &'static str>
     where
         F: FnMut(&[Work]) -> Batch,
@@ -126,6 +128,7 @@ impl Manager {
             drop(events);
             let roster = Roster::new(plan, tasks, count, stats);
             let mut dispatch = Dispatch {
+                started,
                 manager: self,
                 plan,
                 tasks,
@@ -133,6 +136,7 @@ impl Manager {
                 active,
                 auto: mode == Mode::Auto,
                 stats,
+                sink,
                 pool,
                 running: vec![None; devices.len()],
                 supervising: vec![false; count],
@@ -151,7 +155,9 @@ impl Manager {
     }
 }
 
-struct Dispatch<'a> {
+struct Dispatch<'a, 's> {
+    started: Instant,
+    sink: Option<&'a mut super::Sink<'s>>,
     manager: &'a mut Manager,
     plan: &'a mut Plan,
     tasks: &'a [Task],
@@ -167,13 +173,13 @@ struct Dispatch<'a> {
     checking: VecDeque<(Packet, Duty)>,
     prepared: Vec<Packet>,
     delayed: Vec<(Instant, usize)>,
-    blocked_since: std::collections::HashMap<usize, Instant>,
+    blocked_since: std::collections::HashMap<usize, super::cluster::Wait>,
     outstanding: usize,
     reserved: usize,
     done: usize,
 }
 
-impl Dispatch<'_> {
+impl Dispatch<'_, '_> {
     fn drive(&mut self) -> Result<(), &'static str> {
         for (i, node) in self.plan.nodes.iter().enumerate() {
             if node.missing == 0 {
@@ -251,14 +257,15 @@ impl Dispatch<'_> {
         let answer = match outcome {
             Outcome::Peer => {
                 let now = Instant::now();
-                let since = *self.blocked_since.entry(id).or_insert(now);
-                if since.elapsed() >= self.manager.peer_timeout {
-                    return Err("peer did not publish before timeout");
-                }
+                let wait = self
+                    .blocked_since
+                    .entry(id)
+                    .or_insert_with(|| super::cluster::Wait::new(now, id));
+                let due = wait.next(now, self.manager.peer_timeout)?;
                 self.stats.peer_deferrals += 1;
                 self.reserved -= packet.job.bytes().unwrap();
                 self.outstanding -= 1;
-                self.delayed.push((now + Duration::from_millis(20), id));
+                self.delayed.push((due, id));
                 return Ok(());
             }
             Outcome::Claimed => {
@@ -284,10 +291,34 @@ impl Dispatch<'_> {
                 a
             }
         };
+        if self.manager.capture_demand {
+            let accepted = self.started.elapsed();
+            for &i in &packet.consumers {
+                self.stats.demand.push(super::Demand {
+                    task: i,
+                    id: packet.job.id,
+                    team: self.tasks[i].team,
+                    leaf: self.tasks[i].needs.is_empty(),
+                    accepted,
+                });
+            }
+        }
+        if let Some(emit) = &mut self.sink {
+            for &i in &packet.consumers {
+                emit(i, &answer)?;
+            }
+        }
         if self.active {
             self.manager
                 .cache
                 .retain(packet.job, answer.clone(), self.manager.limit);
+            self.roster.completed(
+                id,
+                self.plan,
+                self.tasks,
+                self.supervising.len(),
+                self.stats,
+            );
         }
         self.plan.publish(id, answer, &mut self.waiting);
         self.reserved -= packet.job.bytes().unwrap();
@@ -324,11 +355,14 @@ impl Dispatch<'_> {
     }
 
     fn send_supervisors(&mut self) -> Result<(), &'static str> {
-        let window = self
-            .devices
-            .len()
-            .saturating_mul(self.manager.max_batch.min(64))
-            .saturating_mul(2);
+        // In a shared queue don't hoard a large batch of leases while a
+        // peer is idle. Leave room for one prefetch per local worker.
+        let depth = if self.plan.partition.is_some() {
+            1
+        } else {
+            self.manager.max_batch.min(64)
+        };
+        let window = self.devices.len().saturating_mul(depth).saturating_mul(2);
         // A known cache miss needs no inspection or I/O. Put it straight
         // into the device queue, so even the first batch can share an upload.
         let mut idle = (0..self.roster.active)
@@ -341,7 +375,7 @@ impl Dispatch<'_> {
                 self.checking.pop_front().unwrap()
             } else if !self.waiting.is_empty() && self.outstanding < window {
                 let priority = self.waiting.pop().unwrap();
-                let (_, _, std::cmp::Reverse(id)) = priority;
+                let std::cmp::Reverse(id) = priority.4;
                 let bytes = self.plan.nodes[id].job.bytes().unwrap();
                 if self.manager.max_in_flight_bytes - self.reserved < bytes {
                     self.waiting.push(priority);

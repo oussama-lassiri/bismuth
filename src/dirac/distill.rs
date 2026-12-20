@@ -20,7 +20,7 @@ pub struct DistillationBasis {
 impl DistillationBasis {
     /// Generate an orthonormal spatial basis `V(t)` (`V(t)^H V(t) = I_{n_ev}`) on every time slice `t`.
     pub fn random_orthonormal(lat: &Lattice, n_ev: usize, seed: u64) -> Self {
-        let _timer = crate::supervisor::monitor::enter("distill.random_orthonormal");
+        let _timer = crate::monitor::enter("distill.random_orthonormal");
         let lt = lat.dims[0];
         let v3 = lat.dims[1] * lat.dims[2] * lat.dims[3];
         let nrow = 3 * v3;
@@ -63,7 +63,7 @@ pub fn build_perambulator_slice<F>(
 where
     F: FnMut(&[Vec<Spinor>]) -> Vec<Vec<Spinor>>,
 {
-    let _timer = crate::supervisor::monitor::enter("distill.build_perambulator_slice");
+    let _timer = crate::monitor::enter("distill.build_perambulator_slice");
     let Ok(result) = stream_slice(op, basis, t_src, batch_size, false, |b| {
         Ok::<_, std::convert::Infallible>(solve_batch(b))
     });
@@ -78,22 +78,50 @@ pub(crate) fn stream_slice<E>(
     t_src: usize,
     batch_size: usize,
     group_spins: bool,
+    solve_batch: impl FnMut(&[Vec<Spinor>]) -> Result<Vec<Vec<Spinor>>, E>,
+) -> Result<Vec<Vec<C64>>, E> {
+    let _timer = crate::monitor::enter("distill.stream_slice");
+    stream_columns(
+        op,
+        basis.n_ev,
+        |t| &basis.vecs[t],
+        t_src,
+        0..4 * basis.n_ev,
+        batch_size,
+        group_spins,
+        solve_batch,
+    )
+}
+
+/// Borrow the immutable basis; produce only the assigned columns per sink.
+/// Grouped spin order is only defined for a complete slice.
+#[allow(clippy::too_many_arguments)]
+pub fn stream_columns<'a, E>(
+    op: &DiracOp,
+    n_ev: usize,
+    basis: impl Fn(usize) -> &'a [C64],
+    t_src: usize,
+    columns: std::ops::Range<usize>,
+    batch_size: usize,
+    group_spins: bool,
     mut solve_batch: impl FnMut(&[Vec<Spinor>]) -> Result<Vec<Vec<Spinor>>, E>,
 ) -> Result<Vec<Vec<C64>>, E> {
-    let _timer = crate::supervisor::monitor::enter("distill.stream_slice");
+    let lat = &op.lat;
+    let lt = lat.dims[0];
+    let v3 = lat.vol / lt;
+    let total_rhs = columns.len();
+    assert!(batch_size > 0 && t_src < lt && columns.start <= columns.end);
+    assert!(columns.end <= 4 * n_ev && (!group_spins || total_rhs == 4 * n_ev));
     let output_column = |index: usize| {
         if group_spins {
-            (index % 4) * basis.n_ev + index / 4
+            (index % 4) * n_ev + index / 4
         } else {
             index
         }
     };
-    let lat = &op.lat;
-    let (lt, v3, n_ev) = (basis.lt, basis.v3, basis.n_ev);
     let nrow = 3 * v3;
     let dim = 4 * n_ev;
-    let mut taus = vec![vec![[0.0; 2]; dim * dim]; lt];
-    let total_rhs = dim;
+    let mut taus = vec![vec![[0.0; 2]; dim * total_rhs]; lt];
     let mut x_slice = vec![[0.0; 2]; nrow * batch_size];
     let mut proj = vec![[0.0; 2]; n_ev * batch_size];
 
@@ -101,10 +129,10 @@ pub(crate) fn stream_slice<E>(
         let b_cur = (total_rhs - r0).min(batch_size);
         let mut bs = vec![vec![[[[0.0; 2]; 3]; 4]; lat.vol]; b_cur];
         for j in 0..b_cur {
-            let rhs_idx = output_column(r0 + j);
+            let rhs_idx = columns.start + output_column(r0 + j);
             let sp_src = rhs_idx / n_ev;
             let k_src = rhs_idx % n_ev;
-            let vcol = &basis.vecs[t_src][k_src * nrow..(k_src + 1) * nrow];
+            let vcol = &basis(t_src)[k_src * nrow..(k_src + 1) * nrow];
             for xyz in 0..v3 {
                 let lex = t_src * v3 + xyz;
                 let id = lat.eo_of_lex[lex];
@@ -123,10 +151,22 @@ pub(crate) fn stream_slice<E>(
                     }
                 }
                 // proj (n_ev x b_cur) = V(t_sink)^H (n_ev x nrow) * x_slice (nrow x b_cur) via Bismuth ZGEMM!
-                zgemm(Layout::ColMajor, CTranspose::ConjTrans, CTranspose::NoTrans,
-                      n_ev, b_cur, nrow, [1.0, 0.0],
-                      &basis.vecs[t_sink], nrow, &x_slice[..nrow * b_cur], nrow,
-                      [0.0, 0.0], &mut proj[..n_ev * b_cur], n_ev);
+                zgemm(
+                    Layout::ColMajor,
+                    CTranspose::ConjTrans,
+                    CTranspose::NoTrans,
+                    n_ev,
+                    b_cur,
+                    nrow,
+                    [1.0, 0.0],
+                    basis(t_sink),
+                    nrow,
+                    &x_slice[..nrow * b_cur],
+                    nrow,
+                    [0.0, 0.0],
+                    &mut proj[..n_ev * b_cur],
+                    n_ev,
+                );
                 for j in 0..b_cur {
                     let col_idx = output_column(r0 + j);
                     for k_sink in 0..n_ev {
@@ -142,7 +182,7 @@ pub(crate) fn stream_slice<E>(
 
 /// Check exact perambulator gamma5-Hermiticity: `tau(t1, t0) == gamma5 * tau(t0, t1)^H * gamma5`.
 pub fn perambulator_g5_error(tau_10: &[C64], tau_01: &[C64], n_ev: usize) -> f64 {
-    let _timer = crate::supervisor::monitor::enter("distill.perambulator_g5_error");
+    let _timer = crate::monitor::enter("distill.perambulator_g5_error");
     let dim = 4 * n_ev;
     let half = 2 * n_ev;
     let (mut num, mut den) = (0.0, 0.0);

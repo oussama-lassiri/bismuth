@@ -1,9 +1,18 @@
 //! Optional private store. No scanning, no shared temp names, no partial reads.
-use super::{Job, Key, MesonTable};
+use super::{manager::Manifest, Job, Key, MesonTable};
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+
+pub(super) const OVERHEAD: usize = 100;
+
+fn checksum(tolerance: &[u8], table: &[u8]) -> [u8; 32] {
+    let mut m = Manifest::default();
+    m.update(tolerance);
+    m.update(table);
+    m.finish()
+}
 
 pub(super) fn path(dir: &Path, Key(id, rows, cols, tol): Key) -> PathBuf {
     let name: String = id.iter().map(|b| format!("{b:02x}")).collect();
@@ -12,7 +21,7 @@ pub(super) fn path(dir: &Path, Key(id, rows, cols, tol): Key) -> PathBuf {
 
 pub(super) fn load(path: &Path, job: Job) -> Result<MesonTable, &'static str> {
     let file = File::open(path).map_err(|_| "cannot open report")?;
-    let size = (job.bytes().unwrap() + 68) as u64;
+    let size = (job.bytes().unwrap() + OVERHEAD) as u64;
     if file.metadata().map_err(|_| "report metadata")?.len() != size {
         return Err("wrong report size");
     }
@@ -23,7 +32,11 @@ pub(super) fn load(path: &Path, job: Job) -> Result<MesonTable, &'static str> {
     if bytes.len() as u64 != size || bytes[..8] != job.tolerance.to_le_bytes() {
         return Err("wrong report accuracy");
     }
-    let table = MesonTable::decode(job.id, &bytes[8..])?;
+    let (record, sum) = bytes.split_at(bytes.len() - 32);
+    if checksum(&record[..8], &record[8..]) != sum {
+        return Err("wrong report digest");
+    }
+    let table = MesonTable::decode(job.id, &record[8..])?;
     let (rows, cols, _) = table.view();
     if (rows, cols) != (job.rows, job.cols) {
         return Err("wrong report shape");
@@ -32,7 +45,12 @@ pub(super) fn load(path: &Path, job: Job) -> Result<MesonTable, &'static str> {
 }
 
 pub(super) fn save(dir: &Path, key: Key, table: &MesonTable) -> io::Result<()> {
-    atomic_write(&path(dir, key), &[&key.3.to_le_bytes(), &table.encode()])
+    let tolerance = key.3.to_le_bytes();
+    let data = table.encode();
+    atomic_write(
+        &path(dir, key),
+        &[&tolerance, &data, &checksum(&tolerance, &data)],
+    )
 }
 
 pub(super) fn atomic_write(destination: &Path, parts: &[&[u8]]) -> io::Result<()> {
@@ -55,7 +73,10 @@ pub(super) fn atomic_write(destination: &Path, parts: &[&[u8]]) -> io::Result<()
         }
         file.sync_all()?;
         drop(file);
-        fs::rename(&temp, destination)
+        fs::rename(&temp, destination)?;
+        #[cfg(unix)]
+        File::open(dir)?.sync_all()?;
+        Ok(())
     };
     let result = write();
     if result.is_err() {

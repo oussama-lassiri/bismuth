@@ -3,7 +3,7 @@ use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
 use std::time::Instant;
 
-pub(super) type Ready = BinaryHeap<(Option<Reverse<Instant>>, usize, Reverse<usize>)>;
+pub(super) type Ready = BinaryHeap<(Option<Reverse<Instant>>, bool, bool, usize, Reverse<usize>)>;
 
 pub(super) struct Node {
     pub job: Job,
@@ -19,6 +19,7 @@ pub(super) struct Node {
 }
 
 pub(super) struct Plan {
+    pub partition: Option<(usize, usize)>,
     pub nodes: Vec<Node>,
     pub outputs: Vec<usize>,
     pub repeats: usize,
@@ -36,16 +37,17 @@ impl Plan {
             if !matches!(j.preferred, Route::Gpu | Route::Cpu)
                 || !j.tolerance.is_finite()
                 || j.tolerance < 0.
-                || !matches!(j.bytes(),Some(n) if n>0 && n<=isize::MAX as usize-68)
+                || j.bytes()
+                    .is_none_or(|n| n == 0 || n > isize::MAX as usize - super::storage::OVERHEAD)
             {
                 return Err("invalid task");
             }
             // Only ordered, exact common operations are shared. No reassociation
             // of floating point expressions or substitution of a looser answer.
             let mut m = Manifest::default();
-            m.update(b"bismuth/task/v1");
+            m.update(b"bismuth/task/v2");
             m.update(&j.id);
-            for x in [j.rows as u64, j.cols as u64, j.tolerance.to_bits(), j.class] {
+            for x in [j.rows as u64, j.cols as u64, j.tolerance.to_bits()] {
                 m.update(&x.to_le_bytes());
             }
             m.update(&[if j.flexible {
@@ -110,6 +112,7 @@ impl Plan {
             }
         }
         Ok(Self {
+            partition: None,
             nodes,
             outputs,
             repeats,
@@ -118,29 +121,38 @@ impl Plan {
 
     pub fn queue(&self, id: usize, ready: &mut Ready) {
         let n = &self.nodes[id];
-        ready.push((n.deadline.map(Reverse), n.children.len(), Reverse(id)));
+        // Drain ready consumers to release parent payloads. Prefer our stripe
+        // of a common plan, then take unclaimed work from other peers.
+        let local = self.partition.is_none_or(|(rank, size)| id % size == rank);
+        ready.push((
+            n.deadline.map(Reverse),
+            !n.parents.is_empty(),
+            local,
+            n.children.len(),
+            Reverse(id),
+        ));
     }
 
     pub fn publish(&mut self, id: usize, answer: Report, ready: &mut Ready) {
         let (before, tail) = self.nodes.split_at_mut(id);
         let (current, after) = tail.split_first_mut().unwrap();
-        current.answer = Some(answer);
+        current.answer = (current.readers != 0).then_some(answer);
         for &p in &current.parents {
             before[p].readers -= 1;
             if before[p].readers == 0 {
                 before[p].answer = None;
             }
         }
+        let mut unlocked = Vec::new();
         for &child in &current.children {
             let dep = &mut after[child - id - 1];
             dep.missing -= 1;
             if dep.missing == 0 {
-                ready.push((
-                    dep.deadline.map(Reverse),
-                    dep.children.len(),
-                    Reverse(child),
-                ));
+                unlocked.push(child);
             }
+        }
+        for child in unlocked {
+            self.queue(child, ready);
         }
     }
 }

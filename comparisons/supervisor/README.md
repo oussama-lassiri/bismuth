@@ -1,8 +1,12 @@
 # The Bismuth supervisor
 
-For the coordinating manager, see [adaptive teams](MANAGER.md) and [the new 263 cluster replay](PLEIADES-MANAGER.md). The earlier 262 package below tests the local supervisor only.
+For the current opt-in crate, checkpoint records, automatic restart and array jobs, see [campaign 268](../../campaign/README.md).
 
-An optional part of the application, not a background service. The old Rust and CUDA entry points still work without it. The manager picks the order of whole jobs, not individual GPU instructions.
+For an implementation handoff, read [Bismuth cooperative runtime](COOPERATIVE_SYSTEM.md). It traces a four-team physics calculation through the scheduler, defines the Rust and CUDA contracts, and includes two runnable Rust clients.
+
+For the coordinating manager, see [adaptive teams](MANAGER.md) and [the historical 263 cluster replay](PLEIADES-MANAGER.md). The earlier 262 package below tests the local supervisor only.
+
+An optional part of the application, not a background service. The old Rust and CUDA entry points still work without it. The campaign manager can also divide a report into groups of columns. It does not schedule individual GPU instructions.
 
 ## Use it
 

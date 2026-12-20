@@ -81,14 +81,14 @@ fn strided<T: Copy + Send + Sync>(gemm: Gemm<T>, layout: Layout, ta: Transpose, 
 #[allow(clippy::too_many_arguments)]
 pub fn gemm_batched_f64(layout: Layout, transa: Transpose, transb: Transpose, m: usize, n: usize, k: usize, alpha: f64,
         a: &[&[f64]], lda: usize, b: &[&[f64]], ldb: usize, beta: f64, c: &mut [&mut [f64]], ldc: usize) {
-    let _timer = crate::supervisor::monitor::enter("gemm_batched_f64");
+    let _timer = crate::monitor::enter("gemm_batched_f64");
     batched(crate::gemm_f64, layout, transa, transb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
 }
 /// Single-precision [`gemm_batched_f64`].
 #[allow(clippy::too_many_arguments)]
 pub fn gemm_batched_f32(layout: Layout, transa: Transpose, transb: Transpose, m: usize, n: usize, k: usize, alpha: f32,
         a: &[&[f32]], lda: usize, b: &[&[f32]], ldb: usize, beta: f32, c: &mut [&mut [f32]], ldc: usize) {
-    let _timer = crate::supervisor::monitor::enter("gemm_batched_f32");
+    let _timer = crate::monitor::enter("gemm_batched_f32");
     batched(crate::gemm_f32, layout, transa, transb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
 }
 /// Strided batched [`crate::gemm_f64`]: item i (i < batch) uses `a[i*stride_a..]`, `b[i*stride_b..]` and
@@ -101,7 +101,7 @@ pub fn gemm_batched_f32(layout: Layout, transa: Transpose, transb: Transpose, m:
 pub fn gemm_strided_batched_f64(layout: Layout, transa: Transpose, transb: Transpose, m: usize, n: usize, k: usize,
         alpha: f64, a: &[f64], lda: usize, stride_a: usize, b: &[f64], ldb: usize, stride_b: usize, beta: f64,
         c: &mut [f64], ldc: usize, stride_c: usize, batch: usize) {
-    let _timer = crate::supervisor::monitor::enter("gemm_strided_batched_f64");
+    let _timer = crate::monitor::enter("gemm_strided_batched_f64");
     strided(crate::gemm_f64, layout, transa, transb, m, n, k, alpha, a, lda, stride_a, b, ldb, stride_b, beta, c, ldc, stride_c, batch)
 }
 /// Single-precision [`gemm_strided_batched_f64`].
@@ -109,7 +109,7 @@ pub fn gemm_strided_batched_f64(layout: Layout, transa: Transpose, transb: Trans
 pub fn gemm_strided_batched_f32(layout: Layout, transa: Transpose, transb: Transpose, m: usize, n: usize, k: usize,
         alpha: f32, a: &[f32], lda: usize, stride_a: usize, b: &[f32], ldb: usize, stride_b: usize, beta: f32,
         c: &mut [f32], ldc: usize, stride_c: usize, batch: usize) {
-    let _timer = crate::supervisor::monitor::enter("gemm_strided_batched_f32");
+    let _timer = crate::monitor::enter("gemm_strided_batched_f32");
     strided(crate::gemm_f32, layout, transa, transb, m, n, k, alpha, a, lda, stride_a, b, ldb, stride_b, beta, c, ldc, stride_c, batch)
 }
 #[test]

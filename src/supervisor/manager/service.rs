@@ -1,18 +1,11 @@
 //! CPU-only stages run independently from arithmetic, including during GPU work.
 use super::{storage, Job, MesonTable, Output, Report};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-/// Atomic directory creation on the shared volume is the election. Never
-/// remove another process's claim by guessing that a long solve has died.
-pub(super) struct Lease(PathBuf);
-impl Drop for Lease {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir(&self.0);
-    }
-}
+use super::lease::Lease;
 
 pub(super) struct Packet {
     pub id: usize,
@@ -54,13 +47,9 @@ impl Packet {
                 if let Some(dir) = dir {
                     fs::create_dir_all(dir).map_err(|_| "cannot create work directory")?;
                     let path = storage::path(dir, job.key());
-                    let claim = path.with_extension("busy");
-                    match fs::create_dir(&claim) {
-                        Ok(()) => self.lease = Some(Lease(claim)),
-                        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                            return Ok(Outcome::Peer)
-                        }
-                        Err(_) => return Err("cannot reserve shared work"),
+                    self.lease = Lease::take(&path)?;
+                    if self.lease.is_none() {
+                        return Ok(Outcome::Peer);
                     }
                     // Inspect only AFTER election: the previous worker may
                     // just have finished publishing this file.

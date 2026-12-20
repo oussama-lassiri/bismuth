@@ -1,5 +1,8 @@
 //! Real CPU and optional CUDA workers, including validation on every read.
+extern crate bismuth_campaign as bismuth;
+mod campaign;
 mod manager;
+mod resume;
 use bismuth::dirac::{distill::DistillationBasis, op::DiracOp, GaugeField, Lattice};
 use bismuth::supervisor::{
     distill::{Cuda, Series, Stats},
@@ -67,7 +70,7 @@ fn context(op: &DiracOp) -> Context {
     let [t, x, y, z] = op.lat.dims.map(|n| n as i32);
     let f: Vec<_> = op.lat.fwd.iter().flatten().map(|&v| v as i32).collect();
     let b: Vec<_> = op.lat.bwd.iter().flatten().map(|&v| v as i32).collect();
-    // SAFETY: generated lattice fits i32; contiguous links, repr(C) clovers,
+    // SAFETY: generated or volume-checked lattice fits i32; contiguous links, repr(C) clovers,
     // neighbours and wrap flags cover the same volume and outlive the upload.
     let ctx = unsafe {
         dirac_gpu_create(
@@ -144,6 +147,9 @@ fn agrees(x: &[[f64; 2]], y: &[[f64; 2]]) -> bool {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--checkpoint") {
+        return resume::run();
+    }
     if std::env::args().nth(1).as_deref() == Some("--staff") {
         return manager::staffing();
     }
@@ -154,14 +160,19 @@ fn main() {
         );
     }
     let medium = std::env::args().any(|arg| arg == "--medium");
-    let (dims, vectors) = if medium {
+    let wide = std::env::args().any(|arg| arg == "--campaign-wide");
+    let (dims, vectors) = if wide {
+        ([16, 8, 8, 8], 12usize)
+    } else if medium {
         ([16, 8, 8, 8], 7usize)
     } else {
         ([8, 4, 4, 4], 3usize)
     };
     let times = dims[0] as u64;
     let groups = 2 * (4 * vectors).div_ceil(8) as u64;
-    println!("GENERATED dims={dims:?} vectors={vectors} sources={STARTS:?} tolerance={TOL:e}");
+    let campaign = wide || std::env::args().any(|arg| arg == "--campaign");
+    let sources: &[i32] = if campaign { &[0, 3, 5] } else { &STARTS };
+    println!("GENERATED dims={dims:?} vectors={vectors} sources={sources:?} tolerance={TOL:e}");
     let op = DiracOp::new(
         &GaugeField::thermalized(Lattice::new(dims), 5.8, 2, 77),
         0.15,
@@ -180,6 +191,12 @@ fn main() {
         batch: 8,
         iterations: 600,
     };
+    if wide {
+        return campaign::run(&Series { batch: 16, ..s });
+    }
+    if campaign {
+        return campaign::run(&s);
+    }
     if std::env::args().any(|arg| arg == "--manager") {
         return manager::replay(&s);
     }

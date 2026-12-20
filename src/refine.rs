@@ -27,7 +27,7 @@ pub enum SolvePath {
 /// the backward-error bound. This does not bound forward error.
 /// Unqualified or slow systems and multiple RHS use the usual verified LU path.
 pub fn solve_f64_auto(n: usize, nrhs: usize, a: &[f64], b: &[f64]) -> Result<(Vec<f64>, f64, SolvePath), usize> {
-    let _timer = crate::supervisor::monitor::enter("solve_f64_auto");
+    let _timer = crate::monitor::enter("solve_f64_auto");
     if n > 0 && nrhs == 1 {
         let nn = n.checked_mul(n).expect("bismuth::solve_f64_auto: n * n overflows usize");
         if let Some(out) = jacobi(n, &a[..nn], &b[..n]) { return Ok(out) }
@@ -92,7 +92,7 @@ fn jacobi(n: usize, a: &[f64], b: &[f64]) -> Option<(Vec<f64>, f64, SolvePath)> 
 /// A zero-column solve checks finite inputs but performs no factorization.
 /// For a nonempty RHS, an inconclusive f32 rank check triggers f64 LU.
 pub fn solve_f64_ir(n: usize, nrhs: usize, a: &[f64], b: &[f64]) -> Result<(Vec<f64>, f64, bool), usize> {
-    let _timer = crate::supervisor::monitor::enter("solve_f64_ir");
+    let _timer = crate::monitor::enter("solve_f64_ir");
     solve(n,nrhs,a,b,false)
 }
 
@@ -357,7 +357,7 @@ fn correct(n: usize, r: &mut [f64], norm: f64, m: &mut [f32], piv: &[usize]) -> 
 /// Requires the unscaled infinity norm of the inverse residual to be below one as well.
 /// Inverts the packed column-major `n x n` matrix `A`: [`solve_f64_ir`] with `B = I`; same results and errors.
 pub fn invert_f64_ir(n: usize, a: &[f64]) -> Result<(Vec<f64>, f64, bool), usize> {
-    let _timer = crate::supervisor::monitor::enter("invert_f64_ir");
+    let _timer = crate::monitor::enter("invert_f64_ir");
     // The identity is generated directly in residual storage.
     solve(n, n, a, &[], true)
 }
@@ -369,7 +369,7 @@ pub fn invert_f64_ir(n: usize, a: &[f64]) -> Result<(Vec<f64>, f64, bool), usize
 /// Finite input can still fail if factorization or inversion overflows.
 /// Panics if n² overflows or the input is too short.
 pub fn invert_f64_checked(n: usize, a: &[f64]) -> Result<(Vec<f64>, f64), usize> {
-    let _timer = crate::supervisor::monitor::enter("invert_f64_checked");
+    let _timer = crate::monitor::enter("invert_f64_checked");
     let nn = n.checked_mul(n).expect("bismuth::invert_f64_checked: size overflow");
     let a = &a[..nn];
     if n == 0 { return Ok((Vec::new(), 0.)) }

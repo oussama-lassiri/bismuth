@@ -39,7 +39,7 @@ pub fn random_gauge_transform(vol: usize, seed: u64) -> Vec<Su3> {
 impl GaugeField {
     /// Apply local gauge transformation: U'_mu(x) = g(x) U_mu(x) g^\dagger(x + mu).
     pub fn gauge_transform(&self, g: &[Su3]) -> Self {
-        let _timer = crate::supervisor::monitor::enter("gauge.gauge_transform");
+        let _timer = crate::monitor::enter("gauge.gauge_transform");
         assert_eq!(g.len(), self.lat.vol);
         let mut links = Vec::with_capacity(self.links.len());
         for id in 0..self.lat.vol {
@@ -54,7 +54,7 @@ impl GaugeField {
 
     /// Wilson-action Metropolis thermalization producing realistic rough SU(3) fields (<P> ~ 0.55-0.65).
     pub fn thermalized(lat: Lattice, beta: f64, sweeps: usize, seed: u64) -> Self {
-        let _timer = crate::supervisor::monitor::enter("gauge.thermalized");
+        let _timer = crate::monitor::enter("gauge.thermalized");
         let mut rng = Rng(seed);
         let mut gf = Self::unit(lat);
         // Warm start with moderate roughness, then equilibrate with Wilson Metropolis hits.
@@ -105,7 +105,7 @@ impl GaugeField {
     /// Average plaquette in openQCD 2.4.3 `archive.c` convention: sum Re Tr(P) / (6*V).
     /// Under `open_bc` (bc=0), temporal plaquettes at t = Lt-1 are omitted (`3*(1 - 1/(2*Lt))` for unit gauge).
     pub fn openqcd_plaq(&self, open_bc: bool) -> f64 {
-        let _timer = crate::supervisor::monitor::enter("gauge.openqcd_plaq");
+        let _timer = crate::monitor::enter("gauge.openqcd_plaq");
         let lt = self.lat.dims[0];
         let (mut sum, mut comp) = (0.0, 0.0);
         for id in 0..self.lat.vol {
@@ -127,7 +127,7 @@ impl GaugeField {
 
     /// Write gauge field in exact openQCD 2.4.3 Type-2 universal little-endian binary format (`export_cnfg`).
     pub fn to_openqcd_file(&self, path: &std::path::Path, open_bc: bool) -> std::io::Result<()> {
-        let _timer = crate::supervisor::monitor::enter("gauge.to_openqcd_file");
+        let _timer = crate::monitor::enter("gauge.to_openqcd_file");
         use std::io::{BufWriter, Write};
         let mut w = BufWriter::new(std::fs::File::create(path)?);
         let d = self.lat.dims;
@@ -157,7 +157,7 @@ impl GaugeField {
 
     /// Read gauge field from exact openQCD 2.4.3 Type-2 universal little-endian binary format (`import_cnfg`).
     pub fn from_openqcd_file(path: &std::path::Path, open_bc: bool) -> std::io::Result<Self> {
-        let _timer = crate::supervisor::monitor::enter("gauge.from_openqcd_file");
+        let _timer = crate::monitor::enter("gauge.from_openqcd_file");
         use std::io::{BufReader, Error, ErrorKind, Read};
         let file = std::fs::File::open(path)?;
         let file_len = file.metadata()?.len();

@@ -2,11 +2,7 @@
 //! One report column per start, ordered as supplied. Within a column:
 //! sink time, source spin/vector, sink spin/vector (last index fastest).
 use super::{Answer, Job, Mode, Output, Route, Supervisor};
-use crate::dirac::{
-    distill::{stream_slice, DistillationBasis},
-    op::DiracOp,
-    solver::solve_mrhs_bicgstab,
-};
+use crate::dirac::{distill::stream_columns, op::DiracOp, solver::solve_mrhs_bicgstab};
 use std::ffi::c_void;
 
 #[repr(C)]
@@ -74,6 +70,35 @@ pub struct Series<'a> {
 }
 
 impl Series<'_> {
+    /// Borrow the basis instead of duplicating every time slice per assignment.
+    pub(super) fn cpu_columns(
+        &self,
+        start: usize,
+        columns: std::ops::Range<usize>,
+        tol: f64,
+    ) -> Result<Vec<Vec<[f64; 2]>>, &'static str> {
+        let slice = self.basis.len() / self.op.lat.dims[0];
+        stream_columns(
+            self.op,
+            self.vectors,
+            |t| &self.basis[t * slice..(t + 1) * slice],
+            start,
+            columns,
+            self.batch,
+            false,
+            |rhs| {
+                let (x, stats) = solve_mrhs_bicgstab(self.op, rhs, tol, self.iterations as usize);
+                if !stats.converged
+                    || !stats.max_true_rel_res.is_finite()
+                    || stats.max_true_rel_res > tol
+                {
+                    return Err("CPU solve failed");
+                }
+                Ok(x)
+            },
+        )
+    }
+
     /// job.id must identify the field, operator, exact patterns, ordered starts
     /// and required conventions. Shape is derived here, not trusted from job.
     pub fn submit(
@@ -123,33 +148,8 @@ impl Series<'_> {
                     .try_reserve_exact(count)
                     .map_err(|_| "report allocation failed")?;
                 if route == Route::Cpu {
-                    let basis = DistillationBasis {
-                        lt,
-                        v3,
-                        n_ev: n,
-                        vecs: self
-                            .basis
-                            .chunks_exact(3 * v3 * n)
-                            .map(<[_]>::to_vec)
-                            .collect(),
-                    };
                     for &t in self.starts {
-                        let result =
-                            stream_slice(self.op, &basis, t as usize, self.batch, false, |rhs| {
-                                let (x, s) = solve_mrhs_bicgstab(
-                                    self.op,
-                                    rhs,
-                                    job.tolerance,
-                                    self.iterations as usize,
-                                );
-                                if !s.converged
-                                    || !s.max_true_rel_res.is_finite()
-                                    || s.max_true_rel_res > job.tolerance
-                                {
-                                    return Err("CPU solve failed");
-                                }
-                                Ok(x)
-                            })?;
+                        let result = self.cpu_columns(t as usize, 0..4 * n, job.tolerance)?;
                         values.extend(result.into_iter().flatten());
                     }
                     return Ok(Output {

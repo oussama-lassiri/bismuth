@@ -1,7 +1,12 @@
 //! An opt-in application manager. One run is a stream of related tasks. Keep
 //! the manager across runs, and use one worker per independent compute resource.
+pub mod campaign;
+mod cluster;
+mod demand;
+pub use demand::Demand;
 mod identity;
 mod inbox;
+mod lease;
 pub use inbox::{inbox, Department, Inbox};
 pub mod matrix;
 mod model;
@@ -22,6 +27,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub type Report = Arc<MesonTable>;
+type Sink<'s> = dyn FnMut(usize, &MesonTable) -> Result<(), &'static str> + 's;
 pub type Batch = Result<Vec<Output>, &'static str>;
 
 #[derive(Clone, Debug)]
@@ -83,9 +89,14 @@ pub struct Work {
 #[derive(Debug, Default)]
 pub struct Stats {
     pub operations: super::monitor::Trace,
+    /// Successful original submissions, not retry attempts.
+    pub demand: Vec<Demand>,
     pub requested: usize,
     pub teams: usize,
     pub merged_teams: usize,
+    /// Additional leads combined as remaining work converged.
+    pub regrouped_teams: usize,
+    pub leads_released: usize,
     pub common_steps: usize,
     pub avoided: usize,
     pub shared_between_teams: usize,
@@ -113,17 +124,23 @@ pub struct Delivery {
 }
 
 pub struct Manager {
+    environment: u64,
     cache: Register,
     limit: usize,
     directory: Option<PathBuf>,
     model: Model,
+    partition: Option<(usize, usize)>,
     /// Upper bound on simultaneous CPU preparation/inspection workers.
     pub max_supervisors: usize,
+    /// Capture one small identity record per original task, without values.
+    pub capture_demand: bool,
     /// Upper bound on compatible tasks sent in one call.
     pub max_batch: usize,
     /// Admission budget for outstanding answer payloads. This is separate
     /// from retained reports, live inputs, caller-owned outputs and scratch.
     pub max_in_flight_bytes: usize,
+    /// Optional per-answer ceiling, independent of the total reservation pool.
+    pub max_item_bytes: usize,
     /// Do not wait indefinitely on a crashed peer's claim.
     pub peer_timeout: Duration,
 }
@@ -134,10 +151,14 @@ impl Manager {
     pub fn new(environment: u64, retained_bytes: usize, directory: Option<PathBuf>) -> Self {
         let model = Model::open(environment, directory.as_deref());
         Self {
+            environment,
             cache: Register::default(),
             limit: retained_bytes,
             directory,
             model,
+            partition: None,
+            capture_demand: false,
+            max_item_bytes: usize::MAX,
             max_supervisors: std::thread::available_parallelism().map_or(1, |n| n.get().min(4)),
             max_batch: 8,
             max_in_flight_bytes: 1 << 30,
@@ -160,6 +181,21 @@ impl Manager {
     where
         F: FnMut(&[Work]) -> Batch,
     {
+        self.schedule(mode, tasks, devices, initialize, inspect, None)
+    }
+
+    fn schedule<F>(
+        &mut self,
+        mode: Mode,
+        tasks: &[Task],
+        devices: &[Device],
+        initialize: impl Fn(Device) -> Result<F, &'static str> + Sync,
+        inspect: impl Fn(usize, &MesonTable) -> bool + Sync,
+        sink: Option<&mut Sink<'_>>,
+    ) -> Result<Delivery, &'static str>
+    where
+        F: FnMut(&[Work]) -> Batch,
+    {
         let start = Instant::now();
         if self.max_supervisors == 0
             || self.max_batch == 0
@@ -171,10 +207,18 @@ impl Manager {
             return Err("invalid or duplicate resources");
         }
         let mut plan = Plan::new(tasks, mode)?;
+        if sink.is_some() {
+            for id in plan.outputs.drain(..) {
+                plan.nodes[id].readers -= 1;
+            }
+        }
+        if matches!(mode, Mode::Active | Mode::Auto) {
+            plan.partition = self.partition;
+        }
         if plan
             .nodes
             .iter()
-            .any(|n| n.job.bytes().unwrap() > self.max_in_flight_bytes)
+            .any(|n| n.job.bytes().unwrap() > self.max_in_flight_bytes.min(self.max_item_bytes))
         {
             return Err("task exceeds admission budget");
         }
@@ -204,6 +248,7 @@ impl Manager {
         };
         if !tasks.is_empty() {
             self.execute(
+                start,
                 mode,
                 tasks,
                 devices,
@@ -211,6 +256,7 @@ impl Manager {
                 &inspect,
                 &mut plan,
                 &mut stats,
+                sink,
             )?;
         }
         if stats.cpu + stats.gpu > 0 {

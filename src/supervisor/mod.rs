@@ -181,7 +181,7 @@ impl Supervisor {
         if !matches!(job.preferred, Route::Cpu | Route::Gpu)
             || !job.tolerance.is_finite()
             || job.tolerance < 0.0
-            || !matches!(job.bytes(),Some(n) if n > 0 && n <= isize::MAX as usize - 60)
+            || !matches!(job.bytes(),Some(n) if n > 0 && n <= isize::MAX as usize - storage::OVERHEAD)
         {
             return Err("invalid job");
         }

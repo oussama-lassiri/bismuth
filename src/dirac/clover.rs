@@ -108,7 +108,7 @@ pub fn build_clover(gf: &GaugeField, m0: f64, c_sw: f64) -> (Vec<CloverF64>, Vec
 
 /// Build clover blocks with temporal boundary condition (`Open` = openQCD bc=0: identity at t=0,Lt-1; +c_F-1 at t=1,Lt-2).
 pub fn build_clover_with_bc(gf: &GaugeField, m0: f64, c_sw: f64, bc: BoundaryCond, c_f: f64) -> (Vec<CloverF64>, Vec<CloverF64>) {
-    let _timer = crate::supervisor::monitor::enter("clover.build_clover_with_bc");
+    let _timer = crate::monitor::enter("clover.build_clover_with_bc");
     let lt = gf.lat.dims[0];
     let diag0 = 4.0 + m0;
     let coeff = 0.5 * c_sw;

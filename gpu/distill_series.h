@@ -20,6 +20,14 @@ int dirac_gpu_distill_series(struct DiracGpuCtx *ctx, int count, const int *star
                              int batch, int precision, double tolerance, int iterations,
                              const double *basis, double *const *outputs, int policy,
                              uint64_t max_basis_bytes, struct DistillStats *stats);
+// One worker owns *resident, initially NULL. Bind it to one context, device, n and
+// immutable basis until release (columns=0), including on failures. The output is
+// [lt][columns][4*n] complex doubles, starting at source column first. As above,
+// discard on failure. width limits the number of simultaneous solves (1..32).
+int dirac_gpu_distill_strip(struct DiracGpuCtx *ctx, double **resident, int start, int n, int first,
+                            int columns, int width, double tolerance, int iterations,
+                            const double *basis, double *output, uint64_t limit,
+                            struct DistillStats *stats);
 #ifdef __cplusplus
 }
 #endif
