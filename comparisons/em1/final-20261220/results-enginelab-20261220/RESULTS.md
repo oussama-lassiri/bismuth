@@ -112,7 +112,7 @@ Milliseconds per K for 16 inputs (chunk setting z3; z2 agrees within 1%):
 ## What is still open, and its size
 
 The two gains act on different parts of the step: Comet lowers the traffic floor (0.914 to 0.543 ms per K),
-the lean arithmetic lowers the part above it (0.854 to 0.611). A step with both had not been built when this job ran. It was built afterwards (same evening): see `../beyond-duet2/FINDINGS.md` section 10. It is checked locally and has not been timed on an A100; its job is `../pleiades-paste/5-combined-test-submit.txt`.
+the lean arithmetic lowers the part above it (0.854 to 0.611). A step with both had not been built when this job ran. It was built afterwards (same evening): see `../beyond-duet2/FINDINGS.md` section 10. It was timed on an A100 later that evening (job 23722526): 1.26 / 1.31 / 1.15 times Duet2 per tile, below the projection that follows. Record: `../results-combolab-20261220/RESULTS.md`.
 
 Projection only: if the two savings add, the step would take about 1.15 to 1.19 ms per K, and Comet with that
 step about 240 to 244 ms per Em1-like tile, that is about 1.3 times Duet2 (1.4 on Light, 1.2 on Charm). The

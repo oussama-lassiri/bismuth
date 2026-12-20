@@ -15,12 +15,13 @@ solver is a patch that is not applied to `src/`.
 |---|---|---:|
 | `results-final-20261220/` | Record of the GPU race, the QUDA-LapH run and the CPU race. `gpu/replay.txt` is the output of the kit's replay program on the returned logs. `final-chart.html` is a chart of the result. | 3 |
 | `results-enginelab-20261220/` | Record of the solver test, job 23720926. `evidence/lab-23720926.log` is the job log as returned. | 3 |
+| `results-combolab-20261220/` | Record of the combined-step test, job 23722526, added later on 20 December. `evidence/lab-23722526.log` is the job log as returned. `check/recompute.py` recomputed the job's figures from its 18 run logs, which are not here; `check/recomputed.json` is its output, with all 12 timings of every run. `combolab-chart.html` is a chart of the result. | 5 |
 | `gpu278/` | Source folder of the GPU race kit: harness, Duet2 engine (`engine/`), Duet engine (`duet-src/`), QUDA arm (`base/`), LapH eigenvector program (`laph/`), job scripts and the packager. | 57 |
 | `gpu278-qlaph/` | The QUDA-LapH rival kit without its third-party source archives, and its packager. | 19 |
 | `gpu278-dev/` | Working notes and tools behind Duet2 (`engine/`), checks of an outside proposal (`verify/`), and the scripts that produced fields, bases and the final package. | 26 |
 | `fields/` | How the Em1-like gauge fields were generated (`em1field/FIELD.md`) and the notes of the LapH eigenvector program. | 19 |
 | `cpu278/` | CPU race kit: job scripts (`cluster/`), harness (`kit/`), packager, the local results of 19 December and the CPU solver as a patch (`release/cpu278.patch`). | 21 |
-| `beyond-duet2/` | Research after the race: `FINDINGS.md`, the programs behind it, the Duet3 engine and two A100 kits. `a100-kit/enginelab` ran as job 23720926. `a100-kit/combolab` is packed and has not run. | 87 |
+| `beyond-duet2/` | Research after the race: `FINDINGS.md`, the programs behind it, the Duet3 engine and two A100 kits. `a100-kit/enginelab` ran as job 23720926 and `a100-kit/combolab` as job 23722526. | 87 |
 
 ## How each kit was compared with what ran
 
@@ -84,7 +85,7 @@ Every other file is a byte-for-byte copy of its source. `cpu278/windows.txt.in` 
 | What | Why |
 |---|---|
 | Gauge fields, eigenvector bases and result tables: `gpu278-fields.tar` (1.1 GB, SHA-256 `d3d91ff2…d89e5969`), `cpu278-field.tar` (0.4 GB, `4714e47a…ab0a480`), bases (42 GB) | Size. `fields/em1field/FIELD.md` says how the Em1-like fields were made. |
-| Evidence archives as returned by the cluster, and their unpacked logs: `gpu278-evidence.tar.gz` (`5012fd4e83910877c8815e9716bac099eb077f8502e6654220c72596a43fdc38`), `cpu278-evidence.tar.gz` (`a4264abd25ee78a50b190c8f66e78b2e5e44520a5bec57b56157733f763c3fc9`), `enginelab-evidence.tar.gz` (`1fb967bf19f06fa24d083f50dc1f0089acc57b11d67085519cc733dea9e1fd89`) | The logs carry a cluster user name in file paths. An edited copy would no longer match these checksums, which the records cite. The owner keeps the originals. |
+| Evidence archives as returned by the cluster, and their unpacked logs: `gpu278-evidence.tar.gz` (`5012fd4e83910877c8815e9716bac099eb077f8502e6654220c72596a43fdc38`), `cpu278-evidence.tar.gz` (`a4264abd25ee78a50b190c8f66e78b2e5e44520a5bec57b56157733f763c3fc9`), `enginelab-evidence.tar.gz` (`1fb967bf19f06fa24d083f50dc1f0089acc57b11d67085519cc733dea9e1fd89`), `combolab-evidence.tar.gz` (`2cdd80be41a4988c9a5c3269e950d439140aac113a4c8d34939c32d6f48c8c4b`) | The logs carry a cluster user name in file paths. An edited copy would no longer match these checksums, which the records cite. The owner keeps the originals. |
 | Third-party sources: QUDA `c1224c5`, quda_laph `e74c74b`, CCCL `263dd82`, OpenBLAS 0.3.28, Eigen, CPM 0.40.2 (the `src/` folder of the QUDA-LapH kit) and openQCD 2.4.3 | Not ours. Each is public; the QUDA-LapH kit's `SHA256SUMS` lists the exact archives. |
 | The sealed kit archives and the Windows launchers | The archives can be compared through the checksums above. The launchers carry a login. |
 | Builds, binaries and local logs | Regenerable, or tied to the workstation. |

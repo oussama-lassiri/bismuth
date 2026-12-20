@@ -2,8 +2,8 @@
 
 Sections 1 and 2 are measurements. Sections 3 and 4 are estimates from operation counts and nominal card figures.
 The A100 measurement they called for was made on 20 December 2026 and is in section 9. It refutes the model of
-section 3 and replaces every A100 estimate in sections 3, 6 and 8. Section 10 is the combined step built afterwards:
-checked locally, not yet timed on an A100.
+section 3 and replaces every A100 estimate in sections 3, 6 and 8. Section 10 is the combined step built afterwards;
+it was timed on an A100 the same evening, and the result is at the end of that section.
 
 Question: is there a method that beats Duet2 by a large factor on the Em1-like race (one A100, 800 inputs,
 full-equation residual 1e-10)? Work folder: this one. Nothing here touches the sealed race kit or the repository.
@@ -191,7 +191,7 @@ Reading the result is described in the kit's `README.md`: `duet2` must reproduce
 | Two-level or deflation | below 1x | Closed by section 2 for Em1-like |
 | Lean arithmetic (Duet3) | hops between no gain and about 1.8x (model), whole solve up to about 1.5x | Measured on the A100 (section 9): step 1.16x, solver 1.08x, tile 1.07x |
 | 8-bit storage and 32-bit error tracking (Comet) | solver between slightly slower and about 1.5x; projection change (Spectrum) at most 8% | Measured on the A100 (section 9): solver 1.20x, tile 1.18x; Spectrum makes the tile 12% slower |
-| Lean arithmetic with 8-bit storage and cheaper checks | ~~whole solve up to about 2x if the model holds~~ withdrawn; projection from section 9: about 1.3x on the tile | Built on 20 December and checked locally (section 10); not timed on an A100 |
+| Lean arithmetic with 8-bit storage and cheaper checks | ~~whole solve up to about 2x if the model holds~~ withdrawn; projection from section 9: about 1.3x on the tile | Built on 20 December and timed on an A100 the same evening (section 10): 1.26 / 1.31 / 1.15x on the tile, with Comet's checks unchanged |
 | Unit time links by gauge choice | another 5% to 10% of hop arithmetic | Measured on the A100 (section 9): 3% of the step, about 1.5% with the lean step; engine work not done |
 | Matrix (tensor-core) instructions | little beyond the lean step, memory traffic limits first | Not pursued |
 
@@ -225,8 +225,9 @@ the columns are Em1-like / Light / Charm where three numbers are given.
 
 ## 10. The combined step, built (20 December 2026, evening)
 
-Status: built and checked on the local RTX 5080. **Not timed on an A100.** The local card is memory-bound and
-shows no gain at full size, as expected; only the A100 job below can say what the step is worth.
+Status: built and checked on the local RTX 5080, then **timed on an A100** (job 23722526, same evening): result
+at the end of this section. Everything up to that heading stands as written before the run. The local card is
+memory-bound and shows no gain at full size, as expected; only the A100 job could say what the step is worth.
 
 What it is: `a100-kit/combolab/lean8/lean8.cuh`, kernel `hop8`. It keeps Comet's storage bit for bit (three
 8-bit complex pairs per site and lane, one scale per site and lane) and Comet's kernel signature, so Comet's
@@ -283,3 +284,48 @@ solver stage at 48×24³ (Duet2 does not fit on the local 16 GB card at that siz
 the job's own comparison lines are produced only on the A100). Not verified: compilation with the cluster's
 CUDA 12.9.1 (built here with 12.0). Compared with the sources that already compiled there in job 23720926, the new
 file uses three more intrinsics: `__habs2`, `__hmax2` and `__half2float`, all long-standing ones.
+
+### Measured on the A100 (job 23722526, 20 December 2026, 19:54)
+
+Record with all tables and checks: `../results-combolab-20261220/RESULTS.md`. One A100 (node gpu21004), unscored,
+tuning fields only. The run passes the kit's comparability gates: every reference figure of job 23720926 is
+reproduced within 0.9% (2% was allowed). Compilation with the cluster's CUDA 12.9.1 gave empty build logs.
+
+The step alone (48×24³ synthetic field, chunk setting z3, ms per K):
+
+| Step | ms per K | Above its memory traffic |
+|---|---|---|
+| Duet2 as raced | 1.779 | 0.865 |
+| Lean arithmetic on Duet2's storage | 1.529 | 0.615 |
+| Comet | 1.444 | 0.901 |
+| Combined (`lean8`) | 1.310 | 0.767 |
+
+Of the three scenarios above, the last one came true: 1.31 ms per K against "about 1.32". The combined step takes
+9.3% less time than Comet's. The lean arithmetic saves 0.250 ms per K on Duet2's storage and 0.134 on Comet's,
+about half: the savings of section 9 do not add. The likely cause is the conversion between bytes and 16-bit
+numbers (678 of the 1,440 instructions per site are integer instructions); this job does not isolate it.
+
+The complete solver (whole tile of 16 inputs, ms, medians of 12 timings; all runs clean, every answer checked on
+the CPU):
+
+| Case | Duet2 | Comet | Combined | Combined against Duet2 | Against Comet | Estimate above |
+|---|---|---|---|---|---|---|
+| Em1-like | 324.26 | 275.11 | 258.03 | 1.26x | 1.066x | about 1.3 (240 to 255 ms) |
+| Light | 630.69 | 521.04 | 481.26 | 1.31x | 1.083x | about 1.4 |
+| Charm | 143.25 | 128.35 | 124.36 | 1.15x | 1.032x | about 1.2 |
+
+- Steps and checks equal Comet's (148 and 7, 320 and 8, 42 and 7), worst residuals 5.1, 6.6 and 4.6e-11.
+- The step's gain carries over in full: the hops take 9.3% (Em1-like, Light) and 8.7% (Charm) less time than
+  Comet's, and nothing else in the tile changes. The tile gains less than the step because the hops are 65%,
+  80% and 30% of it.
+- By the kit's rule (a tile within 3% of Comet's is no gain): Em1-like and Light are gains (6.2% and 7.6% less
+  time). Charm clears the line by 0.14 ms (124.36 ms against 124.50, 3.1% less time); the 12 timings of the
+  two runs do not overlap, so it counts as a gain, but a small one.
+- All three are below the estimate. Em1-like at 258 ms is outside the 240 to 255 ms window.
+
+Verdict: Comet's solver with the combined step is the fastest solver measured here on an A100, 1.15 to 1.31
+times Duet2 per tile. It does not dwarf Duet2, and no further change of arithmetic can: the bound of section 9
+(a step whose arithmetic is free: 2.0 / 2.4 / 1.4 times Duet2) is unchanged, and the combined step has covered
+15% of the distance from Comet to it on Em1-like. Duet2 stays the raced engine. A faster engine would start
+from this solver and still needs a fallback, tuning on fields other than `em1-t30`, and a timed run on held-out
+fields.

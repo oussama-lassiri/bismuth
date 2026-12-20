@@ -5,6 +5,45 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-20 · Combined solver step timed on an A100 (job 23722526)
+
+The kit that the entry below lists as open ran the same evening.
+Record: [results-combolab-20261220/RESULTS.md](comparisons/em1/final-20261220/results-combolab-20261220/RESULTS.md).
+Unscored research job on the tuning fields; it changes no race
+verdict.
+
+Result, whole batch of 16 inputs, all inside this one job: Comet's
+solver with the combined step is 1.26 (Em1-like), 1.31 (Light) and
+1.15 (Charm) times faster than Duet2, against 1.18, 1.21 and 1.12 for
+Comet alone. Steps and checks equal Comet's, all 18 runs clean. The
+estimate written before the run was about 1.3, 1.4 and 1.2; all three
+are below it. The step alone takes 1.31 ms per application against
+Comet's 1.44: the two savings do not add. On Charm the gain over
+Comet is 3.1%; it clears the 3% line the kit's rule had set for no
+gain by 0.14 ms.
+
+The run passes the rule's comparability gates (every reference figure
+of job 23720926 within 0.9%). All 18 result lines were recomputed
+from the run logs and equal the job log. The run logs carry a cluster
+user name in paths and stay outside the repository; the job log is
+here.
+
+Updated with it: FINDINGS.md section 10 (measured outcome appended,
+the forecasts left as written), a pointer in the earlier solver-test
+record, the folder's README, and the research report (Section 7.3,
+new Table 13, summary, abstract, forecasts, next experiments,
+appendices; 22 pages). `research-report/build/extract_combo.py` adds
+the new numbers and leaves every earlier entry unchanged.
+
+State of the code: unchanged. No gate pass, no BENCHLOG row, no merge.
+Duet2 stays the raced engine.
+
+Open. A faster engine would start from Comet's solver with this step.
+Before it could race it needs a fallback, constants tuned on more
+than one field, and a timed run on unseen fields.
+
+---
+
 ## 2026-12-20 · Final race: kits, records and report on rsi-final-278
 
 Branch rsi-final-278, on top of the work of 17–18 December. It adds
