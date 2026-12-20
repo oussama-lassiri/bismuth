@@ -12,6 +12,8 @@ Start with the [plain-English project guide](BISMUTH_GUIDE.md). The [technical m
 
 For interruptible GPU distillation, use the [campaign crate and recovery protocol](campaign/README.md). The numerical core builds without the scheduler.
 
+The final GPU and CPU races of 20 December 2026 are recorded in [comparisons/em1/final-20261220](comparisons/em1/final-20261220/README.md) and discussed in the [research report](research-report/Bismuth-Research-Report.pdf). Their solvers are not merged into the library.
+
 Records written before 20 December 2026 cite twelve commit hashes that changed before publication. The newest entry of the [handoff ledger](HANDOFF.md) maps each one to its present hash.
 
 ## Multiply two matrices

@@ -8,10 +8,12 @@ We want to give researchers the same trustworthy answers in less time. Bismuth s
 
 | Question | What the evidence says |
 |---|---|
-| Can we beat openQCD on the same CPUs? | Not yet. Our best matched Light run took 17% longer. The older Charm and Em1 tests still showed a gap near 2×. |
-| Can we beat QUDA on an A100 GPU? | No matched GPU timings in this evidence set. Building QUDA is not the same as racing it. |
+| Can we beat openQCD on the same CPUs? | In the test of 20 December, yes. A new CPU solver was faster than the fastest openQCD setting in all four jobs and every round. It needed 44% to 51% of openQCD's time for 32 inputs with setup. On Light the long-run figure is 68%. Until 17 December the answer was no: our best matched Light run took 17% longer. The new solver is a patch and is not merged. |
+| Can we beat QUDA on an A100 GPU? | In the test of 20 December, yes, on fields we generated. Our GPU solver finished an 800-input report in about 34% of the time of the fastest QUDA setting we found, in all three cases. The bar was below 50%. The research group's own fields and software were not raced. |
 | Does the manager help? | Yes, on generated workloads with repeats. Twelve requests for six distinct reports took about half the time. |
 | Can we shorten a particular 30-day research run? | We do not have its full time breakdown. Our tests use generated inputs, not the research group's complete workload. |
+
+**Updated 20 December 2026.** The first two rows now give the final race. Its record, limits and kits are in [the results of 20 December](comparisons/em1/final-20261220/results-final-20261220/RESULTS.md) and the [research report](research-report/Bismuth-Research-Report.pdf). Sections 3 to 6 below still describe 17 December.
 
 > **Priority:** speed up fresh solves. Keep the manager optional until real requests show how often work repeats. Keeping data near the GPU workers also helped fresh calculations.
 

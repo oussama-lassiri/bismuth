@@ -5,6 +5,48 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-20 · Final race: kits, records and report on rsi-final-278
+
+Branch rsi-final-278, on top of the work of 17–18 December. It adds
+[comparisons/em1/final-20261220](comparisons/em1/final-20261220/README.md)
+(GPU278 and CPU278 kits, the QUDA-LapH rival kit without third-party
+sources, the solver-test and combined-step kits, the result records,
+field provenance) and [research-report](research-report/README.md).
+The folder's README is the manifest: what is included, what was
+altered, what stays outside the repository and why.
+
+Results (record in results-final-20261220/RESULTS.md): GPU278 Duet2
+against the fastest QUDA setting on unseen fields 0.339 (Em1-like),
+0.339 (Light), 0.344 (Charm), bar below 0.50. CPU278 `duet` against
+the fastest openQCD setting 0.443, 0.455, 0.507, 0.513 for 32 inputs
+with setup, faster in every round; Light per input after setup 0.680.
+QUDA-LapH ran unscored. Solver test after the race: the best
+candidate (Comet) is 1.12 to 1.21 times Duet2 on the A100, not more.
+
+State of the code. `src/` is unchanged from the entry below. The CPU
+solver of CPU278 is release/cpu278.patch, not applied: it reproduces
+the kit's source on fc75843, applies cleanly here too, and passes all
+tests in release and debug builds on both. It also removes the
+debug-build defect of the entry below. The GPU engines are CUDA
+sources in the kits. No gate pass, no BENCHLOG row, no merge.
+
+Gate. `scripts/gate.sh` stops on this branch with `GATE FAIL [loc]:
+binary change: research-report/Bismuth-Research-Report.pdf`, before
+it counts lines, so the branch cannot pass at any cap while the
+report's PDFs and figures are on it. The report is one commit of its
+own ("Add the research report, revised 20 December 2026, with its
+sources") and can be left off a merge line. Without it the gate
+still fails on the line count, as in the entry below.
+
+Open. The combined-step kit (beyond-duet2/a100-kit/combolab) is
+packed and has not run on an A100. When its evidence arrives, read it
+by the kit README's rule and update FINDINGS.md section 10 and
+section 7.3 of the report. Next experiments are in section 12 of the
+report; the first is a configuration of the research group's own
+ensemble.
+
+---
+
 ## 2026-12-20 · Twelve commits rewritten before the first push; work of 17–18 December committed
 
 The owner asked for the repository to be published and clean.
