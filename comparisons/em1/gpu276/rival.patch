@@ -1,0 +1,35 @@
+--- base/rival.hpp
++++ base/rival.hpp
+@@ -20,7 +20,7 @@
+         check(lat.volume * 24 == int(stride), "gauge dimensions");
+         Rival kind = method == "MG" ? Rival::MG : method == "GCR" ? Rival::GCR : Rival::BiCGStab;
+         check(method == "MG" || method == "BiCGStab" || method == "GCR", "unknown solver");
+-        check(w == 1 || w == 4 || w == 16, "wrong tile");
++        check(w == 8 || w == 4 || w == 16, "wrong tile");
+         tdim = lat.dims[0];
+         xdim = lat.dims[1];
+         ydim = lat.dims[2];
+@@ -32,8 +32,7 @@
+         setWilsonGaugeParam(gauge);
+         setDims(gauge.X);
+         solver = make_solver(kind, 1);
+-        auto required = string(std::getenv("CHARM_QUDA")) == "HALF"
+-                            ? QUDA_HALF_PRECISION : QUDA_SINGLE_PRECISION;
++        auto required = static_cast<QudaPrecision>(opt.precision);
+         solver.cuda_prec_refinement_sloppy = required;
+         solver.clover_cuda_prec_refinement_sloppy = required;
+         if (kind == Rival::MG) {
+@@ -57,10 +56,10 @@
+                   gauge.cuda_prec == QUDA_DOUBLE_PRECISION &&
+                   gauge.cuda_prec_sloppy == required &&
+                   gauge.cuda_prec_refinement_sloppy == required &&
+-                  gauge.reconstruct_refinement_sloppy == QUDA_RECONSTRUCT_12 &&
+-                  solver.gamma_basis == QUDA_OPENQCD_GAMMA_BASIS && solver.gcrNkrylov == 8 &&
++                  gauge.reconstruct_refinement_sloppy == opt.recon &&
++                  solver.gamma_basis == QUDA_OPENQCD_GAMMA_BASIS && solver.gcrNkrylov == opt.restart &&
+                   solver.reliable_delta == 0.1 && gauge.reconstruct == QUDA_RECONSTRUCT_NO &&
+-                  gauge.reconstruct_sloppy == QUDA_RECONSTRUCT_12 &&
++                  gauge.reconstruct_sloppy == opt.recon &&
+                   solver.solve_type == QUDA_DIRECT_PC_SOLVE &&
+                   solver.solution_type == QUDA_MAT_SOLUTION &&
+                   solver.matpc_type == QUDA_MATPC_EVEN_EVEN && solver.tol == target &&

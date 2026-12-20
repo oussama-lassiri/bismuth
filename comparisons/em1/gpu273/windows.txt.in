@@ -1,0 +1,30 @@
+# Windows PowerShell 5.1. Paste this block. Default: submit once.
+# Later, replace 'Submit' with 'Status' or 'Collect' on the next line.
+$action = 'Submit'
+$cluster = '<user>@<pleiades-login-node>'
+$sha = '@SHA@'
+$folder = 'gpu273-@ID@'
+$downloads = Join-Path $HOME 'Downloads'
+if ($action -eq 'Submit') {
+    $file = Join-Path $downloads 'pleiades-gpu273.tar.gz'
+    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $file -ErrorAction Stop).Hash -ne $sha) { throw 'Missing or changed package' }
+    scp $file "${cluster}:~/$folder.tar.gz"
+    if ($LASTEXITCODE -ne 0) { throw 'Upload failed' }
+    ssh $cluster 'set -eu; umask 077; cd ~; d=gpu273-@ID@; echo @SHA@  $d.tar.gz | sha256sum -c; if test -d $d/gpu273/submitted; then cd $d/gpu273; bash status.sh; else mkdir -p $d; tar -xzf $d.tar.gz -C $d; cd $d/gpu273; echo $PWD > ~/gpu273.latest; bash submit.sh; fi'
+    if ($LASTEXITCODE -ne 0) { throw 'Check the submission log and job IDs before retrying.' }
+} elseif ($action -eq 'Status') {
+    ssh $cluster "cd ~/$folder/gpu273 && bash status.sh"
+    if ($LASTEXITCODE -ne 0) { throw 'Status unavailable' }
+} elseif ($action -eq 'Collect') {
+    $lines = ssh $cluster "cd ~/$folder/gpu273 && bash collect.sh"
+    if ($LASTEXITCODE -ne 0) { $lines; throw 'No complete verified evidence yet.' }
+    $lines | Select-String '^(DECISION|COMPLETE|SLICE_SECONDS)'
+    $last = $lines | Select-Object -Last 1
+    if ($last -notmatch '^([a-fA-F0-9]{64})  evidence\.tar\.gz$') { throw 'Missing remote checksum' }
+    $expected = $Matches[1]
+    $dest = Join-Path $downloads 'gpu273-evidence.tar.gz'
+    scp "${cluster}:~/$folder/gpu273/evidence.tar.gz" $dest
+    if ($LASTEXITCODE -ne 0) { throw 'Download failed' }
+    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $dest -ErrorAction Stop).Hash -ne $expected) { throw 'Evidence checksum mismatch' }
+    Write-Host "Verified $dest ($expected)"
+} else { throw 'Use Submit, Status or Collect' }
