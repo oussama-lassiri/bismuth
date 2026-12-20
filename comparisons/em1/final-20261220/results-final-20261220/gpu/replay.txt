@@ -1,0 +1,152 @@
+REJECTED em1 0 tune-0-mg-k24-w16 exit code 1
+FROZEN em1 ['DUET2-z4', 'mg-k24-w8', 'bicg-h16-r18', 'bicg-h16', 'mg-k24'] fac9bef1f3253f8b4b64b46f19fe209d3cdf70aeb60f86ff95652782a45349d7
+REJECTED em1 0 tune-0-mg-k24-w16 exit code 1
+FROZEN em1 ['DUET2-z4', 'mg-k24-w8', 'bicg-h16-r18', 'bicg-h16', 'mg-k24'] fac9bef1f3253f8b4b64b46f19fe209d3cdf70aeb60f86ff95652782a45349d7
+REJECTED em1 0 tune-0-mg-k24-w16 exit code 1
+FROZEN em1 ['DUET2-z4', 'mg-k24-w8', 'bicg-h16-r18', 'bicg-h16', 'mg-k24'] fac9bef1f3253f8b4b64b46f19fe209d3cdf70aeb60f86ff95652782a45349d7
+TUNING em1 DUET2-z4 proxy_s 16.254 steps 144.0 finalist True
+TUNING em1 DUET2-z3 proxy_s 16.264 steps 144.0 finalist False
+TUNING em1 DUET2-z2 proxy_s 16.363 steps 144.0 finalist False
+TUNING em1 DUET2-z6 proxy_s 16.436 steps 144.0 finalist False
+TUNING em1 DUET2-z1 proxy_s 17.064 steps 144.0 finalist False
+TUNING em1 DUET1 proxy_s 26.306 steps 150.0 finalist False
+TUNING em1 mg-k24-w8 proxy_s 47.806 steps 12.0 finalist True
+TUNING em1 bicg-h16-r18 proxy_s 49.177 steps 74.5 finalist True
+TUNING em1 bicg-h8-r18 proxy_s 49.45 steps 73.88 finalist False
+TUNING em1 mg-k24 proxy_s 49.58 steps 12.0 finalist True
+TUNING em1 bicg-h16 proxy_s 50.12 steps 75.0 finalist True
+TUNING em1 bicg-h8 proxy_s 50.168 steps 73.62 finalist False
+TUNING em1 bicg-h4 proxy_s 50.947 steps 72.75 finalist False
+TUNING em1 bicg-h16-r8 proxy_s 52.461 steps 74.25 finalist False
+TUNING em1 mg-relaxed proxy_s 55.608 steps 20.0 finalist False
+TUNING em1 mg-coarse proxy_s 60.53 steps 20.0 finalist False
+TUNING em1 mg-r18 proxy_s 62.442 steps 20.0 finalist False
+TUNING em1 mg-base proxy_s 62.651 steps 20.0 finalist False
+TUNING em1 mg-w8 proxy_s 63.786 steps 20.0 finalist False
+TUNING em1 mg-w4 proxy_s 66.28 steps 20.0 finalist False
+TUNING em1 bicg-s8 proxy_s 67.697 steps 73.75 finalist False
+TUNING em1 gcr-h16-r18 proxy_s 67.787 steps 131.0 finalist False
+TUNING em1 bicg-s16 proxy_s 68.276 steps 75.5 finalist False
+TUNING em1 gcr-h16 proxy_s 68.845 steps 131.0 finalist False
+TUNING em1 gcr-h8-k24 proxy_s 86.416 steps 130.25 finalist False
+TUNING em1 gcr-s16 proxy_s 106.433 steps 131.0 finalist False
+TUNING_REJECTED em1 mg-k24-w16 exit code 1
+SECONDS em1 em1-t48 DUET2-z4 [16.0892, 16.0833, 16.0969] median 16.0892 steps 141.92 audit_max_cpu 6.94708799054996e-11
+SECONDS em1 em1-t48 mg-k24-w8 [47.8237, 47.7875, 47.8046] median 47.8046 steps 12.0 audit_max_cpu 3.999123401613036e-11
+SECONDS em1 em1-t48 bicg-h16-r18 [48.7597, 48.7384, 48.7557] median 48.7557 steps 73.38 audit_max_cpu 1.1049507533567506e-10
+SECONDS em1 em1-t48 bicg-h16 [49.8544, 49.7977, 49.7948] median 49.7977 steps 73.24 audit_max_cpu 1.1119532580023612e-10
+SECONDS em1 em1-t48 mg-k24 [49.6013, 49.6143, 49.656] median 49.6143 steps 12.0 audit_max_cpu 3.9991193154084244e-11
+SECONDS em1 em1-t58 DUET2-z4 [16.2274, 16.225, 16.2416] median 16.2274 steps 143.32 audit_max_cpu 7.674139130428863e-11
+SECONDS em1 em1-t58 mg-k24-w8 [47.9479, 47.9302, 47.8531] median 47.9302 steps 12.0 audit_max_cpu 3.847723875610534e-11
+SECONDS em1 em1-t58 bicg-h16-r18 [49.6134, 49.6161, 49.6148] median 49.6148 steps 74.82 audit_max_cpu 1.1143574388437789e-10
+SECONDS em1 em1-t58 bicg-h16 [50.8115, 50.7598, 50.7991] median 50.7991 steps 74.94 audit_max_cpu 1.1361779187724129e-10
+SECONDS em1 em1-t58 mg-k24 [49.5616, 49.6914, 49.6741] median 49.6741 steps 12.0 audit_max_cpu 3.847718344818234e-11
+PAIRED em1 em1-t48 DUET2-z4 mg-k24-w8 [0.33643, 0.33656, 0.33672] median 0.33656
+PAIRED em1 em1-t48 DUET2-z4 bicg-h16-r18 [0.32997, 0.32999, 0.33015] median 0.32999
+PAIRED em1 em1-t48 DUET2-z4 bicg-h16 [0.32272, 0.32297, 0.32326] median 0.32297
+PAIRED em1 em1-t48 DUET2-z4 mg-k24 [0.32437, 0.32417, 0.32417] median 0.32417
+PAIRED em1 em1-t58 DUET2-z4 mg-k24-w8 [0.33844, 0.33851, 0.33941] median 0.33851
+PAIRED em1 em1-t58 DUET2-z4 bicg-h16-r18 [0.32708, 0.32701, 0.32735] median 0.32708
+PAIRED em1 em1-t58 DUET2-z4 bicg-h16 [0.31936, 0.31964, 0.31972] median 0.31964
+PAIRED em1 em1-t58 DUET2-z4 mg-k24 [0.32742, 0.32652, 0.32696] median 0.32696
+RESULT em1 DUET2-z4 limiting em1-t58 mg-k24-w8 worst 0.33851 beats_half_time True | one Em1-like Markov chain, not the group's ensemble
+COMPLETE resident_800 em1
+REJECTED light 0 tune-0-mg-k24-w16 exit code 1
+FROZEN light ['DUET2-z3', 'bicg-h16-r18', 'bicg-h8-r18', 'bicg-h16', 'mg-k24', 'mg-base'] 1bc088a61b670bdbe8c1d747b977fbe361a9bc24faae79a288c98196b99c0946
+REJECTED light 0 tune-0-mg-k24-w16 exit code 1
+FROZEN light ['DUET2-z3', 'bicg-h16-r18', 'bicg-h8-r18', 'bicg-h16', 'mg-k24', 'mg-base'] 1bc088a61b670bdbe8c1d747b977fbe361a9bc24faae79a288c98196b99c0946
+REJECTED light 0 tune-0-mg-k24-w16 exit code 1
+FROZEN light ['DUET2-z3', 'bicg-h16-r18', 'bicg-h8-r18', 'bicg-h16', 'mg-k24', 'mg-base'] 1bc088a61b670bdbe8c1d747b977fbe361a9bc24faae79a288c98196b99c0946
+TUNING light DUET2-z3 proxy_s 31.444 steps 313.75 finalist True
+TUNING light DUET2-z2 proxy_s 31.51 steps 313.75 finalist False
+TUNING light DUET2-z4 proxy_s 31.518 steps 313.75 finalist False
+TUNING light DUET2-z6 proxy_s 31.987 steps 313.75 finalist False
+TUNING light DUET2-z1 proxy_s 32.987 steps 313.75 finalist False
+TUNING light DUET1 proxy_s 51.716 steps 334.0 finalist False
+TUNING light bicg-h16-r18 proxy_s 94.485 steps 161.0 finalist True
+TUNING light bicg-h8-r18 proxy_s 94.906 steps 159.5 finalist True
+TUNING light bicg-h16 proxy_s 97.267 steps 161.5 finalist True
+TUNING light bicg-h8 proxy_s 97.398 steps 159.75 finalist False
+TUNING light bicg-h4 proxy_s 98.439 steps 157.12 finalist False
+TUNING light mg-k24-w8 proxy_s 98.864 steps 25.0 finalist False
+TUNING light mg-k24 proxy_s 101.545 steps 24.69 finalist True
+TUNING light bicg-h16-r8 proxy_s 103.783 steps 163.75 finalist False
+TUNING light mg-relaxed proxy_s 109.276 steps 40.25 finalist False
+TUNING light mg-base proxy_s 115.767 steps 37.25 finalist True
+TUNING light bicg-s8 proxy_s 132.928 steps 157.0 finalist False
+TUNING light bicg-s16 proxy_s 133.224 steps 159.25 finalist False
+TUNING_REJECTED light mg-k24-w16 exit code 1
+SECONDS light 0x527641 DUET2-z3 [32.2779, 32.3143, 32.2894] median 32.2894 steps 319.8 audit_max_cpu 6.626385494078787e-11
+SECONDS light 0x527641 bicg-h16-r18 [95.5945, 95.6432, 95.5286] median 95.5945 steps 162.3 audit_max_cpu 7.615029209184886e-11
+SECONDS light 0x527641 bicg-h8-r18 [95.378, 95.2776, 95.2615] median 95.2776 steps 159.77 audit_max_cpu 7.533872206272793e-11
+SECONDS light 0x527641 bicg-h16 [97.5432, 97.4402, 97.4307] median 97.4402 steps 161.66 audit_max_cpu 7.437457333698408e-11
+SECONDS light 0x527641 mg-k24 [103.5366, 103.3283, 103.3963] median 103.3963 steps 25.27 audit_max_cpu 7.457957468382662e-11
+SECONDS light 0x527641 mg-base [121.424, 121.3966, 121.3905] median 121.3966 steps 39.02 audit_max_cpu 7.272129686824298e-11
+SECONDS light 0x527642 DUET2-z3 [31.9893, 32.0226, 32.0093] median 32.0093 steps 318.84 audit_max_cpu 6.680868215317793e-11
+SECONDS light 0x527642 bicg-h16-r18 [95.1853, 95.1421, 95.1412] median 95.1421 steps 161.2 audit_max_cpu 7.363865852257472e-11
+SECONDS light 0x527642 bicg-h8-r18 [95.2584, 95.1904, 95.1867] median 95.1904 steps 159.34 audit_max_cpu 7.47791388302096e-11
+SECONDS light 0x527642 bicg-h16 [97.5299, 97.4319, 97.4139] median 97.4319 steps 161.24 audit_max_cpu 7.482508587380584e-11
+SECONDS light 0x527642 mg-k24 [107.0853, 106.9719, 107.0121] median 107.0121 steps 25.98 audit_max_cpu 7.384421216014722e-11
+SECONDS light 0x527642 mg-base [125.335, 125.3389, 125.2137] median 125.335 steps 39.98 audit_max_cpu 7.531216629887154e-11
+PAIRED light 0x527641 DUET2-z3 bicg-h16-r18 [0.33765, 0.33786, 0.33801] median 0.33786
+PAIRED light 0x527641 DUET2-z3 bicg-h8-r18 [0.33842, 0.33916, 0.33896] median 0.33896
+PAIRED light 0x527641 DUET2-z3 bicg-h16 [0.33091, 0.33163, 0.33141] median 0.33141
+PAIRED light 0x527641 DUET2-z3 mg-k24 [0.31175, 0.31273, 0.31229] median 0.31229
+PAIRED light 0x527641 DUET2-z3 mg-base [0.26583, 0.26619, 0.266] median 0.266
+PAIRED light 0x527642 DUET2-z3 bicg-h16-r18 [0.33607, 0.33658, 0.33644] median 0.33644
+PAIRED light 0x527642 DUET2-z3 bicg-h8-r18 [0.33582, 0.33641, 0.33628] median 0.33628
+PAIRED light 0x527642 DUET2-z3 bicg-h16 [0.328, 0.32867, 0.32859] median 0.32859
+PAIRED light 0x527642 DUET2-z3 mg-k24 [0.29873, 0.29936, 0.29912] median 0.29912
+PAIRED light 0x527642 DUET2-z3 mg-base [0.25523, 0.25549, 0.25564] median 0.25549
+RESULT light DUET2-z3 limiting 0x527641 bicg-h8-r18 worst 0.33896 beats_half_time True | synthetic field
+COMPLETE resident_800 light
+FROZEN charm ['DUET2-z6', 'bicg-h8-r18', 'bicg-h8', 'bicg-h16', 'bicg-h16-r18'] 6dc3aa7813b2ecd34ef8a500eae8c636aae21a7da385a2cad570d48ca543b030
+FROZEN charm ['DUET2-z6', 'bicg-h8-r18', 'bicg-h8', 'bicg-h16', 'bicg-h16-r18'] 6dc3aa7813b2ecd34ef8a500eae8c636aae21a7da385a2cad570d48ca543b030
+FROZEN charm ['DUET2-z6', 'bicg-h8-r18', 'bicg-h8', 'bicg-h16', 'bicg-h16-r18'] 6dc3aa7813b2ecd34ef8a500eae8c636aae21a7da385a2cad570d48ca543b030
+TUNING charm DUET2-z6 proxy_s 7.171 steps 40.0 finalist True
+TUNING charm DUET2-z4 proxy_s 7.186 steps 40.0 finalist False
+TUNING charm DUET2-z3 proxy_s 7.452 steps 40.0 finalist False
+TUNING charm DUET2-z2 proxy_s 7.593 steps 40.0 finalist False
+TUNING charm DUET2-z1 proxy_s 7.636 steps 40.0 finalist False
+TUNING charm DUET1 proxy_s 11.131 steps 45.0 finalist False
+TUNING charm bicg-h8-r18 proxy_s 20.993 steps 22.12 finalist True
+TUNING charm bicg-h8 proxy_s 20.994 steps 21.88 finalist True
+TUNING charm bicg-h16-r18 proxy_s 21.068 steps 22.25 finalist True
+TUNING charm bicg-h16 proxy_s 21.369 steps 22.25 finalist True
+TUNING charm bicg-h4 proxy_s 21.739 steps 21.75 finalist False
+TUNING charm bicg-s16 proxy_s 26.593 steps 22.25 finalist False
+SECONDS charm 0x527641 DUET2-z6 [7.2005, 7.2107, 7.2201] median 7.2107 steps 40.0 audit_max_cpu 2.703411210247686e-11
+SECONDS charm 0x527641 bicg-h8-r18 [20.9545, 21.0113, 20.9679] median 20.9679 steps 22.04 audit_max_cpu 7.440499716723105e-11
+SECONDS charm 0x527641 bicg-h8 [21.2764, 21.296, 21.2474] median 21.2764 steps 22.05 audit_max_cpu 7.41996957977018e-11
+SECONDS charm 0x527641 bicg-h16 [21.3041, 21.3357, 21.2885] median 21.3041 steps 22.3 audit_max_cpu 7.523986908331893e-11
+SECONDS charm 0x527641 bicg-h16-r18 [21.1039, 21.084, 21.118] median 21.1039 steps 22.42 audit_max_cpu 7.265913424843765e-11
+SECONDS charm 0x527642 DUET2-z6 [7.2161, 7.1934, 7.1935] median 7.1935 steps 40.0 audit_max_cpu 2.7074511643464768e-11
+SECONDS charm 0x527642 bicg-h8-r18 [20.9237, 20.9141, 20.9082] median 20.9141 steps 21.97 audit_max_cpu 7.448284974350724e-11
+SECONDS charm 0x527642 bicg-h8 [21.235, 21.2248, 21.1795] median 21.2248 steps 21.98 audit_max_cpu 7.445166521709696e-11
+SECONDS charm 0x527642 bicg-h16 [21.1916, 21.185, 21.1784] median 21.185 steps 22.24 audit_max_cpu 7.11449552378219e-11
+SECONDS charm 0x527642 bicg-h16-r18 [20.9532, 20.9429, 20.9279] median 20.9429 steps 22.22 audit_max_cpu 6.945903423046011e-11
+PAIRED charm 0x527641 DUET2-z6 bicg-h8-r18 [0.34362, 0.34318, 0.34434] median 0.34362
+PAIRED charm 0x527641 DUET2-z6 bicg-h8 [0.33843, 0.33859, 0.33981] median 0.33859
+PAIRED charm 0x527641 DUET2-z6 bicg-h16 [0.33799, 0.33796, 0.33915] median 0.33799
+PAIRED charm 0x527641 DUET2-z6 bicg-h16-r18 [0.34119, 0.342, 0.34189] median 0.34189
+PAIRED charm 0x527642 DUET2-z6 bicg-h8-r18 [0.34488, 0.34395, 0.34405] median 0.34405
+PAIRED charm 0x527642 DUET2-z6 bicg-h8 [0.33982, 0.33892, 0.33964] median 0.33964
+PAIRED charm 0x527642 DUET2-z6 bicg-h16 [0.34052, 0.33955, 0.33966] median 0.33966
+PAIRED charm 0x527642 DUET2-z6 bicg-h16-r18 [0.34439, 0.34348, 0.34373] median 0.34373
+RESULT charm DUET2-z6 limiting 0x527642 bicg-h8-r18 worst 0.34405 beats_half_time True | synthetic field
+COMPLETE resident_800 charm
+HOP old            ms/K 2.7642  ns/lane-site-K 0.26036
+HOP new chunks 1   ms/K 1.8649  ns/lane-site-K 0.17565  relative difference 5.42e-04
+HOP new chunks 2   ms/K 1.7667  ns/lane-site-K 0.16640  relative difference 5.42e-04
+HOP new chunks 3   ms/K 1.7781  ns/lane-site-K 0.16748  relative difference 5.42e-04
+HOP new chunks 4   ms/K 1.7914  ns/lane-site-K 0.16873  relative difference 5.42e-04
+HOP new chunks 6   ms/K 1.8277  ns/lane-site-K 0.17215  relative difference 5.42e-04
+HOP new chunks 8   ms/K 1.8645  ns/lane-site-K 0.17562  relative difference 5.42e-04
+HOP new chunks 12  ms/K 1.9622  ns/lane-site-K 0.18482  relative difference 5.42e-04
+BREAKDOWN em1 DUET2-z1 exit 0 PROFILE2 {"start":6.7685,"hops":253.2232,"last":12.1764,"defect":38.0993,"final":4.3399,"mv":144,"cycles":4}
+BREAKDOWN em1 DUET2-z3 exit 0 PROFILE2 {"start":6.3036,"hops":240.9739,"last":11.1965,"defect":35.7199,"final":4.0694,"mv":144,"cycles":4}
+BREAKDOWN light DUET2-z1 exit 0 PROFILE2 {"start":8.3390,"hops":575.2403,"last":15.4215,"defect":47.6296,"final":4.3326,"mv":315,"cycles":5}
+BREAKDOWN light DUET2-z3 exit 0 PROFILE2 {"start":6.3123,"hops":533.5997,"last":14.1880,"defect":44.6129,"final":4.0621,"mv":315,"cycles":5}
+BREAKDOWN charm DUET2-z1 exit 0 PROFILE2 {"start":6.7824,"hops":66.1051,"last":12.1534,"defect":38.0067,"final":4.3387,"mv":40,"cycles":4}
+BREAKDOWN charm DUET2-z3 exit 0 PROFILE2 {"start":6.3096,"hops":62.7525,"last":11.1641,"defect":35.5908,"final":4.0612,"mv":40,"cycles":4}
+CASES WITH A VERDICT: 3 of 3

@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Solver test on one A100: time per tile as a share of Duet2's</title>
+<style>
+:root {
+  --ink2: var(--muted-foreground, color-mix(in oklab, var(--foreground) 62%, transparent));
+  --bar-new: var(--chart-1);
+  --labelw: 150px;
+  --valw: 46px;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+.page { font-family: var(--font-sans); font-size: 13px; line-height: 1.35; color: var(--foreground); }
+.fig { position: relative; margin: 0; }
+h2 { font-size: 15px; font-weight: 600; margin: 0 0 2px; }
+.sub { margin: 0 0 14px; color: var(--ink2); }
+.plot { position: relative; padding-top: 24px; }
+.layer { position: absolute; top: 24px; bottom: 0; left: var(--labelw); right: var(--valw); pointer-events: none; }
+.layer.grid { z-index: 0; }
+.layer.over { z-index: 2; }
+.grid i { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--border); }
+.ref { position: absolute; top: -4px; bottom: 0; left: 80%; border-left: 1.5px dashed var(--ink2); }
+.reflabel { position: absolute; top: -24px; left: 80%; transform: translateX(-50%); white-space: nowrap; color: var(--ink2); font-size: 12px; }
+.group { position: relative; height: 102px; margin-bottom: 12px; }
+.group:last-of-type { margin-bottom: 0; }
+.gtitle { position: relative; z-index: 3; display: inline-block; vertical-align: top; height: 24px; line-height: 24px; padding-right: 8px; background: var(--background); font-weight: 600; white-space: nowrap; }
+.gtitle span { font-weight: 400; color: var(--ink2); margin-left: 8px; }
+.row { display: grid; grid-template-columns: var(--labelw) 1fr var(--valw); height: 26px; align-items: center; }
+.name { color: var(--ink2); white-space: nowrap; padding-right: 10px; }
+.track { position: relative; height: 26px; outline: none; cursor: default; }
+.track:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; border-radius: 4px; }
+.bar { position: absolute; z-index: 1; left: 0; top: 5px; height: 16px; border-radius: 0 4px 4px 0; background: var(--bar-new); }
+.track:hover .bar, .track:focus-visible .bar { filter: brightness(1.12); }
+.val { position: absolute; top: 5px; line-height: 16px; padding: 0 3px; background: var(--background); font-variant-numeric: tabular-nums; font-weight: 600; z-index: 4; }
+.axis { position: relative; height: 20px; margin: 4px var(--valw) 0 var(--labelw); color: var(--ink2); font-size: 12px; font-variant-numeric: tabular-nums; }
+.axis span { position: absolute; top: 0; transform: translateX(-50%); }
+.axis span:first-child { transform: none; }
+.axtitle { margin: 2px 0 0 var(--labelw); color: var(--ink2); font-size: 12px; }
+.note { margin: 10px 0 0; color: var(--ink2); font-size: 12px; }
+.tip { position: absolute; z-index: 5; display: none; pointer-events: none; white-space: nowrap; background: var(--popover); color: var(--popover-foreground); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; box-shadow: 0 4px 14px rgb(0 0 0 / .16); }
+.tip b { display: block; font-size: 15px; font-weight: 600; }
+.tip span { display: block; font-size: 12px; opacity: .75; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (max-width: 480px) {
+  :root { --labelw: 116px; --valw: 42px; }
+  .page { font-size: 12px; }
+  .axis .minor { display: none; }
+  .axtitle { margin-left: 0; }
+}
+</style>
+</head>
+<body>
+<div class="page" id="page"></div>
+<script>
+(function () {
+  var MAX = 125;
+  var f = {
+    title: "Solver test on one A100",
+    sub: "Time for 16 inputs with each new solver, as a share of Duet2's time. Tuning fields, not a race.",
+    ref: "Duet2, the raced solver",
+    axis: "Time as a share of Duet2's. Shorter is better.",
+    note: "Research run, 20 December 2026. Median of 12 timings per bar; every answer checked on the CPU. Comet stores the solver's vectors in 8 bits, Duet3 uses leaner arithmetic, and Spectrum is Comet's 8-bit final step.",
+    unit: "ms for 16 inputs",
+    engines: ["Comet", "Duet3", "Comet + Spectrum"],
+    cases: [
+      { name: "Em1-like", base: 324.25, ms: [275.40, 303.29, 308.75] },
+      { name: "Light", base: 627.78, ms: [519.80, 567.45, 552.76] },
+      { name: "Charm", base: 143.29, ms: [128.49, 136.30, 161.95] }
+    ]
+  };
+  var page = document.getElementById("page");
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+  var fig = el("section", "fig");
+  fig.appendChild(el("h2", null, f.title));
+  fig.appendChild(el("p", "sub", f.sub));
+  var plot = el("div", "plot");
+  var grid = el("div", "layer grid");
+  grid.setAttribute("aria-hidden", "true");
+  [0, 25, 50, 75, 100, 125].forEach(function (x) { var i = el("i"); i.style.left = (100 * x / MAX) + "%"; grid.appendChild(i); });
+  var over = el("div", "layer over");
+  over.setAttribute("aria-hidden", "true");
+  over.appendChild(el("div", "ref"));
+  over.appendChild(el("div", "reflabel", f.ref));
+  plot.appendChild(grid); plot.appendChild(over);
+  var tip = el("div", "tip");
+  tip.setAttribute("role", "status");
+  tip.appendChild(el("b")); tip.appendChild(el("span")); tip.appendChild(el("span"));
+  var holder = el("div", "sr"), table = el("table");
+  var cap = el("caption", null, f.title + ": " + f.unit + ", and as a share of Duet2's time");
+  var thead = el("thead"), hr = el("tr"), tbody = el("tbody");
+  ["Case", "Duet2"].concat(f.engines).forEach(function (h) { hr.appendChild(el("th", null, h)); });
+  thead.appendChild(hr); table.appendChild(cap); table.appendChild(thead); table.appendChild(tbody);
+  function place(x, y) {
+    tip.style.display = "block";
+    var w = tip.offsetWidth, h = tip.offsetHeight;
+    tip.style.left = Math.max(0, Math.min(x + 14, fig.clientWidth - w)) + "px";
+    tip.style.top = Math.max(0, y - h - 10) + "px";
+  }
+  f.cases.forEach(function (c) {
+    var g = el("div", "group");
+    var gt = el("div", "gtitle", c.name);
+    gt.appendChild(el("span", null, "Duet2: " + Math.round(c.base) + " ms"));
+    g.appendChild(gt);
+    var tr = el("tr");
+    tr.appendChild(el("th", null, c.name));
+    tr.appendChild(el("td", null, c.base.toFixed(1) + " ms (100%)"));
+    f.engines.forEach(function (name, k) {
+      var ms = c.ms[k], share = ms / c.base, pct = Math.round(100 * share);
+      var verdict = share < 1
+        ? (c.base / ms).toFixed(2) + " times faster than Duet2"
+        : (ms / c.base).toFixed(2) + " times slower than Duet2";
+      var row = el("div", "row"), track = el("div", "track");
+      var bar = el("div", "bar"), val = el("div", "val", pct + "%");
+      bar.style.width = (100 * 100 * share / MAX) + "%";
+      val.style.left = "calc(" + (100 * 100 * share / MAX) + "% + 3px)";
+      track.tabIndex = 0;
+      track.setAttribute("role", "img");
+      track.setAttribute("aria-label", c.name + ", " + name + ": " + ms.toFixed(1) + " " + f.unit + ", " + pct + "% of Duet2's time, " + verdict);
+      function fill() {
+        tip.children[0].textContent = ms.toFixed(1) + " " + f.unit;
+        tip.children[1].textContent = verdict + " (" + c.base.toFixed(1) + " ms)";
+        tip.children[2].textContent = c.name + " \u00b7 " + name;
+      }
+      track.addEventListener("pointermove", function (ev) {
+        var r = fig.getBoundingClientRect();
+        fill(); place(ev.clientX - r.left, ev.clientY - r.top);
+      });
+      track.addEventListener("pointerleave", function () { tip.style.display = "none"; });
+      track.addEventListener("focus", function () {
+        var r = fig.getBoundingClientRect(), b = bar.getBoundingClientRect();
+        fill(); place(b.right - r.left - 14, b.top - r.top);
+      });
+      track.addEventListener("blur", function () { tip.style.display = "none"; });
+      track.appendChild(bar); track.appendChild(val);
+      row.appendChild(el("div", "name", name)); row.appendChild(track); row.appendChild(el("div"));
+      g.appendChild(row);
+      tr.appendChild(el("td", null, ms.toFixed(1) + " ms (" + pct + "%)"));
+    });
+    plot.appendChild(g);
+    tbody.appendChild(tr);
+  });
+  fig.appendChild(plot);
+  var axis = el("div", "axis");
+  axis.setAttribute("aria-hidden", "true");
+  [[0, ""], [25, "minor"], [50, ""], [75, "minor"], [100, ""], [125, "minor"]].forEach(function (a) {
+    var s = el("span", a[1], a[0] + "%"); s.style.left = (100 * a[0] / MAX) + "%"; axis.appendChild(s);
+  });
+  fig.appendChild(axis);
+  fig.appendChild(el("div", "axtitle", f.axis));
+  fig.appendChild(el("p", "note", f.note));
+  fig.appendChild(tip);
+  holder.appendChild(table);
+  fig.appendChild(holder);
+  page.appendChild(fig);
+})();
+</script>
+</body>
+</html>

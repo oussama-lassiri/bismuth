@@ -1,0 +1,21 @@
+diff --git a/source/quda_info.cc b/source/quda_info.cc
+index c50aa3c..f06f441 100644
+--- a/source/quda_info.cc
++++ b/source/quda_info.cc
+@@ -41,13 +41,15 @@ void QudaInfo::init(const XMLHandler& xml_in, bool echo)
+        cuda_prec_sloppy = QUDA_SINGLE_PRECISION;}
+     else if (response=="double"){
+        cuda_prec_sloppy = QUDA_DOUBLE_PRECISION;}
++    else if (response=="half"){   // NOT UPSTREAM: optional qlaph rival patch
++       cuda_prec_sloppy = QUDA_HALF_PRECISION;}
+     else{
+        throw(std::invalid_argument("Unsupported CUDAPrecision"));}}
+  if (echo){
+     XMLHandler xmlout("QudaInfo");
+     xmlout.put_child("CPUPrecision",(cpu_prec==QUDA_DOUBLE_PRECISION)?"double":"single");
+     xmlout.put_child("CUDAPrecision",(cuda_prec==QUDA_DOUBLE_PRECISION)?"double":"single");
+-    xmlout.put_child("CUDASloppyPrecision",(cuda_prec_sloppy==QUDA_DOUBLE_PRECISION)?"double":"single");
++    xmlout.put_child("CUDASloppyPrecision",(cuda_prec_sloppy==QUDA_DOUBLE_PRECISION)?"double":((cuda_prec_sloppy==QUDA_HALF_PRECISION)?"half":"single"));
+     printLaph("Quda Precisions:");
+     printLaph(xmlout.output());}
+ }

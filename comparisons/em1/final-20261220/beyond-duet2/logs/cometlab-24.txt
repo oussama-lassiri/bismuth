@@ -1,0 +1,4 @@
+duet1      ms/K 2.5815  ns/lane-site-K 0.24315
+base       ms/K 1.4334  ns/lane-site-K 0.13501  against duet1 9.88e-03
+self       ms/K 1.3677  ns/lane-site-K 0.12882
+copy       ms/K 0.8609  ns/lane-site-K 0.08109

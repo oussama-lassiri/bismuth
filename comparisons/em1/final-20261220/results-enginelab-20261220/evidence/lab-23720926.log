@@ -1,0 +1,76 @@
+ERROR: Invalid command 'update'
+  Try 'module --help' for more information.
+gpu21002.pleiades.uni-wuppertal.de
+2026-12-20T15:14:19+01:00
+CARD NVIDIA A100-SXM4-40GB, 1410 MHz, 40960 MiB
+Build cuda_12.9.r12.9/compiler.36037853_0
+=== Stage 1: one solver step, timed alone on a synthetic field ===
+STAGE1 duet z2 duet1      ms/K 2.7661  ns/lane-site-K 0.26054
+STAGE1 duet z2 base       ms/K 1.7646  ns/lane-site-K 0.16621  against duet1 5.41e-04
+STAGE1 duet z2 lab        ms/K 1.7600  ns/lane-site-K 0.16577  against duet1 5.41e-04  largest gap to base 0.000e+00
+STAGE1 duet z2 tg         ms/K 1.7055  ns/lane-site-K 0.16064  against duet1 5.41e-04  largest gap to base 0.000e+00
+STAGE1 duet z2 packed     ms/K 2.0329  ns/lane-site-K 0.19148  against duet1 6.94e-04  largest gap to base 1.588e-03
+STAGE1 duet z2 packed+tg  ms/K 1.8683  ns/lane-site-K 0.17598  against duet1 6.94e-04  largest gap to base 1.588e-03
+STAGE1 duet z2 lean       ms/K 1.5143  ns/lane-site-K 0.14264  against duet1 1.28e-03  largest gap to base 3.267e-03
+STAGE1 duet z2 lean+tg    ms/K 1.4932  ns/lane-site-K 0.14065  against duet1 1.28e-03  largest gap to base 3.267e-03
+STAGE1 duet z2 lean-self  ms/K 1.3929  ns/lane-site-K 0.13119
+STAGE1 duet z2 self       ms/K 1.6636  ns/lane-site-K 0.15670
+STAGE1 duet z2 copy       ms/K 0.9105  ns/lane-site-K 0.08576
+STAGE1 comet z2 duet1      ms/K 2.7639  ns/lane-site-K 0.26033
+STAGE1 comet z2 base       ms/K 1.4237  ns/lane-site-K 0.13410  against duet1 9.88e-03
+STAGE1 comet z2 self       ms/K 1.3368  ns/lane-site-K 0.12591
+STAGE1 comet z2 copy       ms/K 0.5401  ns/lane-site-K 0.05087
+STAGE1 duet z3 duet1      ms/K 2.7622  ns/lane-site-K 0.26017
+STAGE1 duet z3 base       ms/K 1.7675  ns/lane-site-K 0.16649  against duet1 5.41e-04
+STAGE1 duet z3 lab        ms/K 1.7677  ns/lane-site-K 0.16650  against duet1 5.41e-04  largest gap to base 0.000e+00
+STAGE1 duet z3 tg         ms/K 1.7159  ns/lane-site-K 0.16163  against duet1 5.41e-04  largest gap to base 0.000e+00
+STAGE1 duet z3 packed     ms/K 2.0455  ns/lane-site-K 0.19266  against duet1 6.94e-04  largest gap to base 1.588e-03
+STAGE1 duet z3 packed+tg  ms/K 1.8759  ns/lane-site-K 0.17669  against duet1 6.94e-04  largest gap to base 1.588e-03
+STAGE1 duet z3 lean       ms/K 1.5249  ns/lane-site-K 0.14363  against duet1 1.28e-03  largest gap to base 3.267e-03
+STAGE1 duet z3 lean+tg    ms/K 1.5011  ns/lane-site-K 0.14139  against duet1 1.28e-03  largest gap to base 3.267e-03
+STAGE1 duet z3 lean-self  ms/K 1.3950  ns/lane-site-K 0.13140
+STAGE1 duet z3 self       ms/K 1.6664  ns/lane-site-K 0.15696
+STAGE1 duet z3 copy       ms/K 0.9141  ns/lane-site-K 0.08610
+STAGE1 comet z3 duet1      ms/K 2.7635  ns/lane-site-K 0.26029
+STAGE1 comet z3 base       ms/K 1.4308  ns/lane-site-K 0.13477  against duet1 9.88e-03
+STAGE1 comet z3 self       ms/K 1.3357  ns/lane-site-K 0.12580
+STAGE1 comet z3 copy       ms/K 0.5429  ns/lane-site-K 0.05113
+=== Stage 2: complete solver on the race kit's tuning inputs ===
+STAGE2 em1 duet2 solver_ms 298.62 tile_ms 324.25 steps 144 checks 5 worst 5.578e-11 projection 1.16e-15 fallbacks 0 clean
+STAGE2 em1 comet solver_ms 249.75 tile_ms 275.40 steps 148 checks 7 worst 5.111e-11 projection 1.84e-15 fallbacks 0 clean
+STAGE2 em1 duet3 solver_ms 277.40 tile_ms 303.29 steps 145 checks 6 worst 5.471e-11 projection 1.31e-15 fallbacks 0 clean
+STAGE2 em1 comet+spectrum solver_ms 249.64 tile_ms 308.75 steps 148 checks 7 worst 5.111e-11 projection 2.54e-15 fallbacks 0 clean
+STAGE2 light duet2 solver_ms 602.26 tile_ms 627.78 steps 315 checks 6 worst 8.607e-11 projection 9.18e-17 fallbacks 0 clean
+STAGE2 light comet solver_ms 494.22 tile_ms 519.80 steps 320 checks 8 worst 6.708e-11 projection 1.26e-16 fallbacks 0 clean
+STAGE2 light duet3 solver_ms 541.85 tile_ms 567.45 steps 325 checks 6 worst 4.837e-11 projection 1.87e-16 fallbacks 0 clean
+STAGE2 light comet+spectrum solver_ms 493.57 tile_ms 552.76 steps 320 checks 8 worst 6.708e-11 projection 5.35e-16 fallbacks 0 clean
+STAGE2 charm duet2 solver_ms 117.98 tile_ms 143.29 steps 40 checks 5 worst 2.688e-11 projection 8.23e-17 fallbacks 0 clean
+STAGE2 charm comet solver_ms 103.18 tile_ms 128.49 steps 42 checks 7 worst 4.554e-11 projection 9.42e-17 fallbacks 0 clean
+STAGE2 charm duet3 solver_ms 110.97 tile_ms 136.30 steps 40 checks 5 worst 3.515e-11 projection 7.20e-17 fallbacks 0 clean
+STAGE2 charm comet+spectrum solver_ms 103.17 tile_ms 161.95 steps 42 checks 7 worst 4.554e-11 projection 4.16e-16 fallbacks 0 clean
+STAGE2 em1 profile2 solver_ms 298.49 tile_ms 324.17 steps 144 checks 5 worst 5.578e-11 projection 1.16e-15 fallbacks 0 clean
+STAGE2 em1 profile2 breakdown_ms start 6.31 hops 241.22 last 11.21 defect 35.75 final 4.08
+STAGE2 em1 profile3 solver_ms 277.45 tile_ms 303.29 steps 145 checks 6 worst 5.471e-11 projection 1.31e-15 fallbacks 0 clean
+STAGE2 em1 profile3 breakdown_ms start 6.31 hops 208.93 last 13.45 defect 44.68 final 4.08
+STAGE2 em1 profile-comet solver_ms 249.84 tile_ms 275.44 steps 148 checks 7 worst 5.111e-11 projection 1.84e-15 fallbacks 0 clean
+STAGE2 em1 profile-comet breakdown_ms start 4.66 hops 185.14 last 17.48 defect 42.47 final 0.00
+STAGE2 light profile2 solver_ms 602.31 tile_ms 627.80 steps 315 checks 6 worst 8.607e-11 projection 9.18e-17 fallbacks 0 clean
+STAGE2 light profile2 breakdown_ms start 6.31 hops 533.01 last 14.20 defect 44.64 final 4.07
+STAGE2 light profile3 solver_ms 541.97 tile_ms 567.51 steps 325 checks 6 worst 4.837e-11 projection 1.87e-16 fallbacks 0 clean
+STAGE2 light profile3 breakdown_ms start 6.31 hops 473.27 last 13.46 defect 44.71 final 4.08
+STAGE2 light profile-comet solver_ms 493.38 tile_ms 519.04 steps 320 checks 8 worst 6.708e-11 projection 1.26e-16 fallbacks 0 clean
+STAGE2 light profile-comet breakdown_ms start 4.66 hops 419.95 last 20.81 defect 47.69 final 0.00
+STAGE2 charm profile2 solver_ms 118.11 tile_ms 143.59 steps 40 checks 5 worst 2.688e-11 projection 8.23e-17 fallbacks 0 clean
+STAGE2 charm profile2 breakdown_ms start 5.98 hops 64.91 last 11.29 defect 32.30 final 3.61
+STAGE2 charm profile3 solver_ms 111.05 tile_ms 136.37 steps 40 checks 5 worst 3.515e-11 projection 7.20e-17 fallbacks 0 clean
+STAGE2 charm profile3 breakdown_ms start 5.98 hops 58.40 last 10.75 defect 32.29 final 3.61
+STAGE2 charm profile-comet solver_ms 103.29 tile_ms 128.66 steps 42 checks 7 worst 4.554e-11 projection 9.42e-17 fallbacks 0 clean
+STAGE2 charm profile-comet breakdown_ms start 4.64 hops 40.94 last 17.58 defect 40.12 final 0.00
+STAGE2 RESULT em1 solver alone: duet2 298.62 ms; times faster than duet2: comet 1.196x, duet3 1.076x, comet+spectrum 1.196x
+STAGE2 RESULT em1 whole tile: duet2 324.25 ms; times faster than duet2: comet 1.177x, duet3 1.069x, comet+spectrum 1.050x
+STAGE2 RESULT light solver alone: duet2 602.26 ms; times faster than duet2: comet 1.219x, duet3 1.112x, comet+spectrum 1.220x
+STAGE2 RESULT light whole tile: duet2 627.78 ms; times faster than duet2: comet 1.208x, duet3 1.106x, comet+spectrum 1.136x
+STAGE2 RESULT charm solver alone: duet2 117.98 ms; times faster than duet2: comet 1.143x, duet3 1.063x, comet+spectrum 1.144x
+STAGE2 RESULT charm whole tile: duet2 143.29 ms; times faster than duet2: comet 1.115x, duet3 1.051x, comet+spectrum 0.885x
+STAGE2 DONE
+LAB DONE

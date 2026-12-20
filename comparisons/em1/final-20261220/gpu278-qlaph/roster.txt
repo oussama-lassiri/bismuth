@@ -1,0 +1,17 @@
+# name | make_input.py options (on top of: --dims --gauge --kappa --csw --nev --tsrc --evstub --gflops)
+# All: tolerance 1e-10 (relative L2 of the even-odd preconditioned system, quda_laph default
+# residual), CUDAPrecision double. quda_laph has no half-precision sloppy option.
+# Order matters only for KEEP (first entry's perambulators are kept for cross-checks).
+#
+# Memory (measured locally, QUDA_ENABLE_DEVICE_MEMORY_POOL=0, 48x24^3, MG blocks 4 6 6 6):
+#   MG  ~= 3.33 GB + 2.11 GB per RHS in the batch  -> b8 ~20 GB, b12 ~29 GB, b16 ~37 GB (tight on 40 GB),
+#   b32 ~71 GB (does NOT fit an A100-40GB).
+#   GCR (nKrylov 16) ~1.5 GB/RHS -> b16 ~25 GB, b32 ~48 GB (no fit). BiCGStab ~0.6 GB/RHS -> b32 ~22 GB.
+mg-b16        | --solver mg --block "4 6 6 6" --batch 16
+mg-b12        | --solver mg --block "4 6 6 6" --batch 12
+mg-b8         | --solver mg --block "4 6 6 6" --batch 8
+mg-defl-b16   | --solver mg-defl --defl-nvec 128 --block "4 6 6 6" --batch 16
+mg4444-b16    | --solver mg --block "4 4 4 4" --batch 16
+gcr-s-b16     | --solver gcr --sloppy single --nkrylov 16 --batch 16
+bicgstab-s-b16| --solver bicgstab --sloppy single --batch 16
+bicgstab-s-b32| --solver bicgstab --sloppy single --batch 32

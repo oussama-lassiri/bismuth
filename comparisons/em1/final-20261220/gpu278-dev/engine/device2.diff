@@ -1,0 +1,65 @@
+--- /tmp/claude-1001/-home-oussama-bismuth/2e51fe64-56d0-443b-bb9e-7c68056e154e/scratchpad/device0.cu	2026-12-19 00:38:43.198092841 +0100
++++ engine/device2.cu	2026-12-19 00:32:21.647272336 +0100
+@@ -17,6 +17,8 @@
+ #else
+ #include "clean.inc"
+ #endif
++#include "duet2.cuh"
++#include "solve2.cuh"
+ 
+ static void mark(int group, cudaStream_t stream) {
+ #ifdef PROFILE
+@@ -62,12 +64,27 @@
+ extern "C" void workspace(DiracGpuCtx *ctx, double **buffers) {
+     std::lock_guard<std::mutex> guard(ctx->mtx);
+     gpu_ok(ensure_full_ws_locked(ctx, 16, true, false));
++    int chunks = getenv("DUET_CHUNKS") ? atoi(getenv("DUET_CHUNKS")) : 2;
++    if (chunks < 1 || ctx->lz % chunks) abort();
++    tables2_build(ctx, chunks);
+     buffers[0] = ctx->ws_be64;
+     buffers[1] = ctx->ws_bo64;
+     buffers[2] = ctx->ws_xe64;
+     buffers[3] = ctx->ws_xo64;
+ }
+ 
++// Dispatch tags: 6 Charm, 12 Light, 10 Em1; 8 is the Poly8 control.
++static Policy2 policy2(int tag) {
++    Policy2 p = tag == 6 ? Policy2{1.9, 6, 1, 0} : tag == 12 ? Policy2{2.625, 40, .14, 2} : Policy2{2.3, 20, .32, 0};
++#ifdef DUET_PILOT
++    if (getenv("DUET_A")) p.a = atof(getenv("DUET_A"));
++    if (getenv("DUET_CAP")) p.cap = atoi(getenv("DUET_CAP"));
++    if (getenv("DUET_RATE")) p.rate = atof(getenv("DUET_RATE"));
++    if (getenv("DUET_MARGIN")) p.margin = atof(getenv("DUET_MARGIN"));
++#endif
++    return p;
++}
++
+ extern "C" int batch(DiracGpuCtx *ctx, int degree, const double *input, double *output,
+                      double *worst, int *mv, int *rst, double *inner, double *stages, int *changes,
+                      bool folded) {
+@@ -76,7 +93,7 @@
+ #endif
+     if (folded && (!input || degree != 8))
+         return -1;
+-    if (degree != 6 && degree != 8 && degree != 12)
++    if (degree != 6 && degree != 8 && degree != 10 && degree != 12)
+         return -1;
+     std::lock_guard<std::mutex> guard(ctx->mtx);
+     int h = ctx->half_vol * 24;
+@@ -102,7 +119,15 @@
+     folded_output = nullptr;
+     poly_length = degree;
+     mode_changes = 0;
+-    int rc = solve_full_dev_locked(ctx, 16, 4, 1e-10, 1500, worst, mv, rst, inner);
++    int rc = -3;
++    if (degree != 8) {
++        Policy2 p = policy2(degree);
++        mark(0, st);
++        rc = solve2(ctx, p, 1e-10, 1500, worst, mv, rst, inner);
++        mark(-1, st);
++        if (rc) { ++mode_changes; poly_length = 8; }
++    }
++    if (rc) rc = solve_full_dev_locked(ctx, 16, 4, 1e-10, 1500, worst, mv, rst, inner);
+ #ifdef LEARNED
+ #include "entry.inc"
+ #endif

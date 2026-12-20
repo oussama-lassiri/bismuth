@@ -1,0 +1,13 @@
+diff --git a/source/CMakeLists.txt b/source/CMakeLists.txt
+index 4f0c77b..4f99ebe 100644
+--- a/source/CMakeLists.txt
++++ b/source/CMakeLists.txt
+@@ -5,7 +5,7 @@ project(QudaLaph
+     DESCRIPTION "Lattice QCD applications using QUDA and the stochastic Laph method"
+     LANGUAGES CXX C)
+ 
+-set(CMAKE_CXX_STANDARD 17)
++set(CMAKE_CXX_STANDARD 20)
+ include(GNUInstallDirs)
+ set(CMAKE_INSTALL_RPATH_USE_LINK_PATH TRUE)
+ 
