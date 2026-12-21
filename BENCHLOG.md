@@ -4596,6 +4596,64 @@ Every ranked answer had to pass the original full equation at 1e-10.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 286.33 | 471.73 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 522.81 | 847.42 |
 
+### Row 258 — 2026-12-21 · United adoption and compatibility baseline
+
+- Merge `09b7353d1450`, tree `6e6900e3053d`: `936d1a3` plus public main
+  `ba18b34`. The owner requested this combined baseline, excluding
+  `rsi-final-278`. The merge exceeds the 120-line ticket cap and the
+  50-net-line Complexity Tax threshold. It goes in on that instruction,
+  not on a claim of a 3% speedup. The owner accepted conformance for new
+  APIs only. No blanket performance exemption for existing routines.
+- Frozen gate on the resolved index: `scripts/gate.sh 17323` **PASS**
+  against `d10eafb`, load 5.62 8.98 7.77 → 7.10 8.95 7.79. On the identical
+  committed tree: `scripts/gate.sh 17269` **PASS** against `ba18b34`,
+  load 8.04 9.06 7.85 → 6.97 8.71 7.77. Both caps equal the measured cumulative
+  change from the then-current merge base. Six frozen paths unchanged;
+  seven mandatory tests, external OpenBLAS provenance and 27 spill-free
+  micro-kernels. The table gives raw GFLOP/s for both runs on the i9-14900KF.
+- Root debug and release: 118 tests each. Offline core debug and release:
+  97 each, including a second release run with OMP_NUM_THREADS=1.
+  The two C ABI features also passed the thread-limit subprocess test.
+  The default Rust packing-contention test created a second thread
+  with OPENBLAS_NUM_THREADS=1, but not with BISMUTH_NUM_THREADS=1 (strace).
+  Five library variants passed all six thread-precedence and setter cases.
+- LP64/ILP64 ABI checks, including main's unchanged fortran_level3 cases,
+  the 257-row POTRS cases and both GNU Fortran integer widths, passed.
+  Standalone builds covered 5,224 required names each, 6 numerical suites
+  per ABI and all 57 NumPy 2.5.5 wheel bindings. BLAT: 20 LP64 programs
+  with error exits and 12 ILP64 Fortran programs. LIN: 2,681,410 numerical
+  checks per width, 200 matching summaries. No EIG or SIMD emulation rerun
+  for this integration; see row 257 for their earlier results.
+
+| Suite | m × n × k | Type | Threads | Pre OpenBLAS | Pre Bismuth | Merged OpenBLAS | Merged Bismuth |
+|---|---|---|---:|---:|---:|---:|---:|
+| Small (1T) | 16x16x16 | f64 | 1 | 42.94 | 56.64 | 42.92 | 56.93 |
+| Small (1T) | 16x16x16 | f32 | 1 | 68.33 | 104.29 | 68.65 | 104.31 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.16 | 68.53 | 59.25 | 68.54 |
+| Small (1T) | 32x32x32 | f32 | 1 | 111.41 | 141.49 | 111.41 | 141.91 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.96 | 74.08 | 62.96 | 74.13 |
+| Small (1T) | 64x64x64 | f32 | 1 | 132.69 | 153.94 | 132.99 | 153.92 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.07 | 58.29 | 42.81 | 58.18 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.98 | 129.85 | 104.02 | 129.03 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 32.93 | 42.87 | 34.57 | 43.42 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.30 | 147.06 | 105.25 | 144.91 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 53.88 | 56.63 | 53.73 | 56.74 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 104.83 | 115.89 | 106.28 | 116.73 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.53 | 80.99 | 73.58 | 81.88 |
+| Large (1T) | 512x512x512 | f32 | 1 | 163.32 | 162.03 | 162.60 | 166.81 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.09 | 84.38 | 75.17 | 84.96 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 163.88 | 170.46 | 161.50 | 170.83 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.07 | 84.32 | 76.21 | 85.10 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 166.31 | 173.64 | 166.82 | 174.09 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 178.96 | 677.11 | 238.62 | 663.44 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 483.99 | 1560.47 | 504.22 | 1611.52 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 436.25 | 828.11 | 559.03 | 805.57 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1131.78 | 1691.93 | 1132.19 | 1706.31 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 460.83 | 519.64 | 238.34 | 523.13 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 966.36 | 1080.78 | 785.62 | 943.69 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 533.66 | 474.76 | 482.46 | 525.95 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 578.84 | 1105.80 | 587.61 | 1115.15 |
+
 ## Killed hypotheses
 
 - Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.

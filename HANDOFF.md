@@ -5,6 +5,32 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-21 · United baseline — see BENCHLOG row 258
+
+Merge `09b7353d1450` on `astra-interim` includes the adoption changes from
+`ba18b34`. The race-solver branch stays separate. Main has not been
+advanced by this checkout. See the [README](README.md#c-fortran-and-lapacke-abi)
+for the shared thread policy. In the historical records below, `evidence:`
+and `replay:` identify off-repository archives, not build prerequisites.
+
+Linux export counts from nm, with mutually exclusive groups:
+
+| Interface | Rust C ABI | Full, extended |
+|---|---:|---:|
+| CBLAS | 211 | 211 |
+| Fortran BLAS and extensions | 202 | 202 |
+| Supplemental Q/X and companion entries | 0 | 110 |
+| LAPACK and helpers | 112 | 2,158 |
+| LAPACKE | 226 | 2,633 |
+| OpenBLAS/Goto controls | 18 | 18 |
+| XERBLA | 1 | 1 |
+| Bismuth-specific | 4 | 4 |
+| Total | 774 | 5,337 |
+
+The wheel build adds 5,148 aliases (10,485 names). LP64 and ILP64 are
+separate binaries. Full builds copy the four upstream notices alongside
+the library. No vendor implementation sources are checked into this layer.
+
 ## 2026-12-21 · Standalone compatibility — see BENCHLOG row 257
 
 Verified `e2c70d2336be` on `astra-interim`. The [Rust core](core/Cargo.toml) remains
