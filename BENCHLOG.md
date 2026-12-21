@@ -3716,6 +3716,21 @@ The coordinator retained `persistent/options325/` with the generator, hashes, de
 | 228 | `039f37a` | D26 | Full-scale Em1 `48×24³` On-GPU Distillation (`--distill-em1`, `N_ev=16`, 64 RHS/slice, 48 sink `cublasZgemm` projections; `42 LOC`): Charm **`2,310.8 ms/slice` (`36.11 ms/RHS`, `1.85 min` / 48 slices, `g5_err=3.17e-11`)**, Light **`7,397.2 ms/slice` (`115.58 ms/RHS`, `5.9 min` / 48 slices, `g5_err=6.24e-11`)**, `VmHWM=4.2 GiB`. |
 | 229 | `8adc873`..`4c86b70` | D27a–c | GPT-6.2 Sol final audit hardening (91 + 59 + 65 LOC): fixed all 6 `[CRITICAL]`s & 8 `[MEDIUM]`s (`mg_coarse_apply_k` barrier, `1e-200` power-of-2 FP64 norm rescale, MG stream drain + open-BC `D_c`, monotonic `diag_k.fetch_max` + `AbortGuard` + delayed `+=A` cancellation + completed-prefix writeback, unwind-safe `for_each_worker`, checked openQCD dims/NaN/SU(3) det, raw-pointer Fortran LAPACK staging & `sgetri` `f32_work_ceil`). `80/80` CUDA + `25/25` CPU kernels 0 spills; `SOL_CUDA_REPRO_PASS`, `SOL_RUST_REPRO_PASS`, `CABI_CONFORMANCE_PASS`, `NUMPY_LD_PRELOAD_PASS`, `GATE PASS`. |
 
+## Row 230 (ADOPT1–6) debug-build fix, thread limit and Fortran TRSM/SYRK names
+
+2026-12-21 on `f7501f8` (six commits on `0799c3b`, tested tree `7e5c0504ce`), load average 4.10 at the start of the bench and 6.90 at its end. Frozen gate passed with the default cap (110/120 changed lines, 6/6 frozen files, 102 tests, 25/25 `bismuth_ukr_*` kernels 0 spills). The largest commit is +50/−0, which is not above the 50-line threshold of the Complexity Tax. No commit targets a throughput row and none claims a gain. One-core 2048³ measured 86.22 and 174.45 GFLOP/s for f64 and f32. The host was busy, so the multi-thread rows of this run are not comparable with earlier rows.
+
+| Commit | File | Lines | Change |
+|---|---|--:|---|
+| `94e4065` | `src/dirac/mrhs.rs` | +2/−2 | The packed clover index computed `c * (c - 1)` at `c = 0`. Release wraps and multiplies by zero; debug panics. |
+| `de29c5e` | `tests/cancellation_torture.rs` | +3/−1 | The expected value `2f64.powi(-1074)` is zero without constant folding. Use the bit pattern of the smallest subnormal. |
+| `c627212` | `src/pool.rs` | +23/−2 | A positive `BISMUTH_NUM_THREADS` lowers the core count that sizes jobs and spawned workers. `OMP_NUM_THREADS` is not read, because `comparisons/em1/buw5/run.py` sets it to 1 and requires a full pool. |
+| `d7bc34c` | `src/capi.rs` | +23/−0 | Fortran names `dtrsm_`, `strsm_`, `dsyrk_`, `ssyrk_` delegating to the CBLAS wrappers. The shared library now exports 38 symbols. |
+| `95c5e2c` | `include/bismuth.h` | +4/−0 | Their declarations. |
+| `f7501f8` | `tests/capi_test.c` | +50/−0 | All 24 `dtrsm_` and 6 `dsyrk_` option combinations by residual, plus quick returns and single precision. |
+
+Before these commits the `core/Cargo.toml` suite failed 6 of 80 tests in a debug build (5 Dirac tests on the index, 1 on the expected value). After them 81 of 81 pass in debug and in release. Outside the repository, the four new entry points matched the system's reference BLAS 3.12 over 3,390 cases of size, option, scalar and leading dimension (worst relative difference 1.9e-14 in double, 1.1e-5 in single). Three LAPACK routines that Bismuth does not export (`dtrtrs_`, `dpbtrf_`, `dlauum_`) returned the same checksum to 13 digits with and without `LD_PRELOAD`, with their inner `dtrsm_`, `dsyrk_` and `dgemm_` calls bound to Bismuth. Under preload `BISMUTH_NUM_THREADS=3` created 2 threads and an unset variable 31 on this 32-CPU host.
+
 ## Killed hypotheses
 
 - Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.
