@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Final races on PLEIADES: Bismuth's time as a share of the fastest rival setting</title>
+<style>
+:root {
+  --ink2: var(--muted-foreground, color-mix(in oklab, var(--foreground, #191919) 62%, transparent));
+  --bar-new: var(--chart-1, #257de0);
+  --bar-rival: color-mix(in oklab, var(--foreground, #191919) 30%, var(--background, #ffffff));
+  --labelw: 176px;
+  --valw: 46px;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+.page { font-family: var(--font-sans, system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif); font-size: 13px; line-height: 1.35; color: var(--foreground, #191919); }
+.fig { position: relative; margin: 0 0 30px; }
+.fig:last-child { margin-bottom: 0; }
+h2 { font-size: 15px; font-weight: 600; margin: 0 0 2px; }
+.sub { margin: 0 0 12px; color: var(--ink2); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 0 14px; padding: 0; list-style: none; color: var(--ink2); }
+.legend li { display: flex; align-items: center; gap: 6px; }
+.sw { width: 12px; height: 12px; border-radius: 2px; flex: none; }
+.plot { position: relative; padding-top: 24px; }
+.layer { position: absolute; top: 24px; bottom: 0; left: var(--labelw); right: var(--valw); pointer-events: none; }
+.layer.grid { z-index: 0; }
+.layer.over { z-index: 2; }
+.grid i { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--border, #e0e0e0); }
+.ref { position: absolute; top: -4px; bottom: 0; left: 50%; border-left: 1.5px dashed var(--ink2); }
+.reflabel { position: absolute; top: -24px; left: 50%; transform: translateX(-50%); white-space: nowrap; color: var(--ink2); font-size: 12px; }
+.group { position: relative; height: 76px; margin-bottom: 12px; }
+.group:last-of-type { margin-bottom: 0; }
+.gtitle { height: 24px; line-height: 24px; font-weight: 600; white-space: nowrap; }
+.row { display: grid; grid-template-columns: var(--labelw) 1fr var(--valw); height: 26px; align-items: center; }
+.name { color: var(--ink2); white-space: nowrap; padding-right: 10px; }
+.track { position: relative; height: 26px; outline: none; cursor: default; }
+.track:focus-visible { outline: 2px solid var(--ring, #257de0); outline-offset: 1px; border-radius: 4px; }
+.bar { position: absolute; z-index: 1; left: 0; top: 5px; height: 16px; border-radius: 0 4px 4px 0; }
+.bar.rival { background: var(--bar-rival); }
+.bar.new { background: var(--bar-new); }
+.track:hover .bar, .track:focus-visible .bar { filter: brightness(1.12); }
+.val { position: absolute; top: 5px; line-height: 16px; padding: 0 3px; background: var(--background, #ffffff); font-variant-numeric: tabular-nums; z-index: 4; }
+.val.new { font-weight: 600; }
+.axis { position: relative; height: 20px; margin: 4px var(--valw) 0 var(--labelw); color: var(--ink2); font-size: 12px; font-variant-numeric: tabular-nums; }
+.axis span { position: absolute; top: 0; transform: translateX(-50%); }
+.axis span:first-child { transform: none; }
+.axtitle { margin: 2px 0 0 var(--labelw); color: var(--ink2); font-size: 12px; }
+.note { margin: 10px 0 0; color: var(--ink2); font-size: 12px; }
+.tip { position: absolute; z-index: 5; display: none; pointer-events: none; white-space: nowrap; background: var(--popover, #ffffff); color: var(--popover-foreground, #191919); border: 1px solid var(--border, #e0e0e0); border-radius: var(--radius, 6px); padding: 10px 12px; box-shadow: 0 4px 14px rgb(0 0 0 / .16); }
+.tip b { display: block; font-size: 15px; font-weight: 600; }
+.tip span { display: block; font-size: 12px; opacity: .75; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (max-width: 480px) {
+  :root { --labelw: 128px; --valw: 42px; }
+  .page { font-size: 12px; }
+  .x, .axis .minor { display: none; }
+  .axtitle { margin-left: 0; }
+}
+</style>
+</head>
+<body>
+<div class="page" id="page"></div>
+<script>
+(function () {
+  var figures = [
+    {
+      title: "GPU race, one A100",
+      sub: "Fields the solver had not seen. Of the two fields per case, the one with the worse share is shown.",
+      rival: "QUDA, fastest", tail: " setting",
+      ours: "Bismuth (Duet)",
+      unit: "s per 800 inputs",
+      ref: "Bar set before the race: under 50%",
+      axis: "Time as a share of QUDA's fastest setting. Shorter is better.",
+      note: "Scored race, 20 December 2026. Median of three rounds. Every setting's answers were checked on the CPU in a separate pass.",
+      cases: [
+        { name: "Em1-like", rival: 47.93, ours: 16.23, share: 0.33851 },
+        { name: "Light", rival: 95.28, ours: 32.29, share: 0.33896 },
+        { name: "Charm", rival: 20.91, ours: 7.19, share: 0.34405 }
+      ]
+    },
+    {
+      title: "CPU race, one 64-core node",
+      sub: "The same 32 inputs for both programs, setup included.",
+      rival: "openQCD, fastest", tail: " setting",
+      ours: "Bismuth (Duet)",
+      unit: "s for 32 inputs",
+      ref: "Half the time (not the rule)",
+      axis: "Time as a share of openQCD's fastest setting. Shorter is better.",
+      note: "Scored race, 20 December 2026. Median of three rounds. The rule set before the race was to be faster in every round. On Light the share is 68% per input once setup is paid.",
+      cases: [
+        { name: "Em1-like", rival: 19.88, ours: 8.82, share: 0.443 },
+        { name: "Em1 mass, synthetic field", rival: 17.82, ours: 8.10, share: 0.455 },
+        { name: "Light", rival: 38.84, ours: 19.68, share: 0.507 },
+        { name: "Charm", rival: 6.75, ours: 3.46, share: 0.513 }
+      ]
+    }
+  ];
+  var page = document.getElementById("page");
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+  figures.forEach(function (f) {
+    var fig = el("section", "fig");
+    fig.appendChild(el("h2", null, f.title));
+    fig.appendChild(el("p", "sub", f.sub));
+    var legend = el("ul", "legend");
+    legend.setAttribute("aria-hidden", "true");
+    [["rival", f.rival + f.tail], ["new", f.ours]].forEach(function (p) {
+      var li = el("li"), sw = el("span", "sw");
+      sw.style.background = "var(--bar-" + p[0] + ")";
+      li.appendChild(sw); li.appendChild(document.createTextNode(p[1]));
+      legend.appendChild(li);
+    });
+    fig.appendChild(legend);
+    var plot = el("div", "plot");
+    var grid = el("div", "layer grid");
+    grid.setAttribute("aria-hidden", "true");
+    [0, 25, 50, 75, 100].forEach(function (x) { var i = el("i"); i.style.left = x + "%"; grid.appendChild(i); });
+    var over = el("div", "layer over");
+    over.setAttribute("aria-hidden", "true");
+    over.appendChild(el("div", "ref"));
+    over.appendChild(el("div", "reflabel", f.ref));
+    plot.appendChild(grid); plot.appendChild(over);
+    var tip = el("div", "tip");
+    tip.setAttribute("role", "status");
+    tip.appendChild(el("b")); tip.appendChild(el("span")); tip.appendChild(el("span"));
+    var holder = el("div", "sr"), table = el("table"), cap = el("caption", null, f.title + ": " + f.unit + ", and as a share of the rival's fastest setting");
+    var thead = el("thead"), hr = el("tr"), tbody = el("tbody");
+    ["Case", f.rival + f.tail, f.ours].forEach(function (h) { hr.appendChild(el("th", null, h)); });
+    thead.appendChild(hr); table.appendChild(cap); table.appendChild(thead); table.appendChild(tbody);
+    function place(x, y) {
+      tip.style.display = "block";
+      var w = tip.offsetWidth, h = tip.offsetHeight;
+      tip.style.left = Math.max(0, Math.min(x + 14, fig.clientWidth - w)) + "px";
+      tip.style.top = Math.max(0, y - h - 10) + "px";
+    }
+    f.cases.forEach(function (c) {
+      var g = el("div", "group");
+      g.appendChild(el("div", "gtitle", c.name));
+      var tr = el("tr");
+      tr.appendChild(el("th", null, c.name));
+      [["rival", f.rival, c.rival, 1, f.tail], ["new", f.ours, c.ours, c.share, ""]].forEach(function (s) {
+        var key = s[0], label = s[1] + s[4], sec = s[2], share = s[3], pct = Math.round(100 * share);
+        var row = el("div", "row"), track = el("div", "track");
+        var bar = el("div", "bar " + key), val = el("div", "val " + key, pct + "%");
+        bar.style.width = (100 * share) + "%";
+        val.style.left = "calc(" + (100 * share) + "% + 3px)";
+        track.tabIndex = 0;
+        track.setAttribute("role", "img");
+        track.setAttribute("aria-label", c.name + ", " + label + ": " + sec.toFixed(2) + " " + f.unit + ", " + pct + "% of the rival's fastest setting");
+        function fill() {
+          tip.children[0].textContent = sec.toFixed(2) + " " + f.unit;
+          tip.children[1].textContent = pct + "% of the rival's fastest setting";
+          tip.children[2].textContent = c.name + " \u00b7 " + label;
+        }
+        track.addEventListener("pointermove", function (ev) {
+          var r = fig.getBoundingClientRect();
+          fill(); place(ev.clientX - r.left, ev.clientY - r.top);
+        });
+        track.addEventListener("pointerleave", function () { tip.style.display = "none"; });
+        track.addEventListener("focus", function () {
+          var r = fig.getBoundingClientRect(), b = bar.getBoundingClientRect();
+          fill(); place(b.right - r.left - 14, b.top - r.top);
+        });
+        track.addEventListener("blur", function () { tip.style.display = "none"; });
+        track.appendChild(bar); track.appendChild(val);
+        var name = el("div", "name", s[1]);
+        if (s[4]) name.appendChild(el("span", "x", s[4]));
+        row.appendChild(name); row.appendChild(track); row.appendChild(el("div"));
+        g.appendChild(row);
+        tr.appendChild(el("td", null, sec.toFixed(2) + " s (" + pct + "%)"));
+      });
+      plot.appendChild(g);
+      tbody.appendChild(tr);
+    });
+    fig.appendChild(plot);
+    var axis = el("div", "axis");
+    axis.setAttribute("aria-hidden", "true");
+    [[0, ""], [25, "minor"], [50, ""], [75, "minor"], [100, ""]].forEach(function (a) {
+      var s = el("span", a[1], a[0] + "%"); s.style.left = a[0] + "%"; axis.appendChild(s);
+    });
+    fig.appendChild(axis);
+    fig.appendChild(el("div", "axtitle", f.axis));
+    fig.appendChild(el("p", "note", f.note));
+    fig.appendChild(tip);
+    holder.appendChild(table);
+    fig.appendChild(holder);
+    page.appendChild(fig);
+  });
+})();
+</script>
+</body>
+</html>

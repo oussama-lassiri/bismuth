@@ -1,0 +1,43 @@
+# Windows PowerShell 5.1. Paste this whole block. Default: upload and submit once.
+# Later, change 'Submit' on the next line to 'Status', 'Collect' or 'Partial'.
+$action = 'Submit'
+$cluster = '@LOGIN@'
+$folder = 'cpu278-@ID@'
+$downloads = Join-Path $HOME 'Downloads'
+if ($action -eq 'Submit') {
+    # Three password prompts at most: compare, upload what is missing, submit.
+    $files = @(
+        @('pleiades-cpu278.tar.gz', '@SHA@'),
+        @('cpu278-field.tar', '@FIELD@'))
+    foreach ($f in $files) {
+        $path = Join-Path $downloads $f[0]
+        if (-not (Test-Path -LiteralPath $path)) { throw "Missing $path" }
+        if ((Get-FileHash -Algorithm SHA256 -LiteralPath $path).Hash -ne $f[1]) { throw "Changed or incomplete download: $($f[0])" }
+    }
+    $there = @(ssh $cluster 'cd ~; sha256sum pleiades-cpu278.tar.gz cpu278-field.tar 2>/dev/null; true')
+    if ($LASTEXITCODE -ne 0) { throw 'SSH did not connect. Nothing was changed; paste the block again.' }
+    $send = @($files | Where-Object { $there -notcontains "$($_[1])  $($_[0])" } | ForEach-Object { Join-Path $downloads $_[0] })
+    if ($send.Count -gt 0) {
+        scp $send "${cluster}:"
+        if ($LASTEXITCODE -ne 0) { throw 'Upload failed. Nothing was submitted; paste the block again.' }
+    }
+    ssh $cluster 'set -eu; umask 077; cd ~; d=cpu278-@ID@; echo @SHA@  pleiades-cpu278.tar.gz | sha256sum -c; echo @FIELD@  cpu278-field.tar | sha256sum -c; if test ! -d $d/cpu278/submitted; then mkdir -p $d; tar -xzf pleiades-cpu278.tar.gz -C $d; tar -xf cpu278-field.tar -C $d; fi; cd $d/cpu278; bash submit.sh'
+    if ($LASTEXITCODE -ne 0) { throw 'Not everything was submitted. Read the message above; pasting this block again is safe and adds only what is missing.' }
+    Write-Host 'All four CPU jobs are submitted.'
+} elseif ($action -eq 'Status') {
+    ssh $cluster "cd ~/$folder/cpu278 && bash status.sh"
+    if ($LASTEXITCODE -ne 0) { throw 'Status unavailable' }
+} elseif ($action -eq 'Collect' -or $action -eq 'Partial') {
+    $mode = if ($action -eq 'Partial') { 'partial' } else { '' }
+    $lines = ssh $cluster "cd ~/$folder/cpu278 && bash collect.sh $mode"
+    if ($LASTEXITCODE -ne 0) { $lines; throw 'Nothing collected. Read the message above.' }
+    $lines | Select-Object -SkipLast 1
+    $last = $lines | Select-Object -Last 1
+    if ($last -notmatch '^([a-fA-F0-9]{64})  evidence\.tar\.gz$') { throw 'Missing remote checksum' }
+    $expected = $Matches[1]
+    $dest = Join-Path $downloads 'cpu278-evidence.tar.gz'
+    scp "${cluster}:$folder/cpu278/evidence.tar.gz" $dest
+    if ($LASTEXITCODE -ne 0) { throw 'Download failed' }
+    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $dest).Hash -ne $expected) { throw 'Evidence checksum mismatch' }
+    Write-Host "Verified $dest ($expected)"
+} else { throw 'Use Submit, Status, Collect or Partial' }

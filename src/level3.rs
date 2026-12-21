@@ -43,6 +43,7 @@ pub(crate) fn trim_local() -> usize {
 /// Splitting right-hand sides across threads can change GEMM summation order and last-bit rounding.
 pub fn trsm_f64(layout: Layout, side: Side, uplo: Uplo, transa: Transpose, diag: Diag, m: usize, n: usize,
                 alpha: f64, a: &[f64], lda: usize, b: &mut [f64], ldb: usize) {
+    let _timer = crate::monitor::enter("trsm_f64");
     trsm_width_f64(layout, side, uplo, transa, diag, m, n, alpha, a, lda, b, ldb, None)
 }
 
@@ -61,6 +62,7 @@ pub(crate) fn trsm_width_f64(layout: Layout, side: Side, uplo: Uplo, transa: Tra
 #[allow(clippy::too_many_arguments)]
 pub fn trsm_f32(layout: Layout, side: Side, uplo: Uplo, transa: Transpose, diag: Diag, m: usize, n: usize,
                 alpha: f32, a: &[f32], lda: usize, b: &mut [f32], ldb: usize) {
+    let _timer = crate::monitor::enter("trsm_f32");
     trsm_width_f32(layout, side, uplo, transa, diag, m, n, alpha, a, lda, b, ldb, None)
 }
 
@@ -531,6 +533,7 @@ unsafe fn bismuth_ukr_f64_8x4_sub<const FWD: bool, const UNIT: bool>(c: &[[f64; 
 #[allow(clippy::too_many_arguments)]
 pub fn syrk_f64(layout: Layout, uplo: Uplo, trans: Transpose, n: usize, k: usize, alpha: f64, a: &[f64], lda: usize,
                 beta: f64, c: &mut [f64], ldc: usize) {
+    let _timer = crate::monitor::enter("syrk_f64");
     crate::pool::with_scratch(&S64, |s| syrk(crate::gemm_f64, crate::blis::syrk_f64, s, (layout, uplo, trans), n, k, [alpha, beta, 1.0], a, lda, c, ldc))
 }
 
@@ -538,6 +541,7 @@ pub fn syrk_f64(layout: Layout, uplo: Uplo, trans: Transpose, n: usize, k: usize
 #[allow(clippy::too_many_arguments)]
 pub fn syrk_f32(layout: Layout, uplo: Uplo, trans: Transpose, n: usize, k: usize, alpha: f32, a: &[f32], lda: usize,
                 beta: f32, c: &mut [f32], ldc: usize) {
+    let _timer = crate::monitor::enter("syrk_f32");
     crate::pool::with_scratch(&S32, |s| syrk(crate::gemm_f32, crate::blis::syrk_f32, s, (layout, uplo, trans), n, k, [alpha, beta, 1.0], a, lda, c, ldc))
 }
 

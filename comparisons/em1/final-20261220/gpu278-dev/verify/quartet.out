@@ -1,0 +1,41 @@
+== the message's synthetic ellipses, recomputed
+Charm reported a 0.6641 best 0.6105 (a=1.72) cheb4 0.5284 cheb24 0.5267  K for 23.03 e-folds: duet 47 quartet 36
+Light reported a 0.9067 best 0.9001 (a=2.59) cheb4 0.8712 cheb24 0.8702  K for 23.03 e-folds: duet 219 quartet 167
+Em1 reported a 1.2469 best 0.8930 (a=1.66) cheb4 0.8549 cheb24 0.8545  K for 23.03 e-folds: duet 203 quartet 147
+Phys reported a 1.2992 best 0.9792 (a=1.76) cheb4 0.9683 cheb24 0.9681  K for 23.03 e-folds: duet 1098 quartet 716
+
+== charm measured operator, LapH columns, e-folds after 60 K (worst of three columns)
+GMRES bound  32.78 K to 1e-10: [42, 42, 42]
+Duet a=1.900 (ours) 32.04  K to 1e-10: [44, 44, 44] | best a=1.875 32.15
+Quartet from the ellipse around ALL Ritz values: d=0.725 f2=0.0862 predicted factor 0.5606 (0.5787 e-folds/K); delivers 31.54 K: [44, 44, 44]
+Best possible Quartet (4 numbers tuned on these very columns) 32.88 [2.677 1.682 3.209 2.376] K: [42, 42, 42] gain over best Duet 2.2%
+  auto-fit, 12 Arnoldi steps on noise: predicts 0.707 e-folds/K, delivers 27.36 in total
+  auto-fit, 12 Arnoldi steps on LapH 0: predicts 0.935 e-folds/K, delivers 25.43 in total
+  auto-fit, 16 Arnoldi steps on noise: predicts 0.680 e-folds/K, delivers 28.10 in total
+  auto-fit, 16 Arnoldi steps on LapH 0: predicts 0.865 e-folds/K, delivers 29.93 in total
+  auto-fit, 32 Arnoldi steps on noise: predicts 0.648 e-folds/K, delivers 30.71 in total
+  auto-fit, 32 Arnoldi steps on LapH 0: predicts 0.701 e-folds/K, delivers 31.67 in total
+
+== light measured operator, LapH columns, e-folds after 340 K (worst of three columns)
+GMRES bound  26.30 K to 1e-10: [300, 284, 266]
+Duet a=2.625 (ours) 21.49  K to 1e-10: [None, None, 340] | best a=2.700 21.75
+Quartet from the ellipse around ALL Ritz values: d=0.643 f2=0.1440 predicted factor 0.9390 (0.0629 e-folds/K); delivers 20.26 K: [None, None, None]
+Best possible Quartet (4 numbers tuned on these very columns) 22.30 [3.886 3.214 3.696 2.703] K: [None, None, 340] gain over best Duet 2.5%
+  auto-fit, 12 Arnoldi steps on noise: predicts 0.228 e-folds/K, delivers -0.52 in total
+  auto-fit, 12 Arnoldi steps on LapH 0: predicts 0.407 e-folds/K, delivers -99.00 in total
+  auto-fit, 16 Arnoldi steps on noise: predicts 0.174 e-folds/K, delivers -6.53 in total
+  auto-fit, 16 Arnoldi steps on LapH 0: predicts 0.357 e-folds/K, delivers -11.32 in total
+  auto-fit, 32 Arnoldi steps on noise: predicts 0.134 e-folds/K, delivers -9.54 in total
+  auto-fit, 32 Arnoldi steps on LapH 0: predicts 0.194 e-folds/K, delivers 0.00 in total
+
+== em1 measured operator, LapH columns, e-folds after 140 K (worst of three columns)
+GMRES bound  24.71 K to 1e-10: [132, 130, 128]
+Duet a=2.300 (ours) 22.55  K to 1e-10: [None, None, None] | best a=2.350 22.58
+Quartet from the ellipse around ALL Ritz values: d=0.666 f2=0.0841 predicted factor 0.8381 (0.1766 e-folds/K); delivers 22.86 K: [None, None, None]
+Best possible Quartet (4 numbers tuned on these very columns) 24.11 [2.123 1.129 4.653 6.013] K: [134, 134, 132] gain over best Duet 6.3%
+  auto-fit, 12 Arnoldi steps on noise: predicts 0.355 e-folds/K, delivers 11.06 in total
+  auto-fit, 12 Arnoldi steps on LapH 0: predicts 0.452 e-folds/K, delivers -3.59 in total
+  auto-fit, 16 Arnoldi steps on noise: predicts 0.326 e-folds/K, delivers 9.09 in total
+  auto-fit, 16 Arnoldi steps on LapH 0: predicts 0.410 e-folds/K, delivers 6.44 in total
+  auto-fit, 32 Arnoldi steps on noise: predicts 0.290 e-folds/K, delivers 16.65 in total
+  auto-fit, 32 Arnoldi steps on LapH 0: predicts 0.263 e-folds/K, delivers 17.57 in total

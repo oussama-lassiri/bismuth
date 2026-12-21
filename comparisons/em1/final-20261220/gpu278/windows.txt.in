@@ -1,0 +1,43 @@
+# Windows PowerShell 5.1. Paste this whole block. Default: upload and submit once.
+# Later, change 'Submit' on the next line to 'Status', 'Collect' or 'Partial'.
+$action = 'Submit'
+$cluster = '<user>@<pleiades-login-node>'
+$folder = 'gpu278-@ID@'
+$downloads = Join-Path $HOME 'Downloads'
+if ($action -eq 'Submit') {
+    # Three password prompts at most: compare, upload what is missing, submit.
+    $files = @(
+        @('pleiades-gpu278.tar.gz', '@SHA@'),
+        @('gpu278-fields.tar', '@FIELDS@'),
+        @('qlaph-cluster.tar.gz', '@LAPH@'))
+    foreach ($f in $files) {
+        $path = Join-Path $downloads $f[0]
+        if (-not (Test-Path -LiteralPath $path)) { throw "Missing $path" }
+        if ((Get-FileHash -Algorithm SHA256 -LiteralPath $path).Hash -ne $f[1]) { throw "Changed or incomplete download: $($f[0])" }
+    }
+    $there = @(ssh $cluster 'cd ~; sha256sum pleiades-gpu278.tar.gz gpu278-fields.tar qlaph-cluster.tar.gz 2>/dev/null; true')
+    if ($LASTEXITCODE -ne 0) { throw 'SSH did not connect. Nothing was changed; paste the block again.' }
+    $send = @($files | Where-Object { $there -notcontains "$($_[1])  $($_[0])" } | ForEach-Object { Join-Path $downloads $_[0] })
+    if ($send.Count -gt 0) {
+        scp $send "${cluster}:"
+        if ($LASTEXITCODE -ne 0) { throw 'Upload failed. Nothing was submitted; paste the block again.' }
+    }
+    ssh $cluster 'set -eu; umask 077; cd ~; d=gpu278-@ID@; echo @SHA@  pleiades-gpu278.tar.gz | sha256sum -c; echo @FIELDS@  gpu278-fields.tar | sha256sum -c; if test ! -d $d/gpu278/submitted; then mkdir -p $d; tar -xzf pleiades-gpu278.tar.gz -C $d; tar -xf gpu278-fields.tar -C $d/gpu278; fi; cd $d/gpu278; echo $PWD > ~/gpu278.latest; bash submit.sh; echo The race is submitted. Next: the optional QUDA-LapH jobs.; { cd ..; echo @LAPH@  ../qlaph-cluster.tar.gz | sha256sum -c && if test ! -d qlaph-cluster/submitted; then tar -xzf ../qlaph-cluster.tar.gz; fi && cd qlaph-cluster && AFTER=$(cat ../gpu278/submitted/prep) GAUGE=$PWD/../gpu278/em1-t48 BASIS=$PWD/../gpu278/laph-em1-t48 bash submit.sh; } || echo WARNING: QUDA-LapH jobs not submitted. The race itself is not affected.'
+    if ($LASTEXITCODE -ne 0) { throw 'Not everything was submitted. Read the message above; pasting this block again is safe and adds only what is missing.' }
+} elseif ($action -eq 'Status') {
+    ssh $cluster "cd ~/$folder/gpu278 && bash status.sh"
+    if ($LASTEXITCODE -ne 0) { throw 'Status unavailable' }
+} elseif ($action -eq 'Collect' -or $action -eq 'Partial') {
+    $mode = if ($action -eq 'Partial') { 'partial' } else { '' }
+    $lines = ssh $cluster "cd ~/$folder/gpu278 && bash collect.sh $mode"
+    if ($LASTEXITCODE -ne 0) { $lines; throw 'Nothing collected. Read the message above.' }
+    $lines | Select-String '^(RESULT|COMPLETE|SECONDS|PAIRED|PARTIAL|NOT FINISHED|LOST|REJECTED|TUNING_REJECTED|BREAKDOWN|CASES|LAPH)'
+    $last = $lines | Select-Object -Last 1
+    if ($last -notmatch '^([a-fA-F0-9]{64})  evidence\.tar\.gz$') { throw 'Missing remote checksum' }
+    $expected = $Matches[1]
+    $dest = Join-Path $downloads 'gpu278-evidence.tar.gz'
+    scp "${cluster}:$folder/gpu278/evidence.tar.gz" $dest
+    if ($LASTEXITCODE -ne 0) { throw 'Download failed' }
+    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $dest).Hash -ne $expected) { throw 'Evidence checksum mismatch' }
+    Write-Host "Verified $dest ($expected)"
+} else { throw 'Use Submit, Status, Collect or Partial' }

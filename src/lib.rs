@@ -62,6 +62,15 @@ pub(crate) fn avx2_fma() -> bool {
     { false }
 }
 
+/// Run a bounded team; callers must tolerate fewer participants (including one).
+#[doc(hidden)]
+pub fn parallel_team(limit: usize, work: &(dyn Fn() + Sync)) {
+    pool::run(limit.clamp(1, pool::threads()), work);
+}
+
+pub mod monitor;
+#[cfg(feature = "supervisor")]
+pub mod supervisor;
 #[cfg(any(test, feature = "bench"))]
 pub mod ffi_openblas;
 #[cfg(feature = "bench")] pub mod dl;
@@ -103,6 +112,7 @@ pub fn gemm_f64(
     c: &mut [f64],
     ldc: usize,
 ) {
+    let _timer = crate::monitor::enter("gemm_f64");
     check(layout, transa, transb, m, n, k, a.len(), lda, b.len(), ldb, c.len(), ldc);
     let (ta, tb) = (transa == Transpose::Trans, transb == Transpose::Trans);
     match layout {
@@ -130,6 +140,7 @@ pub fn gemm_f32(
     c: &mut [f32],
     ldc: usize,
 ) {
+    let _timer = crate::monitor::enter("gemm_f32");
     check(layout, transa, transb, m, n, k, a.len(), lda, b.len(), ldb, c.len(), ldc);
     let (ta, tb) = (transa == Transpose::Trans, transb == Transpose::Trans);
     match layout {

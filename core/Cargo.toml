@@ -13,6 +13,7 @@ crate-type = ["rlib", "cdylib"]
 
 [features]
 avx512 = []
+supervisor = []
 capi = []
 # Exports an ILP64 artifact instead of the default LP64 ABI.
 ilp64 = ["capi"]

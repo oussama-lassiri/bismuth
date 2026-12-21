@@ -105,6 +105,269 @@ guarantees of identical algorithms, diagnostics or speed.
   Jacobi GESVD reports nonconvergence via positive INFO without a
   bidiagonal superdiagonal. Full-rank GELS is not a rank-revealing solver.
 
+## 2026-12-20 · Combined solver step timed on an A100 (job 23722526)
+
+The kit that the entry below lists as open ran the same evening.
+Record: [results-combolab-20261220/RESULTS.md](comparisons/em1/final-20261220/results-combolab-20261220/RESULTS.md).
+Unscored research job on the tuning fields; it changes no race
+verdict.
+
+Result, whole batch of 16 inputs, all inside this one job: Comet's
+solver with the combined step is 1.26 (Em1-like), 1.31 (Light) and
+1.15 (Charm) times faster than Duet2, against 1.18, 1.21 and 1.12 for
+Comet alone. Steps and checks equal Comet's, all 18 runs clean. The
+estimate written before the run was about 1.3, 1.4 and 1.2; all three
+are below it. The step alone takes 1.31 ms per application against
+Comet's 1.44: the two savings do not add. On Charm the gain over
+Comet is 3.1%; it clears the 3% line the kit's rule had set for no
+gain by 0.14 ms.
+
+The run passes the rule's comparability gates (every reference figure
+of job 23720926 within 0.9%). All 18 result lines were recomputed
+from the run logs and equal the job log. The run logs carry a cluster
+user name in paths and stay outside the repository; the job log is
+here.
+
+Updated with it: FINDINGS.md section 10 (measured outcome appended,
+the forecasts left as written), a pointer in the earlier solver-test
+record, the folder's README, and the research report (Section 7.3,
+new Table 13, summary, abstract, forecasts, next experiments,
+appendices; 22 pages). `research-report/build/extract_combo.py` adds
+the new numbers and leaves every earlier entry unchanged.
+
+State of the code: unchanged. No gate pass, no BENCHLOG row, no merge.
+Duet2 stays the raced engine.
+
+Open. A faster engine would start from Comet's solver with this step.
+Before it could race it needs a fallback, constants tuned on more
+than one field, and a timed run on unseen fields.
+
+---
+
+## 2026-12-20 · Final race: kits, records and report on rsi-final-278
+
+Branch rsi-final-278, on top of the work of 17–18 December. It adds
+[comparisons/em1/final-20261220](comparisons/em1/final-20261220/README.md)
+(GPU278 and CPU278 kits, the QUDA-LapH rival kit without third-party
+sources, the solver-test and combined-step kits, the result records,
+field provenance) and [research-report](research-report/README.md).
+The folder's README is the manifest: what is included, what was
+altered, what stays outside the repository and why.
+
+Results (record in results-final-20261220/RESULTS.md): GPU278 Duet2
+against the fastest QUDA setting on unseen fields 0.339 (Em1-like),
+0.339 (Light), 0.344 (Charm), bar below 0.50. CPU278 `duet` against
+the fastest openQCD setting 0.443, 0.455, 0.507, 0.513 for 32 inputs
+with setup, faster in every round; Light per input after setup 0.680.
+QUDA-LapH ran unscored. Solver test after the race: the best
+candidate (Comet) is 1.12 to 1.21 times Duet2 on the A100, not more.
+
+State of the code. `src/` is unchanged from the entry below. The CPU
+solver of CPU278 is release/cpu278.patch, not applied: it reproduces
+the kit's source on fc75843, applies cleanly here too, and passes all
+tests in release and debug builds on both. It also removes the
+debug-build defect of the entry below. The GPU engines are CUDA
+sources in the kits. No gate pass, no BENCHLOG row, no merge.
+
+Gate. `scripts/gate.sh` stops on this branch with `GATE FAIL [loc]:
+binary change: research-report/Bismuth-Research-Report.pdf`, before
+it counts lines, so the branch cannot pass at any cap while the
+report's PDFs and figures are on it. The report is one commit of its
+own ("Add the research report, revised 20 December 2026, with its
+sources") and can be left off a merge line. Without it the gate
+still fails on the line count, as in the entry below.
+
+Open. The combined-step kit (beyond-duet2/a100-kit/combolab) is
+packed and has not run on an A100. When its evidence arrives, read it
+by the kit README's rule and update FINDINGS.md section 10 and
+section 7.3 of the report. Next experiments are in section 12 of the
+report; the first is a configuration of the research group's own
+ensemble.
+
+---
+
+## 2026-12-20 · Twelve commits rewritten before the first push; work of 17–18 December committed
+
+The owner asked for the repository to be published and clean.
+
+**History.** Twelve commits that had never been pushed carried one
+cluster login (user name and login node) in this file and in two
+supervisor guides. They were rewritten without it. Authors, dates and
+messages are unchanged, and the files are unchanged apart from the
+lines naming that login. astra-interim (67e4557) and the four commits
+above it keep their hashes. Entries below, BENCHLOG rows and the race
+kits cite the old hashes:
+
+| Cited | Now | Branch at this commit |
+|---|---|---|
+| 1b2f566 | fcfb43d | |
+| 4380b04 | 0a4d9ef | |
+| 59fb3c6 | b19fac0 | |
+| b132d7a | 541c18b | rsi-cpu-two-grid-259 |
+| f4604bb | 7b794ec | |
+| 51ec431 | 6f51757 | rsi-supervisor-262 |
+| 61ea646 | 89ef84b | |
+| 3e6afdd | f131c0d | rsi-manager-263 |
+| 1329889 | cc42d96 | |
+| a4bb4b3 | 2b163c2 | rsi-light-264 |
+| 34765b9 | 5fa30d7 | |
+| a6025ad | fc75843 | rsi-light-265, as pushed |
+
+The login now reads `<user>@<pleiades-login-node>`, the user name alone
+`<user>`. Put your own in when you copy a command. Cluster, node and
+account names stay.
+
+Source built "from a6025ad" is the source of fc75843. The src and gpu
+trees are the same git objects in both commits (777badda8b44 and
+1ce11b2e737d; check with `git rev-parse fc75843:src`). The kit
+packagers pin `rev=a6025adcb013...`, which a clone of the public
+repository does not have: use fc75843e4ff23a103b60d803e5c0be0d5a02b083
+there. The files come out identical. The archive checksum that a kit
+records in REVISION (0a6b52be... for src and gpu) does not, because
+git writes the commit id into the archive header.
+
+**Work of 17–18 December.** The uncommitted tree found on this branch
+(monitor moved out of the supervisor, campaign 268, the GPU269–276,
+A100 and SHAD kits, guides and the Light CPU records) is committed as
+found, in three commits above fc75843. Checked on that tree on
+20 December: cargo test --release 156 passed, 0 failed; the same
+without the supervisor feature 123 passed; core 102 passed; campaign
+33 passed; builds with no features, capi, supervisor alone and the
+campaign CUDA check all succeeded with no warnings; every unsafe block
+in the new Rust files has a SAFETY comment. On the local RTX 5080
+the campaign GPU program built with no reported spills and
+comparisons/supervisor/recovery.py ended RECOVERY PASS. The Python
+tests passed: comparisons 8, gpu276 7 (3 skipped), shad 3, and the
+a100 and gpu274 scripts exited 0. Not run here: the kit tests that
+need the output of a cluster job (gpu275 guard_tests, gpu276 ablation
+test_report), and nothing on an A100.
+
+**Known defect, debug builds.** With `cargo test --lib` (debug) 16 of
+the 112 unit tests fail on this tree: 14 stop at src/dirac/mrhs.rs:210
+with "attempt to subtract with overflow", and two campaign tests fail
+as a consequence. Release builds wrap to the intended index and all
+112 pass. The defect is older than this work: fc75843 fails 12 of 98
+the same way. The CPU278 solver patch removes it (120 of 120 pass in
+debug with the patch on this tree); that patch is not applied here.
+
+**Gate.** scripts/gate.sh fails at step 3: 24,204 changed lines against
+main, cap 120. With the cap lifted, for information only, the other
+six steps pass (frozen files, 7 correctness tests, OpenBLAS symbols,
+25 micro-kernels with 0 spills, bench). That is not a gate pass. No
+BENCHLOG row, no merge.
+
+---
+
+## 2026-12-17 · CPU265, Light phase timings and one map rebuild
+
+rsi-light-265, 34765b9; see BENCHLOG row 265 and
+[local results](comparisons/em1/light-20261217/CPU265.md). Keep
+Manager and defaults unchanged. Rebuilding the map once saved 5.36%
+after setup on one small local 800-input trial. The extra setup lost
+on the 32-input trial. Do not rank by iteration count. CPU264 jobs
+23657209–11 and QUDA retry 23657072 were submitted; no results here.
+Read those before scheduling the optional single CPU265 diagnostic.
+Check full errors, actual work counts, elapsed time after setup and
+time in the full error calculation. Do not impute local timings to
+CPU261. Retain the matched validation requirements below. No merge.
+
+---
+
+## 2026-12-17 · CPU264, optional Light experiment
+
+rsi-light-264, 1329889; see BENCHLOG row 264 and
+[local evidence](comparisons/em1/light-20261217/CPU264.md). Keep
+production and Manager unchanged. The new small solve helped locally;
+consulting the map only at restarts lost. Do not select by pass count.
+Independent full operator checks passed. The earlier CPU261 cluster
+gap remains unresolved. Run pleiades-cpu264.tar.gz after maintenance:
+control-light, math-light, diagnostic-light. Check every answer, count
+method setup and keep process elapsed separate. No ranking from the
+diagnostic job. A cluster screen is not confirmation: recheck the best
+verified rival and use three new fields, two machines and five pairs
+before a win claim. QUDA retry 23657072 had no supplied result. No merge.
+
+---
+
+## 2026-12-17 · Manager 263, isolated candidate
+
+61ea646 on rsi-manager-263. See BENCHLOG row 263 and
+comparisons/supervisor/MANAGER.md. Opt in via Manager::run, run_series,
+serve or the matrix builder. The old numerical entry points do not change
+route or share outputs implicitly. monitor::watch records high-level calls.
+One independent worker context per declared device. Auto only moves work to
+an alternative after measured samples, except if the ordinary route fails
+or is missing. Do not equate exact task reuse with a faster numerical kernel.
+
+The 263 kit is separate from pending supervisor 262. Its extracted runner
+passed locally; it was not submitted to PLEIADES. See PLEIADES-MANAGER.md.
+One local GPU and two processes, not multiple physical hosts. Keep optional
+until the historical performance rule and cluster evidence are satisfied.
+
+## 2026-12-16 · Supervisor 262, isolated local candidate
+
+f4604bb on rsi-supervisor-262. See BENCHLOG row 262 and
+comparisons/supervisor/README.md. No promotion. CPU and CUDA report
+sharing, project order and three-sample auto activation are optional.
+The GPU C entry points require the new distill_series.h and .cuh alongside
+dirac_gpu.cu and dirac_mg.cuh. No GPU pointer is kept across series calls.
+
+The PLEIADES kit was extracted and run locally a second time: both PASS,
+larger repeated report 88.6943 vs 48.0570 ms. Not submitted. No A100
+result here, no new evidence on production duplication. Keep watching
+actual manifest IDs before enabling reuse for production; a reduction in
+transfers alone was not a meaningful local win. No change to prior CPU259
+or queued GPU job status.
+
+## 2026-12-16 · CPU259 complete, no cluster win
+
+BENCHLOG 261 supersedes the pending CPU259 status. Jobs 23636651–654
+completed. The strongest memory variant was not in the direct screens.
+Keep the default. Do not mix the placement job on wn21250 with the
+direct Light comparison on wn21212. Recheck the transcribed timings via
+`python3 ~/.t3/scratch/bismuth-coordinator/persistent/cpu261/check.py`.
+The last queue excerpt still showed GPU jobs 23635894/23635959 pending;
+neither is part of the four CPU logs.
+
+CPU261 is a **prepared, not submitted** Light comparison. RUN-ON-FUGG2.txt
+and STATUS-FUGG2.txt in that same scratch directory reuse the verified
+CPU259 installation on fugg2 in a private copy. One new job, three rounds,
+32 generated inputs, six Bismuth methods including grid12-spread and
+batch-four against the fastest prior Light control (openQCD deflated).
+Both programs write answers, both check them, extra checks outside timing.
+The underlying driver still prints CPU259 COMPLETE. Use cpu261-light.id;
+do not infer submission from the local rehearsal. The 16×8³ eight-core
+rehearsal passed 21 trials and 18 reverse checks (576 Bismuth answers);
+job submission was mocked. No change to production code or dispatch.
+
+## 2026-12-16 · CPU256 complete; CPU259 submitted
+
+BENCHLOG 260 supersedes 258. Bismuth batch won within CPU256 but took
+roughly twice openQCD's time for both masses. No resubmission needed.
+CPU259 jobs 23636651–654 are already submitted. Check with
+`bash /beegfs/<user>/cpu259.0tJppGPX/cpu259/status.sh` on fugg2.
+The placement test does not combine grid12 with shared-spread.
+Wait for complete paired results before changing defaults. GPU jobs
+23635894 and 23635959 were still queued at the last update.
+
+## 2026-12-16 · CPU259 is a candidate; do not replace the default solver
+
+Source ccfaf30, branch rsi-cpu-two-grid-259. BENCHLOG rows 256–259.
+See src/dirac/shared/README.md. Shared four-spin solves can use a
+reusable smaller problem for Light. The added setup slows short Charm
+runs. Only select a method after checking the actual workload.
+
+Evidence and installer: ~/.t3/scratch/bismuth-coordinator/persistent/cpu259/
+(RESULTS.md, comparisons.csv, validation.tar.gz, pleiades-cpu259.tar.gz,
+RUN-WINDOWS.txt). The kit uses the existing generated field and pinned
+openQCD archive. Its four CPU job tags avoid duplicate submissions.
+No direct PLEIADES connection here. Never infer a cluster result from the
+local CPU, an unfinished job or a test of the previous solver. Use the
+printed status command. Compare setup-inclusive results; for promotion
+also require matched written output, independently verified residuals,
+held-out fields, multiple allocations and the remaining project checks.
+Do not rerun CPU251, CPU255 or CPU256 to test this source revision.
+
 ## 2026-12-16 · CPU251 finished on PLEIADES — no repeat submission
 
 BENCHLOG 255 supersedes the earlier CPU gap. Jobs 23636300–302 passed.

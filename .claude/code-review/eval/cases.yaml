@@ -1,0 +1,181 @@
+cases:
+  - name: sha-40c0f7b
+    base: be2b7b188ae4bfb1086ce882cc6aaefb41a612d9
+    head: 40c0f7b6b35da9554672d1cd20471bb38582a2b8
+    expected_findings:
+      - file: src/capi.rs
+        line: 48
+        severity: important
+        summary: "With `alpha == 0` and `k > 0`, the wrapper passes empty A and B slices, but `gemm` still checks their length and panics. `ffi` swallows the panic, so C is never scaled by beta and the caller gets no error. The trsm and syrk wrappers fail the same way on `alpha == 0`."
+        failure_scenario: "`cblas_dgemm` on 2x2 matrices with alpha 0, beta 0.5 and C all 2.0 returns with C still 2.0 instead of 1.0."
+    source: fixed in 03eaf24
+  - name: sha-d5c95db
+    base: 0a3928ca077870336aa364a04d3ccc6be3154fc9
+    head: d5c95dbd1a15b7944794e827888cf390a31995e3
+    expected_findings:
+      - file: src/refine.rs
+        line: 27
+        severity: important
+        summary: "The f32 result is accepted on a small residual alone, which does not show that A is invertible. Rounding A to f32 can turn an exactly zero pivot into a small nonzero one, so with a consistent right-hand side `solve_f64_ir` returns `Ok` for a singular A, although its doc promises `Err(j)`."
+        failure_scenario: "With q = 1 + 2^-24, A = [[1, q], [0.75, 0.75q]] and b = [1, 0.75], `getrf_f64` returns `Err(1)`, but `solve_f64_ir` returns `Ok` with residual 0."
+    source: fixed in 449ba73
+  - name: sha-0ca627d
+    base: 8d970d3495c338699013f2600a0ffbdac764be37
+    head: 0ca627d17fd009b6b9b4677b0046b4ab85521e0f
+    expected_findings:
+      - file: src/cholesky.rs
+        line: 124
+        severity: important
+        summary: "`diag_k` is set with a plain store after the tile's state is published, so a delayed worker can overwrite a newer, higher value with its older one. `diag_k` then never reaches `nt` again, the worker loop never exits, and `potrf_f64` hangs."
+        failure_scenario: For n = 512 there are 11 tile columns. One worker finishes the second-to-last diagonal tile and is paused before it stores 10. Another finishes the last tile and stores 11. The first then stores 10 and spins forever.
+    source: fixed in 9340273
+  - name: sha-16a31b5
+    base: da6fd78338984a45408fdbc6575f99acc07bf874
+    head: 16a31b599df7ead66edd5af2f77ce6932fd09eec
+    expected_findings: []
+  - name: sha-606d354
+    base: 61fba1aaa14d84efbb28c2381fde1fc6516a9d44
+    head: 606d3545cb54afbd2d9561978ee8f587e699c051
+    expected_findings: []
+  - name: sha-04722e8
+    base: a6347f7004660d805d19c18074ed04d276f059ae
+    head: 04722e8dd8f6e5da084de6e24434cebba2b2346b
+    expected_findings: []
+
+  - name: sha-f626d77
+    base: 691d82d9764766980458419bc286ac7b7fb8e107
+    head: f626d771c11e9d966bb541c4a64a59dd021fe0ce
+    expected_findings:
+      - file: src/dirac/solver.rs
+        line: 369
+        severity: important
+        summary: "`max_true.max(true_rel_residual(..))` drops NaN, because `f64::max` returns the other operand. A right-hand side whose solve ends in NaN therefore does not count, and `solve_mrhs_bicgstab` returns `converged: true` with a tiny `max_true_rel_res` next to a NaN solution."
+        failure_scenario: "Two right-hand sides, the first with a NaN in one component: its solution comes back full of NaN, but `SolveStats` says `converged: true` with a residual near 1e-13, taken from the second one."
+      - file: src/dirac/mg.rs
+        line: 278
+        severity: important
+        summary: "The safety comment says neighbouring blocks always have the opposite colour. That is false when a direction has an odd number of blocks, since the lattice is periodic and the first and last block get the same colour. Workers then read `x` through `from_raw_parts` while others write those sites, which is a data race. `setup` only checks that the block size divides the lattice, so nothing rejects this. Even with two proper colours, the shared slice covers memory that other workers write."
+        failure_scenario: "A 6x4x4x4 lattice with 2x2x2x2 blocks has 3 blocks in time. Blocks 0 and 2 are neighbours and share a colour, so `sap_sweep` gives different results from one identical call to the next."
+    source: fixed in 7b9650e
+  - name: sha-eacf2f7
+    base: 7d5d346b93ce86d32a3a2af794d99babf123018f
+    head: eacf2f7d07ad6621caeb3b4d105a738058a9983f
+    expected_findings:
+      - file: src/dirac/op.rs
+        line: 38
+        severity: important
+        summary: "`BoundaryCond::Open` is encoded in new `t_wrap` bits (4, 8, 16), but only the scalar, multi-RHS and CUDA operators read them. Multigrid has its own hop: `hop_contrib` in src/dirac/mg.rs and `mg_build_dc_k` in gpu/dirac_mg.cuh still test only bits 1 and 2. Multigrid built on an open-boundary operator keeps the hops across the open time boundary, so its smoother and coarse operator belong to a different operator."
+        failure_scenario: "`TwoGridMg::setup` on an operator from `new_with_bc(.., BoundaryCond::Open)` on a 6x4x4x4 lattice: the coarse operator no longer equals the projected fine operator, with errors of order 1 instead of 1e-6, and the preconditioner corrects towards the wrong system."
+    source: fixed in 3a9f2d4 and 8adc873
+  - name: sha-7d5d346
+    base: 3f44fe5658c256684159a329243b6e0fa6d8680f
+    head: 7d5d346b93ce86d32a3a2af794d99babf123018f
+    expected_findings:
+      - file: src/dirac/gauge.rs
+        line: 204
+        severity: important
+        summary: "The plaquette check `(calc_plaq - file_plaq).abs() > 1e-10` is false when `file_plaq` is NaN, so a file with a NaN checksum passes as valid. The links are checked with `is_finite`, but the stored plaquette is not."
+        failure_scenario: "A damaged file whose 8-byte plaquette field decodes to NaN is returned as `Ok` by `from_openqcd_file`, although its links were never confirmed against a checksum."
+    source: fixed in 9340273
+  - name: sha-1934757
+    base: 47b112eaa6ef75222a40fd9392717d5ca0825a96
+    head: 1934757c87db4ba91eacc26832f89b3b55f4793f
+    expected_findings:
+      - file: src/complex.rs
+        line: 706
+        severity: important
+        summary: "The final trace goes through `zgemm`, which uses three real products and gets the imaginary part as `p3 - p1 - p2`. An imaginary part that is tiny next to its real part is rounded away in the re+im sums. When the large terms then cancel, the imaginary part of the meson trace is returned as 0 instead of its true value, and nothing reports it."
+        failure_scenario: "n = 2 with diagonal operators [1, 1] and [4, 1], `forward` = diag(2^60 + i, -8 * 2^60) and `reverse` = diag(1, 1): the imaginary part should be -4, but `meson_correlators` returns 0."
+    source: fixed in dcd4b7e
+  - name: sha-0913d04
+    base: a6aa425db76964485a96994c9b2ff3c2ed5002d7
+    head: 0913d04f3482b117dc8e5a327715b006afbc2acd
+    expected_findings:
+      - file: src/dirac/mrhs.rs
+        line: 290
+        severity: important
+        summary: "The safety comment says AVX2+FMA is verified at runtime and the pointers are in bounds, but nothing checks either. The `apply_hop_fused_*` functions are safe and public, `MrhsHalf` has public fields, and no length or CPU feature is tested before the raw-pointer kernels run. Safe code can read or write out of bounds, or hit an illegal instruction on a CPU without AVX2."
+        failure_scenario: "`apply_schur_f32_w8` on a lattice with a half volume of 128, given an input made with `MrhsHalf::zeros(64)`, does not panic and reads past the end of `data`."
+    source: fixed in 7b9650e
+  - name: sha-3f44fe5
+    base: 8f865db78eb9e33900153ba13eae3abe42433ef4
+    head: 3f44fe5658c256684159a329243b6e0fa6d8680f
+    expected_findings:
+      - file: gpu/dirac_mg.cuh
+        line: 100
+        severity: important
+        summary: "The coarse matrix is now loaded into shared `sd` by all 256 threads, but the load sits inside `for (int r = rl; r < R; r += 16)`. When `R` is not a multiple of 16, threads with `rl >= R` skip the loop, or leave it early, and never write their `sd` entries or reach the barrier. The other threads then use uninitialized or stale matrix entries, so the coarse product is wrong."
+        failure_scenario: "With `R` = 8, which the entry points accept (1 to 32), threads with `rl` 8 to 15 load nothing. Rows 8 to 15 of every 16x16 coarse block are then computed from shared memory that was never written."
+    source: fixed in 8adc873
+  - name: sha-aa9cca9
+    base: 3c03909408e5f75f7d8b39b299f90c8c4f54a229
+    head: aa9cca91007ebae33855e023d84644c862a8f4c7
+    expected_findings:
+      - file: gpu/meson_gpu.cu
+        line: 71
+        severity: important
+        summary: "`host_imbal` compares only the largest real and the largest imaginary value of the whole matrix. If one entry has a huge real part and another a huge imaginary part, the maxima look balanced and the three-product path is used, although single entries are very lopsided. Their small component is rounded away, which is the loss this guard is meant to prevent."
+        failure_scenario: "An operator with H[0][0] = 2^60 + i and H[1][0] = i * 2^60 has equal maxima, so `use4m` stays false. The imaginary part 1 of the first entry is lost and the correlator's imaginary part comes back as 0 instead of -1."
+    source: fixed in 0ee3e51
+  - name: sha-a6aa425
+    base: 8b51a2455fb087e166e28e030a4b5825f2efa55a
+    head: a6aa425db76964485a96994c9b2ff3c2ed5002d7
+    expected_findings: []
+  - name: sha-13860d6
+    base: 2d759ace170df42372d721c5460b7ebe030000b7
+    head: 13860d6ff01a5bb3180d8eac72ec36020d83f7ec
+    expected_findings: []
+  - name: sha-fa4f300
+    base: 13860d6ff01a5bb3180d8eac72ec36020d83f7ec
+    head: fa4f300c9a67aad3b3bebe9d90e53b6c5b6a4413
+    expected_findings: []
+  - name: sha-c5d1fc5
+    base: 9bca554ba4ea6ef9625fd9f0bca7d2bfeb8d9529
+    head: c5d1fc56eb59f7bf878cbed2698f7f001e8b75be
+    expected_findings: []
+  - name: sha-2e8c03b
+    base: f9b778d1c1eb4277be0ca6bbcaece962d4ff0e91
+    head: 2e8c03bb2201a3f5fcc78d76141891b86fb6dec3
+    expected_findings: []
+  - name: sha-a018ade
+    base: 3b8697679b3a62492ea658654fc3a8dabfec5c92
+    head: a018adea33ca959a8f7b9ed35da68dd3632a4c92
+    expected_findings: []
+  - name: sha-534cb35
+    base: 948dcdb8e9639be76ab03d887e7c33d4ea5bdac4
+    head: 534cb358771e8ae424fe382b4389e49179ccbd0f
+    expected_findings: []
+
+  - name: sha-b8df798
+    base: 02b8f2c3973adb26d68c8d02db1f74de48271232
+    head: b8df7982fd9b47110a0a24f714dd3a62cd930f0d
+    expected_findings:
+      - file: gpu/dirac_gpu.cu
+        line: 896
+        severity: important
+        summary: "The solver reports success when it has failed. A NaN residual norm fails `rel > tol * 0.4`, so that right-hand side is switched off and adds nothing to `max_rel`, and this line then treats the solve as converged. Running out of `max_iters` or of the 14 restarts also falls through to `return 0`, so the caller cannot tell a failed solve from a good one."
+        failure_scenario: "One of 16 right-hand sides turns NaN. Once the other 15 converge, the loop breaks and dirac_gpu_solve_schur_f64 returns 0, so the caller's `assert_eq!(rc, 0)` passes with NaN in that solution."
+      - file: src/bin/bench_dirac.rs
+        line: 95
+        severity: important
+        summary: "`f64::max` ignores NaN, so a right-hand side whose solution is NaN drops out of `max_true`. The benchmark then prints a good worst residual, with a time and a speed-up, for a solve that failed."
+        failure_scenario: "With one right-hand side and a NaN solution, true_rel_residual returns NaN, `max_true` stays 0.0 and the benchmark prints `res=0.00e0` next to the solve time."
+    source: fixed in 7b9650e
+  - name: sha-4c86b70
+    base: 93402734540bd930bd51e1f51bda364b73af72ca
+    head: 4c86b70c92ce08159545c24aeec1f1d946e952dd
+    expected_findings:
+      - file: src/capi.rs
+        line: 203
+        severity: important
+        summary: "Every Fortran solve now copies the whole n by n factor into a new buffer, on one thread, even when A and B do not overlap. A solve with one right-hand side is itself only O(n^2) work, so the copy costs about as much as the solve and needs a second matrix of memory. Before this change `safe_in` copied A only when it overlapped B. The Cholesky solve at line 278 does the same through `rd_tri`."
+        failure_scenario: "A program factors a 4096 by 4096 matrix once, then calls dgetrs_ for 1,000 right-hand sides one at a time. Each call allocates and copies 128 MB before it solves."
+    source: fixed in a0af634 and d7fa4d4
+  - name: sha-f9b778d
+    base: 534cb358771e8ae424fe382b4389e49179ccbd0f
+    head: f9b778d1c1eb4277be0ca6bbcaece962d4ff0e91
+    expected_findings: []
+  - name: sha-9c34c2a
+    base: 2e8c03bb2201a3f5fcc78d76141891b86fb6dec3
+    head: 9c34c2a81941e18b6a390e86343f7909be4b0b15
+    expected_findings: []

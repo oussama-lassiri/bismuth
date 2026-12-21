@@ -20,26 +20,32 @@ pub(crate) fn trim_local() -> usize {
 /// `Err(j)`: `U[j][j]` is exactly zero (the first such `j`); the factorization still completes.
 /// Panics on `lda < max(1, m)`, `ipiv.len() < min(m, n)`, or `a` shorter than the minimal LAPACK length.
 pub fn getrf_f64(m: usize, n: usize, a: &mut [f64], lda: usize, ipiv: &mut [usize]) -> Result<(), usize> {
+    let _timer = crate::monitor::enter("getrf_f64");
     getrf(O64, m, n, a, lda, ipiv)
 }
 pub fn getrf_f32(m: usize, n: usize, a: &mut [f32], lda: usize, ipiv: &mut [usize]) -> Result<(), usize> {
+    let _timer = crate::monitor::enter("getrf_f32");
     getrf(O32, m, n, a, lda, ipiv)
 }
 /// Solves `op(A) X = B` with the `n x n` factorization from [`getrf_f64`]; `B` is `n x nrhs`, `X` overwrites it.
 /// Checks both leading dimensions, then returns on empty solves. Otherwise requires full factors, pivots and RHS.
 pub fn getrs_f64(trans: Transpose, n: usize, nrhs: usize, a: &[f64], lda: usize, ipiv: &[usize], b: &mut [f64], ldb: usize) {
+    let _timer = crate::monitor::enter("getrs_f64");
     getrs(O64, trans, n, nrhs, a, lda, ipiv, b, ldb)
 }
 pub fn getrs_f32(trans: Transpose, n: usize, nrhs: usize, a: &[f32], lda: usize, ipiv: &[usize], b: &mut [f32], ldb: usize) {
+    let _timer = crate::monitor::enter("getrs_f32");
     getrs(O32, trans, n, nrhs, a, lda, ipiv, b, ldb)
 }
 /// Solves `A X = B` (`A` is `n x n`, `B` is `n x nrhs`): [`getrf_f64`] on `A`, then [`getrs_f64`] into `B`.
 /// On `Err(j)` (`U[j][j]` exactly zero) `A` holds the factorization and `B` is unchanged.
 /// Panics as [`getrf_f64`] and [`getrs_f64`] do, before anything is written.
 pub fn gesv_f64(n: usize, nrhs: usize, a: &mut [f64], lda: usize, ipiv: &mut [usize], b: &mut [f64], ldb: usize) -> Result<(), usize> {
+    let _timer = crate::monitor::enter("gesv_f64");
     gesv(O64, n, nrhs, a, lda, ipiv, b, ldb)
 }
 pub fn gesv_f32(n: usize, nrhs: usize, a: &mut [f32], lda: usize, ipiv: &mut [usize], b: &mut [f32], ldb: usize) -> Result<(), usize> {
+    let _timer = crate::monitor::enter("gesv_f32");
     gesv(O32, n, nrhs, a, lda, ipiv, b, ldb)
 }
 fn chk(f: &str, x: &str, len: usize, ld: usize, rows: usize, cols: usize) {
@@ -191,10 +197,12 @@ fn getrs<T: Copy>(o: Ops<T>, trans: Transpose, n: usize, nrhs: usize, a: &[T], l
 /// `Err(j)`: `U[j][j]` is exactly zero (the first such `j`); `A` is then unchanged.
 /// Panics on `lda < max(1, n)`, `a` shorter than the minimal LAPACK length, `ipiv.len() < n` or `ipiv[i]` outside `i..n`.
 pub fn getri_f64(n: usize, a: &mut [f64], lda: usize, ipiv: &[usize]) -> Result<(), usize> {
+    let _timer = crate::monitor::enter("getri_f64");
     getri(O64, n, a, lda, ipiv)
 }
 /// Single-precision [`getri_f64`].
 pub fn getri_f32(n: usize, a: &mut [f32], lda: usize, ipiv: &[usize]) -> Result<(), usize> {
+    let _timer = crate::monitor::enter("getri_f32");
     getri(O32, n, a, lda, ipiv)
 }
 fn getri<T>(o: Ops<T>, n: usize, a: &mut [T], lda: usize, ipiv: &[usize]) -> Result<(), usize>

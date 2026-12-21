@@ -41,6 +41,11 @@ pub struct MesonTable {
 }
 
 impl MesonTable {
+    /// Dimensions (sinks, sources) and checked column-major values, without a copy.
+    pub fn view(&self) -> (usize, usize, &[[f64; 2]]) {
+        (self.sinks, self.sources, &self.values)
+    }
+
     /// Takes ownership of the full column-major output, without copying it.
     pub fn from_checked(
         id: [u8; 32],

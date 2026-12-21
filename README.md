@@ -6,13 +6,21 @@ Speed depends on the calculation, matrix dimensions, number format and CPU. The 
 
 Documentation, examples and benchmarks are on the [project website](https://oussama-lassiri.github.io/bismuth-site/).
 
+Start with the [plain-English project guide](BISMUTH_GUIDE.md). The [technical manual](BISMUTH_TECHNICAL.md) covers the Rust API, verification, storage and [offline workload analysis](comparisons/workload.py). The [17 December PLEIADES runbook](RUNBOOK-2026-12-17.md) contains the submitted jobs, log commands and acceptance criteria.
+
+**Before benchmarking:** follow the [baseline and production evidence rules](comparisons/BASELINES.md). Verify current sources, tune the strongest compatible rivals, and separately establish what the research group used for that exact workload. The [GPU276 benchmark](comparisons/em1/gpu276/README.md) tunes direct QUDA and Bismuth on a separate gauge before comparing 800-input reports on two held-out fields.
+
+For interruptible GPU distillation, use the [campaign crate and recovery protocol](campaign/README.md). The numerical core builds without the scheduler.
+
 ## Lattice QCD races of 20 December 2026
 
 On one NVIDIA A100 and gauge fields we generated, a research solver in Bismuth finished a checked batch of 800 lattice solves in about a third of the time of the fastest QUDA setting we screened. On one 64-core node, its CPU counterpart took 44% to 51% of openQCD's time for 32 solves with setup. The [results page](https://oussama-lassiri.github.io/bismuth-site/benchmarks/lattice/) shows the figures and what they do not show.
 
-These solvers are research code and are not merged into `main`. The [race record](https://github.com/oussama-lassiri/bismuth/blob/bd82ea10638e0aea798f51fece459a02c70f3372/comparisons/em1/final-20261220/results-final-20261220/RESULTS.md), the [test kits](https://github.com/oussama-lassiri/bismuth/tree/bd82ea10638e0aea798f51fece459a02c70f3372/comparisons/em1/final-20261220) and the [research report](https://github.com/oussama-lassiri/bismuth/blob/bd82ea10638e0aea798f51fece459a02c70f3372/research-report/Bismuth-Research-Report.pdf) are on the [`rsi-final-278`](https://github.com/oussama-lassiri/bismuth/tree/rsi-final-278) branch.
+These standalone race solvers live in [comparisons/em1/final-20261220](comparisons/em1/final-20261220/README.md) and are not merged into the core library. The [race record](comparisons/em1/final-20261220/results-final-20261220/RESULTS.md), the [test kits](comparisons/em1/final-20261220) and the [research report](research-report/Bismuth-Research-Report.pdf) are in this repository.
 
 The [December Knechtli-scale report](KNECHTLI_BENCH.md) records an earlier generated test on one workstation, not a reproduction of the group's run. It predates the races. The [integration audit](comparisons/MAIN_AUDIT.md) of 14 December records which draft changes were verified and the evidence then still needed for the Knechtli comparisons.
+
+Records written before 20 December 2026 cite twelve commit hashes that changed before publication. The [handoff ledger](HANDOFF.md) maps each one to its present hash.
 
 ## Multiply two matrices
 

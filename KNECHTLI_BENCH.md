@@ -1,4 +1,6 @@
-# Bismuth at Em1 scale: one measured run of the Wuppertal charmonium pipeline
+# Bismuth at Em1 scale: generated charmonium workload
+
+Historical proxy, not the group's QCDlib run. See the [workload-specific evidence and comparison rules](comparisons/BASELINES.md) before citing these timings.
 
 Run on 14 December 2026 against Bismuth commit `4c86b70` (library code identical to `astra-interim` HEAD `e7d156f`).
 One machine: Intel Core i9-14900KF (24 cores used), 62 GiB RAM, one NVIDIA RTX 5080 (16 GiB).

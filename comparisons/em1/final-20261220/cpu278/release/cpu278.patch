@@ -1,0 +1,1838 @@
+diff -ruN a/src/dirac/clover.rs b/src/dirac/clover.rs
+--- a/src/dirac/clover.rs	2026-12-17 13:53:07.000000000 +0100
++++ b/src/dirac/clover.rs	2026-12-19 04:25:20.095149559 +0100
+@@ -1,5 +1,6 @@
+ //! Exact openQCD 2.4.3 clover field strength, 72-float chiral 6x6 (+) 6x6 blocks, and 6x6 inverse.
+ 
++use crate::pool;
+ use super::{cadd, cconj, cmul, csub, su3_dag, su3_mul, BoundaryCond, C64, GaugeField, Su3};
+ 
+ /// Compact 72-float Hermitian chiral clover site: two 6x6 Hermitian blocks (spins 0..2 and 2..4).
+@@ -50,19 +51,26 @@
+     f
+ }
+ 
+-/// Pack a 6x6 Hermitian matrix into (d[6], u[15]) and compute its exact 6x6 Hermitian inverse.
+-fn pack_and_inv6(m: &[[C64; 6]; 6]) -> (([f64; 6], [C64; 15]), ([f64; 6], [C64; 15])) {
+-    let pack = |a: &[[C64; 6]; 6]| -> ([f64; 6], [C64; 15]) {
+-        let mut d = [0.0; 6];
+-        let mut u = [[0.0; 2]; 15];
+-        let mut idx = 0;
+-        for r in 0..6 {
+-            d[r] = a[r][r][0];
+-            for c in (r + 1)..6 { u[idx] = a[r][c]; idx += 1; }
+-        }
+-        (d, u)
+-    };
+-    let mut a = *m;
++/// Pack a 6x6 Hermitian matrix into (d[6], u[15]).
++fn pack6(a: &[[C64; 6]; 6]) -> ([f64; 6], [C64; 15]) {
++    let mut d = [0.0; 6];
++    let mut u = [[0.0; 2]; 15];
++    let mut idx = 0;
++    for r in 0..6 {
++        d[r] = a[r][r][0];
++        for c in (r + 1)..6 { u[idx] = a[r][c]; idx += 1; }
++    }
++    (d, u)
++}
++
++/// Exact inverse of a packed 6x6 Hermitian matrix, packed the same way.
++fn inv6(d: &[f64; 6], u: &[C64; 15]) -> ([f64; 6], [C64; 15]) {
++    let mut a = [[[0.0; 2]; 6]; 6];
++    let mut upper = u.iter();
++    for r in 0..6 {
++        a[r][r] = [d[r], 0.0];
++        for c in (r + 1)..6 { a[r][c] = *upper.next().unwrap(); a[c][r] = cconj(a[r][c]); }
++    }
+     let mut inv = [[[0.0; 2]; 6]; 6];
+     for i in 0..6 { inv[i][i] = [1.0, 0.0]; }
+     for col in 0..6 {
+@@ -98,7 +106,7 @@
+             inv_h[c][r] = cconj(inv_h[r][c]);
+         }
+     }
+-    (pack(m), pack(&inv_h))
++    pack6(&inv_h)
+ }
+ 
+ /// Build clover blocks A(x) and A(x)^{-1} for all lattice sites (openQCD 2.4.3 convention).
+@@ -112,13 +120,11 @@
+     let lt = gf.lat.dims[0];
+     let diag0 = 4.0 + m0;
+     let coeff = 0.5 * c_sw;
+-    let (mut cl, mut cl_inv) = (Vec::with_capacity(gf.lat.vol), Vec::with_capacity(gf.lat.vol));
+-    for id in 0..gf.lat.vol {
++    let ident = CloverF64 { d: [[1.0; 6]; 2], u: [[[0.0; 2]; 15]; 2] };
++    let border = |id: usize| bc == BoundaryCond::Open && [0, lt - 1].contains(&gf.lat.t_of(id));
++    let cl = pool::map(gf.lat.vol, |id| {
+         let t = gf.lat.t_of(id);
+-        if bc == BoundaryCond::Open && (t == 0 || t == lt - 1) {
+-            let ident = CloverF64 { d: [[1.0; 6]; 2], u: [[[0.0; 2]; 15]; 2] };
+-            cl.push(ident); cl_inv.push(ident); continue;
+-        }
++        if border(id) { return ident; }
+         let diag_site = diag0 + if bc == BoundaryCond::Open && (t == 1 || t == lt - 2) { c_f - 1.0 } else { 0.0 };
+         let f01 = field_strength(gf, id, 0, 1);
+         let f02 = field_strength(gf, id, 0, 2);
+@@ -126,8 +132,7 @@
+         let f12 = field_strength(gf, id, 1, 2);
+         let f13 = field_strength(gf, id, 1, 3);
+         let f23 = field_strength(gf, id, 2, 3);
+-        let mut dm = [[0.0; 6]; 2]; let mut um = [[[0.0; 2]; 15]; 2];
+-        let mut di = [[0.0; 6]; 2]; let mut ui = [[[0.0; 2]; 15]; 2];
++        let mut m = ident;
+         for h in 0..2 {
+             // h=0 (upper chiral): +i*coeff*(sigma_1(F01-F23) + sigma_2(F02+F13) + sigma_3(F03-F12))
+             // h=1 (lower chiral): -i*coeff*(sigma_1(F01+F23) + sigma_2(F02-F13) + sigma_3(F03+F12))
+@@ -147,11 +152,14 @@
+                 blk[i][j + 3] = cadd(h1, [h2[1], -h2[0]]);       // h1 - i*h2
+                 blk[i + 3][j] = cadd(h1, [-h2[1], h2[0]]);       // h1 + i*h2
+             }}
+-            let ((d0, u0), (d1, u1)) = pack_and_inv6(&blk);
+-            dm[h] = d0; um[h] = u0; di[h] = d1; ui[h] = u1;
++            (m.d[h], m.u[h]) = pack6(&blk);
+         }
+-        cl.push(CloverF64 { d: dm, u: um });
+-        cl_inv.push(CloverF64 { d: di, u: ui });
+-    }
++        m
++    });
++    let cl_inv = pool::map(gf.lat.vol, |id| {
++        if border(id) { return ident; }
++        let [(d0, u0), (d1, u1)] = [0, 1].map(|h| inv6(&cl[id].d[h], &cl[id].u[h]));
++        CloverF64 { d: [d0, d1], u: [u0, u1] }
++    });
+     (cl, cl_inv)
+ }
+diff -ruN a/src/dirac/duet/grid.rs b/src/dirac/duet/grid.rs
+--- a/src/dirac/duet/grid.rs	1970-01-01 01:00:00.000000000 +0100
++++ b/src/dirac/duet/grid.rs	2026-12-19 04:25:20.095149559 +0100
+@@ -0,0 +1,207 @@
++//! Who owns which sites, and where every neighbour lives.
++//!
++//! Each worker owns a fixed box of space for all times. Within a worker, data
++//! is ordered by time slice, then by site of one colour of the checkerboard.
++use super::kernel::LANES;
++use std::alloc::{alloc, dealloc, handle_alloc_error, Layout};
++
++/// Reals per site of a spinor field: 24 components x 8 inputs.
++pub const SITE: usize = 24 * LANES;
++/// Reals per site of the four links leaving it, and of one clover term.
++pub const LINKS: usize = 4 * 18;
++pub const CLOVER: usize = 72;
++const PAGE: usize = 2 << 20;
++
++pub struct Grid {
++    pub t: usize,
++    /// Sites of one colour in one slice of one worker.
++    pub h: usize,
++    pub workers: usize,
++    /// Reals between the starts of two workers' parts of a spinor field.
++    pub part: usize,
++    /// As `part`, for a field of links.
++    link_part: usize,
++    /// `near[q][worker * h + i]`: neighbours of the sites with (x + y + z) % 2 == q.
++    near: [Vec<Near>; 2],
++    /// Workers that share a face with this one.
++    pub peers: Vec<Vec<usize>>,
++    /// `coords[q][worker * h + i]`: x, y, z.
++    coords: [Vec<[u16; 3]>; 2],
++}
++
++/// Offsets in reals, from the first worker's slice, of one site's neighbours in space.
++#[derive(Clone, Copy, Default)]
++pub struct Near {
++    /// Spinors at x+, x-, y+, y-, z+, z-.
++    pub spinor: [u32; 6],
++    /// Links at x-, y-, z- that lead here.
++    pub link: [u32; 3],
++}
++
++/// Split `n` workers over x, y, z with the smallest faces. Boxes need an even z extent.
++fn split(dims: [usize; 4], n: usize) -> Option<[usize; 3]> {
++    let mut best = None;
++    for px in 1..=n {
++        for py in 1..=n / px {
++            let pz = n / (px * py);
++            let p = [px, py, pz];
++            if px * py * pz != n || (0..3).any(|k| dims[k + 1] % p[k] != 0) || (dims[3] / pz) % 2 != 0 {
++                continue;
++            }
++            let s: [usize; 3] = std::array::from_fn(|k| dims[k + 1] / p[k]);
++            // Undivided directions need no exchange between workers.
++            let face = |a: usize, b: usize, k: usize| if p[k] > 1 { a * b } else { 0 };
++            let cost = face(s[1], s[2], 0) + face(s[0], s[2], 1) + face(s[0], s[1], 2);
++            if best.is_none_or(|(c, _)| cost < c) {
++                best = Some((cost, p));
++            }
++        }
++    }
++    best.map(|(_, p)| p)
++}
++
++/// Place neighbouring boxes on neighbouring workers, so cores that share a cache
++/// or a memory region also share faces: take one factor of each direction in turn.
++fn place(p: [usize; 3]) -> Vec<[usize; 3]> {
++    let mut left = p;
++    let mut digits = Vec::new();
++    while left.iter().any(|&n| n > 1) {
++        for k in 0..3 {
++            if left[k] > 1 {
++                let f = (2..=left[k]).find(|f| left[k] % f == 0).unwrap();
++                digits.push((k, f, p[k] / left[k]));
++                left[k] /= f;
++            }
++        }
++    }
++    let count = p[0] * p[1] * p[2];
++    (0..count)
++        .map(|mut i| {
++            let mut at = [0; 3];
++            for &(k, f, scale) in &digits {
++                at[k] += i % f * scale;
++                i /= f;
++            }
++            at
++        })
++        .collect()
++}
++
++impl Grid {
++    pub fn new(dims: [usize; 4], workers: usize) -> Option<Self> {
++        let p = split(dims, workers)?;
++        let s: [usize; 3] = std::array::from_fn(|k| dims[k + 1] / p[k]);
++        let h = s[0] * s[1] * s[2] / 2;
++        let t = dims[0];
++        let pages = |site: usize| (t * h * site * size_of::<f32>()).next_multiple_of(PAGE) / size_of::<f32>();
++        let (part, link_part) = (pages(SITE), pages(LINKS));
++        u32::try_from(workers * part).ok()?;
++        let boxes = place(p);
++        let mut owner = vec![0; workers];
++        for (w, b) in boxes.iter().enumerate() {
++            owner[(b[0] * p[1] + b[1]) * p[2] + b[2]] = w;
++        }
++        let locate = |c: [usize; 3]| {
++            let b: [usize; 3] = std::array::from_fn(|k| c[k] / s[k]);
++            let l: [usize; 3] = std::array::from_fn(|k| c[k] % s[k]);
++            (owner[(b[0] * p[1] + b[1]) * p[2] + b[2]], ((l[0] * s[1] + l[1]) * s[2] + l[2]) / 2)
++        };
++        let mut near = [vec![Near::default(); workers * h], vec![Near::default(); workers * h]];
++        let mut coords = [vec![[0; 3]; workers * h], vec![[0; 3]; workers * h]];
++        let mut peers = vec![Vec::new(); workers];
++        for x in 0..dims[1] {
++            for y in 0..dims[2] {
++                for z in 0..dims[3] {
++                    let c = [x, y, z];
++                    let (w, i) = locate(c);
++                    let q = (x + y + z) % 2;
++                    coords[q][w * h + i] = c.map(|v| v as u16);
++                    for k in 0..3 {
++                        for back in 0..2 {
++                            let n = dims[k + 1];
++                            let mut d = c;
++                            d[k] = (c[k] + [1, n - 1][back]) % n;
++                            let (v, j) = locate(d);
++                            let site = &mut near[q][w * h + i];
++                            site.spinor[2 * k + back] = (v * part + j * SITE) as u32;
++                            if back == 1 {
++                                site.link[k] = (v * link_part + j * LINKS + 18 * (k + 1)) as u32;
++                            }
++                            if v != w && !peers[w].contains(&v) {
++                                peers[w].push(v);
++                            }
++                        }
++                    }
++                }
++            }
++        }
++        Some(Self { t, h, workers, part, link_part, near, peers, coords })
++    }
++
++    pub fn near(&self, w: usize, q: usize) -> &[Near] {
++        &self.near[q][w * self.h..(w + 1) * self.h]
++    }
++
++    /// Lexicographic lattice index of every site of colour `parity` in slice `t` of worker `w`.
++    pub fn sites(&self, dims: [usize; 4], w: usize, parity: usize, t: usize) -> impl Iterator<Item = usize> + '_ {
++        let q = (t + parity) % 2;
++        self.coords[q][w * self.h..(w + 1) * self.h].iter().map(move |c| {
++            let [x, y, z] = c.map(usize::from);
++            ((t * dims[1] + x) * dims[2] + y) * dims[3] + z
++        })
++    }
++}
++
++/// Raw storage for one field. Pages are placed by whoever writes them first.
++pub struct Field<T> {
++    ptr: *mut T,
++    layout: Layout,
++    part: usize,
++    slice: usize,
++}
++
++// SAFETY: plain numbers behind a pointer; the solver's step order keeps accesses disjoint.
++unsafe impl<T: Send> Send for Field<T> {}
++// SAFETY: as above, shared access only hands out raw pointers.
++unsafe impl<T: Sync> Sync for Field<T> {}
++
++impl<T: Copy> Field<T> {
++    /// `site` reals per site, `slots` slices per worker. `shade` shifts the start by a few
++    /// cache lines so that fields used together do not compete for the same cache sets.
++    pub fn new(g: &Grid, site: usize, slots: usize, shade: usize) -> Self {
++        let slice = g.h * site;
++        let part = if site == SITE { g.part } else { g.link_part };
++        assert!(matches!(site, SITE | LINKS) && slots * slice <= part);
++        let shift = shade * 1088;
++        let bytes = g.workers * part * size_of::<T>() + PAGE;
++        let layout = Layout::from_size_align(bytes, PAGE).unwrap();
++        // SAFETY: the size is not zero.
++        let raw = unsafe { alloc(layout) };
++        if raw.is_null() {
++            handle_alloc_error(layout);
++        }
++        extern "C" {
++            fn madvise(addr: *mut u8, len: usize, advice: i32) -> i32;
++        }
++        // Huge pages are a hint; the result does not matter.
++        // SAFETY: the range was just allocated and is page aligned.
++        unsafe { madvise(raw, bytes, 14) };
++        // SAFETY: `shift` is far below the extra page reserved above.
++        Self { ptr: unsafe { raw.add(shift) }.cast(), layout, part, slice }
++    }
++
++    /// First site of `slot` for `worker`.
++    #[inline(always)]
++    pub fn at(&self, worker: usize, slot: usize) -> *mut T {
++        // SAFETY: callers pass worker < workers and slot < slots, which `new` sized for.
++        unsafe { self.ptr.add(worker * self.part + slot * self.slice) }
++    }
++}
++
++impl<T> Drop for Field<T> {
++    fn drop(&mut self) {
++        let raw = (self.ptr as usize & !(PAGE - 1)) as *mut u8;
++        // SAFETY: `ptr` lies within the first page of the allocation made with `layout`.
++        unsafe { dealloc(raw, self.layout) };
++    }
++}
+diff -ruN a/src/dirac/duet/kernel.rs b/src/dirac/duet/kernel.rs
+--- a/src/dirac/duet/kernel.rs	1970-01-01 01:00:00.000000000 +0100
++++ b/src/dirac/duet/kernel.rs	2026-12-19 04:25:20.095149559 +0100
+@@ -0,0 +1,226 @@
++//! AVX2+FMA site kernels for eight inputs side by side.
++//!
++//! A site stores 24 real components (spin, colour, re/im), each with eight
++//! lanes. `f32` lanes fill one register; `f64` kernels handle four lanes per
++//! call, so callers invoke them twice with the pointers shifted by four.
++#![allow(clippy::too_many_arguments, clippy::missing_safety_doc)]
++use core::arch::x86_64::*;
++
++/// Distance between consecutive components of a site, in elements.
++pub const LANES: usize = 8;
++
++macro_rules! kernels {
++    ($module:ident, $hop:ident, $clover:ident, $T:ty, $V:ty, $set1:ident, $load:ident, $store:ident,
++     $add:ident, $sub:ident, $mul:ident, $fmadd:ident, $fnmadd:ident) => {
++        mod $module {
++            use super::*;
++
++            #[inline(always)]
++            unsafe fn at(p: *const $T, spin: usize, colour: usize, im: usize) -> $V {
++                $load(p.add(((spin * 3 + colour) * 2 + im) * LANES))
++            }
++
++            /// Half spinor `psi[H] + phase * psi[Q]`, one colour.
++            #[inline(always)]
++            unsafe fn project<const H: usize, const Q: usize, const M: u8>(p: *const $T, c: usize) -> ($V, $V) {
++                let (hr, hi) = (at(p, H, c, 0), at(p, H, c, 1));
++                let (qr, qi) = (at(p, Q, c, 0), at(p, Q, c, 1));
++                match M {
++                    0 => ($add(hr, qr), $add(hi, qi)),
++                    1 => ($sub(hr, qr), $sub(hi, qi)),
++                    2 => ($sub(hr, qi), $add(hi, qr)),
++                    _ => ($add(hr, qi), $sub(hi, qr)),
++                }
++            }
++
++            /// One half spinor: project, multiply by the link (or its adjoint), add to both spin pairs.
++            #[inline(always)]
++            unsafe fn spin<const H: usize, const Q: usize, const PM: u8, const RM: u8, const BACK: bool, const FIRST: bool>(
++                src: *const $T, u: *const $T, acc: *mut $T,
++            ) {
++                let (hr, hi) = project::<H, Q, PM>(src, 0);
++                let link = |i: usize, j: usize| {
++                    let p = u.add(if BACK { j * 6 + 2 * i } else { i * 6 + 2 * j });
++                    ($set1(*p), $set1(*p.add(1)))
++                };
++                let (mut re, mut im) = ([hr; 3], [hr; 3]);
++                for i in 0..3 {
++                    let (a, b) = link(i, 0);
++                    (re[i], im[i]) = ($mul(a, hr), $mul(a, hi));
++                    (re[i], im[i]) = if BACK {
++                        ($fmadd(b, hi, re[i]), $fnmadd(b, hr, im[i]))
++                    } else {
++                        ($fnmadd(b, hi, re[i]), $fmadd(b, hr, im[i]))
++                    };
++                }
++                for j in 1..3 {
++                    let (hr, hi) = project::<H, Q, PM>(src, j);
++                    for i in 0..3 {
++                        let (a, b) = link(i, j);
++                        (re[i], im[i]) = ($fmadd(a, hr, re[i]), $fmadd(a, hi, im[i]));
++                        (re[i], im[i]) = if BACK {
++                            ($fmadd(b, hi, re[i]), $fnmadd(b, hr, im[i]))
++                        } else {
++                            ($fnmadd(b, hi, re[i]), $fmadd(b, hr, im[i]))
++                        };
++                    }
++                }
++                for c in 0..3 {
++                    let hi_at = acc.add((H * 3 + c) * 2 * LANES);
++                    let lo_at = acc.add((Q * 3 + c) * 2 * LANES);
++                    let (r, i) = (re[c], im[c]);
++                    if FIRST {
++                        let o = $sub(r, r);
++                        $store(hi_at, r);
++                        $store(hi_at.add(LANES), i);
++                        let (lr, li) = match RM {
++                            0 => (r, i),
++                            1 => ($sub(o, r), $sub(o, i)),
++                            2 => ($sub(o, i), r),
++                            _ => (i, $sub(o, r)),
++                        };
++                        $store(lo_at, lr);
++                        $store(lo_at.add(LANES), li);
++                    } else {
++                        $store(hi_at, $add($load(hi_at), r));
++                        $store(hi_at.add(LANES), $add($load(hi_at.add(LANES)), i));
++                        let (lr, li) = ($load(lo_at), $load(lo_at.add(LANES)));
++                        let (lr, li) = match RM {
++                            0 => ($add(lr, r), $add(li, i)),
++                            1 => ($sub(lr, r), $sub(li, i)),
++                            2 => ($sub(lr, i), $add(li, r)),
++                            _ => ($add(lr, i), $sub(li, r)),
++                        };
++                        $store(lo_at, lr);
++                        $store(lo_at.add(LANES), li);
++                    }
++                }
++                // Keep sums in memory between half spinors. Otherwise LLVM carries them in
++                // registers it does not have and stores every sum twice.
++                core::arch::asm!("", options(nostack, preserves_flags));
++            }
++
++            /// `acc = sum of (1 -+ gamma) U psi over eight neighbours`, without the factor -1/2.
++            /// `src` is ordered t+, t-, x+, x-, y+, y-, z+, z-. `u[0]` holds this site's links in
++            /// t, x, y, z (18 reals each); `u[1..]` point at the links arriving from t-, x-, y-, z-.
++            #[inline(never)]
++            #[target_feature(enable = "avx2,fma")]
++            pub unsafe fn $hop(src: &[*const $T; 8], u: &[*const $T; 5], acc: *mut $T) {
++                spin::<0, 2, 0, 0, false, true>(src[0], u[0], acc);
++                spin::<1, 3, 0, 0, false, true>(src[0], u[0], acc);
++                spin::<0, 2, 1, 1, true, false>(src[1], u[1], acc);
++                spin::<1, 3, 1, 1, true, false>(src[1], u[1], acc);
++                spin::<0, 3, 2, 3, false, false>(src[2], u[0].add(18), acc);
++                spin::<1, 2, 2, 3, false, false>(src[2], u[0].add(18), acc);
++                spin::<0, 3, 3, 2, true, false>(src[3], u[2], acc);
++                spin::<1, 2, 3, 2, true, false>(src[3], u[2], acc);
++                spin::<0, 3, 0, 0, false, false>(src[4], u[0].add(36), acc);
++                spin::<1, 2, 1, 1, false, false>(src[4], u[0].add(36), acc);
++                spin::<0, 3, 1, 1, true, false>(src[5], u[3], acc);
++                spin::<1, 2, 0, 0, true, false>(src[5], u[3], acc);
++                spin::<0, 2, 2, 3, false, false>(src[6], u[0].add(54), acc);
++                spin::<1, 3, 3, 2, false, false>(src[6], u[0].add(54), acc);
++                spin::<0, 2, 3, 2, true, false>(src[7], u[4], acc);
++                spin::<1, 3, 2, 3, true, false>(src[7], u[4], acc);
++            }
++
++            /// Entry (R, C) of one Hermitian 6x6 block times one column's input.
++            #[inline(always)]
++            unsafe fn entry<const R: usize, const C: usize>(m: (*const $T, *const $T), v: ($V, $V), s: &mut ($V, $V)) {
++                // The first column starts the sums.
++                let start = |a: $V| ($mul(a, v.0), $mul(a, v.1));
++                let more = |a: $V, s: &($V, $V)| ($fmadd(a, v.0, s.0), $fmadd(a, v.1, s.1));
++                if R == C {
++                    let a = $set1(*m.0.add(C));
++                    *s = if C == 0 { start(a) } else { more(a, s) };
++                    return;
++                }
++                let (lo, hi) = if R < C { (R, C) } else { (C, R) };
++                let k = 2 * (lo * (11 - lo) / 2 + hi - lo - 1);
++                let a = $set1(*m.1.add(k));
++                *s = if C == 0 { start(a) } else { more(a, s) };
++                let b = $set1(*m.1.add(k + 1));
++                *s = if R < C {
++                    ($fnmadd(b, v.1, s.0), $fmadd(b, v.0, s.1))
++                } else {
++                    ($fmadd(b, v.1, s.0), $fnmadd(b, v.0, s.1))
++                };
++            }
++
++            /// `H` only makes every copy of this function unique, so that LLVM inlines all of them.
++            #[inline]
++            #[target_feature(enable = "avx2,fma")]
++            unsafe fn column<const H: usize, const C: usize>(m: (*const $T, *const $T), v: *const $T, s: &mut [($V, $V); 6]) {
++                let v = ($load(v.add(2 * C * LANES)), $load(v.add((2 * C + 1) * LANES)));
++                entry::<0, C>(m, v, &mut s[0]);
++                entry::<1, C>(m, v, &mut s[1]);
++                entry::<2, C>(m, v, &mut s[2]);
++                entry::<3, C>(m, v, &mut s[3]);
++                entry::<4, C>(m, v, &mut s[4]);
++                entry::<5, C>(m, v, &mut s[5]);
++                // Finish this column before loading the next one. Otherwise LLVM loads all entries
++                // first, far more than there are registers.
++                let [a, b, c, d, e, f] = s;
++                core::arch::asm!("/* {} {} {} {} {} {} {} {} {} {} {} {} */",
++                    inout(ymm_reg) a.0, inout(ymm_reg) a.1, inout(ymm_reg) b.0, inout(ymm_reg) b.1,
++                    inout(ymm_reg) c.0, inout(ymm_reg) c.1, inout(ymm_reg) d.0, inout(ymm_reg) d.1,
++                    inout(ymm_reg) e.0, inout(ymm_reg) e.1, inout(ymm_reg) f.0, inout(ymm_reg) f.1,
++                    options(nostack, preserves_flags));
++            }
++
++            /// One chirality. Twelve sums stay in registers while walking the columns.
++            #[inline]
++            #[target_feature(enable = "avx2,fma")]
++            unsafe fn block<const H: usize>(v: *const $T, m: (*const $T, *const $T), y: *const $T, out: *mut $T, w: *const [$T; 2]) {
++                let z = $set1(0.);
++                let mut s = [(z, z); 6];
++                column::<H, 0>(m, v, &mut s);
++                column::<H, 1>(m, v, &mut s);
++                column::<H, 2>(m, v, &mut s);
++                column::<H, 3>(m, v, &mut s);
++                column::<H, 4>(m, v, &mut s);
++                column::<H, 5>(m, v, &mut s);
++                // Finish one row at a time, so that no sum has to leave its register.
++                let (alpha, beta) = (&raw const (*w)[0], &raw const (*w)[1]);
++                macro_rules! put {
++                    ($r:literal) => {
++                        for (im, s) in [s[$r].0, s[$r].1].into_iter().enumerate() {
++                            let k = (2 * $r + im) * LANES;
++                            let s = $mul($set1(*alpha), s);
++                            let s = if y.is_null() { s } else { $fmadd($set1(*beta), $load(y.add(k)), s) };
++                            $store(out.add(k), s);
++                        }
++                    };
++                }
++                put!(0);
++                put!(1);
++                put!(2);
++                put!(3);
++                put!(4);
++                put!(5);
++            }
++
++            /// `out = w[0] * C * v`, plus `w[1] * y` when `y` is not null. `C` is two Hermitian
++            /// 6x6 blocks: twelve diagonal reals, then 2 x 15 upper-triangle complex entries.
++            /// `out` may equal `y` but must not overlap `v`.
++            #[inline(never)]
++            #[target_feature(enable = "avx2,fma")]
++            pub unsafe fn $clover(v: *const $T, m: *const $T, y: *const $T, out: *mut $T, w: *const [$T; 2]) {
++                block::<0>(v, (m, m.add(12)), y, out, w);
++                core::arch::asm!("", options(nostack, preserves_flags));
++                let y = if y.is_null() { y } else { y.add(12 * LANES) };
++                block::<1>(v.add(12 * LANES), (m.add(6), m.add(42)), y, out.add(12 * LANES), w);
++            }
++        }
++        pub use $module::{$hop, $clover};
++    };
++}
++
++kernels!(
++    single, bismuth_ukr_duet_hop_f32, bismuth_ukr_duet_clover_f32, f32, __m256, _mm256_set1_ps, _mm256_loadu_ps,
++    _mm256_storeu_ps, _mm256_add_ps, _mm256_sub_ps, _mm256_mul_ps, _mm256_fmadd_ps, _mm256_fnmadd_ps
++);
++kernels!(
++    double, bismuth_ukr_duet_hop_f64, bismuth_ukr_duet_clover_f64, f64, __m256d, _mm256_set1_pd, _mm256_loadu_pd,
++    _mm256_storeu_pd, _mm256_add_pd, _mm256_sub_pd, _mm256_mul_pd, _mm256_fmadd_pd, _mm256_fnmadd_pd
++);
+diff -ruN a/src/dirac/duet/mod.rs b/src/dirac/duet/mod.rs
+--- a/src/dirac/duet/mod.rs	1970-01-01 01:00:00.000000000 +0100
++++ b/src/dirac/duet/mod.rs	2026-12-19 04:25:20.095149559 +0100
+@@ -0,0 +1,721 @@
++//! Duet for CPUs: eight inputs per solve, pinned workers, several operator
++//! steps per pass through memory.
++//!
++//! Write the even half of the clover system as `x = K x + c`. Duet repeats
++//! `S = c + K (a K S + (1 - a) S)` and then adds `(1 + a K) S` to the answer.
++//! Nothing in that loop needs a sum over the lattice, so each worker follows
++//! its neighbours only, and all four half steps of a pair run as one wave
++//! through time while their data is still in cache. Between corrections the
++//! full equation is recomputed in double precision; only that can end a solve.
++// Each unsafe function here states one contract for its whole body.
++#![allow(unsafe_op_in_unsafe_fn)]
++use super::{check_op_invariants, has_avx2_fma};
++use crate::dirac::op::{DiracOp, Spinor};
++use crate::dirac::su3_unpack12;
++use std::cell::RefCell;
++use std::sync::atomic::{AtomicUsize, Ordering::*};
++use std::sync::Mutex;
++use std::time::Instant;
++
++mod grid;
++mod kernel;
++mod team;
++use grid::{Field, Grid, Near, CLOVER, LINKS, SITE};
++use kernel::*;
++use team::{pause, Counter, Team};
++
++/// Number of inputs solved side by side.
++pub const WIDTH: usize = LANES;
++type Lanes = [f64; WIDTH];
++
++/// How hard to push before checking. All gains are in e-folds of the error.
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub struct Policy {
++    pub a: f32,
++    /// Expected gain per pair of steps, in the first correction and in later ones. The first
++    /// removes the easy part of the error, so later ones are slower.
++    pub rate: [f64; 2],
++    /// Most that one correction can gain in single precision.
++    pub reach: f64,
++    /// Pairs of steps per pass through memory.
++    pub depth: usize,
++}
++
++impl Policy {
++    /// Settings found on separate tuning fields for hopping parameters near
++    /// 0.1205 (charm), 0.1327 (Em1) and 0.1362 (light).
++    pub fn for_mass(m0: f64) -> Self {
++        let (a, rate) = if m0 > -0.05 {
++            (1.7, [1.3, 1.12])
++        } else if m0 > -0.28 {
++            (2.3, [0.33, 0.32])
++        } else {
++            (2.625, [0.165, 0.13])
++        };
++        Self { a, rate, reach: 13.0, depth: 1 }
++    }
++}
++
++#[derive(Default, Debug, Clone)]
++pub struct Report {
++    pub converged: bool,
++    /// Largest `|b - D x| / |b|` over the inputs, in double precision.
++    pub worst: f64,
++    pub corrections: usize,
++    /// Applications of K in single precision.
++    pub steps: usize,
++    pub steps_s: f64,
++    pub defect_s: f64,
++    pub copy_s: f64,
++    /// Pairs of steps and the error after each correction.
++    pub trace: Vec<(usize, f64)>,
++}
++
++/// Coefficients in one precision, by colour (0 even, 1 odd).
++struct Coefficients<T> {
++    links: [Field<T>; 2],
++    /// Inverse clover term; the double precision copy holds the plain one on even sites.
++    clover: [Field<T>; 2],
++}
++
++pub struct Solver<'a> {
++    op: &'a DiracOp,
++    grid: Grid,
++    team: Team,
++    progress: Vec<Counter>,
++    /// Steps every worker has completed so far.
++    clock: usize,
++    policy: Policy,
++    single: Coefficients<f32>,
++    double: Coefficients<f64>,
++    sum: Field<f32>,
++    rhs: Field<f32>,
++    /// Outputs of the wave's inner stages.
++    waves: Vec<Field<f32>>,
++    b: [Field<f64>; 2],
++    /// Even half of the answer. The odd half follows from it.
++    x: Field<f64>,
++    odd: Field<f64>,
++}
++
++/// Slots of a short-lived field: the first two slices stay until the wave closes
++/// around periodic time, the rest share three slots in turn.
++const SLOTS: usize = 5;
++
++/// Where a stage reads or writes: a field over all times, or the output of wave stage `.1`.
++enum Place<'a, T> {
++    Whole(&'a Field<T>),
++    Short(&'a Field<T>, usize),
++}
++impl<T> Clone for Place<'_, T> {
++    fn clone(&self) -> Self {
++        *self
++    }
++}
++impl<T> Copy for Place<'_, T> {}
++
++impl<T: Copy> Place<'_, T> {
++    /// Slice `u` of `worker`, counting from the start of the wave in a lattice of `t` slices.
++    #[inline(always)]
++    fn at(self, worker: usize, u: usize, t: usize) -> *mut T {
++        match self {
++            Place::Whole(f) => f.at(worker, wrap(u, t)),
++            Place::Short(f, first) => {
++                let j = wrap(u - first, t);
++                f.at(worker, if j < 2 { j } else { 2 + (j - 2) % 3 })
++            }
++        }
++    }
++}
++
++#[inline(always)]
++fn wrap(u: usize, t: usize) -> usize {
++    if u >= t {
++        u - t
++    } else {
++        u
++    }
++}
++
++/// `out = w[0] * C * hop(src) + w[1] * extra` on one colour.
++#[derive(Clone, Copy)]
++struct Stage<'a> {
++    parity: usize,
++    src: Place<'a, f32>,
++    extra: Option<Place<'a, f32>>,
++    w: [f32; 2],
++    out: Place<'a, f32>,
++}
++
++#[repr(align(64))]
++struct Scratch<T>([T; SITE]);
++
++/// Everything a neighbour sum needs on one slice.
++struct Around<'a, T> {
++    near: &'a [Near],
++    ahead: *const T,
++    behind: *const T,
++    here: *const T,
++    links: *const T,
++    links_behind: *const T,
++    links_here: *const T,
++}
++
++impl<T> Around<'_, T> {
++    /// Pointers to the neighbours of site `i` and to the links that lead there.
++    ///
++    /// # Safety
++    /// `i` is a site of this slice.
++    #[inline(always)]
++    unsafe fn site(&self, i: usize) -> ([*const T; 8], [*const T; 5]) {
++        let n = self.near.get_unchecked(i);
++        let s = |k: usize| self.here.add(n.spinor[k] as usize);
++        let l = |k: usize| self.links_here.add(n.link[k] as usize);
++        (
++            [self.ahead.add(i * SITE), self.behind.add(i * SITE), s(0), s(1), s(2), s(3), s(4), s(5)],
++            [self.links.add(i * LINKS), self.links_behind.add(i * LINKS), l(0), l(1), l(2)],
++        )
++    }
++}
++
++impl<'a> Solver<'a> {
++    /// `None` without AVX2 and FMA, or if the lattice cannot be split over the workers.
++    pub fn new(op: &'a DiracOp, cpus: &[usize], policy: Policy) -> Option<Self> {
++        check_op_invariants(op);
++        let policy = Policy { depth: policy.depth.max(1), ..policy };
++        if !has_avx2_fma() || cpus.is_empty() || op.lat.dims[0] < 4 * policy.depth + 4 {
++            return None;
++        }
++        let grid = Grid::new(op.lat.dims, cpus.len())?;
++        let g = &grid;
++        let shade = std::cell::Cell::new(0);
++        let next = || shade.replace(shade.get() + 1);
++        let spinor = |slots: usize| Field::new(g, SITE, slots, next());
++        let exact = |slots: usize| Field::new(g, SITE, slots, next());
++        let this = Self {
++            single: Coefficients {
++                links: [0, 1].map(|_| Field::new(g, LINKS, g.t, next())),
++                clover: [0, 1].map(|_| Field::new(g, CLOVER, g.t, next())),
++            },
++            double: Coefficients {
++                links: [0, 1].map(|_| Field::new(g, LINKS, g.t, next())),
++                clover: [0, 1].map(|_| Field::new(g, CLOVER, g.t, next())),
++            },
++            sum: spinor(g.t),
++            rhs: spinor(g.t),
++            waves: (0..4 * policy.depth - 1).map(|_| spinor(SLOTS)).collect(),
++            b: [exact(g.t), exact(g.t)],
++            x: exact(g.t),
++            odd: exact(SLOTS),
++            team: Team::new(cpus),
++            progress: cpus.iter().map(|_| Counter::default()).collect(),
++            clock: 0,
++            op,
++            policy,
++            grid,
++        };
++        this.load();
++        Some(this)
++    }
++
++    pub fn policy(&self) -> Policy {
++        self.policy
++    }
++
++    /// Copy coefficients next to the worker that uses them, in the order it uses them,
++    /// and let every worker touch the rest of its storage first.
++    fn load(&self) {
++        let (g, op) = (&self.grid, self.op);
++        let lat = &op.lat;
++        self.team.run(|me| {
++            for parity in 0..2 {
++                for t in 0..g.t {
++                    for (i, lex) in g.sites(lat.dims, me, parity, t).enumerate() {
++                        let id = lat.eo_of_lex[lex];
++                        let mut links = [0.0f64; LINKS];
++                        for (mu, out) in links.chunks_exact_mut(18).enumerate() {
++                            let sign = link_sign(op, id, mu);
++                            let u = su3_unpack12(&op.links12_f64[id * 4 + mu]);
++                            for (v, u) in out.iter_mut().zip(u.as_flattened().as_flattened()) {
++                                *v = sign * u;
++                            }
++                        }
++                        let flat = |m: &crate::dirac::clover::CloverF64| {
++                            let mut out = [0.0f64; CLOVER];
++                            out[..12].copy_from_slice(m.d.as_flattened());
++                            out[12..].copy_from_slice(m.u.as_flattened().as_flattened());
++                            out
++                        };
++                        let inverse = flat(&op.clover_inv_f64[id]);
++                        let exact = if parity == 0 { flat(&op.clover_f64[id]) } else { inverse };
++                        let put = |f: &[Field<f64>; 2], v: &[f64]| {
++                            // SAFETY: slot t and site i lie inside this worker's part.
++                            unsafe { f[parity].at(me, t).add(i * v.len()).copy_from_nonoverlapping(v.as_ptr(), v.len()) }
++                        };
++                        put(&self.double.links, &links);
++                        put(&self.double.clover, &exact);
++                        let put = |f: &[Field<f32>; 2], v: &[f64]| {
++                            for (k, &v) in v.iter().enumerate() {
++                                // SAFETY: as above.
++                                unsafe { f[parity].at(me, t).add(i * LINKS + k).write(v as f32) }
++                            }
++                        };
++                        put(&self.single.links, &links);
++                        put(&self.single.clover, &inverse);
++                    }
++                }
++            }
++            let len = g.h * SITE;
++            // SAFETY: every slot below was sized by `new` and belongs to this worker.
++            unsafe {
++                for t in 0..g.t {
++                    self.sum.at(me, t).write_bytes(0, len);
++                    self.rhs.at(me, t).write_bytes(0, len);
++                    for f in [&self.b[0], &self.b[1], &self.x] {
++                        f.at(me, t).write_bytes(0, len);
++                    }
++                }
++                for f in &self.waves {
++                    f.at(me, 0).write_bytes(0, SLOTS * len);
++                }
++                self.odd.at(me, 0).write_bytes(0, SLOTS * len);
++            }
++        });
++    }
++
++    #[inline(always)]
++    fn around<T: Copy>(&self, me: usize, u: usize, parity: usize, src: Place<T>, links: &[Field<T>; 2]) -> Around<'_, T> {
++        let g = &self.grid;
++        let t = wrap(u, g.t);
++        let before = if t == 0 { g.t - 1 } else { t - 1 };
++        Around {
++            near: g.near(me, (t + parity) % 2),
++            ahead: src.at(me, u + 1, g.t),
++            behind: src.at(me, if u == 0 { g.t - 1 } else { u - 1 }, g.t),
++            here: src.at(0, u, g.t),
++            links: links[parity].at(me, t),
++            links_behind: links[1 - parity].at(me, before),
++            links_here: links[1 - parity].at(0, t),
++        }
++    }
++
++    /// One slice of one stage. `u` counts slices from the start of the wave.
++    ///
++    /// # Safety
++    /// The caller is worker `me`, and the wave order has made every source slice ready.
++    #[inline(always)]
++    unsafe fn slice(&self, me: usize, s: &Stage, u: usize, acc: &mut Scratch<f32>) {
++        let t = self.grid.t;
++        let around = self.around(me, u, s.parity, s.src, &self.single.links);
++        let clover = self.single.clover[s.parity].at(me, wrap(u, t));
++        let extra = s.extra.map_or(std::ptr::null_mut(), |p| p.at(me, u, t));
++        let out = s.out.at(me, u, t);
++        // The hop kernel leaves out the factor -1/2.
++        let w = [-0.5 * s.w[0], s.w[1]];
++        for i in 0..self.grid.h {
++            let (src, links) = around.site(i);
++            bismuth_ukr_duet_hop_f32(&src, &links, acc.0.as_mut_ptr());
++            let y = if extra.is_null() { extra } else { extra.add(i * SITE) };
++            bismuth_ukr_duet_clover_f32(acc.0.as_ptr(), clover.add(i * CLOVER), y, out.add(i * SITE), &w);
++        }
++    }
++
++    /// Run a chain of stages as one wave: in step `w`, stage `s` works on slice `w - s`.
++    /// Every stage needs its predecessor one slice ahead (own sites, same step) and
++    /// level with it (neighbours' faces, previous step). Returns the new clock.
++    fn wave(&self, me: usize, start: usize, count: usize, mut stage: impl FnMut(usize, usize)) -> usize {
++        let t = self.grid.t;
++        let steps = t + 2 * (count - 1);
++        for w in 0..steps {
++            for &p in &self.grid.peers[me] {
++                let mut spins = 0;
++                while self.progress[p].0.load(Acquire) < start + w {
++                    pause(&mut spins);
++                    assert!(spins % 1024 != 0 || !self.team.failed(), "another solver thread panicked");
++                }
++            }
++            for s in (w + 1).saturating_sub(t).div_ceil(2)..count.min(w / 2 + 1) {
++                stage(s, w - s);
++            }
++            self.progress[me].0.store(start + w + 1, Release);
++        }
++        start + steps
++    }
++
++    /// `pairs` Duet pairs on `sum`, with `rhs` as the constant term.
++    fn advance(&mut self, pairs: usize) {
++        let Policy { a, depth, .. } = self.policy;
++        let chain = |pairs: usize| -> Vec<Stage> {
++            let mut list = Vec::new();
++            let mut sum = Place::Whole(&self.sum);
++            for p in 0..pairs {
++                let k = 4 * p;
++                let short = |s: usize| Place::Short(&self.waves[s], s);
++                let end = if p + 1 == pairs { Place::Whole(&self.sum) } else { short(k + 3) };
++                let rhs = Some(Place::Whole(&self.rhs));
++                list.push(Stage { parity: 1, src: sum, extra: None, w: [1.0, 0.0], out: short(k) });
++                list.push(Stage { parity: 0, src: short(k), extra: Some(sum), w: [a, 1.0 - a], out: short(k + 1) });
++                list.push(Stage { parity: 1, src: short(k + 1), extra: None, w: [1.0, 0.0], out: short(k + 2) });
++                list.push(Stage { parity: 0, src: short(k + 2), extra: rhs, w: [1.0, 1.0], out: end });
++                sum = end;
++            }
++            list
++        };
++        let (full, rest) = (chain(depth), chain(pairs % depth));
++        let (start, end) = (self.clock, AtomicUsize::new(0));
++        self.team.run(|me| {
++            let mut now = start;
++            let mut acc = Scratch([0.0f32; SITE]);
++            let lists = std::iter::repeat_n(&full, pairs / depth).chain((!rest.is_empty()).then_some(&rest));
++            for list in lists {
++                // SAFETY: `wave` keeps producers ahead of consumers; see its comment.
++                now = self.wave(me, now, list.len(), |s, u| unsafe { self.slice(me, &list[s], u, &mut acc) });
++            }
++            if me == 0 {
++                end.store(now, Relaxed);
++            }
++        });
++        self.clock = end.into_inner();
++    }
++
++    /// Read the inputs, times `scale`, and take their error at `x = 0`.
++    /// Returns squared errors, squared norms and the largest entries.
++    fn begin(&mut self, b: &[Vec<Spinor>], scale: &Lanes) -> [Lanes; 3] {
++        let parts: Vec<_> = self.progress.iter().map(|_| Mutex::new([[0.0; WIDTH]; 3])).collect();
++        let (start, end) = (self.clock, AtomicUsize::new(0));
++        let t = self.grid.t;
++        self.team.run(|me| {
++            let mut out = [[0.0; WIDTH]; 3];
++            let mut acc = Scratch([0.0f64; SITE]);
++            let odd = Place::Short(&self.odd, 1);
++            // SAFETY: as in `advance`.
++            let now = self.wave(me, start, 3, |s, u| unsafe {
++                match s {
++                    0 => self.copy_in(me, wrap(u, t), b, scale, &mut out),
++                    1 => self.odd_answer(me, u, true, odd, &mut acc),
++                    _ => self.error(me, u, true, odd, &mut acc, &mut out[0]),
++                }
++            });
++            *parts[me].lock().unwrap() = out;
++            if me == 0 {
++                end.store(now, Relaxed);
++            }
++        });
++        self.clock = end.into_inner();
++        let mut all = [[0.0; WIDTH]; 3];
++        for p in parts {
++            let p = p.into_inner().unwrap();
++            for l in 0..WIDTH {
++                all[0][l] += p[0][l];
++                all[1][l] += p[1][l];
++                all[2][l] = p[2][l].max(all[2][l]);
++            }
++        }
++        all
++    }
++
++    /// Add `(1 + a K) sum` to the answer (or start the answer with it), then recompute the
++    /// full equation in double precision. Leaves the next right-hand side in `rhs` and
++    /// `sum`. Returns the squared error per input.
++    fn correct(&mut self, fresh: bool) -> Lanes {
++        let a = self.policy.a;
++        let parts: Vec<_> = self.progress.iter().map(|_| Mutex::new([0.0; WIDTH])).collect();
++        let (start, end) = (self.clock, AtomicUsize::new(0));
++        let g = &self.grid;
++        let sum = Place::Whole(&self.sum);
++        let (one, two) = (Place::Short(&self.waves[0], 0), Place::Short(&self.waves[1], 1));
++        let one = Stage { parity: 1, src: sum, extra: None, w: [1.0, 0.0], out: one };
++        let two = Stage { parity: 0, src: one.out, extra: Some(sum), w: [a, 1.0], out: two };
++        self.team.run(|me| {
++            let mut total = [0.0; WIDTH];
++            let mut single = Scratch([0.0f32; SITE]);
++            let mut double = Scratch([0.0f64; SITE]);
++            let odd = Place::Short(&self.odd, 2);
++            // SAFETY: as in `advance`; `x`, `sum` and `rhs` are written behind their last reader.
++            let now = self.wave(me, start, 4, |s, u| unsafe {
++                match s {
++                    0 => self.slice(me, &one, u, &mut single),
++                    1 => {
++                        self.slice(me, &two, u, &mut single);
++                        add(two.out.at(me, u, g.t), self.x.at(me, wrap(u, g.t)), g.h * SITE, fresh);
++                    }
++                    2 => self.odd_answer(me, u, false, odd, &mut double),
++                    _ => self.error(me, u, false, odd, &mut double, &mut total),
++                }
++            });
++            *parts[me].lock().unwrap() = total;
++            if me == 0 {
++                end.store(now, Relaxed);
++            }
++        });
++        self.clock = end.into_inner();
++        let mut all = [0.0; WIDTH];
++        for p in parts {
++            for (a, p) in all.iter_mut().zip(p.into_inner().unwrap()) {
++                *a += p;
++            }
++        }
++        all
++    }
++
++    /// # Safety
++    /// The caller is worker `me` and nobody reads slice `t` of `b` yet.
++    unsafe fn copy_in(&self, me: usize, t: usize, b: &[Vec<Spinor>], scale: &Lanes, out: &mut [Lanes; 3]) {
++        let lat = &self.op.lat;
++        let mut site = Scratch([0.0f64; SITE]);
++        for parity in 0..2 {
++            let to = self.b[parity].at(me, t);
++            for (i, lex) in self.grid.sites(lat.dims, me, parity, t).enumerate() {
++                let id = lat.eo_of_lex[lex];
++                for (l, b) in b.iter().enumerate() {
++                    for (k, v) in b[id].as_flattened().as_flattened().iter().enumerate() {
++                        site.0[k * WIDTH + l] = *v;
++                    }
++                }
++                square_and_scale(&mut site.0, scale, out);
++                to.add(i * SITE).copy_from_nonoverlapping(site.0.as_ptr(), SITE);
++            }
++        }
++    }
++
++    /// `x_o = A_oo^-1 (b_o - D_oe x_e)` on one slice; `zero` means `x_e = 0`.
++    ///
++    /// # Safety
++    /// As for [`Solver::slice`].
++    unsafe fn odd_answer(&self, me: usize, u: usize, zero: bool, out: Place<f64>, acc: &mut Scratch<f64>) {
++        let t = wrap(u, self.grid.t);
++        let around = self.around(me, u, 1, Place::Whole(&self.x), &self.double.links);
++        let (clover, b, out) = (self.double.clover[1].at(me, t), self.b[1].at(me, t), out.at(me, u, self.grid.t));
++        for i in 0..self.grid.h {
++            let (b, m, out) = (b.add(i * SITE).cast_const(), clover.add(i * CLOVER), out.add(i * SITE));
++            let v = if zero {
++                b
++            } else {
++                self.remainder(&around, i, b, acc);
++                acc.0.as_ptr()
++            };
++            both(v, m, std::ptr::null(), out, &[1.0, 0.0]);
++        }
++    }
++
++    /// `r = b_e - D_eo x_o - A_ee x_e` on one slice; stores `A_ee^-1 r` for the next correction.
++    ///
++    /// # Safety
++    /// As for [`Solver::slice`].
++    unsafe fn error(&self, me: usize, u: usize, zero: bool, odd: Place<f64>, acc: &mut Scratch<f64>, total: &mut Lanes) {
++        let t = wrap(u, self.grid.t);
++        let around = self.around(me, u, 0, odd, &self.double.links);
++        let (clover, b, x) = (self.double.clover[0].at(me, t), self.b[0].at(me, t), self.x.at(me, t));
++        let inverse = self.single.clover[0].at(me, t);
++        let (rhs, sum) = (self.rhs.at(me, t), self.sum.at(me, t));
++        let mut r = Scratch([0.0f64; SITE]);
++        let mut small = Scratch([0.0f32; SITE]);
++        for i in 0..self.grid.h {
++            let k = i * SITE;
++            self.remainder(&around, i, b.add(k), acc);
++            let r = if zero {
++                &acc.0
++            } else {
++                both(x.add(k), clover.add(i * CLOVER), acc.0.as_ptr(), r.0.as_mut_ptr(), &[-1.0, 1.0]);
++                &r.0
++            };
++            shrink(r, &mut small.0, total);
++            bismuth_ukr_duet_clover_f32(small.0.as_ptr(), inverse.add(i * CLOVER), std::ptr::null(), rhs.add(k), &[1.0, 0.0]);
++            sum.add(k).copy_from_nonoverlapping(rhs.add(k), SITE);
++        }
++    }
++
++    /// `acc = b - D src` at site `i`, without the clover term.
++    #[inline(always)]
++    unsafe fn remainder(&self, around: &Around<f64>, i: usize, b: *const f64, acc: &mut Scratch<f64>) {
++        let (mut src, links) = around.site(i);
++        bismuth_ukr_duet_hop_f64(&src, &links, acc.0.as_mut_ptr());
++        for s in &mut src {
++            *s = s.add(4);
++        }
++        bismuth_ukr_duet_hop_f64(&src, &links, acc.0.as_mut_ptr().add(4));
++        add_half(b, &mut acc.0);
++    }
++
++    /// Write out both halves of the answer, divided by `scale`.
++    fn copy_out(&self, count: usize, scale: &Lanes) -> Vec<Vec<Spinor>> {
++        let (g, lat) = (&self.grid, &self.op.lat);
++        let mut out: Vec<Vec<Spinor>> = (0..count).map(|_| Vec::with_capacity(lat.vol)).collect();
++        struct Target(*mut f64);
++        // SAFETY: workers write disjoint sites.
++        unsafe impl Sync for Target {}
++        let targets: Vec<_> = out.iter_mut().map(|v| Target(v.as_mut_ptr().cast())).collect();
++        let targets = &targets;
++        self.team.run(|me| {
++            let acc = RefCell::new(Scratch([0.0f64; SITE]));
++            for t in 0..g.t {
++                // The wave is over: the first inner slot serves as a buffer for one slice.
++                let odd = Place::Short(&self.odd, t);
++                // SAFETY: `x` is complete, and each worker writes its own slot and sites.
++                unsafe {
++                    self.odd_answer(me, t, false, odd, &mut acc.borrow_mut());
++                    for (parity, from) in [(0, self.x.at(me, t)), (1, odd.at(me, t, g.t))] {
++                        for (i, lex) in g.sites(lat.dims, me, parity, t).enumerate() {
++                            let id = lat.eo_of_lex[lex];
++                            for (l, target) in targets.iter().enumerate() {
++                                for k in 0..24 {
++                                    let v = *from.add(i * SITE + k * WIDTH + l);
++                                    target.0.add(24 * id + k).write(v / scale[l]);
++                                }
++                            }
++                        }
++                    }
++                }
++            }
++        });
++        for v in &mut out {
++            // SAFETY: the loop above wrote every site exactly once.
++            unsafe { v.set_len(lat.vol) };
++        }
++        out
++    }
++
++    /// Solve up to eight inputs. Answers are returned only if the full equation holds to
++    /// `tol` in double precision for every input; check `converged`.
++    pub fn solve(&mut self, b: &[Vec<Spinor>], tol: f64) -> (Vec<Vec<Spinor>>, Report) {
++        let mut info = Report { worst: f64::INFINITY, ..Report::default() };
++        let vol = self.op.lat.vol;
++        if self.team.failed() || b.is_empty() || b.len() > WIDTH || !(tol > 0.0) || b.iter().any(|v| v.len() != vol) {
++            return (Vec::new(), info);
++        }
++        let clock = Instant::now();
++        let mut scale = [1.0; WIDTH];
++        let [mut r, mut size, peak] = self.begin(b, &scale);
++        if peak.iter().chain(&size).any(|v| v.is_nan()) || peak.contains(&f64::INFINITY) {
++            return (Vec::new(), info);
++        }
++        // Keep single precision away from its limits. Powers of two keep this exact.
++        if peak.iter().any(|&p| p != 0.0 && !(1e-12..=1e12).contains(&p)) {
++            for (s, &p) in scale.iter_mut().zip(&peak) {
++                if p > 0.0 {
++                    *s = 2f64.powi(-(p.log2().floor() as i32).clamp(-1000, 1000));
++                }
++            }
++            [r, size, _] = self.begin(b, &scale);
++        }
++        info.defect_s += clock.elapsed().as_secs_f64();
++        let relative = |r: Lanes| {
++            let each = r.iter().zip(&size).map(|(r, b)| if *b > 0.0 { (r / b).sqrt() } else { r.sqrt() });
++            each.fold(0.0, |m: f64, v| if m.is_nan() || v.is_nan() { f64::NAN } else { m.max(v) })
++        };
++        let mut error = relative(r);
++        // Aim below the limit: the last correction must not miss it by a hair.
++        let goal = 0.9 * tol;
++        let mut rate = self.policy.rate[0];
++        while error > tol && info.corrections < 40 {
++            // Split what is left evenly over as few corrections as single precision allows.
++            let left = (error / goal).ln();
++            let gain = left / (left / self.policy.reach).ceil();
++            let pairs = ((gain / rate).ceil() as usize).clamp(1, 1000);
++            let clock = Instant::now();
++            self.advance(pairs);
++            info.steps_s += clock.elapsed().as_secs_f64();
++            let clock = Instant::now();
++            let now = relative(self.correct(info.corrections == 0));
++            info.defect_s += clock.elapsed().as_secs_f64();
++            info.corrections += 1;
++            info.steps += 2 * pairs + 1;
++            info.trace.push((pairs, now));
++            if !(now < error) {
++                error = now;
++                break;
++            }
++            // Trust what later corrections gain more than the policy, if they gain less.
++            rate = self.policy.rate[1];
++            if info.corrections > 1 {
++                rate = rate.min(0.8 * (error / now).ln() / pairs as f64);
++            }
++            error = now;
++        }
++        info.worst = error;
++        info.converged = error <= tol;
++        if !info.converged {
++            return (Vec::new(), info);
++        }
++        let clock = Instant::now();
++        if info.corrections == 0 {
++            // SAFETY: each worker clears its own part.
++            self.team.run(|me| (0..self.grid.t).for_each(|t| unsafe { self.x.at(me, t).write_bytes(0, self.grid.h * SITE) }));
++        }
++        let x = self.copy_out(b.len(), &scale);
++        info.copy_s += clock.elapsed().as_secs_f64();
++        (x, info)
++    }
++}
++
++/// Sign of the link leaving site `id` in direction `mu`: -1 across the time border of an
++/// antiperiodic lattice, 0 where an open border cuts it.
++fn link_sign(op: &DiracOp, id: usize, mu: usize) -> f64 {
++    // Bits as documented at `DiracOp::t_wrap`; 4 and 8 occur with open borders only.
++    let here = op.t_wrap[id];
++    let to = op.lat.fwd[id][mu] + if id < op.lat.half { op.lat.half } else { 0 };
++    let cut = here & 4 != 0 || op.t_wrap[to] & 4 != 0 || (mu == 0 && here & 8 != 0);
++    if cut {
++        0.0
++    } else if mu == 0 && here & 1 != 0 {
++        -1.0
++    } else {
++        1.0
++    }
++}
++
++/// The double precision clover kernel on all eight lanes.
++#[inline(always)]
++unsafe fn both(v: *const f64, m: *const f64, y: *const f64, out: *mut f64, w: &[f64; 2]) {
++    bismuth_ukr_duet_clover_f64(v, m, y, out, w);
++    let y = if y.is_null() { y } else { y.add(4) };
++    bismuth_ukr_duet_clover_f64(v.add(4), m, y, out.add(4), w);
++}
++
++/// `acc = b + acc / 2`
++#[target_feature(enable = "avx2,fma")]
++unsafe fn add_half(b: *const f64, acc: &mut [f64; SITE]) {
++    for (k, a) in acc.iter_mut().enumerate() {
++        *a = 0.5f64.mul_add(*a, *b.add(k));
++    }
++}
++
++/// Round to single precision and add up squares per lane.
++#[target_feature(enable = "avx2,fma")]
++unsafe fn shrink(r: &[f64; SITE], out: &mut [f32; SITE], total: &mut Lanes) {
++    for (row, out) in r.chunks_exact(WIDTH).zip(out.chunks_exact_mut(WIDTH)) {
++        for l in 0..WIDTH {
++            out[l] = row[l] as f32;
++            total[l] += row[l] * row[l];
++        }
++    }
++}
++
++/// Note squares and the largest entry per lane, after scaling. NaN survives in the squares.
++#[target_feature(enable = "avx2,fma")]
++unsafe fn square_and_scale(site: &mut [f64; SITE], scale: &Lanes, out: &mut [Lanes; 3]) {
++    for row in site.chunks_exact_mut(WIDTH) {
++        for l in 0..WIDTH {
++            row[l] *= scale[l];
++            out[1][l] += row[l] * row[l];
++            out[2][l] = if row[l].abs() > out[2][l] { row[l].abs() } else { out[2][l] };
++        }
++    }
++}
++
++/// `x = z` or `x += z`
++#[target_feature(enable = "avx2,fma")]
++unsafe fn add(z: *const f32, x: *mut f64, n: usize, fresh: bool) {
++    if fresh {
++        for k in 0..n {
++            *x.add(k) = *z.add(k) as f64;
++        }
++    } else {
++        for k in 0..n {
++            *x.add(k) += *z.add(k) as f64;
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests;
+diff -ruN a/src/dirac/duet/team.rs b/src/dirac/duet/team.rs
+--- a/src/dirac/duet/team.rs	1970-01-01 01:00:00.000000000 +0100
++++ b/src/dirac/duet/team.rs	2026-12-19 04:25:20.095149559 +0100
+@@ -0,0 +1,159 @@
++//! A fixed team of pinned threads. Worker `i` always runs on the same core, so
++//! whatever it writes first stays in that core's memory region.
++use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering::*};
++use std::sync::Arc;
++use std::thread::JoinHandle;
++
++type Job<'a> = dyn Fn(usize) + Sync + 'a;
++
++#[repr(align(128))]
++#[derive(Default)]
++pub struct Counter(pub AtomicUsize);
++
++struct Shared {
++    epoch: AtomicU64,
++    /// Points at the caller's `&Job` while a job runs.
++    job: AtomicPtr<()>,
++    done: Counter,
++    failed: AtomicBool,
++    stop: AtomicBool,
++}
++
++pub struct Team {
++    shared: Arc<Shared>,
++    workers: Vec<JoinHandle<()>>,
++    first: usize,
++}
++
++type Mask = [u64; 16];
++extern "C" {
++    fn sched_getaffinity(pid: i32, size: usize, mask: *mut u64) -> i32;
++    fn sched_setaffinity(pid: i32, size: usize, mask: *const u64) -> i32;
++}
++
++fn affinity() -> Mask {
++    let mut mask = [0; 16];
++    // SAFETY: the buffer has the stated size; pid 0 is the calling thread.
++    let rc = unsafe { sched_getaffinity(0, size_of::<Mask>(), mask.as_mut_ptr()) };
++    if rc < 0 {
++        mask = [0; 16];
++    }
++    mask
++}
++
++fn restrict(mask: &Mask) {
++    if mask.iter().any(|&w| w != 0) {
++        // Placement is a speed matter only, so a refusal is not an error.
++        // SAFETY: the buffer has the stated size; pid 0 is the calling thread.
++        unsafe { sched_setaffinity(0, size_of::<Mask>(), mask.as_ptr()) };
++    }
++}
++
++fn only(cpu: usize) -> Mask {
++    let mut mask = [0; 16];
++    mask[cpu / 64] = 1 << (cpu % 64);
++    mask
++}
++
++impl Team {
++    /// One thread per listed CPU. The caller is worker 0 and is pinned only during [`Team::run`].
++    pub fn new(cpus: &[usize]) -> Self {
++        let shared = Arc::new(Shared {
++            epoch: AtomicU64::new(0),
++            job: AtomicPtr::new(std::ptr::null_mut()),
++            done: Counter::default(),
++            failed: AtomicBool::new(false),
++            stop: AtomicBool::new(false),
++        });
++        let workers = cpus.iter().enumerate().skip(1);
++        let workers = workers.map(|(i, &cpu)| {
++            let shared = shared.clone();
++            let body = move || {
++                restrict(&only(cpu));
++                work(&shared, i);
++            };
++            std::thread::Builder::new().name(format!("duet-{i}")).spawn(body).expect("cannot start a worker")
++        });
++        let workers = workers.collect();
++        Self { shared, workers, first: cpus[0] }
++    }
++
++    /// Run `f(i)` once on every worker and wait for all of them.
++    pub fn run(&self, f: impl Fn(usize) + Sync) {
++        let job: &Job<'_> = &f;
++        let s = &*self.shared;
++        s.job.store((&raw const job).cast_mut().cast(), Relaxed);
++        s.done.0.store(0, Relaxed);
++        s.epoch.fetch_add(1, Release);
++        for w in &self.workers {
++            w.thread().unpark();
++        }
++        let home = affinity();
++        restrict(&only(self.first));
++        let mine = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(0)));
++        if mine.is_err() {
++            s.failed.store(true, Release);
++        }
++        let mut spins = 0u32;
++        while s.done.0.load(Acquire) < self.workers.len() {
++            pause(&mut spins);
++        }
++        restrict(&home);
++        if let Err(p) = mine {
++            std::panic::resume_unwind(p);
++        }
++        assert!(!self.failed(), "a solver thread panicked");
++    }
++
++    /// Whether any worker ever panicked. Others that wait for it must then stop waiting.
++    pub fn failed(&self) -> bool {
++        self.shared.failed.load(Acquire)
++    }
++}
++
++impl Drop for Team {
++    fn drop(&mut self) {
++        self.shared.stop.store(true, Relaxed);
++        self.shared.epoch.fetch_add(1, Release);
++        for w in self.workers.drain(..) {
++            w.thread().unpark();
++            let _ = w.join();
++        }
++    }
++}
++
++/// Spin briefly, then give the core away: other work may share it.
++pub fn pause(spins: &mut u32) {
++    *spins = spins.wrapping_add(1);
++    if *spins < 1 << 14 {
++        std::hint::spin_loop();
++    } else {
++        std::thread::yield_now();
++    }
++}
++
++fn work(s: &Shared, i: usize) {
++    let mut seen = 0;
++    loop {
++        let mut spins = 0u32;
++        while s.epoch.load(Acquire) == seen {
++            spins += 1;
++            if spins < 1 << 16 {
++                std::hint::spin_loop();
++            } else {
++                std::thread::park();
++            }
++        }
++        seen += 1;
++        if s.stop.load(Relaxed) {
++            return;
++        }
++        // SAFETY: `run` stored a pointer to its live `&Job` before raising the epoch
++        // (Release/Acquire) and does not return until `done` counts this worker.
++        let job: &Job<'_> = unsafe { *s.job.load(Relaxed).cast::<&Job<'_>>() };
++        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(i))).is_err() {
++            s.failed.store(true, Relaxed);
++        }
++        s.done.0.fetch_add(1, Release);
++    }
++}
+diff -ruN a/src/dirac/duet/tests.rs b/src/dirac/duet/tests.rs
+--- a/src/dirac/duet/tests.rs	1970-01-01 01:00:00.000000000 +0100
++++ b/src/dirac/duet/tests.rs	2026-12-19 04:25:20.095149559 +0100
+@@ -0,0 +1,207 @@
++use super::{Policy, Report, Solver, WIDTH};
++use crate::dirac::gauge::Rng;
++use crate::dirac::op::{DiracOp, Spinor};
++use crate::dirac::solver::true_rel_residual;
++use crate::dirac::{BoundaryCond, GaugeField, Lattice};
++
++const TOL: f64 = 1e-10;
++const MASSES: [f64; 3] = [-0.33, -0.232, 0.15];
++
++fn operator(dims: [usize; 4], m0: f64, bc: BoundaryCond) -> DiracOp {
++    DiracOp::new_with_bc(&GaugeField::thermalized(Lattice::new(dims), 5.8, 4, 11), m0, 1.769, bc)
++}
++
++/// Point, slice and volume inputs.
++fn inputs(op: &DiracOp, count: usize) -> Vec<Vec<Spinor>> {
++    let mut rng = Rng(5);
++    let space = op.lat.vol / op.lat.dims[0];
++    (0..count)
++        .map(|j| {
++            let mut b = vec![[[[0.0; 2]; 3]; 4]; op.lat.vol];
++            match j % 3 {
++                0 => b[op.lat.eo_of_lex[j * space]][j % 4][j % 3] = [1.0, -0.5],
++                1 => (0..space).for_each(|i| b[op.lat.eo_of_lex[j * space + i]][j % 4][i % 3] = [rng.sym(), rng.sym()]),
++                _ => b.iter_mut().flatten().flatten().for_each(|c| *c = [rng.sym(), rng.sym()]),
++            }
++            b
++        })
++        .collect()
++}
++
++/// Cores this process may use, repeated if there are fewer than `n`.
++fn cores(n: usize) -> Vec<usize> {
++    let status = std::fs::read_to_string("/proc/self/status").unwrap();
++    let list = status.lines().find_map(|l| l.strip_prefix("Cpus_allowed_list:")).unwrap();
++    let range = |r: &str| {
++        let mut ends = r.trim().split('-').map(|v| v.parse::<usize>().unwrap());
++        let first = ends.next().unwrap();
++        first..=ends.next().unwrap_or(first)
++    };
++    list.split(',').flat_map(range).cycle().take(n).collect()
++}
++
++fn run(op: &DiracOp, workers: usize, policy: Policy, b: &[Vec<Spinor>]) -> (Vec<Vec<Spinor>>, Report) {
++    Solver::new(op, &cores(workers), policy).unwrap().solve(b, TOL)
++}
++
++fn supported() -> bool {
++    is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")
++}
++
++#[test]
++fn every_border_and_mass_meets_the_full_equation() {
++    if !supported() {
++        return;
++    }
++    for bc in [BoundaryCond::AntiPeriodic, BoundaryCond::Open] {
++        for m0 in MASSES {
++            let op = operator([8, 8, 4, 8], m0, bc);
++            let mut b = inputs(&op, WIDTH);
++            if matches!(bc, BoundaryCond::Open) {
++                // With open borders the last slice is not part of the system.
++                let (t, space) = (op.lat.dims[0], op.lat.vol / op.lat.dims[0]);
++                for lex in (t - 1) * space..t * space {
++                    b.iter_mut().for_each(|b| b[op.lat.eo_of_lex[lex]] = Default::default());
++                }
++            }
++            let (x, info) = run(&op, 4, Policy::for_mass(m0), &b);
++            assert!(info.converged && info.worst <= TOL, "{m0}: {info:?}");
++            for (x, b) in x.iter().zip(&b) {
++                let error = true_rel_residual(&op, x, b);
++                assert!(error <= 1.001 * info.worst, "{m0}: {error} against {}", info.worst);
++            }
++        }
++    }
++}
++
++/// No step adds up numbers over the lattice, so neither the split nor the order of
++/// the wave may change a single bit.
++#[test]
++fn split_and_depth_do_not_change_the_answer() {
++    if !supported() {
++        return;
++    }
++    let op = operator([16, 8, 12, 8], MASSES[2], BoundaryCond::AntiPeriodic);
++    let b = inputs(&op, WIDTH);
++    let policy = Policy::for_mass(MASSES[2]);
++    let (want, _) = run(&op, 1, policy, &b);
++    for (workers, depth) in [(1, 2), (2, 1), (3, 3), (4, 2), (6, 1), (8, 3)] {
++        let (x, info) = run(&op, workers, Policy { depth, ..policy }, &b);
++        assert!(info.converged && x == want, "{workers} workers, depth {depth}");
++    }
++}
++
++/// The split used on a node with 64 cores: boxes of 6^3 sites.
++#[test]
++fn sixty_four_workers_give_the_same_answer() {
++    if !supported() {
++        return;
++    }
++    let op = operator([12, 24, 24, 24], MASSES[2], BoundaryCond::AntiPeriodic);
++    let b = inputs(&op, WIDTH);
++    let policy = Policy::for_mass(MASSES[2]);
++    let (want, _) = run(&op, 1, policy, &b);
++    for (workers, depth) in [(64, 1), (64, 2), (32, 1), (32, 2)] {
++        let (x, info) = run(&op, workers, Policy { depth, ..policy }, &b);
++        assert!(info.converged && x == want, "{workers} workers, depth {depth}");
++    }
++}
++
++#[test]
++fn a_solver_can_be_used_again_and_with_fewer_inputs() {
++    if !supported() {
++        return;
++    }
++    let op = operator([8, 4, 4, 4], MASSES[0], BoundaryCond::AntiPeriodic);
++    let b = inputs(&op, WIDTH);
++    let mut solver = Solver::new(&op, &cores(2), Policy::for_mass(MASSES[0])).unwrap();
++    let (all, first) = solver.solve(&b, TOL);
++    let (again, second) = solver.solve(&b, TOL);
++    assert!(all == again && first.trace == second.trace);
++    for count in [1, 3, 7] {
++        let (x, info) = solver.solve(&b[..count], TOL);
++        assert!(info.converged && x.len() == count);
++        assert!(x.iter().zip(&b).all(|(x, b)| true_rel_residual(&op, x, b) <= TOL));
++    }
++}
++
++#[test]
++fn zero_tiny_and_huge_inputs_work_and_broken_ones_are_refused() {
++    if !supported() {
++        return;
++    }
++    let op = operator([8, 4, 4, 4], MASSES[1], BoundaryCond::AntiPeriodic);
++    let mut solver = Solver::new(&op, &cores(2), Policy::for_mass(MASSES[1])).unwrap();
++    let mut b = inputs(&op, 5);
++    let scales = [0.0, 2f64.powi(-600), 2f64.powi(600), 1.0, 2f64.powi(-40)];
++    let (plain, _) = solver.solve(&b, TOL);
++    for (b, s) in b.iter_mut().zip(scales) {
++        b.iter_mut().flatten().flatten().flatten().for_each(|v| *v *= s);
++    }
++    let (x, info) = solver.solve(&b, TOL);
++    assert!(info.converged, "{info:?}");
++    for ((x, plain), s) in x.iter().zip(&plain).zip(scales) {
++        let pairs = x.iter().flatten().flatten().flatten().zip(plain.iter().flatten().flatten().flatten());
++        let (mut off, mut size) = (0.0, 0.0);
++        for (x, p) in pairs {
++            let x = if s == 0.0 { *x } else { x / s - p };
++            off += x * x;
++            size += p * p;
++        }
++        assert!(if s == 0.0 { off == 0.0 } else { off <= 1e-18 * size }, "scale {s}: {off} of {size}");
++    }
++    let zeros = vec![vec![Spinor::default(); op.lat.vol]; 2];
++    let (x, info) = solver.solve(&zeros, TOL);
++    assert!(info.converged && info.corrections == 0 && x == zeros);
++    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
++        let mut b = inputs(&op, 2);
++        b[1][7][1][2][0] = bad;
++        let (x, info) = solver.solve(&b, TOL);
++        assert!(x.is_empty() && !info.converged, "{bad}");
++    }
++    // The solver still works afterwards.
++    assert!(solver.solve(&inputs(&op, 5), TOL).0 == plain);
++    for (b, tol) in [(vec![], TOL), (inputs(&op, 9), TOL), (inputs(&op, 1), 0.0), (inputs(&op, 1), f64::NAN)] {
++        assert!(!solver.solve(&b, tol).1.converged);
++    }
++    let mut short = inputs(&op, 1);
++    short[0].pop();
++    assert!(!solver.solve(&short, TOL).1.converged);
++}
++
++#[test]
++fn steps_that_do_not_converge_are_reported() {
++    if !supported() {
++        return;
++    }
++    let op = operator([8, 4, 4, 4], MASSES[0], BoundaryCond::AntiPeriodic);
++    for a in [40.0, 1e30] {
++        let policy = Policy { a, ..Policy::for_mass(MASSES[0]) };
++        let (x, info) = run(&op, 2, policy, &inputs(&op, 2));
++        assert!(x.is_empty() && !info.converged, "{info:?}");
++    }
++}
++
++#[test]
++fn shapes_that_cannot_be_split_are_refused() {
++    let op = operator([8, 4, 4, 4], MASSES[1], BoundaryCond::AntiPeriodic);
++    let policy = Policy::for_mass(MASSES[1]);
++    assert!(Solver::new(&op, &[], policy).is_none());
++    assert!(Solver::new(&op, &cores(7), policy).is_none());
++    assert!(Solver::new(&op, &cores(1), Policy { depth: 2, ..policy }).is_none());
++}
++
++#[test]
++fn a_panic_in_one_thread_stops_the_others() {
++    if !supported() {
++        return;
++    }
++    let op = operator([8, 4, 4, 4], MASSES[1], BoundaryCond::AntiPeriodic);
++    for bad in [0, 1] {
++        let mut solver = Solver::new(&op, &cores(2), Policy::for_mass(MASSES[1])).unwrap();
++        let start = solver.clock;
++        let run = || solver.team.run(|me| { solver.wave(me, start, 2, |_, u| assert!(me != bad || u != 3)); });
++        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err());
++        assert!(!solver.solve(&inputs(&op, 1), TOL).1.converged);
++    }
++}
+diff -ruN a/src/dirac/gauge.rs b/src/dirac/gauge.rs
+--- a/src/dirac/gauge.rs	2026-12-17 13:53:07.000000000 +0100
++++ b/src/dirac/gauge.rs	2026-12-19 04:25:20.095149559 +0100
+@@ -1,5 +1,6 @@
+ //! Thermalized SU(3) gauge generation, local gauge transformations, and 12-float link packing.
+ 
++use crate::pool;
+ use super::{cadd, cmul, su3_dag, su3_mul, su3_pack12, su3_project, C64, GaugeField, Lattice, Su3};
+ 
+ pub struct Rng(pub u64);
+@@ -94,12 +95,9 @@
+         gf
+     }
+ 
+-    pub fn pack12_f64(&self) -> Vec<[f64; 12]> { self.links.iter().map(su3_pack12).collect() }
++    pub fn pack12_f64(&self) -> Vec<[f64; 12]> { pool::map(self.links.len(), |i| su3_pack12(&self.links[i])) }
+     pub fn pack12_f32(&self) -> Vec<[f32; 12]> {
+-        self.links.iter().map(|u| {
+-            let p = su3_pack12(u);
+-            core::array::from_fn(|i| p[i] as f32)
+-        }).collect()
++        pool::map(self.links.len(), |i| su3_pack12(&self.links[i]).map(|v| v as f32))
+     }
+ 
+     /// Average plaquette in openQCD 2.4.3 `archive.c` convention: sum Re Tr(P) / (6*V).
+diff -ruN a/src/dirac/mrhs.rs b/src/dirac/mrhs.rs
+--- a/src/dirac/mrhs.rs	2026-12-17 13:53:07.000000000 +0100
++++ b/src/dirac/mrhs.rs	2026-12-19 04:25:20.095149559 +0100
+@@ -180,7 +180,7 @@
+                     }
+                     // Lower triangle c < r: conj(u[idx(c, r)])
+                     for c in 0..r {
+-                        let idx = c * 5 - (c * (c - 1)) / 2 + (r - c - 1);
++                        let idx = c * 5 - (c * c.saturating_sub(1)) / 2 + (r - c - 1);
+                         let (mr, mi) = ($set1(cl.u[h][idx][0]), $set1(-cl.u[h][idx][1]));
+                         let pc = off(c);
+                         let (vr, vi) = unsafe { ($load(src.add(pc)), $load(src.add(pc + $W))) };
+@@ -227,16 +227,21 @@
+ }
+ 
+ fn check_op_invariants(op: &DiracOp) {
++    check_op_shape(op);
++    check_neighbours(op, 0..op.lat.vol);
++}
++
++fn check_neighbours(op: &DiracOp, sites: std::ops::Range<usize>) {
++    let near = op.lat.fwd[sites.clone()].iter().chain(&op.lat.bwd[sites]);
++    assert!(near.flatten().all(|&n| n < op.lat.half), "corrupt lattice neighbor index");
++}
++
++fn check_op_shape(op: &DiracOp) {
+     let (v, h) = (op.lat.vol, op.lat.half);
+     assert_eq!(v, h * 2);
+     assert!(op.lat.fwd.len() == v && op.lat.bwd.len() == v && op.t_wrap.len() == v);
+     assert!(op.links12_f32.len() == v * 4 && op.links12_f64.len() == v * 4);
+     assert!(op.clover_f32.len() == v && op.clover_inv_f32.len() == v && op.clover_f64.len() == v && op.clover_inv_f64.len() == v);
+-    for id in 0..v {
+-        for mu in 0..4 {
+-            assert!(op.lat.fwd[id][mu] < h && op.lat.bwd[id][mu] < h, "corrupt lattice neighbor index");
+-        }
+-    }
+ }
+ 
+ /// (q0_sp, q1_sp, pmode0, pmode1, rmode0, rmode1) for (mu, plus).
+@@ -320,7 +325,7 @@
+     ) {
+         assert!(parity_out < 2);
+         let half = self.lat.half;
+-        check_op_invariants(self);
++        check_op_shape(self);
+         assert!(x_in.half == half && x_in.data.len() == half * 192);
+         assert!(y_out.half == half && y_out.data.len() == half * 192);
+         if let Some(xd) = x_diag { assert!(xd.half == half && xd.data.len() == half * 192); }
+@@ -340,6 +345,7 @@
+                 let s0 = next.fetch_add(chunk, Ordering::Relaxed);
+                 if s0 >= half { break; }
+                 let s1 = (s0 + chunk).min(half);
++                check_neighbours(self, base_out + s0..base_out + s1);
+                 for s in s0..s1 {
+                     let id = base_out + s;
+                     let wrap = self.t_wrap[id];
+@@ -388,7 +394,7 @@
+     ) {
+         assert!(parity_out < 2);
+         let half = self.lat.half;
+-        check_op_invariants(self);
++        check_op_shape(self);
+         assert!(x_in.half == half && x_in.data.len() == half * 96);
+         assert!(y_out.half == half && y_out.data.len() == half * 96);
+         if let Some(xd) = x_diag { assert!(xd.half == half && xd.data.len() == half * 96); }
+@@ -408,6 +414,7 @@
+                 let s0 = next.fetch_add(chunk, Ordering::Relaxed);
+                 if s0 >= half { break; }
+                 let s1 = (s0 + chunk).min(half);
++                check_neighbours(self, base_out + s0..base_out + s1);
+                 for s in s0..s1 {
+                     let id = base_out + s;
+                     let wrap = self.t_wrap[id];
+@@ -458,7 +465,7 @@
+         if nb == 1 {
+             return self.apply_hop_fused_f32_w8(parity_out, inv_clover, &x_in[0], x_diag.map(|d| &d[0]), &mut y_out[0]);
+         }
+-        check_op_invariants(self);
++        check_op_shape(self);
+         let half = self.lat.half;
+         for b in 0..nb {
+             assert!(x_in[b].half == half && x_in[b].data.len() == half * 192);
+@@ -489,6 +496,7 @@
+                 let s0 = next.fetch_add(chunk, Ordering::Relaxed);
+                 if s0 >= half { break; }
+                 let s1 = (s0 + chunk).min(half);
++                check_neighbours(self, base_out + s0..base_out + s1);
+                 for s in s0..s1 {
+                     let id = base_out + s;
+                     let wrap = self.t_wrap[id];
+@@ -540,7 +548,7 @@
+         x_diag: Option<&[[f32; 24]]>, y_out: &mut [[f32; 24]],
+     ) {
+         assert!(parity_out < 2);
+-        check_op_invariants(self);
++        check_op_shape(self);
+         let half = self.lat.half;
+         assert!(x_in.len() == half && y_out.len() == half);
+         if let Some(xd) = x_diag { assert_eq!(xd.len(), half); }
+@@ -555,6 +563,7 @@
+                 let s0 = next.fetch_add(chunk, Ordering::Relaxed);
+                 if s0 >= half { break; }
+                 let s1 = (s0 + chunk).min(half);
++                check_neighbours(self, base_out + s0..base_out + s1);
+                 for s in s0..s1 {
+                     let id = base_out + s;
+                     let wrap = self.t_wrap[id];
+@@ -625,7 +634,7 @@
+         for r in 0..6 {
+             let (mut ar, mut ai) = (cl.d[h][r] * x[o + r*2], cl.d[h][r] * x[o + r*2 + 1]);
+             for c in 0..r {
+-                let idx = c * 5 - (c * (c - 1)) / 2 + (r - c - 1);
++                let idx = c * 5 - (c * c.saturating_sub(1)) / 2 + (r - c - 1);
+                 let (mr, mi) = (cl.u[h][idx][0], -cl.u[h][idx][1]);
+                 let (vr, vi) = (x[o + c*2], x[o + c*2 + 1]);
+                 ar += mr*vr - mi*vi; ai += mr*vi + mi*vr;
+@@ -645,3 +654,5 @@
+ 
+ #[path = "shared/mod.rs"]
+ pub mod shared;
++#[path = "duet/mod.rs"]
++pub mod duet;
+diff -ruN a/src/dirac/op.rs b/src/dirac/op.rs
+--- a/src/dirac/op.rs	2026-12-17 13:53:07.000000000 +0100
++++ b/src/dirac/op.rs	2026-12-19 04:25:20.095149559 +0100
+@@ -1,5 +1,6 @@
+ //! Reference FP64 4D Wilson-Clover operator and even-odd Schur complement (openQCD 2.4.3 basis).
+ 
++use crate::pool;
+ use super::clover::{build_clover_with_bc, CloverF32, CloverF64};
+ use super::{cadd, cconj, cmul, csub, su3_unpack12, BoundaryCond, C64, GaugeField, Lattice, Su3};
+ 
+@@ -30,8 +31,8 @@
+         let lt = gf.lat.dims[0];
+         if bc == BoundaryCond::Open { assert!(lt >= 4, "Open BC requires Lt >= 4"); }
+         let (clover_f64, clover_inv_f64) = build_clover_with_bc(gf, m0, c_sw, bc, 1.0);
+-        let clover_f32 = clover_f64.iter().map(CloverF64::to_f32).collect();
+-        let clover_inv_f32 = clover_inv_f64.iter().map(CloverF64::to_f32).collect();
++        let clover_f32 = pool::map(gf.lat.vol, |i| clover_f64[i].to_f32());
++        let clover_inv_f32 = pool::map(gf.lat.vol, |i| clover_inv_f64[i].to_f32());
+         let t_wrap = (0..gf.lat.vol).map(|id| {
+             let t = gf.lat.t_of(id);
+             match bc {
+diff -ruN a/src/pool.rs b/src/pool.rs
+--- a/src/pool.rs	2026-12-17 13:53:07.000000000 +0100
++++ b/src/pool.rs	2026-12-19 04:25:20.096149598 +0100
+@@ -92,6 +92,19 @@
+         resume_unwind(first)
+     }
+ }
++/// `(0..n).map(f).collect()` with the work shared by all participants.
++pub(crate) fn map<T: Send>(n: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
++    let mut out: Vec<T> = Vec::with_capacity(n);
++    let parts = Mutex::new(out.spare_capacity_mut()[..n].chunks_mut(512).enumerate());
++    run(threads(), &|| loop {
++        let Some((k, part)) = parts.lock().unwrap().next() else { break };
++        for (i, v) in part.iter_mut().enumerate() { v.write(f(k * 512 + i)); }
++    });
++    drop(parts);
++    // SAFETY: every chunk was handed out once and `run` returned without a panic, so all `n` values are written.
++    unsafe { out.set_len(n) };
++    out
++}
+ /// Runs `f` on the caller and every already-spawned pool worker (blocking until active work finishes).
+ pub(crate) fn for_each_worker(f: &(dyn Fn() + Sync)) {
+     if IN_JOB.get() { return f() }

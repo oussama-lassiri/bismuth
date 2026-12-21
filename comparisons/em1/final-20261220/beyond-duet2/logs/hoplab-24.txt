@@ -1,0 +1,11 @@
+duet1      ms/K 2.5712  ns/lane-site-K 0.24218
+base       ms/K 2.2630  ns/lane-site-K 0.21315  against duet1 5.41e-04
+lab        ms/K 2.2683  ns/lane-site-K 0.21365  against duet1 5.41e-04  largest gap to base 0.000e+00
+tg         ms/K 2.2188  ns/lane-site-K 0.20899  against duet1 5.41e-04  largest gap to base 0.000e+00
+packed     ms/K 2.5144  ns/lane-site-K 0.23683  against duet1 6.94e-04  largest gap to base 1.588e-03
+packed+tg  ms/K 2.3979  ns/lane-site-K 0.22586  against duet1 6.94e-04  largest gap to base 1.588e-03
+lean       ms/K 2.1367  ns/lane-site-K 0.20125  against duet1 1.28e-03  largest gap to base 3.267e-03
+lean+tg    ms/K 2.0818  ns/lane-site-K 0.19608  against duet1 1.28e-03  largest gap to base 3.267e-03
+lean-self  ms/K 2.0259  ns/lane-site-K 0.19082
+self       ms/K 2.1289  ns/lane-site-K 0.20052
+copy       ms/K 1.4949  ns/lane-site-K 0.14081
