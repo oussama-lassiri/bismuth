@@ -24,7 +24,7 @@ fn chk(f: &str, x: &str, len: usize, ld: usize, rows: usize, cols: usize) {
     assert!(ld >= rows.max(1), "bismuth::{f}: ld{x}={ld} < {}", rows.max(1));
     let need = if rows == 0 || cols == 0 { Some(0) } else { ld.checked_mul(cols - 1).and_then(|v| v.checked_add(rows)) }
         .unwrap_or_else(|| panic!("bismuth::{f}: ld{x}={ld} * {} + {rows} overflows usize", cols - 1));
-    assert!(len >= need, "bismuth::{f}: {x} has {len} elements, needs {need}");
+    assert!(len >= need, "bismuth::{}: {} has {} elements, needs {}", f, x, len, need);
 }
 /// Independent column groups. Read only the logical columns even if the last slice has a suffix.
 fn columns(x: &mut [C], ld: usize, n: usize, width: usize, f: impl Fn(usize, &mut [C]) + Sync) {
@@ -143,9 +143,9 @@ fn rec(s: &mut Vec<C>, m: usize, n: usize, a: &mut [C], lda: usize, ipiv: &mut [
                     for l in 0..8 { let x = cabs1(w[l]); v[l] = if x > v[l] { x } else { v[l] }; s[l] += x - x }
                 }
                 let r = r.iter().map(|&x| cabs1(x));
-                let mx = v.into_iter().chain(r.clone()).fold(v[0], |m, x| if x > m { x } else { m });
+                let mx = IntoIterator::into_iter(v).chain(r.clone()).fold(v[0], |m, x| if x > m { x } else { m });
                 #[expect(clippy::eq_op, reason = "Apply the same nonfinite check to the remainder.")]
-                let finite_sum = s.into_iter().chain(r.map(|x| x - x)).sum();
+                let finite_sum = IntoIterator::into_iter(s).chain(r.map(|x| x - x)).sum();
                 z = finite_sum;
                 if z == 0. { best = mx; p = col.iter().skip(j).position(|&x| cabs1(x) == mx).unwrap() + j }
             }
@@ -311,7 +311,7 @@ fn row_solve<const D: usize>(m: usize, h: usize, x: &mut [C], ldx: usize, t: &[C
             let live = rows[0].len();
             for (col, row) in strip.chunks_mut(h).zip(&rows) { col[..live].copy_from_slice(row) }
             trsm_rlu(live, D, &mut strip, h, t, ldt);
-            for (row, col) in rows.into_iter().zip(strip.chunks(h)) { row.copy_from_slice(&col[..live]) }
+            for (row, col) in IntoIterator::into_iter(rows).zip(strip.chunks(h)) { row.copy_from_slice(&col[..live]) }
         }
     });
 }

@@ -18,7 +18,7 @@ pub fn getrf_full_piv(n: usize, a: &mut [f64], lda: usize, ipiv: &mut [usize], j
     assert!(lda >= n.max(1), "bismuth::getrf_full_piv: lda={lda} < {}", n.max(1));
     let need = if n == 0 { 0 } else { lda.checked_mul(n - 1).and_then(|v| v.checked_add(n)).expect("bismuth::getrf_full_piv: lda * (n - 1) + n overflows usize") };
     assert!(a.len() >= need, "bismuth::getrf_full_piv: a has {} elements, needs {need}", a.len());
-    assert!(ipiv.len() >= n && jpiv.len() >= n, "bismuth::getrf_full_piv: ipiv/jpiv shorter than n={n}");
+    assert!(ipiv.len() >= n && jpiv.len() >= n, "bismuth::getrf_full_piv: ipiv/jpiv shorter than n={}", n);
     let (mut v, mut w) = (vec![0.0; n], vec![0.0; n]);
     // Transpose the block rows of U once. Rook searches stream the rows in
     // pivot order, and the trailing GEMM consumes that same representation.

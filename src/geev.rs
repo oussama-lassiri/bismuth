@@ -4,7 +4,7 @@
 mod schur;
 mod vectors;
 mod real;
-pub use real::{dgeev, sgeev, RealEigen};
+pub use self::real::{dgeev, sgeev, RealEigen};
 
 type Z = [f64; 2];
 const ZERO: Z = [0.0, 0.0];

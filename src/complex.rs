@@ -10,7 +10,7 @@ use std::ops::{Add, Mul, Neg, Sub};
 use std::sync::Mutex;
 
 mod table;
-pub use table::MesonTable;
+pub use self::table::MesonTable;
 
 /// How a complex operand enters the product (CBLAS `CblasNoTrans` / `CblasTrans` / `CblasConjTrans`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -175,7 +175,7 @@ fn packed3m(m: usize, n: usize, k: usize, a: &[[f64;2]], lda: usize, c: &mut [[f
                 }
                 for (o, &v) in (4*v4.len()..).zip(vt) { (re[o],im[o],sum[o]) = put(v, &mut pk[0]) }
             }
-            *peak = if known { 2e150 } else { pk.into_iter().fold(0., f64::max) };
+            *peak = if known { 2e150 } else { IntoIterator::into_iter(pk).fold(0., f64::max) };
         });
         let (aa,bb) = peaks.split_at(m8/8);
         let max = |x: &[f64]| x.iter().copied().fold(0., f64::max);
@@ -213,7 +213,7 @@ fn packed3m(m: usize, n: usize, k: usize, a: &[[f64;2]], lda: usize, c: &mut [[f
                     } }
                 } }
                 // Only live rows and columns are written; pad columns trail in the last band.
-                for (j, col) in out.into_iter().flatten().enumerate() { for (l, x) in col.iter_mut().enumerate() {
+                for (j, col) in IntoIterator::into_iter(out).flatten().enumerate() { for (l, x) in col.iter_mut().enumerate() {
                     let (p1, p2, p3) = (tmp[j*h+l], tmp[16*h+j*h+l], tmp[32*h+j*h+l]);
                     let (re, im) = (p1 - p2, p3 - p1 - p2);
                     *x = [x[0] + (-1. * re - 0. * im), x[1] + (-1. * im + 0. * re)];
@@ -307,7 +307,7 @@ unsafe fn bismuth_ukr_c64_4x2_sub(a: &[[f64;2]], lda: usize, b: &[[f64;6]],
                 acc[j][2] = _mm256_fmadd_pd(s,_mm256_set1_pd(z[3*j+2]),acc[j][2]);
             }
         }
-        for ([r,d,s], c) in acc.into_iter().zip([x.as_mut_ptr(),y.as_mut_ptr()]) {
+        for ([r,d,s], c) in IntoIterator::into_iter(acc).zip([x.as_mut_ptr(),y.as_mut_ptr()]) {
             let re = _mm256_sub_pd(r,d);
             let im = _mm256_sub_pd(_mm256_sub_pd(s,r),d);
             let neg = _mm256_set1_pd(-1.);
@@ -315,7 +315,7 @@ unsafe fn bismuth_ukr_c64_4x2_sub(a: &[[f64;2]], lda: usize, b: &[[f64;6]],
             let v = _mm256_add_pd(_mm256_mul_pd(neg,im),_mm256_mul_pd(zero,re));
             // SAFETY: x,y are disjoint columns with m live entries each.
             unsafe {
-                for (j,val) in [_mm256_unpacklo_pd(u,v), _mm256_unpackhi_pd(u,v)].into_iter().enumerate() {
+                for (j,val) in IntoIterator::into_iter([_mm256_unpacklo_pd(u,v), _mm256_unpackhi_pd(u,v)]).enumerate() {
                     let out = c.add(i+2*j).cast();
                     _mm256_storeu_pd(out,_mm256_add_pd(_mm256_loadu_pd(out),val));
                 }
@@ -433,7 +433,7 @@ fn split<T>(big: bool, cw: usize, x: &[[T; 2]], ld: usize, rows: usize, cols: us
                 if mag > peaks[0] { peaks[0] = mag; }
             }
         }
-        let mx = peaks.into_iter().fold(T::from(0), |x, y| if x > y { x } else { y });
+        let mx = IntoIterator::into_iter(peaks).fold(T::from(0), |x, y| if x > y { x } else { y });
         let mut g = amax.lock().unwrap(); if mx > *g { *g = mx; }
     });
     amax.into_inner().unwrap()
@@ -586,7 +586,7 @@ fn gemm3m<T>(real: Real<T>, scratch: &'static std::thread::LocalKey<RefCell<Vec<
                 });
                 each(true, jobs, |q, (tmp, rows)| {
                     product(q * 64, 0, 64, n, tmp);
-                    for (j, col) in rows.into_iter().take(n).enumerate() { combine(col, j, tmp) }
+                    for (j, col) in IntoIterator::into_iter(rows).take(n).enumerate() { combine(col, j, tmp) }
                 });
             } else {
                 let w = n.div_ceil(crate::pool::threads()).next_multiple_of(4);
@@ -756,7 +756,7 @@ fn zgemm4m(ta: bool, tb: bool, m: usize, n: usize, k: usize, alpha: f64, a: &[[f
 #[cfg(target_arch = "x86_64")]
 fn meson_fast(h: usize, n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forward: &[[f64; 2]], reverse: &[[f64; 2]],
               ops: &mut [[f64; 2]]) -> bool {
-    use {std::sync::atomic::{AtomicBool, Ordering::Relaxed}, MesonOp::{Cross, Paired}};
+    use {std::sync::atomic::{AtomicBool, Ordering::Relaxed}, self::MesonOp::{Cross, Paired}};
     let (s, np, bad) = (sink.len(), h.div_ceil(8), AtomicBool::new(false));
     let (ng, ks_max) = (np.div_ceil(GP), h.min(KS));
     let nc = n.div_ceil(n.div_ceil(((11 << 20) / (48 * ks_max)).clamp(120, 408) / 6 * 6)).div_ceil(6) * 6;
@@ -996,13 +996,13 @@ fn trace_with(s: usize, t: usize, len: usize, u: &[[f64; 2]], w: &[[f64; 2]], ld
 /// `Cross` is not `(n / 2)^2` long, `out.len() != sink.len() * source.len()`, or any size computation overflows `usize`.
 pub fn meson_correlators(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forward: &[[f64; 2]], reverse: &[[f64; 2]],
                          work: &mut Vec<[f64; 2]>, out: &mut [[f64; 2]]) {
-    use MesonOp::{Cross, Diagonal, Paired};
-    assert!(n > 0 && n % 2 == 0, "meson_correlators: n = {n} must be even and positive");
+    use self::MesonOp::{Cross, Diagonal, Paired};
+    assert!(n > 0 && n % 2 == 0, "meson_correlators: n = {} must be even and positive", n);
     let (h, nn, (s, t)) = (n / 2, n.checked_mul(n).expect("n * n overflows"), (sink.len(), source.len()));
     assert!(forward.len() == nn && reverse.len() == nn, "meson_correlators: forward and reverse must hold n * n entries");
     for op in sink.iter().chain(source) {
         let (len, want) = match *op { Diagonal(d) => (d.len(), n), Paired(m) | Cross(m) => (m.len(), h * h) };
-        assert!(len == want, "meson_correlators: operator has {len} entries, expected {want}");
+        assert!(len == want, "meson_correlators: operator has {} entries, expected {}", len, want);
     }
     let pairs = s.checked_mul(t).filter(|&p| p == out.len()).expect("meson_correlators: out.len() != sink.len() * source.len()");
     let ops = (s + t).checked_mul(nn).expect("operator scratch size overflows");
@@ -1132,8 +1132,7 @@ fn proven_real(
         }
     };
     for (x, proven) in real.iter_mut().enumerate() {
-        *proven = [(plain, false), (gamma5, true)]
-            .into_iter()
+        *proven = IntoIterator::into_iter([(plain, false), (gamma5, true)])
             .any(|(holds, g5)| {
                 let (a, b) = (class(x % s, g5), class(s + x / s, g5));
                 holds && (a[0] && b[0] || a[1] && b[1])
@@ -1216,7 +1215,7 @@ fn fold(parts: &[[f64; 2]], out: &mut [[f64; 2]]) {
 #[cfg(target_arch = "x86_64")]
 fn meson_compact(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forward: &[[f64; 2]], reverse: &[[f64; 2]],
                  work: &mut Vec<[f64; 2]>, out: &mut [[f64; 2]]) -> bool {
-    use {std::sync::atomic::{AtomicBool, Ordering::Relaxed}, MesonOp::Diagonal};
+    use {std::sync::atomic::{AtomicBool, Ordering::Relaxed}, self::MesonOp::Diagonal};
     let lead = |b: &[MesonOp<'_>]| b.iter().position(|op| !matches!(op, Diagonal(_))).unwrap_or(b.len());
     let (nn, s, t, ds, dt) = (n * n, sink.len(), source.len(), lead(sink), lead(source));
     if !((8..=32).contains(&s) && (8..=32).contains(&t) && (1..=8).contains(&ds) && (1..=8).contains(&dt) && ds < s && dt < t

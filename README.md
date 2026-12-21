@@ -139,7 +139,8 @@ Build with `--features capi` for LP64. For 64-bit BLAS dimensions, strides, pivo
 status values, build a **separate** library with `--features ilp64` and compile C callers with
 `-DBISMUTH_ILP64`. Both variants export the same routine names and are binary-incompatible:
 do not mix the header setting, callers, or libraries. The C ABI uses the standard library and
-the system C runtime; building it requires Rust's C-variadic support (tested with Rust 1.100.1).
+the system C runtime. Both features include the AVX-512 backend on x86-64 and require a newer
+compiler for the C-variadic `cblas_xerbla` entry point. Use Rust 1.100.1, not 1.88.0.
 
 The tuned AVX2/FMA paths and conformance audit target Linux x86-64. Real GEMM can also use
 NEON on AArch64, VSX on little-endian POWER Linux, and RVV 1.0 on RISC-V Linux when the CPU
@@ -159,6 +160,23 @@ Use the unpublished `bismuth-core` manifest for a local consumer on Linux x86-64
 [dependencies]
 bismuth = { package = "bismuth-core", path = "../bismuth/core" }
 ```
+
+On x86-64, the default pure-Rust `bismuth-core` build supports Rust 1.88.0. The test kits
+compile the library directly with `rustc --edition 2021 --crate-type rlib src/lib.rs`.
+Plain kit builds use AVX2/FMA where available and otherwise fall back to scalar code.
+On a newer compiler, enable `--features avx512` on the core manifest to include the AVX-512
+backend, then set `BISMUTH_GEMM_BACKEND=avx512` at runtime to opt in on supported hardware.
+The root manifest enables AVX-512 by default; use `--lib --no-default-features` to build
+only the root library with Rust 1.88.0.
+
+With the Rust toolchain you want to verify on `PATH`, run:
+
+```sh
+./scripts/check_rust_core.sh
+```
+
+The script checks the vendor-free Cargo release build and both direct `rustc` modes
+(bare and edition 2021), then links and runs the solver correctness suite against the kit rlib.
 
 From the repository, build and run the independent tests offline. Enable `capi` when building the shared library for C or Fortran callers.
 

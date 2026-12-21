@@ -1,5 +1,7 @@
 //! Reuse a checked connected table without rebuilding its large input matrices.
 
+use std::convert::{TryFrom, TryInto};
+
 const MAGIC: &[u8; 8] = b"BISMES01";
 
 /// One result of [`meson_correlators`](super::meson_correlators), before averaging.

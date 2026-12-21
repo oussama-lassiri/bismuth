@@ -23,7 +23,7 @@ impl DistillationBasis {
         let lt = lat.dims[0];
         let v3 = lat.dims[1] * lat.dims[2] * lat.dims[3];
         let nrow = 3 * v3;
-        assert!(n_ev <= nrow, "n_ev ({n_ev}) > 3*V3 ({nrow})");
+        assert!(n_ev <= nrow, "n_ev ({}) > 3*V3 ({})", n_ev, nrow);
         let mut rng = Rng(seed);
         let mut vecs = Vec::with_capacity(lt);
         for _t in 0..lt {

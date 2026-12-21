@@ -46,7 +46,7 @@ fn chk(f: &str, x: &str, len: usize, ld: usize, rows: usize, cols: usize) {
     assert!(ld >= rows.max(1), "bismuth::{f}: ld{x}={ld} < {}", rows.max(1));
     let need = if rows == 0 || cols == 0 { Some(0) } else { ld.checked_mul(cols - 1).and_then(|v| v.checked_add(rows)) };
     let need = need.unwrap_or_else(|| panic!("bismuth::{f}: ld{x}={ld} * {} + {rows} overflows usize", cols - 1));
-    assert!(len >= need, "bismuth::{f}: {x} has {len} elements, needs {need}");
+    assert!(len >= need, "bismuth::{}: {} has {} elements, needs {}", f, x, len, need);
 }
 /// Swaps row `k0 + i` with row `piv[i]` in the first `cols` columns, `i` ascending (`rev`: descending).
 fn laswp<T>(a: &mut [T], lda: usize, cols: usize, piv: &[usize], k0: usize, rev: bool) {
@@ -115,7 +115,7 @@ where T: Copy + Send + Sync + PartialOrd + Sub<Output = T> + Mul<Output = T> + D
                 let (mut v, w) = ([abs(c[0]); 8], c.chunks_exact(8));
                 let r = w.remainder(); // folded in after the lanes, so all eight lanes stay packed in the loop
                 for w in w { for l in 0..8 { let x = abs(w[l]); v[l] = if x > v[l] { x } else { v[l] } } }
-                let mx = v.into_iter().chain(r.iter().map(|&x| abs(x))).fold(v[0], |m, x| if x > m { x } else { m });
+                let mx = IntoIterator::into_iter(v).chain(r.iter().map(|&x| abs(x))).fold(v[0], |m, x| if x > m { x } else { m });
                 c.iter().position(|&x| abs(x) == mx).unwrap_or(0)
             };
             ipiv[j] = p;
@@ -360,8 +360,8 @@ where T: Copy + Send + Sync + PartialOrd + Sub<Output=T> + Mul<Output=T> + Div<O
             sums[h] = sums[h] - w;
             if w > peaks[h] { peaks[h] = w }
         } }
-        let mx = peaks.into_iter().fold(zero,|a,b| if a>b { a } else { b });
-        let rest = sums.into_iter().fold(zero,|a,b| a-b) - mx;
+        let mx = IntoIterator::into_iter(peaks).fold(zero,|a,b| if a>b { a } else { b });
+        let rest = IntoIterator::into_iter(sums).fold(zero,|a,b| a-b) - mx;
         let sq = mx*mx;
         // A 3:2 margin absorbs summation error. Exclude extreme scales.
         #[expect(clippy::eq_op, reason = "Self-subtraction checks finiteness in the working precision.")]

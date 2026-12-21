@@ -294,7 +294,7 @@ unsafe fn bismuth_ukr_f64_4x8_emit(unit: bool, u: &[f64], b: &mut [f64], ld: usi
         for t in k + 1..8 { v[t] = _mm256_sub_pd(v[t], _mm256_mul_pd(_mm256_set1_pd(u[k + 192 * t]), v[k])) }
     }
     // SAFETY: B as for the loads; 8k + 4 <= 60 <= h.len().
-    for (k, v) in v.into_iter().enumerate() { unsafe {
+    for (k, v) in IntoIterator::into_iter(v).enumerate() { unsafe {
         _mm256_storeu_pd(b.as_mut_ptr().add(k * ld), v);
         _mm256_storeu_pd(h.as_mut_ptr().add(8 * k), v);
     } }
@@ -374,7 +374,7 @@ fn check(name: &str, len: usize, ld: usize, rows: usize, cols: usize) {
     if rows == 0 || cols == 0 { return }
     let need = ld.checked_mul(cols - 1).and_then(|x| x.checked_add(rows));
     let need = need.unwrap_or_else(|| panic!("bismuth::cholesky: ld{name}={ld} * {} + {rows} overflows usize", cols - 1));
-    assert!(len >= need, "bismuth::cholesky: {name} has {len} elements, needs {need}");
+    assert!(len >= need, "bismuth::cholesky: {} has {} elements, needs {}", name, len, need);
 }
 /// Index of `L(i, j)`, `i >= j`, where `L = U^T` for `Upper`: only the stored triangle is ever addressed.
 fn at(lower: bool, lda: usize) -> impl Fn(usize, usize) -> usize { move |i, j| if lower { i + j * lda } else { j + i * lda } }

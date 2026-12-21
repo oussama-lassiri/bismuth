@@ -102,7 +102,7 @@ where T: Copy + PartialEq + Add<Output = T> + Sub<Output = T> + Mul<Output = T> 
     for (name, len, ld, minor, major) in [("A", a.len(), lda, d, d), ("B", b.len(), ldb, m, n)] {
         let need = ld.checked_mul(major - 1).and_then(|x| x.checked_add(minor));
         let need = need.unwrap_or_else(|| panic!("bismuth::trsm: ld{name}={ld} * {} + {minor} overflows usize", major - 1));
-        assert!(len >= need, "bismuth::trsm: {name} has {len} elements, needs {need}");
+        assert!(len >= need, "bismuth::trsm: {} has {} elements, needs {}", name, len, need);
     }
     if alpha != one {
         for j in 0..n { for x in &mut b[j * ldb..][..m] { *x = if alpha == zero { zero } else { alpha * *x }; } }
@@ -518,7 +518,7 @@ unsafe fn bismuth_ukr_f64_8x4_sub<const FWD: bool, const UNIT: bool>(c: &[[f64; 
     for h in [0, 4] {
         let r = tr4([v[h], v[h + 1], v[h + 2], v[h + 3]]);
         // SAFETY: the checked slice holds rows h..h + 4 of column l.
-        for (l, r) in r.into_iter().enumerate() { unsafe { _mm256_storeu_pd(q[l * ldb + h..][..4].as_mut_ptr(), r) } }
+        for (l, r) in IntoIterator::into_iter(r).enumerate() { unsafe { _mm256_storeu_pd(q[l * ldb + h..][..4].as_mut_ptr(), r) } }
     }
 }
 

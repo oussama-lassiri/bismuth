@@ -218,6 +218,7 @@ mod callback;
 pub(crate) mod cancel;
 
 #[cfg(feature = "capi")]
+#[allow(clippy::manual_c_str_literals)] // C-string literals do not parse in the bare rustc build (edition 2015).
 mod capi {
     use super::{cpus, limits, AtomicUsize, OnceLock, Relaxed};
     use std::ffi::{c_char, c_int};
@@ -274,13 +275,13 @@ mod capi {
     #[no_mangle]
     pub extern "C" fn openblas_get_config() -> *const c_char {
         #[cfg(feature = "ilp64")]
-        { c"Bismuth Rust native thread pool ILP64 USE64BITINT".as_ptr() }
+        { b"Bismuth Rust native thread pool ILP64 USE64BITINT\0".as_ptr().cast() }
         #[cfg(not(feature = "ilp64"))]
-        { c"Bismuth Rust native thread pool LP64".as_ptr() }
+        { b"Bismuth Rust native thread pool LP64\0".as_ptr().cast() }
     }
 
     #[no_mangle]
-    pub extern "C" fn openblas_get_corename() -> *const c_char { c"Bismuth".as_ptr() }
+    pub extern "C" fn openblas_get_corename() -> *const c_char { b"Bismuth\0".as_ptr().cast() }
 }
 
 #[test]

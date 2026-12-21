@@ -2,8 +2,8 @@
 //! Factors use LAPACK's triangle and signed, one-based IPIV convention.
 mod factor;
 mod solve;
-pub(crate) use factor::factor;
-pub(crate) use solve::solve;
+pub(crate) use self::factor::factor;
+pub(crate) use self::solve::solve;
 
 use crate::Uplo;
 pub(crate) type Cell = [f64; 2];

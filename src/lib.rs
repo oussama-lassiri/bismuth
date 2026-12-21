@@ -11,6 +11,8 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
+extern crate core;
+
 pub mod reference;
 pub mod batch;
 pub mod complex;
@@ -168,7 +170,7 @@ fn check(
         let need = need.unwrap_or_else(|| panic!("bismuth::gemm: ld{name}={ld} * {} + {minor} overflows usize", major - 1));
         // A and B are not read when k == 0 or the output is empty; C is not read when empty.
         let used = if name == "C" { m > 0 && n > 0 } else { m > 0 && n > 0 && k > 0 };
-        assert!(!used || len >= need, "bismuth::gemm: {name} has {len} elements, needs {need}");
+        assert!(!used || len >= need, "bismuth::gemm: {} has {} elements, needs {}", name, len, need);
     }
 }
 /// Drops grow-only thread-local and shared scratch buffers across caller and all pool workers; returns bytes released.

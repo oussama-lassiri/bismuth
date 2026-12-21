@@ -46,9 +46,9 @@ fn strided<T: Copy + Send + Sync>(gemm: Gemm<T>, layout: Layout, ta: Transpose, 
         ldc: usize, sc: usize, batch: usize) {
     let (minor, major) = if layout == Layout::ColMajor { (m, n) } else { (n, m) };
     let extent = if minor == 0 || major == 0 { 0 } else { ldc.saturating_mul(major - 1).saturating_add(minor) };
-    assert!(batch <= 1 || sc >= extent, "bismuth::gemm_strided_batched: stride_c={sc} < C extent {extent}");
+    assert!(batch <= 1 || sc >= extent, "bismuth::gemm_strided_batched: stride_c={} < C extent {}", sc, extent);
     let last = batch.saturating_sub(1);
-    let off = |s: usize| last.checked_mul(s).unwrap_or_else(|| panic!("bismuth::gemm_strided_batched: {last} * stride {s} overflows usize"));
+    let off = |s: usize| last.checked_mul(s).unwrap_or_else(|| panic!("bismuth::gemm_strided_batched: {} * stride {} overflows usize", last, s));
     let tail = |len: usize, s: usize| if batch == 0 { usize::MAX } else { len.saturating_sub(off(s)) }; // 0: uniform only
     crate::check(layout, ta, tb, m, n, k, tail(a.len(), sa), lda, tail(b.len(), sb), ldb, tail(c.len(), sc), ldc);
     if batch == 0 || m == 0 || n == 0 { return; }

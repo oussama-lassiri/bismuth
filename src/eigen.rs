@@ -3,9 +3,9 @@
 use crate::{Layout, Uplo};
 
 mod jacobi;
-pub(crate) use jacobi::{decompose, Complex};
+pub(crate) use self::jacobi::{decompose, Complex};
 pub(crate) mod generalized;
-pub use generalized::{chegv, dsygv, ssygv, zhegv};
+pub use self::generalized::{chegv, dsygv, ssygv, zhegv};
 
 fn eigen<T: Copy, R: Copy>(
     layout: Layout, uplo: Uplo, vectors: bool, n: usize, a: &mut [T], lda: usize, w: &mut [R],

@@ -16,8 +16,9 @@ crate-type = ["rlib", "cdylib"]
 # `bench` exposes `bismuth::ffi_openblas` to the bench binary. It is on by
 # default so `cargo run --release --bin bench_openblas` works as written.
 # `--no-default-features --features capi` builds pure `libbismuth.so` with CBLAS/LAPACK ABI.
-default = ["bench"]
+default = ["bench", "avx512"]
 bench = []
+avx512 = []
 capi = []
 # Exports the same symbols with 64-bit BLAS integers; not binary compatible with LP64.
 ilp64 = ["capi"]

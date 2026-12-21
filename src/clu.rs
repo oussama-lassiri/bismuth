@@ -9,7 +9,7 @@ fn chk(f: &str, x: &str, len: usize, ld: usize, rows: usize, cols: usize) {
     assert!(ld >= rows.max(1), "bismuth::{f}: ld{x}={ld} < {}", rows.max(1));
     let need = if rows == 0 || cols == 0 { Some(0) } else { ld.checked_mul(cols - 1).and_then(|v| v.checked_add(rows)) }
         .unwrap_or_else(|| panic!("bismuth::{f}: ld{x}={ld} * {} + {rows} overflows usize", cols - 1));
-    assert!(len >= need, "bismuth::{f}: {x} has {len} elements, needs {need}");
+    assert!(len >= need, "bismuth::{}: {} has {} elements, needs {}", f, x, len, need);
 }
 /// Panics unless `ipiv` has `n` entries with `ipiv[i]` in `i..n`.
 fn chk_piv(f: &str, n: usize, ipiv: &[usize]) {

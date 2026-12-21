@@ -48,7 +48,7 @@ fn prepare<F: Copy + Default + PartialEq>(f: &str, layout: Layout, side: Side, m
     for (x, len, ld, minor, major) in [("a", alen, lda, d, d), ("b", b.len(), ldb, rows, cols)] {
         let need = ld.checked_mul(major - 1).and_then(|v| v.checked_add(minor));
         let need = need.unwrap_or_else(|| panic!("bismuth::{f}: ld{x}={ld} * {} + {minor} overflows usize", major - 1));
-        assert!(len >= need, "bismuth::{f}: {x} has {len} elements, needs {need}");
+        assert!(len >= need, "bismuth::{}: {} has {} elements, needs {}", f, x, len, need);
     }
     if alpha != [F::default(); 2] { return Some(d) }
     for j in 0..cols { b[j * ldb..][..rows].fill([F::default(); 2]) }

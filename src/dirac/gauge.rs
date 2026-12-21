@@ -2,6 +2,8 @@
 
 use super::{cadd, cmul, su3_dag, su3_mul, su3_pack12, su3_project, C64, GaugeField, Lattice, Su3};
 
+use std::convert::TryInto;
+
 pub struct Rng(pub u64);
 
 impl Rng {

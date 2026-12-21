@@ -193,7 +193,7 @@ fn portable<T>(ta: bool, tb: bool, m: usize, n: usize, k: usize, alpha: T, a: &[
     }
 }
 #[cfg(any(
-    target_arch = "x86_64",
+    all(target_arch = "x86_64", any(feature = "avx512", feature = "capi")),
     target_arch = "aarch64",
     all(target_arch = "powerpc64", target_endian = "little", target_os = "linux"),
     all(target_arch = "riscv64", target_os = "linux"),
@@ -205,7 +205,7 @@ fn ops() -> &'static ArchOps {
     static OPS: OnceLock<&'static ArchOps> = OnceLock::new();
     OPS.get_or_init(|| {
         #[cfg(any(
-            target_arch = "x86_64",
+            all(target_arch = "x86_64", any(feature = "avx512", feature = "capi")),
             target_arch = "aarch64",
             all(target_arch = "powerpc64", target_endian = "little", target_os = "linux"),
             all(target_arch = "riscv64", target_os = "linux"),
@@ -377,14 +377,14 @@ unsafe fn pack_t_f64<const W: usize>(dst: &mut [f64], src: &[f64], kc: usize, rs
             for h in 0..(W / 4) {
                 let r: [__m256d; 4] = core::array::from_fn(|i| _mm256_loadu_pd(sp.add((h * 4 + i) * rs + p)));
                 let (t0, t1, t2, t3) = (_mm256_unpacklo_pd(r[0], r[1]), _mm256_unpackhi_pd(r[0], r[1]), _mm256_unpacklo_pd(r[2], r[3]), _mm256_unpackhi_pd(r[2], r[3]));
-                for (k, cv) in [_mm256_permute2f128_pd::<0x20>(t0, t2), _mm256_permute2f128_pd::<0x20>(t1, t3), _mm256_permute2f128_pd::<0x31>(t0, t2), _mm256_permute2f128_pd::<0x31>(t1, t3)].into_iter().enumerate() {
+                for (k, cv) in IntoIterator::into_iter([_mm256_permute2f128_pd::<0x20>(t0, t2), _mm256_permute2f128_pd::<0x20>(t1, t3), _mm256_permute2f128_pd::<0x31>(t0, t2), _mm256_permute2f128_pd::<0x31>(t1, t3)]).enumerate() {
                     _mm256_storeu_pd(dp.add((p + k) * W + h * 4), cv);
                 }
             }
             if W == 6 {
                 let (r4, r5) = (_mm256_loadu_pd(sp.add(4 * rs + p)), _mm256_loadu_pd(sp.add(5 * rs + p)));
                 let (u0, u1) = (_mm256_unpacklo_pd(r4, r5), _mm256_unpackhi_pd(r4, r5));
-                for (k, pv) in [_mm256_castpd256_pd128(u0), _mm256_castpd256_pd128(u1), _mm256_extractf128_pd::<1>(u0), _mm256_extractf128_pd::<1>(u1)].into_iter().enumerate() {
+                for (k, pv) in IntoIterator::into_iter([_mm256_castpd256_pd128(u0), _mm256_castpd256_pd128(u1), _mm256_extractf128_pd::<1>(u0), _mm256_extractf128_pd::<1>(u1)]).enumerate() {
                     _mm_storeu_pd(dp.add((p + k) * 6 + 4), pv);
                 }
             }
@@ -402,7 +402,7 @@ unsafe fn pack_t_f32_6(dst: &mut [f32], src: &[f32], kc: usize, rs: usize) {
         unsafe { // SAFETY: 5*rs + p + 4 <= src.len(); (p+3)*6 + 6 <= dst.len().
             let r: [__m128; 4] = core::array::from_fn(|i| _mm_loadu_ps(sp.add(i * rs + p)));
             let (t0, t1, t2, t3) = (_mm_unpacklo_ps(r[0], r[1]), _mm_unpackhi_ps(r[0], r[1]), _mm_unpacklo_ps(r[2], r[3]), _mm_unpackhi_ps(r[2], r[3]));
-            for (k, cv) in [_mm_movelh_ps(t0, t2), _mm_movehl_ps(t2, t0), _mm_movelh_ps(t1, t3), _mm_movehl_ps(t3, t1)].into_iter().enumerate() {
+            for (k, cv) in IntoIterator::into_iter([_mm_movelh_ps(t0, t2), _mm_movehl_ps(t2, t0), _mm_movelh_ps(t1, t3), _mm_movehl_ps(t3, t1)]).enumerate() {
                 _mm_storeu_ps(dp.add((p + k) * 6), cv);
                 *dp.add((p + k) * 6 + 4) = *sp.add(4 * rs + p + k);
                 *dp.add((p + k) * 6 + 5) = *sp.add(5 * rs + p + k);
