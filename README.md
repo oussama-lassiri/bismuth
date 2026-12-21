@@ -4,7 +4,15 @@ Bismuth is a dense linear algebra library for Rust. It implements real and compl
 
 Speed depends on the calculation, matrix dimensions, number format and CPU. The [standard comparison with OpenBLAS](DOMINANCE.md) includes times, accuracy and thread counts. The [broader comparison](BREADTH.md) shows how the results changed on new matrix sizes and layouts, including what happened when each library ran first. The [experiment log](BENCHLOG.md) records accepted changes and unsuccessful attempts.
 
-The [December Knechtli-scale report](KNECHTLI_BENCH.md) records the generated test run. The [integration audit](comparisons/MAIN_AUDIT.md) records which draft changes were verified and the evidence still needed for the Knechtli comparisons.
+Documentation, examples and benchmarks are on the [project website](https://oussama-lassiri.github.io/bismuth-site/).
+
+## Lattice QCD races of 20 December 2026
+
+On one NVIDIA A100 and gauge fields we generated, a research solver in Bismuth finished a checked batch of 800 lattice solves in about a third of the time of the fastest QUDA setting we screened. On one 64-core node, its CPU counterpart took 44% to 51% of openQCD's time for 32 solves with setup. The [results page](https://oussama-lassiri.github.io/bismuth-site/benchmarks/lattice/) shows the figures and what they do not show.
+
+These solvers are research code and are not merged into `main`. The [race record](https://github.com/oussama-lassiri/bismuth/blob/bd82ea10638e0aea798f51fece459a02c70f3372/comparisons/em1/final-20261220/results-final-20261220/RESULTS.md), the [test kits](https://github.com/oussama-lassiri/bismuth/tree/bd82ea10638e0aea798f51fece459a02c70f3372/comparisons/em1/final-20261220) and the [research report](https://github.com/oussama-lassiri/bismuth/blob/bd82ea10638e0aea798f51fece459a02c70f3372/research-report/Bismuth-Research-Report.pdf) are on the [`rsi-final-278`](https://github.com/oussama-lassiri/bismuth/tree/rsi-final-278) branch.
+
+The [December Knechtli-scale report](KNECHTLI_BENCH.md) records an earlier generated test on one workstation, not a reproduction of the group's run. It predates the races. The [integration audit](comparisons/MAIN_AUDIT.md) of 14 December records which draft changes were verified and the evidence then still needed for the Knechtli comparisons.
 
 ## Multiply two matrices
 
