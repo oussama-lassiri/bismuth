@@ -26,15 +26,15 @@ thread_local!(static IN_JOB: Cell<bool> = const { Cell::new(false) }); // true w
 struct InJob(bool); // sets IN_JOB while alive; drop (also on unwind) restores the previous value
 impl InJob { fn enter() -> Self { InJob(IN_JOB.replace(true)) } }
 impl Drop for InJob { fn drop(&mut self) { IN_JOB.set(self.0) } }
-/// `available_parallelism()`, lowered to `BISMUTH_NUM_THREADS` when that is a positive integer. Read once
-/// (OnceLock). It bounds both the participants of a job and the workers ever spawned. `OMP_NUM_THREADS` is
-/// deliberately not read: `comparisons/em1/buw5/run.py` sets it to 1 and requires a full pool on its CPU budget.
+/// `available_parallelism()`, lowered to the first positive integer among `BISMUTH_NUM_THREADS` and
+/// `OMP_NUM_THREADS` (first entry of a list). Read once (OnceLock). It bounds both the participants of a job
+/// and the workers ever spawned.
 fn cpus() -> usize {
     static N: OnceLock<usize> = OnceLock::new();
-    *N.get_or_init(|| cap(std::env::var("BISMUTH_NUM_THREADS").ok(), std::thread::available_parallelism().map_or(1, |t| t.get())))
+    *N.get_or_init(|| cap(["BISMUTH_NUM_THREADS", "OMP_NUM_THREADS"].map(|k| std::env::var(k).ok()), std::thread::available_parallelism().map_or(1, |t| t.get())))
 }
-fn cap(limit: Option<String>, all: usize) -> usize {
-    limit.and_then(|v| v.trim().parse::<usize>().ok()).filter(|&n| n > 0).map_or(all, |n| n.min(all))
+fn cap(limits: [Option<String>; 2], all: usize) -> usize {
+    limits.iter().flatten().find_map(|v| v.split(',').next()?.trim().parse::<usize>().ok().filter(|&n| n > 0)).map_or(all, |n| n.min(all))
 }
 /// Threads to use for parallel work: 1 inside a job (nested calls run serially on their thread), else `cpus()`.
 pub(crate) fn threads() -> usize { if IN_JOB.get() { 1 } else { cpus() } }
@@ -118,12 +118,13 @@ pub(crate) fn for_each_worker(f: &(dyn Fn() + Sync)) {
 
 #[test]
 fn thread_cap_from_environment() {
-    assert_eq!([cap(None, 8), cap(Some(" 2\n".into()), 8), cap(Some("64".into()), 8)], [8, 2, 8]);
-    assert_eq!([cap(Some("0".into()), 8), cap(Some("-1".into()), 8), cap(Some("all".into()), 8)], [8, 8, 8]);
+    let c = |b: Option<&str>, o: Option<&str>| cap([b, o].map(|v| v.map(String::from)), 8);
+    assert_eq!([c(None, None), c(Some(" 2\n"), Some("6")), c(Some("64"), None), c(None, Some("4,2"))], [8, 2, 8, 4]);
+    assert_eq!([c(Some("0"), Some("3")), c(Some("-1"), Some("all")), c(Some("all"), Some(" 5 "))], [3, 8, 5]);
     // The limit is read once per process, so check its effect in a child that starts with the variable set.
     if std::env::var_os("BISMUTH_POOL_CAP_CHILD").is_none() {
         let run = std::process::Command::new(std::env::current_exe().unwrap()).arg("thread_cap_from_environment")
-            .env("BISMUTH_POOL_CAP_CHILD", "1").env("BISMUTH_NUM_THREADS", "2").output().unwrap();
+            .env("BISMUTH_POOL_CAP_CHILD", "1").env("BISMUTH_NUM_THREADS", "2").env("OMP_NUM_THREADS", "5").output().unwrap();
         assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stdout));
         return;
     }
