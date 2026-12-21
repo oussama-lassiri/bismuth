@@ -26,10 +26,15 @@ thread_local!(static IN_JOB: Cell<bool> = const { Cell::new(false) }); // true w
 struct InJob(bool); // sets IN_JOB while alive; drop (also on unwind) restores the previous value
 impl InJob { fn enter() -> Self { InJob(IN_JOB.replace(true)) } }
 impl Drop for InJob { fn drop(&mut self) { IN_JOB.set(self.0) } }
-/// `available_parallelism()` read once (OnceLock).
+/// `available_parallelism()`, lowered to `BISMUTH_NUM_THREADS` when that is a positive integer. Read once
+/// (OnceLock). It bounds both the participants of a job and the workers ever spawned. `OMP_NUM_THREADS` is
+/// deliberately not read: `comparisons/em1/buw5/run.py` sets it to 1 and requires a full pool on its CPU budget.
 fn cpus() -> usize {
     static N: OnceLock<usize> = OnceLock::new();
-    *N.get_or_init(|| std::thread::available_parallelism().map_or(1, |t| t.get()))
+    *N.get_or_init(|| cap(std::env::var("BISMUTH_NUM_THREADS").ok(), std::thread::available_parallelism().map_or(1, |t| t.get())))
+}
+fn cap(limit: Option<String>, all: usize) -> usize {
+    limit.and_then(|v| v.trim().parse::<usize>().ok()).filter(|&n| n > 0).map_or(all, |n| n.min(all))
 }
 /// Threads to use for parallel work: 1 inside a job (nested calls run serially on their thread), else `cpus()`.
 pub(crate) fn threads() -> usize { if IN_JOB.get() { 1 } else { cpus() } }
@@ -109,6 +114,22 @@ pub(crate) fn for_each_worker(f: &(dyn Fn() + Sync)) {
     drop(busy);
     if let Err(p) = mine { if let Err(n) = catch_unwind(AssertUnwindSafe(|| drop(p))) { std::mem::forget(n) } }
     for other in errors { if let Err(n) = catch_unwind(AssertUnwindSafe(|| drop(other))) { std::mem::forget(n) } }
+}
+
+#[test]
+fn thread_cap_from_environment() {
+    assert_eq!([cap(None, 8), cap(Some(" 2\n".into()), 8), cap(Some("64".into()), 8)], [8, 2, 8]);
+    assert_eq!([cap(Some("0".into()), 8), cap(Some("-1".into()), 8), cap(Some("all".into()), 8)], [8, 8, 8]);
+    // The limit is read once per process, so check its effect in a child that starts with the variable set.
+    if std::env::var_os("BISMUTH_POOL_CAP_CHILD").is_none() {
+        let run = std::process::Command::new(std::env::current_exe().unwrap()).arg("thread_cap_from_environment")
+            .env("BISMUTH_POOL_CAP_CHILD", "1").env("BISMUTH_NUM_THREADS", "2").output().unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stdout));
+        return;
+    }
+    let calls = AtomicUsize::new(0);
+    run(8, &|| { calls.fetch_add(1, Relaxed); });
+    assert!(threads() <= 2 && calls.load(Relaxed) <= 2 && WORKERS.get().copied().unwrap_or(0) <= 1);
 }
 
 #[test]
