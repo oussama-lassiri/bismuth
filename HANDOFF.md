@@ -5,6 +5,16 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-21 · Rust 1.88 core compatibility — see BENCHLOG row 259
+
+`4fdb32fff523` restores plain x86-64 builds from the portable core manifest
+and direct rustc kit commands. Run [check_rust_core.sh](scripts/check_rust_core.sh)
+with the desired compiler and Cargo on PATH. The core's four AVX-512
+tests require the optional `avx512` feature, explaining the 93 default
+tests instead of 97. Use the root defaults on the current toolchain for
+the frozen gate. For the full C ABI including variadic diagnostics use
+Rust 1.100.1, not 1.88. No race-kit or frozen files changed.
+
 ## 2026-12-21 · United baseline — see BENCHLOG row 258
 
 Merge `09b7353d1450` on `astra-interim` includes the adoption changes from

@@ -4654,6 +4654,62 @@ Every ranked answer had to pass the original full equation at 1e-10.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 533.66 | 474.76 | 482.46 | 525.95 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 578.84 | 1105.80 | 587.61 | 1115.15 |
 
+### Row 259 — 2026-12-21 · Restore the Rust 1.88 cluster build
+
+- `4fdb32fff523` on `603e62e`, tested tree `9126e40c9628`. Reproduced 14
+  errors on the 1.88 x86-64 core before the fix. AVX-512 intrinsics now
+  compile only with `avx512` or `capi`; the root defaults include
+  `avx512`, the plain core does not. Runtime CPU and environment checks
+  are unchanged. Explicit imports, array iteration and panic arguments
+  preserve 2021 behavior even with rustc's default 2015 edition.
+- Local PLEIADES toolchain (Rust 1.88.0, 6b00bc388), Linux x86-64:
+  locked offline core release build and 93 tests passed. The root
+  `--lib --no-default-features` release build and direct 2021 `--test -O`
+  Dirac filter (two tests) passed. This was not a cluster run.
+  `scripts/check_rust_core.sh` passed on 1.88.0 and 1.100.1, including
+  both direct rlibs with warnings denied and the six linked solver tests.
+- The C ABI still requires a newer compiler. The 1.88 negative check
+  reported the unavailable variadic reporter and AVX-512 features.
+  On 1.100.1 `scripts/check_abi.sh` passed with 774 exports per ABI.
+  All four wide tests passed under Intel SDE Skylake-X using the explicit
+  core feature. The public dispatch probe executed 28 AVX512F 512-bit
+  instructions, including eight VFMADD231PD and eight VFMADD231PS.
+- Rust 1.100.1: frozen `scripts/gate.sh` **GATE PASS (loc=117/120)**,
+  +70/−47 (net +23), 118 tests, all six frozen files unchanged, reference
+  provenance verified, 27 kernels with no spills. This is a portability
+  fix, not a throughput claim. On the shared i9-14900KF the load was
+  28.35 17.05 13.52 → 38.66 20.70 14.86. Do not rank implementations
+  or infer regressions from this contended run. Raw gate GFLOP/s:
+
+| Suite | m × n × k | Type | Threads | OpenBLAS | Bismuth |
+|---|---|---|---:|---:|---:|
+| Small (1T) | 16x16x16 | f64 | 1 | 24.39 | 42.85 |
+| Small (1T) | 16x16x16 | f32 | 1 | 39.53 | 99.58 |
+| Small (1T) | 32x32x32 | f64 | 1 | 55.09 | 48.80 |
+| Small (1T) | 32x32x32 | f32 | 1 | 61.09 | 102.65 |
+| Small (1T) | 64x64x64 | f64 | 1 | 46.34 | 55.05 |
+| Small (1T) | 64x64x64 | f32 | 1 | 123.06 | 117.80 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 23.99 | 30.77 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 77.61 | 78.41 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 18.64 | 18.77 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 86.30 | 126.15 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 32.13 | 41.51 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 61.59 | 74.16 |
+| Large (1T) | 512x512x512 | f64 | 1 | 36.03 | 37.54 |
+| Large (1T) | 512x512x512 | f32 | 1 | 85.18 | 93.07 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 53.22 | 48.29 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 115.63 | 101.03 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 59.14 | 41.34 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 127.67 | 105.87 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 37.67 | 146.60 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 47.74 | 183.21 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 118.11 | 284.10 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 154.78 | 405.88 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 268.10 | 199.60 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 690.08 | 459.82 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 327.86 | 238.49 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 670.55 | 510.57 |
+
 ## Killed hypotheses
 
 - Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.
