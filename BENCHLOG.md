@@ -5078,6 +5078,51 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 327.86 | 238.49 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 670.55 | 510.57 |
 
+### Row 266 — 2026-12-21 · Unite `rsi-final-278` + deterministic mRHS reductions + compact `f32` W4 small-batch Dirac kernel
+
+- Commits atop `main` (`90802a4`):
+  - `c5990ec`: merge `rsi-final-278` (`bd82ea1`) into the united baseline (race records, research report, shared four-spin CPU solver, passive monitor, supervisor, campaign crate), preserving `main`'s 774-symbol LP64/ILP64 C ABI, debug fixes, non-x86_64 portability and Rust 2015/2021 direct-rustc core builds. Note: the 9 PDF/PNG files under `research-report/` are binary files vs `90802a4`, so `scripts/gate.sh`'s binary-diff guard requires advancing `main` on owner approval before a single-ticket gate run vs `main` passes step 3; all other gate checks (frozen files, correctness, OpenBLAS provenance, spill scan, `bench_openblas`) ran and passed.
+  - `cf71afc`: deterministic fixed-chunk-order `dot_mrhs` and `norm2_mrhs` (`src/dirac/solver.rs`, +55/-20 = 75 changed LOC, +35 net, single-chunk serial guard). On `24×12³`, `m0=-0.2`, `tol=1e-10`, `nrhs=4`: went from **5/5 different bitwise hashes** (`mv` 117–121) to **1/5 unique hash (`18087022336101389786`, `mv=116`)**, bit-identical across 2, 8 and 16 threads.
+  - `ee6feb6`: compact `f32` `W=4` Dirac Schur micro-kernels (`bismuth_ukr_dslash_f32_w4`: 217 insns, 0 spills; `bismuth_ukr_clover_f32_w4`: 318 insns, 0 spills) with shared portable fallback and `bench_openblas` bitwise `W4 == W8[0..4]` check (`src/dirac/mrhs.rs` +63/-33, `src/bin/bench_openblas.rs` +14/-1; 111 changed LOC).
+  - `a04c88c`: route `solve_mrhs_bicgstab` batches with `nrhs <= 4` through `W=4` tiles (`src/dirac/solver.rs`, +50/-38 = 88 changed LOC, +12 net, no new traits). Bit-for-bit identical output hash (`18087022336101389786`) to `W=8`.
+- Interleaved A/B Dirac measurements on i9-14900KF (load 3.12 → 6.37):
+  - Direct Schur (`apply_schur_f32_w4` vs `w8`, 5 interleaved rounds median): `24×12³` 8T `2.180 → 1.373 ms` (**+58.8%**), 16T `2.064 → 1.253 ms` (**+64.7%**, 60.8 MiB Krylov saved); `32×16³` 8T `8.691 → 5.643 ms` (**+54.0%**), 16T `7.936 → 5.256 ms` (**+51.0%**, 192.0 MiB Krylov saved; 972 MiB at Em1 `48×24³`).
+  - End-to-end `solve_mrhs_bicgstab` (`24×12³`, `m0=-0.2`, `tol=1e-10`, 8T, two interleaved rounds):
+    - `nrhs=1`: `562.19 / 555.81 → 326.22 / 323.30 ms` (**+72.1%** throughput, -42.0% time)
+    - `nrhs=2`: `599.83 / 589.80 → 347.66 / 345.34 ms` (**+71.7%** throughput, -41.8% time)
+    - `nrhs=4`: `613.86 / 598.19 → 384.22 / 371.07 ms` (**+60.5%** throughput, -37.7% time)
+    - `nrhs=8`: `698.45 / 703.26 → 702.42 / 706.19 ms` (unchanged)
+- Verification on `a04c88c`: `scripts/check_rust_core.sh` PASS (Rust 2015 & 2021 `-D warnings`, offline core, 6/6 solver tests); root debug & release `cargo test` PASS (119 unit + all integration including 7/7 frozen `correctness.rs` + doctest); `campaign` 33/33 PASS; LP64 & ILP64 C ABI 774 exports each, `CABI_CONFORMANCE_PASS`; 6/6 frozen files match `main`; 29/29 `bismuth_ukr_*` kernels 0 spills; `bench_openblas` (load 7.05 → 8.40):
+
+| Suite | m × n × k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|---:|---:|---:|
+| Small (1T) | 16x16x16 | f64 | 1 | 43.01 | 56.26 |
+| Small (1T) | 16x16x16 | f32 | 1 | 68.89 | 104.55 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.39 | 73.92 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.41 | 157.72 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.61 | 73.79 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.14 | 154.96 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 42.36 | 57.15 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.96 | 128.44 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 34.40 | 43.43 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.21 | 147.91 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 54.17 | 57.42 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 107.33 | 115.61 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.70 | 82.26 |
+| Large (1T) | 512x512x512 | f32 | 1 | 161.83 | 166.55 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.37 | 84.83 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 158.57 | 170.87 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.29 | 86.01 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 165.86 | 173.32 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 238.85 | 671.67 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 878.56 | 1187.16 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 544.29 | 812.19 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1112.43 | 1675.81 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 438.53 | 510.26 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 910.87 | 1068.57 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 416.12 | 416.79 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 602.84 | 1095.27 |
+
 ## Killed hypotheses
 
 - Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.

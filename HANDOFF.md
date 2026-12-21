@@ -5,6 +5,14 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-21 · United baseline with `rsi-final-278`, deterministic mRHS & W4 Dirac — see BENCHLOG row 266
+
+`astra-interim` merges `rsi-final-278` (`bd82ea1`) with `main` (`90802a4`) at `c5990ec` and lands two gated Dirac improvements from the closed drafts:
+- `cf71afc`: deterministic fixed-order chunk reductions in `dot_mrhs`/`norm2_mrhs` (+55/-20 LOC), eliminating run-to-run and cross-thread-count divergence (5/5 different hashes → 1/5 identical across 2, 8 and 16 threads).
+- `ee6feb6` + `a04c88c`: compact `f32` `W=4` Dirac Schur kernels (`bismuth_ukr_dslash_f32_w4`, `bismuth_ukr_clover_f32_w4`, 0 spills) with portable fallback and small-batch (`nrhs <= 4`) solver dispatch. Interleaved A/B on i9-14900KF: +51–65% Schur speedup, +60–72% end-to-end `solve_mrhs_bicgstab` throughput on `24×12³` (8T), 50% less Krylov memory, bit-identical to `W=8`.
+
+All debug/release tests (119 root unit + integration + 7/7 frozen `correctness.rs` + 33 `campaign`), `scripts/check_rust_core.sh` (Rust 2015/2021 `-D warnings`), LP64/ILP64 C ABI (774 exports, `CABI_CONFORMANCE_PASS`), 29/29 zero-spill scan and `bench_openblas` pass. `main` and `origin` are untouched pending owner approval to fast-forward and push.
+
 ## 2026-12-21 · Rust 1.88 core compatibility — see BENCHLOG row 259
 
 `4fdb32fff523` restores plain x86-64 builds from the portable core manifest
