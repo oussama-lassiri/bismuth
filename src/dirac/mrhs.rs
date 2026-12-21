@@ -216,6 +216,11 @@ define_avx2_kernels!(
     _mm256_fmadd_ps, _mm256_fnmadd_ps
 );
 define_avx2_kernels!(
+    fn bismuth_ukr_dslash_f32_w4, fn bismuth_ukr_clover_f32_w4, f32, 4, __m128, CloverF32,
+    _mm_set1_ps, _mm_loadu_ps, _mm_storeu_ps, _mm_add_ps, _mm_sub_ps, _mm_mul_ps,
+    _mm_fmadd_ps, _mm_fnmadd_ps
+);
+define_avx2_kernels!(
     fn bismuth_ukr_dslash_f64_w4, fn bismuth_ukr_clover_f64_w4, f64, 4, __m256d, CloverF64,
     _mm256_set1_pd, _mm256_loadu_pd, _mm256_storeu_pd, _mm256_add_pd, _mm256_sub_pd, _mm256_mul_pd,
     _mm256_fmadd_pd, _mm256_fnmadd_pd
@@ -272,18 +277,19 @@ unsafe impl<T> Sync for SendPtr<T> {}
 
 /// Portable lane-by-lane fallbacks for CPUs without AVX2+FMA; callers have validated the operator and all lengths.
 impl DiracOp {
-    fn hop_fused_portable_f32_w8(
-        &self, parity_out: usize, inv_clover: bool, x_in: &MrhsHalf<f32, 8>,
-        x_diag: Option<&MrhsHalf<f32, 8>>, y_out: &mut MrhsHalf<f32, 8>,
+    fn hop_fused_portable_f32<const W: usize>(
+        &self, parity_out: usize, inv_clover: bool, x_in: &MrhsHalf<f32, W>,
+        x_diag: Option<&MrhsHalf<f32, W>>, y_out: &mut MrhsHalf<f32, W>,
     ) {
-        let lane = |v: &MrhsHalf<f32, 8>, l: usize| -> Vec<[f32; 24]> {
-            v.data.chunks_exact(192).map(|site| core::array::from_fn(|k| site[k * 8 + l])).collect()
+        let stride = 24 * W;
+        let lane = |v: &MrhsHalf<f32, W>, l: usize| -> Vec<[f32; 24]> {
+            v.data.chunks_exact(stride).map(|site| core::array::from_fn(|k| site[k * W + l])).collect()
         };
         let mut y = vec![[0.0f32; 24]; x_in.half];
-        for l in 0..8 {
+        for l in 0..W {
             let xd = x_diag.map(|d| lane(d, l));
             self.apply_hop_fused_single_f32(parity_out, inv_clover, &lane(x_in, l), xd.as_deref(), &mut y);
-            for (site, v) in y_out.data.chunks_exact_mut(192).zip(&y) { for k in 0..24 { site[k * 8 + l] = v[k]; } }
+            for (site, v) in y_out.data.chunks_exact_mut(stride).zip(&y) { for k in 0..24 { site[k * W + l] = v[k]; } }
         }
     }
 
@@ -308,31 +314,45 @@ impl DiracOp {
     }
 }
 
-/// Fused L1d-hot `y_o = A_oo^{-1} D_oe x_e` (or `y_e = A_ee x_e - D_eo y_o`) for `W=8` f32 on 24 cores.
+/// Fused L1d-hot `y_o = A_oo^{-1} D_oe x_e` (or `y_e = A_ee x_e - D_eo y_o`) for `W=8`/`W=4` f32 on 24 cores.
 impl DiracOp {
+    fn apply_hop_fused_f32<const W: usize>(
+        &self, parity_out: usize, inv_clover: bool, x_in: &MrhsHalf<f32, W>,
+        x_diag: Option<&MrhsHalf<f32, W>>, y_out: &mut MrhsHalf<f32, W>,
+    ) {
+        assert!(parity_out < 2);
+        let (half, stride) = (self.lat.half, 24 * W);
+        check_op_invariants(self);
+        assert!(x_in.half == half && x_in.data.len() == half * stride);
+        assert!(y_out.half == half && y_out.data.len() == half * stride);
+        if let Some(xd) = x_diag { assert!(xd.half == half && xd.data.len() == half * stride); }
+        #[cfg(target_arch = "x86_64")]
+        if crate::avx2_fma() {
+            return self.hop_fused_avx_f32::<W>(parity_out, inv_clover, x_in, x_diag, y_out);
+        }
+        self.hop_fused_portable_f32::<W>(parity_out, inv_clover, x_in, x_diag, y_out)
+    }
+
     pub fn apply_hop_fused_f32_w8(
         &self, parity_out: usize, inv_clover: bool, x_in: &MrhsHalf<f32, 8>,
         x_diag: Option<&MrhsHalf<f32, 8>>, y_out: &mut MrhsHalf<f32, 8>,
     ) {
-        assert!(parity_out < 2);
-        let half = self.lat.half;
-        check_op_invariants(self);
-        assert!(x_in.half == half && x_in.data.len() == half * 192);
-        assert!(y_out.half == half && y_out.data.len() == half * 192);
-        if let Some(xd) = x_diag { assert!(xd.half == half && xd.data.len() == half * 192); }
-        #[cfg(target_arch = "x86_64")]
-        if crate::avx2_fma() {
-            return self.hop_fused_avx_f32_w8(parity_out, inv_clover, x_in, x_diag, y_out);
-        }
-        self.hop_fused_portable_f32_w8(parity_out, inv_clover, x_in, x_diag, y_out)
+        self.apply_hop_fused_f32::<8>(parity_out, inv_clover, x_in, x_diag, y_out)
+    }
+
+    pub fn apply_hop_fused_f32_w4(
+        &self, parity_out: usize, inv_clover: bool, x_in: &MrhsHalf<f32, 4>,
+        x_diag: Option<&MrhsHalf<f32, 4>>, y_out: &mut MrhsHalf<f32, 4>,
+    ) {
+        self.apply_hop_fused_f32::<4>(parity_out, inv_clover, x_in, x_diag, y_out)
     }
 
     #[cfg(target_arch = "x86_64")]
-    fn hop_fused_avx_f32_w8(
-        &self, parity_out: usize, inv_clover: bool, x_in: &MrhsHalf<f32, 8>,
-        x_diag: Option<&MrhsHalf<f32, 8>>, y_out: &mut MrhsHalf<f32, 8>,
+    fn hop_fused_avx_f32<const W: usize>(
+        &self, parity_out: usize, inv_clover: bool, x_in: &MrhsHalf<f32, W>,
+        x_diag: Option<&MrhsHalf<f32, W>>, y_out: &mut MrhsHalf<f32, W>,
     ) {
-        let half = self.lat.half;
+        let (half, stride) = (self.lat.half, 24 * W);
         let base_out = parity_out * half;
         let base_in = (1 - parity_out) * half;
         let cl = if inv_clover { &self.clover_inv_f32 } else { &self.clover_f32 };
@@ -351,7 +371,7 @@ impl DiracOp {
                 for s in s0..s1 {
                     let id = base_out + s;
                     let wrap = self.t_wrap[id];
-                    l1.fill(0.0);
+                    l1[..stride].fill(0.0);
                     for mu in 0..4 {
                         let nf = self.lat.fwd[id][mu];
                         let nb = self.lat.bwd[id][mu];
@@ -360,24 +380,29 @@ impl DiracOp {
                         let uf = prep_u_f32(&self.links12_f32[id * 4 + mu], false, sf);
                         let ub = prep_u_f32(&self.links12_f32[(base_in + nb) * 4 + mu], true, sb);
                         let (cf, cb) = (HOP_CFG[mu][0], HOP_CFG[mu][1]);
-                        // SAFETY: AVX2+FMA verified at runtime; pointers are strictly in bounds.
+                        // SAFETY: AVX2+FMA verified at runtime; pointers are strictly in bounds for W in {4, 8}.
                         unsafe {
-                            bismuth_ukr_dslash_f32_w8(xp.ptr().add(nf * 192), l1.as_mut_ptr(), uf.as_ptr(), cf.0, cf.1, cf.2, cf.3, cf.4, cf.5);
-                            bismuth_ukr_dslash_f32_w8(xp.ptr().add(nb * 192), l1.as_mut_ptr(), ub.as_ptr(), cb.0, cb.1, cb.2, cb.3, cb.4, cb.5);
+                            if W == 4 {
+                                bismuth_ukr_dslash_f32_w4(xp.ptr().add(nf * stride), l1.as_mut_ptr(), uf.as_ptr(), cf.0, cf.1, cf.2, cf.3, cf.4, cf.5);
+                                bismuth_ukr_dslash_f32_w4(xp.ptr().add(nb * stride), l1.as_mut_ptr(), ub.as_ptr(), cb.0, cb.1, cb.2, cb.3, cb.4, cb.5);
+                            } else {
+                                bismuth_ukr_dslash_f32_w8(xp.ptr().add(nf * stride), l1.as_mut_ptr(), uf.as_ptr(), cf.0, cf.1, cf.2, cf.3, cf.4, cf.5);
+                                bismuth_ukr_dslash_f32_w8(xp.ptr().add(nb * stride), l1.as_mut_ptr(), ub.as_ptr(), cb.0, cb.1, cb.2, cb.3, cb.4, cb.5);
+                            }
                         }
                     }
-                    // SAFETY: l1 and yp+s*192 have 192 initialized f32s.
+                    // SAFETY: l1[..stride] and yp+s*stride have `stride` initialized f32s.
                     unsafe {
-                        let out_ptr = yp.ptr().add(s * 192);
+                        let out_ptr = yp.ptr().add(s * stride);
                         if let Some(dptr) = dp {
-                            // y_e = A_ee x_e - D_eo y_o  (note: l1 holds +D_eo y_o, so beta=-1 -> A_ee x_e - l1)
-                            core::ptr::copy_nonoverlapping(l1.as_ptr(), out_ptr, 192);
-                            bismuth_ukr_clover_f32_w8(dptr.ptr().add(s * 192), out_ptr, &cl[id], -1.0);
+                            core::ptr::copy_nonoverlapping(l1.as_ptr(), out_ptr, stride);
+                            if W == 4 { bismuth_ukr_clover_f32_w4(dptr.ptr().add(s * stride), out_ptr, &cl[id], -1.0); }
+                            else { bismuth_ukr_clover_f32_w8(dptr.ptr().add(s * stride), out_ptr, &cl[id], -1.0); }
                         } else if inv_clover {
-                            // y_o = A_oo^{-1} (D_oe x_e) directly from L1d!
-                            bismuth_ukr_clover_f32_w8(l1.as_ptr(), out_ptr, &cl[id], 0.0);
+                            if W == 4 { bismuth_ukr_clover_f32_w4(l1.as_ptr(), out_ptr, &cl[id], 0.0); }
+                            else { bismuth_ukr_clover_f32_w8(l1.as_ptr(), out_ptr, &cl[id], 0.0); }
                         } else {
-                            core::ptr::copy_nonoverlapping(l1.as_ptr(), out_ptr, 192);
+                            core::ptr::copy_nonoverlapping(l1.as_ptr(), out_ptr, stride);
                         }
                     }
                 }
@@ -388,6 +413,11 @@ impl DiracOp {
     pub fn apply_schur_f32_w8(&self, xe: &MrhsHalf<f32, 8>, ye: &mut MrhsHalf<f32, 8>, tmp_o: &mut MrhsHalf<f32, 8>) {
         self.apply_hop_fused_f32_w8(1, true, xe, None, tmp_o);
         self.apply_hop_fused_f32_w8(0, false, tmp_o, Some(xe), ye);
+    }
+
+    pub fn apply_schur_f32_w4(&self, xe: &MrhsHalf<f32, 4>, ye: &mut MrhsHalf<f32, 4>, tmp_o: &mut MrhsHalf<f32, 4>) {
+        self.apply_hop_fused_f32_w4(1, true, xe, None, tmp_o);
+        self.apply_hop_fused_f32_w4(0, false, tmp_o, Some(xe), ye);
     }
 
     pub fn apply_hop_fused_f64_w4(
@@ -493,7 +523,7 @@ impl DiracOp {
             return self.hop_fused_batch_avx_f32(parity_out, inv_clover, x_in, x_diag, y_out);
         }
         for b in 0..nb {
-            self.hop_fused_portable_f32_w8(parity_out, inv_clover, &x_in[b], x_diag.map(|d| &d[b]), &mut y_out[b]);
+            self.hop_fused_portable_f32::<8>(parity_out, inv_clover, &x_in[b], x_diag.map(|d| &d[b]), &mut y_out[b]);
         }
     }
 
