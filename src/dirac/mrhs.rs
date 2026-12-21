@@ -180,7 +180,7 @@ macro_rules! define_avx2_kernels {
                     }
                     // Lower triangle c < r: conj(u[idx(c, r)])
                     for c in 0..r {
-                        let idx = c * 5 - (c * (c - 1)) / 2 + (r - c - 1);
+                        let idx = c * 5 - (c * c.saturating_sub(1)) / 2 + (r - c - 1);
                         let (mr, mi) = ($set1(cl.u[h][idx][0]), $set1(-cl.u[h][idx][1]));
                         let pc = off(c);
                         let (vr, vi) = unsafe { ($load(src.add(pc)), $load(src.add(pc + $W))) };
@@ -584,7 +584,7 @@ fn clover_single_f32(cl: &CloverF32, x: &[f32; 24]) -> [f32; 24] {
         for r in 0..6 {
             let (mut ar, mut ai) = (cl.d[h][r] * x[o + r*2], cl.d[h][r] * x[o + r*2 + 1]);
             for c in 0..r {
-                let idx = c * 5 - (c * (c - 1)) / 2 + (r - c - 1);
+                let idx = c * 5 - (c * c.saturating_sub(1)) / 2 + (r - c - 1);
                 let (mr, mi) = (cl.u[h][idx][0], -cl.u[h][idx][1]);
                 let (vr, vi) = (x[o + c*2], x[o + c*2 + 1]);
                 ar += mr*vr - mi*vi; ai += mr*vi + mi*vr;
