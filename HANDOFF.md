@@ -5,6 +5,36 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-21 · Standalone compatibility — see BENCHLOG row 257
+
+Verified `e2c70d2336be` on `astra-interim`. The [Rust core](core/Cargo.toml) remains
+vendor-independent. The optional [full build](scripts/full_lapack/README.md)
+uses local Netlib translations and supplemental reference sources, not
+runtime BLAS forwarding. For coverage matching the audited NumPy wheel,
+use the pinned development archive, `--extended` and the correct integer
+width. Only the separate `--numpy-abi` artifact adds 5,148 wheel-specific
+aliases. Test it with `python3 -B scripts/check_numpy_preload.py` in the
+wheel environment. The wheel may still map its own library via DT_NEEDED.
+
+- Do not infer native Rust implementations from the symbol count. The full
+  build chooses Netlib real GEEV for difficult spectra and preserves Bismuth's
+  positive dominant-coordinate convention. Core-only real GEEV can still
+  report nonconvergence on ill-conditioned pairs. The full layer also handles
+  f2c result pointers and Fortran character lengths, restores missing QR
+  column norms, fixes a mistranslated SSTEMR scale comparison, and uses
+  double precision for CBDSQR rotations. Keep the upstream files unchanged.
+- LP64 and ILP64 are alternatives, not simultaneously linkable variants.
+  The compatibility builder targets Linux x86-64. The x87 QCABS1 return
+  and QLAMCH limits intentionally differ from the wheel. The default Rust
+  core cross-linked on Windows x64 and macOS x64/arm64. No native timings
+  for the new AVX-512, NEON, VSX or RVV GEMM paths; tested under emulation,
+  with the RVV policy query simulated for QEMU's enabled-vector runs.
+  AVX-512 is opt-in. The original AVX2 multithreaded path remains active.
+- Use the ABI checks and BLAT/LIN reproduction commands in the full build
+  guide. BLAT exercises errors, LIN exercises numerical paths, not its
+  interposed XERBLA. Symbol coverage and the tested numerical workloads
+  do not prove every possible argument combination or identical performance.
+
 ## 2026-12-21 · BLAS/LAPACK migration — see BENCHLOG row 256
 
 Verified `b6fa75039342` on `astra-interim`. The two ABI builds each export 767 symbols:

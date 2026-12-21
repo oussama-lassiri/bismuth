@@ -4503,6 +4503,78 @@ Every ranked answer had to pass the original full equation at 1e-10.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 290.39 | 542.95 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 572.66 | 927.40 |
 
+### Row 257 — 2026-12-21 · Standalone compatibility, SIMD and diagnostics
+
+- `e2c70d2336be` (tree `5eb3de2a2e7e`), relative to coordinator tip `914d3ed`: 90 code/test files, +3822/-144 (net +3678).
+  Sol implementation and independent review, Astra integration. These are new
+  APIs and additional CPU targets, not a speed hypothesis for the existing
+  AVX2 backend. The owner accepted conformance for new APIs only. Existing
+  routine fixes (rank-one scaling, tiny-norm condition estimation and
+  scheduler reentry) were small, separate corrections. No new throughput
+  claim for those routines or for emulated architectures.
+- Frozen `scripts/gate.sh 17140` **GATE PASS** at the measured cumulative
+  change from the main merge base. Six frozen files unchanged. 117 release
+  tests; seven required controls; independent OpenBLAS symbol provenance;
+  27 named kernels with no spills. i9-14900KF load: 3.09 4.36 5.43 → 4.36 4.51 5.44.
+- Native Rust: 774 Linux exports, LP64 and ILP64. Each release core suite
+  passed 97 tests. Both Clippy runs succeeded (warnings remain).
+  `scripts/check_abi.sh` PASS: LP64 OpenBLAS 0.3.34, 24 Python suites
+  plus C callers, including worker affinity/restore, scheduler reentry,
+  cancellation and XERBLA. Fifteen additional ILP64 differential suites
+  against NumPy's independently loaded 0.3.34.237.2 also passed.
+- Full build: pinned 0.3.34.dev plus `--extended`; 5,337 canonical exports,
+  including all 5,224 normalized public names from the wheel (two private
+  Fortran module symbols excluded). No vendor or libgfortran dependency.
+  All 57 BLAS/LAPACK imports in NumPy 2.5.5's core and linear algebra
+  modules resolved to the prefixed ILP64 artifact; all four dtypes passed.
+  BLAT LP64: 20 programs, 334 numerical summaries, 887,310 Level 2/3
+  calls, 192 error-exit summaries. ILP64 Fortran BLAT also passed.
+  Numerical Netlib runs per width: 2,681,410 LIN checks (200 summaries),
+  903,090 selected EIG checks (20 input decks: general, pencil, symmetric
+  and SVD), no threshold failures. After the QR correction all four QK
+  groups ran 241,365 checks each in each width. Both earlier artifacts failed
+  the new complex rank regression test. Also passed: 120 complex QR rank
+  comparisons across the two widths, both GECXX calls and 14 C caller
+  runs with no Memcheck errors.
+- The table measures the frozen GEMM suite, not the optional compatibility
+  library. Columns are GFLOP/s; no changes to peak assumptions or suite.
+  The 24-core f64 2048³ result fell from 817.81 to 596.42 compared with
+  row 256, while 24-core f32 1024³ rose from 1304.12 to 1570.36. These
+  individual runs on the shared host do not establish a performance trend.
+  A paired `bench_openblas large-24t` check of 2048³ f64, rebuilding the
+  previous commit with the same flags, returned 537.73 (old), 661.98 (new),
+  684.14 (new), 757.53 (old) GFLOP/s. The observed gate drop did not
+  reproduce consistently. Load rose from 6.95 5.28 5.64 to 11.07 6.29 5.97.
+
+| Suite | m x n x k | Type | Threads | OpenBLAS | Bismuth |
+|---|---|---|---:|---:|---:|
+| Small (1T) | 16x16x16 | f64 | 1 | 43.07 | 56.53 |
+| Small (1T) | 16x16x16 | f32 | 1 | 69.94 | 104.31 |
+| Small (1T) | 32x32x32 | f64 | 1 | 58.76 | 68.30 |
+| Small (1T) | 32x32x32 | f32 | 1 | 111.25 | 141.92 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.99 | 74.11 |
+| Small (1T) | 64x64x64 | f32 | 1 | 132.90 | 153.93 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 42.74 | 58.16 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.37 | 129.27 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 34.15 | 43.07 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.31 | 146.18 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 53.88 | 56.24 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 105.95 | 115.75 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.39 | 82.13 |
+| Large (1T) | 512x512x512 | f32 | 1 | 164.34 | 165.43 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.12 | 84.35 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 164.84 | 169.41 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.08 | 82.94 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 165.36 | 170.88 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 520.64 | 777.15 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1085.37 | 1570.36 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 552.31 | 596.42 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 893.42 | 1691.23 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 448.41 | 529.28 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 917.26 | 1101.10 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 286.33 | 471.73 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 522.81 | 847.42 |
+
 ## Killed hypotheses
 
 - Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.
