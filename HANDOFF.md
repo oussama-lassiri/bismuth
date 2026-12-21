@@ -78,7 +78,7 @@ for this batch size**. The next comparison needs longer light runs with
 setup charged once. Do not promote the patch pilot or apply single-team
 stage percentages to two teams.
 
-`~/.t3/scratch/bismuth-coordinator/persistent/cpu-exec-251/cluster255/`
+`evidence:cpu-exec-251/cluster255/`
 contains the excerpt, check.py and PASTE-ON-FUGG2.txt. The last is a
 separate diagnostic, not yet submitted here: compare two teams with and
 without fixed site ranges, then measure stages for both. Four alternating
@@ -97,14 +97,14 @@ responsible for this gap. The later CPU restart change (499f3e3) was
 **not** in 23636121; do not apply desktop savings to the cluster.
 
 Evidence and runnable CPU kit:
-`~/.t3/scratch/bismuth-coordinator/persistent/cpu-exec-251/` →
+`evidence:cpu-exec-251/` →
 `REPORT.md`, `LOCAL.md`, `pleiades-cpu251.tar.gz`, `RUN-WINDOWS.txt`.
 SHA-256 of archive:
 `3fa342e4d924fc24a85e9fdea7bd28e229d65feaea17fe6c9b890edb21414857`.
 The PowerShell transfer and submission were tested with local substitutes.
 The comparison ran end to end using a smaller local CPU allocation.
 No remote submission by the coordinator. No direct network route to
-PLEIADES. In `~/bi-rivals.iGFcScNE`, look for `cpu-251-{charm,light,pilot}.id`
+PLEIADES. In the replay archive, look for `cpu-251-{charm,light,pilot}.id`
 before considering any submission. The kit never repeats 23636121. Do
 not resubmit or change A100 jobs 23635894 or 23635959.
 
@@ -125,7 +125,7 @@ not resubmit or change A100 jobs 23635894 or 23635959.
 ## 2026-12-16 · CPU plan after the matched loss
 
 Research, not a merge. Detailed plan and reproducer logs under
-`~/.t3/scratch/bismuth-coordinator/persistent/cpu-win-249/CPU_OPENQCD_PLAN.md`.
+`evidence:cpu-win-249/CPU_OPENQCD_PLAN.md`.
 BENCHLOG 249–250. Provisional targets: **186.3 ms charm, 1053 ms light**
 (10% less time than the first openQCD sample). Replace those thresholds with
 90% of the fastest verified rival time for each case as evidence arrives.
@@ -185,7 +185,7 @@ passed the architecture gate before integration. No change to frozen files.
   module example shows the four smaller analyses. Raw BUW .bin files have
   no ID or checksum: verify them before importing their complex values.
 - A new, separate PLEIADES source kit is available locally at
-  `~/.t3/scratch/bismuth-coordinator/persistent/reuse-2ab8a44/pleiades-reuse.tar.gz`.
+  `evidence:reuse-2ab8a44/pleiades-reuse.tar.gz`.
   This compares the previous cutoff with the new allocator and exercises
   saved selections. The older 222248c study forced the large branch and
   assumed identical bits; even repeated calls to the same GPU binary showed
@@ -332,8 +332,8 @@ started. The compiler tail points to a warning in the OpenMPI header. A local
 reproduction with the same trailing enum comma failed under C89 and passed
 after marking only the MPI include directory as a system path. The full ms4
 build linked with -Werror retained. The corrected build and paired CPU scripts
-are in `~/.t3/scratch/bismuth-coordinator/persistent/pleiades-mpi-fix/`.
-On fugg2 in `~/bi-rivals.iGFcScNE`, build retry 23635897 and CPU job 23635940
+are in `evidence:pleiades-mpi-fix/`.
+On fugg2 in the replay archive, build retry 23635897 and CPU job 23635940
 both passed on wn21250. A100 comparison 23635959 and separate Bismuth
 reuse job 23635894 were pending at the last check. Do not resubmit.
 
@@ -341,7 +341,7 @@ reuse job 23635894 were pending at the last check. Do not resubmit.
    eta before timing. The driver verified all 16 source/solution pairs per
    mass for both solvers. Preserve `pair.yB2FmHhY` including the gauge,
    paired ms4 executable, driver and both sets of fields.
-2. Job 23635959 uses `~/.t3/scratch/bismuth-coordinator/persistent/pleiades-23635940/queue-gpu.txt`.
+2. Job 23635959 uses `evidence:pleiades-23635940/queue-gpu.txt`.
    It checks "PAIRED CHECK PASS" and "BUILD PASS" before running.
    Read `quda-paired-23635959.log` when available.
    It builds against that exact QUDA test target. Same generated gauge, link
@@ -351,7 +351,7 @@ reuse job 23635894 were pending at the last check. Do not resubmit.
    Poly8 at R=16 on the same GPU. Independent host checks of every final
    returned solution must pass ≤1e−10. Do not rank any failed tile, or
    extrapolate this screen to tuned distillation, production or multiple GPUs.
-3. Use `~/.t3/scratch/bismuth-coordinator/persistent/pleiades-cpu-23635940/cpu-replay.txt`
+3. Use `evidence:pleiades-cpu-23635940/cpu-replay.txt`
    for this exact pair, not the old optional candidate job. Three matched
    repetitions of openQCD vs d10eafb vs d10eafb with the two updated Dirac
    files from 2ab8a44. Clean timings exclude the separate breakdown runs.
@@ -743,7 +743,7 @@ On `astra-interim`, [BENCHLOG rows 177–178](BENCHLOG.md#row-177-p-bxl1b-use-al
 - **Small-batch control.** The 1,024 single-precision products of side 32 took 25% longer in the longer batch series. The isolated check with both changes took 18% less time. The slowdown did not repeat, and no small-product gain is claimed.
 - **Tall matrices.** The ordinary multiplication can process groups of rows while keeping the original column strides. The 65,536 × 1,024 by 1,024 × 1,024 case went from 224.98 to 164.58 ms (1.37×) in double precision and 101.94 to 79.59 ms (1.28×) in single precision. The 49,157 × 817 by 817 × 1,031 case went from 128.29 to 98.59 ms (1.30×) in double precision. The single-precision version remained on its old path.
 - **Checks.** All 84 release tests and the frozen gate passed. The probes compared the two batch APIs and both layouts on minimally backed padded views. The large tests checked a one-row final group, cancellation across two reduction panels, zero and nonzero beta and untouched padding. All validation results for the two Bismuth call patterns agreed bit for bit. The supplemental drivers compare Bismuth revisions on the same 24 physical cores with warm inputs. OpenBLAS supplies reference answers. Thermal throttling occurred and all samples were retained.
-- **Evidence.** On the original host, `/home/oussama/.t3/scratch/bismuth-coordinator/persistent/round3/bismuth-large-products.zip` contains both batch series, the tall series, gate logs, input hashes, test drivers and a replay checker. During the tall measurements the launcher file was extended to support the next suite. Bash reported an extra `done` on exit after the final result was validated. All six expected logs were complete and verified independently. The executable and timings were unaffected.
+- **Evidence.** On the original host, `evidence:round3/bismuth-large-products.zip` contains both batch series, the tall series, gate logs, input hashes, test drivers and a replay checker. During the tall measurements the launcher file was extended to support the next suite. Bash reported an extra `done` on exit after the final result was validated. All six expected logs were complete and verified independently. The executable and timings were unaffected.
 
 Check other worker counts, matrix shapes and competing callers before widening the conditions. The production library retains grow-only scratch buffers. The lower active storage estimate does not guarantee a lower measured process peak.
 
@@ -788,7 +788,7 @@ These thresholds are the lower ends of the requested speedup ranges. We count a 
 - All 83 release tests, all 77 without default features and all four README examples passed. The independent Rust binaries link without BLAS or LAPACK. Documentation built with warnings denied.
 - AddressSanitizer passed 83 tests in split suites and all 51 library tests on one CPU. Its LU check excluded the incompatible external `RTLD_DEEPBIND` loader. The full ordinary release suite used it.
 - A separate build forced AVX2 and FMA detection off. All 83 tests and 2,448 additional cases passed. The source and build files matched the measured revision after that feature substitution. Independent compensated residuals on controlled spectra with κ near 10² and 10¹⁰ all stayed below 10⁻¹⁴. The verification table reports how often each precision needed fallback.
-- On the original host, evidence lives under `/home/oussama/.t3/scratch/bismuth-coordinator`. The throughput logs are `iter/P-R2Gate.out`, `iter/P-R2Gate-bench1.log`, `iter/P-R2Gate-mt2.log` and `iter/P-R2Gate-mt3.log`. Run `python3 scripts/score_dominance.py` on `iter/Round21.rows`, `iter/Round22.rows` and `iter/Round23.rows` in that order. The standalone dashboard is `persistent/dash2/bismuth.html`. The checks are under `persistent/out/Round2QA`, `Round2ASAN`, `Round2Portable` and `Round2Accuracy`. A local archive named `persistent/bismuth-d168407-evidence.zip` contains the reports and input logs.
+- On the original host, evidence is in the coordinator archive. The throughput logs are `iter/P-R2Gate.out`, `iter/P-R2Gate-bench1.log`, `iter/P-R2Gate-mt2.log` and `iter/P-R2Gate-mt3.log`. Run `python3 scripts/score_dominance.py` on `iter/Round21.rows`, `iter/Round22.rows` and `iter/Round23.rows` in that order. The standalone dashboard is `persistent/dash2/bismuth.html`. The checks are under `persistent/out/Round2QA`, `Round2ASAN`, `Round2Portable` and `Round2Accuracy`. A local archive named `persistent/bismuth-d168407-evidence.zip` contains the reports and input logs.
 
 ### Open work
 
@@ -837,7 +837,7 @@ These thresholds are the lower ends of the requested speedup ranges. The counts 
 - All 77 release tests, all 71 without default features and all four README examples passed. The independent Rust binaries link without BLAS or LAPACK. Documentation built with warnings denied.
 - AddressSanitizer passed 77 tests in split suites and all 45 library tests on one CPU. Its LU check excluded the incompatible external `RTLD_DEEPBIND` loader. The full ordinary release suite used it.
 - A separate build forced AVX2 and FMA detection off. All 77 tests and 2,448 additional cases passed. The 36 source and build files matched the measured revision after that feature substitution. Independent compensated residuals on controlled spectra with κ near 10² and 10¹⁰ all stayed below 10⁻¹⁴. The harder mixed cases all needed f64 fallback.
-- On the original host, evidence lives under `/home/oussama/.t3/scratch/bismuth-coordinator`. The throughput logs are `iter/P-FinalG.out`, `iter/P-FinalG-bench1.log`, `iter/P-FinalG-mt2.log` and `iter/P-FinalG-mt3.log`. Run `python3 scripts/score_dominance.py` on `iter/Engine1.rows`, `iter/Engine2.rows` and `iter/Engine3.rows` in that order. The standalone dashboard is `persistent/dash/bismuth.html`. The checks are under `persistent/out/FinalQA`, `VerifiedASAN`, `ScalarRange` and `VerifiedAccuracy`. A local archive named `persistent/bismuth-5159eb7-evidence.zip` contains the reports and input logs.
+- On the original host, evidence is in the coordinator archive. The throughput logs are `iter/P-FinalG.out`, `iter/P-FinalG-bench1.log`, `iter/P-FinalG-mt2.log` and `iter/P-FinalG-mt3.log`. Run `python3 scripts/score_dominance.py` on `iter/Engine1.rows`, `iter/Engine2.rows` and `iter/Engine3.rows` in that order. The standalone dashboard is `persistent/dash/bismuth.html`. The checks are under `persistent/out/FinalQA`, `VerifiedASAN`, `ScalarRange` and `VerifiedAccuracy`. A local archive named `persistent/bismuth-5159eb7-evidence.zip` contains the reports and input logs.
 
 ### Open work
 
@@ -875,7 +875,7 @@ below this entry are superseded.
 
 ### Local evidence and reproduction
 
-The coordinator directory is `/home/oussama/.t3/scratch/bismuth-coordinator`. The current interactive
+In the coordinator archive, the interactive
 dashboard is `dash/bismuth.html`, with the 15-target history entry in `dash/run12.json`. The historical
 hosted artifact was not updated. The table and reproduction commands in DOMINANCE.md travel with the repo.
 
@@ -900,7 +900,7 @@ B1b batched GEMM. Measuring: other users' work runs here; `quiet.sh` gates every
 `nice -n 19 taskset -c 24-31` (overlaps the 24-core suite: never trust a 24-core row taken while they run); OpenBLAS's
 static threading collapses when one of its CPUs is taken (8p f64 seen at cpu/wall 7.0 and ~2x slower) - the bench
 flags rows with cpu/wall < 0.9 x threads for re-measurement.
-In flight (tickets in bismuth-coordinator/tickets/, worktrees under ~/.t3/worktrees/scratch/): B0b bench_dominance
+In flight (tickets in bismuth-coordinator/tickets/, isolated worktrees): B0b bench_dominance
 frame (round-2 fairness fixes: NaN-proof error, timed outputs validated, contention flag, counterbalanced order);
 C1a LU getrf/getrs/gesv (accurate; review running; 2048 getrf on all cores ~129 GFLOP/s - slow because Left TRSM is);
 B3d parallel TRSM over right-hand sides (fixes that); B3b SYRK (review running; ~298 GFLOP/s at 2048 on all cores);
@@ -912,7 +912,7 @@ Audit precedents this leg: range-edge overflow that OpenBLAS / reference BLAS sh
 tricks against the test-only loader are advice; 3M's componentwise imaginary accuracy is a documented property.
 Killed (BENCHLOG): 4-wide edge kernels (bound +0.7%), static row bands for 8P (strike 2), serial fallback for
 concurrent big callers (2.5x slower). Still behind OpenBLAS: 512³ f32 (97-98%), 8 P-core rows (94-99%) - no v0.1 tag.
-LAPACK reference: ~/.local/opt/openblas-0.3.34-lapack (OpenBLAS 0.3.34, C_LAPACK=1, no gfortran here); its dgemm
+LAPACK reference: independent OpenBLAS 0.3.34 build (C_LAPACK=1, no gfortran here); its dgemm
 matches the original at 1T; at 24 threads 572 vs 538 in a noisy run - re-check quiet before publishing LAPACK rows.
 Owner (2026-12-11): when verified here, rerun on the BUW supercomputer (PLEIADES; AVX-512 kernels behind the Stage D
 dispatch seam).
@@ -1033,7 +1033,7 @@ kernel + generic driver) -> `931c9c4` tests/direct.rs (coverage for the zero-pac
 kernels + f32 KC = 512): gate PASS, audit clean, committed (BENCHLOG Row 5, page row i04).
 Progress page: https://claude.ai/artifact/UYjL7JkvWKy1vBRjvRRuVa (one store doc per kept iteration,
 `data/bismuth/runs/iNN`; generator `dash_run.py run <gate bench log> <n> <date> <outcome> <title> <note> <out>`).
-Durable coordinator toolkit (scratchpad copies get cleared): `/home/oussama/.t3/scratch/bismuth-coordinator/`
+Durable toolkit in the coordinator archive
 (`tickets/` every brief incl. AUDIT-TEMPLATE and S4A-T1; `exp/exp.sh` + patches; `dash/`; `gate-negative.sh`).
 
 **Gate cap on this branch:** `scripts/gate.sh $((accepted_lines_vs_main + 120))`; each commit's own diff <= 120.

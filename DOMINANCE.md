@@ -249,7 +249,7 @@ The first input has a cyclically permuted dominant diagonal. The second is a den
 
 The machine is an Intel Core i9-14900KF with 8 performance cores and 16 efficiency cores. One core means CPU 4. Eight means one hardware thread per P-core. Twenty-four adds all 16 E-cores. Both libraries ran inside the same CPU mask in fresh suite processes. Each OpenBLAS instance was configured by environment and setter, then checked by readback. The nested control deliberately gives OpenBLAS one thread per external caller. Other rows share a thread limit equal to the CPU count.
 
-BLAS used `~/.local/opt/openblas-0.3.34/lib/libopenblas.so.0` (HASWELL, NO_AFFINITY, MAX_THREADS=32). LAPACK used a separate LP64 OpenBLAS 0.3.34 HASWELL build with C-translated LAPACK at `~/.local/opt/openblas-0.3.34-lapack/lib/libopenblas.so`. The original BLAS is unchanged. The solver comparison applies to this build. A different LAPACK implementation, thread scheduler or power limit can change the ranking.
+BLAS used OpenBLAS 0.3.34 (`libopenblas.so.0`, HASWELL, NO_AFFINITY, MAX_THREADS=32). LAPACK used a separate LP64 OpenBLAS 0.3.34 HASWELL build with C-translated LAPACK (`libopenblas.so`). The original BLAS is unchanged. The solver comparison applies to this build. A different LAPACK implementation, thread scheduler or power limit can change the ranking.
 
 Within each run, each time is a median of three consecutive samples after warmup. Before switching libraries the benchmark waits for the worker set to be asleep with unchanged scheduler CPU time across two observations. These waits are outside the timer. BLAS samples run for at least 30 ms each. LAPACK samples time one destructive call apiece, restoring inputs outside the timer. Triangular solves include the RHS reset on both sides. Batched timings compare the strided API with a loop of OpenBLAS calls. Nested timings include creation of identical caller groups. Solver inputs are deterministic, with a permuted dominant diagonal for ordinary LU and an unstructured matrix for the pivot search. Inverse from LU and inverse from Cholesky start from identical reference factors. Full inversion includes factorization on both sides. IR includes conversion, all corrections, residual checks and any fallback.
 
@@ -345,8 +345,9 @@ The CPU masks in the harness are specific to this machine. Check numbering, phys
 
 ```sh
 set -e
-export OPENBLAS_LIB_DIR="$HOME/.local/opt/openblas-0.3.34/lib"
-export BISMUTH_LAPACK_LIB="$HOME/.local/opt/openblas-0.3.34-lapack/lib/libopenblas.so"
+: "${OPENBLAS_LIB_DIR:?Set to the directory containing the BLAS libopenblas.so}"
+: "${BISMUTH_LAPACK_LIB:?Set to the separate LP64 OpenBLAS library with C LAPACK}"
+export OPENBLAS_LIB_DIR BISMUTH_LAPACK_LIB
 export OPENBLAS_NUM_THREADS=1
 chmod 555 scripts/gate.sh scripts/gate_mt.sh
 cargo test --release --locked --no-default-features

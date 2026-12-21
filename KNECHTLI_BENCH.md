@@ -87,7 +87,7 @@ HANDOFF record (Bismuth 251.14 ms against oneMKL 337.34 ms), which confirms the 
   `.cargo/config.toml`. The GPU libraries `libdirac_gpu.so` and `libmeson_gpu.so` were rebuilt from that export with the
   recorded flags (`nvcc -O3 -arch=compute_90 -code=sm_90,compute_90`). No library, kernel or frozen file was changed.
 - **Where the benchmark lives.** The harness (`bench_knechtli_em1`, 895 lines, one binary with `gpu`, `cpu`, `prep` and
-  `tables` subcommands), the runner, the logs and the data are in `/home/oussama/bismuth-knechtli-em1/`, **outside this
+  `tables` subcommands), the runner, the logs and the data are in the `bismuth-knechtli-em1` directory, **outside this
   repository**. The frozen `scripts/gate.sh` counts every changed or untracked non-Markdown line against a 120-line cap,
   so committing the harness would fail the gate. This report is the only file added to the repository. Note: AGENTS.md §7
   asks that benchmarks run only through `bench_openblas`; the owner asked for this separate binary, so that rule was
@@ -310,8 +310,10 @@ full Stage 1 pipeline including projection it is 13× and 18×.
 
 ## 9. Reproduce
 
+Set `KNECHTLI_BENCH_DIR` to the path to your copy of the `bismuth-knechtli-em1` benchmark directory.
+
 ```bash
-cd /home/oussama/bismuth-knechtli-em1
+cd "$KNECHTLI_BENCH_DIR" || exit 1
 ./run.sh stage1      # GPU slices (about 11 min)
 ./run.sh stage2      # Bismuth CPU + openQCD 2.4.3 samples (about 15 min on a quiet host)
 ./run.sh stage3      # tables: 3 rotated rounds, fresh process per engine (about 40 min)

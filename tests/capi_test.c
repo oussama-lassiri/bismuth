@@ -49,7 +49,57 @@ static void check_dpotrs_tile_boundary(char uplo, int nrhs) {
     free(b);
 }
 
+// Entry (r, c) of op(T) for the triangle that dtrsm_ is told to read; the other triangle counts as zero.
+static double tri(const double *t, int ld, char uplo, char trans, char diag, int r, int c) {
+    if (trans != 'N') { int s = r; r = c; c = s; }
+    if (r == c) return diag == 'U' ? 1.0 : t[r + ld * r];
+    return (uplo == 'U' ? r < c : r > c) ? t[r + ld * c] : 0.0;
+}
+// Fortran dtrsm_/dsyrk_ in every option combination, rectangular, with padded leading dimensions.
+static void fortran_level3(void) {
+    enum { M = 3, N = 2, LD = 5 };
+    const int m = M, n = N, ld = LD, zero = 0; const double alpha = 0.5, beta = -0.25, none = 0.0;
+    double t[LD * 3], b[LD * N], x[LD * N], a[LD * 3], c0[LD * 3], c[LD * 3];
+    for (int j = 0; j < 3; j++) for (int i = 0; i < LD; i++) {
+        t[i + LD * j] = i == j ? 2.0 + i : 0.1 * (1 + i + 3 * j);   // full matrix: the unnamed triangle must be ignored
+        a[i + LD * j] = 0.3 * (i + 1) - 0.2 * (j + 1); c0[i + LD * j] = 1.0 + i + 10.0 * j;
+    }
+    for (int k = 0; k < LD * N; k++) b[k] = 1.0 + 0.37 * k;
+    for (const char *s = "LR"; *s; s++) for (const char *u = "UL"; *u; u++) for (const char *tr = "NTCn"; *tr; tr++) for (const char *d = "NU"; *d; d++) {
+        char op = *tr == 'n' ? 'N' : *tr; memcpy(x, b, sizeof x);        // lower-case letters are accepted
+        dtrsm_(s, u, tr, d, &m, &n, &alpha, t, &ld, x, &ld);
+        for (int j = 0; j < N; j++) for (int i = 0; i < LD; i++) {
+            if (i >= M) { assert(x[i + LD * j] == b[i + LD * j]); continue; }   // padding rows stay untouched
+            double acc = 0.0;                                              // op(T) X (left) or X op(T) (right)
+            if (*s == 'L') for (int k = 0; k < M; k++) acc += tri(t, LD, *u, op, *d, i, k) * x[k + LD * j];
+            else for (int k = 0; k < N; k++) acc += x[i + LD * k] * tri(t, LD, *u, op, *d, k, j);
+            assert(fabs(acc - alpha * b[i + LD * j]) < 1e-12);
+        }
+    }
+    for (const char *u = "UL"; *u; u++) for (const char *tr = "NTC"; *tr; tr++) {
+        int nn = 3, kk = 2; memcpy(c, c0, sizeof c);                       // A is 3 x 2 for 'N', 2 x 3 otherwise
+        dsyrk_(u, tr, &nn, &kk, &alpha, a, &ld, &beta, c, &ld);
+        for (int j = 0; j < 3; j++) for (int i = 0; i < LD; i++) {
+            double want = c0[i + LD * j];
+            if (i < 3 && (*u == 'U' ? i <= j : i >= j)) {
+                want *= beta;
+                for (int k = 0; k < kk; k++) want += alpha * (*tr == 'N' ? a[i + LD * k] * a[j + LD * k] : a[k + LD * i] * a[k + LD * j]);
+            }
+            assert(fabs(c[i + LD * j] - want) < 1e-12);                    // the other triangle and the padding are unchanged
+        }
+    }
+    // Quick returns: an empty side, alpha == 0, and an unknown option letter (reference BLAS reports it; here B is left alone).
+    memcpy(x, b, sizeof x); dtrsm_("L", "U", "N", "N", &zero, &n, &alpha, t, &ld, x, &ld); assert(!memcmp(x, b, sizeof x));
+    memcpy(x, b, sizeof x); dtrsm_("L", "X", "N", "N", &m, &n, &alpha, t, &ld, x, &ld); assert(!memcmp(x, b, sizeof x));
+    dtrsm_("R", "L", "T", "U", &m, &n, &none, NULL, &ld, x, &ld);
+    for (int j = 0; j < N; j++) for (int i = 0; i < LD; i++) assert(x[i + LD * j] == (i < M ? 0.0 : b[i + LD * j]));
+    // Single precision uses the same wrappers.
+    float st[4] = {2, 1, 0, 4}, sx[2] = {2, 9}, one = 1.0f, sa[2] = {1, 2}, sc[4] = {NAN, 7, NAN, NAN}, fz = 0.0f; int two = 2, i1 = 1;
+    strsm_("L", "L", "N", "N", &two, &i1, &one, st, &two, sx, &two); assert(fabsf(sx[0] - 1.0f) < 1e-6f && fabsf(sx[1] - 2.0f) < 1e-6f);
+    ssyrk_("U", "N", &two, &i1, &one, sa, &two, &fz, sc, &two); assert(sc[0] == 1.0f && sc[1] == 7.0f && sc[2] == 2.0f && sc[3] == 4.0f);
+}
 int main(void) {
+    fortran_level3();
     // 1. CBLAS dgemm/sgemm: beta==0 NaN immunity, non-minimal ldc, zero-dim quick return, A==C aliasing
     double a[4] = {1, 3, 2, 4}, b[4] = {5, 7, 6, 8}, c[6] = {NAN, NAN, 99, NAN, NAN, 99};
     cblas_dgemm(CblasColMajor, CblasNoTrans, CblasNoTrans, 2, 2, 2, 1.0, a, 2, b, 2, 0.0, c, 3);

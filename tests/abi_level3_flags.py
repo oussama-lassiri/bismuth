@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Verify OpenBLAS's conjugate-without-transpose level-3 flag conventions."""
-from abi_level3 import ct, itertools, np, Path, sys, flags, ld, load, padded, ptr, triangle
+from abi_level3 import ct, itertools, np, sys, flags, ld, load_libraries, padded, ptr, triangle
 
 rng = np.random.default_rng(1286)
 
@@ -67,8 +67,7 @@ def rankk(prefix, dtype, real, row):
 
 
 if __name__ == "__main__":
-    bismuth = load(sys.argv[1])
-    reference = load(sys.argv[2] if len(sys.argv)>2 else Path.home()/".local/opt/openblas-0.3.34-lapack/lib/libopenblas.so")
+    bismuth, reference = load_libraries(sys.argv[1:])
     assert bismuth._handle != reference._handle and reference.openblas_get_config
     for prefix,dtype,real in zip("sdcz",(np.float32,np.float64,np.complex64,np.complex128),
                                  (ct.c_float,ct.c_double,ct.c_float,ct.c_double)):

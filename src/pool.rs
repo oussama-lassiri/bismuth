@@ -27,7 +27,6 @@ thread_local!(static IN_JOB: Cell<bool> = const { Cell::new(false) }); // true w
 struct InJob(bool); // sets IN_JOB while alive; drop (also on unwind) restores the previous value
 impl InJob { fn enter() -> Self { InJob(IN_JOB.replace(true)) } }
 impl Drop for InJob { fn drop(&mut self) { IN_JOB.set(self.0) } }
-
 /// Reuse this thread's scratch except during a reentrant call from its scheduler.
 pub(crate) fn with_scratch<T: 'static, R>(
     key: &'static LocalKey<RefCell<Vec<T>>>, use_scratch: impl FnOnce(&mut Vec<T>) -> R,
@@ -37,10 +36,40 @@ pub(crate) fn with_scratch<T: 'static, R>(
         Err(_) => use_scratch(&mut Vec::new()),
     })
 }
-/// `available_parallelism()` read once (OnceLock).
+fn first_env_limit(names: &[&str]) -> Option<usize> {
+    names.iter().find_map(|name| {
+        let value = std::env::var(name).ok()?;
+        value.split(',').next()?.trim().parse::<usize>().ok().filter(|&n| n > 0)
+    })
+}
+
+struct Limits {
+    hard: usize,
+    #[cfg(feature = "capi")]
+    initial: usize,
+}
+
+fn limits() -> &'static Limits {
+    static LIMITS: OnceLock<Limits> = OnceLock::new();
+    LIMITS.get_or_init(|| {
+        let available = std::thread::available_parallelism().map_or(1, |n| n.get());
+        // These settings cap both worker creation and dispatch, including custom C schedulers.
+        let explicit = first_env_limit(&["BISMUTH_NUM_THREADS", "OMP_NUM_THREADS"]);
+        let hard = explicit.unwrap_or(available).min(available);
+        #[cfg(feature = "capi")]
+        let initial = explicit.or_else(|| first_env_limit(&[
+            "OPENBLAS_NUM_THREADS", "OPENBLAS_DEFAULT_NUM_THREADS", "GOTO_NUM_THREADS",
+        ])).unwrap_or(hard).min(hard);
+        Limits {
+            hard,
+            #[cfg(feature = "capi")]
+            initial,
+        }
+    })
+}
+
 fn cpus() -> usize {
-    static N: OnceLock<usize> = OnceLock::new();
-    *N.get_or_init(|| std::thread::available_parallelism().map_or(1, |t| t.get()))
+    limits().hard
 }
 fn workers() -> &'static [JoinHandle<()>] {
     WORKERS.get_or_init(|| {
@@ -190,21 +219,14 @@ pub(crate) mod cancel;
 
 #[cfg(feature = "capi")]
 mod capi {
-    use super::{cpus, AtomicUsize, OnceLock, Relaxed};
+    use super::{cpus, limits, AtomicUsize, OnceLock, Relaxed};
     use std::ffi::{c_char, c_int};
 
     fn max_threads() -> usize { cpus().min(u16::MAX as usize) }
 
     fn configured_limit() -> &'static AtomicUsize {
         static LIMIT: OnceLock<AtomicUsize> = OnceLock::new();
-        LIMIT.get_or_init(|| {
-            let requested = ["OPENBLAS_NUM_THREADS", "OPENBLAS_DEFAULT_NUM_THREADS", "GOTO_NUM_THREADS", "OMP_NUM_THREADS"]
-                .into_iter()
-                .filter_map(|name| std::env::var(name).ok()?.trim().parse::<usize>().ok())
-                .find(|&n| n > 0)
-                .unwrap_or_else(max_threads);
-            AtomicUsize::new(requested.min(max_threads()))
-        })
+        LIMIT.get_or_init(|| AtomicUsize::new(limits().initial.min(max_threads())))
     }
 
     pub(super) fn limit() -> usize { configured_limit().load(Relaxed) }
@@ -259,6 +281,44 @@ mod capi {
 
     #[no_mangle]
     pub extern "C" fn openblas_get_corename() -> *const c_char { c"Bismuth".as_ptr() }
+}
+
+#[test]
+fn thread_cap_from_environment() {
+    // The limit is read once per process, so check its effect in a child that starts with the variable set.
+    let Ok(case) = std::env::var("BISMUTH_POOL_CAP_CHILD") else {
+        for (case, bismuth, omp) in [("bismuth", " 2 ", "1"), ("omp", "0", "2,5"), ("default", "-1", "all")] {
+            let run = std::process::Command::new(std::env::current_exe().unwrap()).arg("thread_cap_from_environment")
+                .env("BISMUTH_POOL_CAP_CHILD", case).env("BISMUTH_NUM_THREADS", bismuth).env("OMP_NUM_THREADS", omp)
+                .env("OPENBLAS_NUM_THREADS", "1").env("OPENBLAS_DEFAULT_NUM_THREADS", "3").env("GOTO_NUM_THREADS", "4")
+                .output().unwrap();
+            assert!(run.status.success(), "{case}: {}", String::from_utf8_lossy(&run.stdout));
+        }
+        return;
+    };
+    let available = std::thread::available_parallelism().map_or(1, |n| n.get());
+    if case == "default" {
+        #[cfg(not(feature = "capi"))]
+        assert_eq!(threads(), available);
+        #[cfg(feature = "capi")]
+        {
+            assert_eq!(threads(), 1);
+            assert_eq!(capi::openblas_set_num_threads_local(2), 1);
+            assert_eq!(threads(), available.min(2));
+        }
+        return;
+    }
+    let expected = available.min(2);
+    assert_eq!(threads(), expected);
+    #[cfg(feature = "capi")]
+    {
+        capi::openblas_set_num_threads(8);
+        assert_eq!(threads(), expected);
+    }
+    let calls = AtomicUsize::new(0);
+    run(8, &|| { calls.fetch_add(1, Relaxed); });
+    assert_eq!(calls.load(Relaxed), expected);
+    assert_eq!(WORKERS.get().map_or(0, Vec::len), expected - 1);
 }
 
 #[test]

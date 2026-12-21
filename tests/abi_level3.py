@@ -14,6 +14,15 @@ def load(path):
     return ct.CDLL(str(Path(path).resolve(strict=True)), mode=os.RTLD_LOCAL | os.RTLD_DEEPBIND)
 
 
+def load_libraries(paths):
+    if not paths:
+        raise SystemExit("Pass the Bismuth shared library as the first argument.")
+    reference = paths[1] if len(paths) > 1 else os.environ.get("BISMUTH_LAPACK_LIB")
+    if not reference:
+        raise SystemExit("Pass an independent OpenBLAS shared library as the second argument or set BISMUTH_LAPACK_LIB.")
+    return load(paths[0]), load(reference)
+
+
 def ptr(matrix):
     return ct.c_void_p(matrix.ctypes.data) if matrix is not None else ct.c_void_p()
 
@@ -107,9 +116,7 @@ def rankk(prefix, dtype, real, abi, row):
 
 
 if __name__ == "__main__":
-    bismuth = load(sys.argv[1])
-    reference = load(sys.argv[2] if len(sys.argv) > 2 else
-                     Path.home() / ".local/opt/openblas-0.3.34-lapack/lib/libopenblas.so")
+    bismuth, reference = load_libraries(sys.argv[1:])
     assert bismuth._handle != reference._handle and reference.openblas_get_config
     rng = np.random.default_rng(1284)
     for prefix, dtype, real in zip("sdcz", (np.float32, np.float64, np.complex64, np.complex128),

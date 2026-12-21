@@ -1,6 +1,6 @@
 //! Bench/test-only runtime loader for the OpenBLAS and OpenBLAS+LAPACK references (glibc >= 2.34 dlopen).
 use core::ffi::{c_char, c_int, c_void, CStr};
-use std::{env::var, ffi::CString, ptr::null_mut, sync::OnceLock};
+use std::{env::var, ffi::CString, path::Path, ptr::null_mut, sync::OnceLock};
 extern "C" {
     fn dlopen(filename: *const c_char, flag: c_int) -> *mut c_void;
     fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
@@ -11,8 +11,6 @@ const RTLD_NOW: c_int = 0x2; const RTLD_NOLOAD: c_int = 0x4; // glibc x86_64 val
 const RTLD_LOCAL: c_int = 0x0; const RTLD_DEEPBIND: c_int = 0x8;
 static BLAS: OnceLock<Lib> = OnceLock::new(); static LAPACK: OnceLock<Lib> = OnceLock::new();
 static MKL: OnceLock<Lib> = OnceLock::new();
-const LAPACK_DEFAULT: &str = "/.local/opt/openblas-0.3.34-lapack/lib/libopenblas.so"; // under $HOME
-const MKL_DEFAULT: &str = "/.t3/scratch/bismuth-coordinator/persistent/physics/vendor/lib/libmkl_rt.so.2";
 /// A reference library: the global symbol scope (null handle, `RTLD_DEFAULT`) or a `dlopen` handle never closed.
 pub struct Lib { handle: *mut c_void, path: String, is_mkl: bool }
 // SAFETY: the handle is RTLD_DEFAULT or never closed (valid on any thread); `&Lib` only passes it to thread-safe dlsym.
@@ -25,6 +23,19 @@ fn dl_err() -> String {
 fn open(path: &str, flags: c_int) -> *mut c_void {
     let c = CString::new(path).expect("library path contains NUL");
     unsafe { dlopen(c.as_ptr(), flags) } // SAFETY: `c` is a valid NUL-terminated string that outlives the call.
+}
+fn lapack_sibling() -> String {
+    let linked = Path::new(env!("BISMUTH_OPENBLAS_LIB"));
+    let sibling_of = linked.parent().and_then(Path::parent)
+        .and_then(|dir| dir.file_name().map(|name| (dir, name)));
+    let Some((install, name)) = sibling_of else {
+        panic!("Cannot infer a LAPACK sibling for {}; set BISMUTH_LAPACK_LIB to a separate OpenBLAS+LAPACK library", linked.display());
+    };
+    let mut sibling = name.to_os_string();
+    sibling.push("-lapack");
+    let lib = install.with_file_name(sibling).join("lib/libopenblas.so");
+    assert!(lib.is_file(), "LAPACK sibling {} not found; set BISMUTH_LAPACK_LIB to a separate OpenBLAS+LAPACK library", lib.display());
+    lib.into_os_string().into_string().expect("LAPACK sibling is not UTF-8")
 }
 /// The file `dladdr` reports as defining the loaded symbol `name` at address `f`.
 fn defining_file(f: *mut c_void, name: &str) -> String {
@@ -45,10 +56,10 @@ impl Lib {
             Lib { handle: null_mut(), path: defining_file(f.unwrap_or_else(|e| panic!("{e}")), "cblas_dgemm"), is_mkl: false }
         })
     }
-    /// Intel oneMKL 2025.3 reference (`$BISMUTH_MKL_LIB`, else vendor `libmkl_rt.so.2`), loaded via `dlopen`.
+    /// Intel oneMKL 2025.3 reference (`$BISMUTH_MKL_LIB`, else loader search for `libmkl_rt.so.2`).
     pub fn mkl() -> &'static Lib {
         MKL.get_or_init(|| {
-            let path = var("BISMUTH_MKL_LIB").unwrap_or(var("HOME").unwrap_or_default() + MKL_DEFAULT);
+            let path = var("BISMUTH_MKL_LIB").unwrap_or_else(|_| "libmkl_rt.so.2".into());
             let lib = Lib { handle: open(&path, RTLD_NOW | RTLD_LOCAL), path, is_mkl: true };
             assert!(!lib.handle.is_null(), "dlopen({}) failed: {}", lib.path, dl_err());
             let _ = lib.find("cblas_dgemm").unwrap_or_else(|e| panic!("{e}: not an MKL runtime"));
@@ -56,12 +67,12 @@ impl Lib {
             lib
         })
     }
-    /// LAPACK reference: `$BISMUTH_LAPACK_LIB`, else `$HOME/.local/opt/openblas-0.3.34-lapack/lib/libopenblas.so`,
-    /// or Intel oneMKL when `BISMUTH_REF=mkl`.
+    /// LAPACK reference: `$BISMUTH_LAPACK_LIB`, else the linked BLAS install's `-lapack` sibling.
+    /// Uses Intel oneMKL instead when `BISMUTH_REF=mkl`.
     pub fn lapack() -> &'static Lib {
         if var("BISMUTH_REF").ok().as_deref() == Some("mkl") { return Self::mkl(); }
         LAPACK.get_or_init(|| {
-            let path = var("BISMUTH_LAPACK_LIB").unwrap_or(var("HOME").unwrap_or_default() + LAPACK_DEFAULT);
+            let path = var("BISMUTH_LAPACK_LIB").unwrap_or_else(|_| lapack_sibling());
             assert!(open(&path, RTLD_NOW | RTLD_NOLOAD).is_null(), "LAPACK reference {path} is already loaded (the \
                 linked BLAS, or bound without RTLD_DEEPBIND); point BISMUTH_LAPACK_LIB at a separate OpenBLAS+LAPACK");
             let lib = Lib { handle: open(&path, RTLD_NOW | RTLD_LOCAL | RTLD_DEEPBIND), path, is_mkl: false };

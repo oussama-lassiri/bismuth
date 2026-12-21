@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Verify SYEV/HEEV and LAPACKE wrappers against an independent OpenBLAS."""
-from abi_level3 import ct, itertools, np, Path, sys, load, ptr
+from abi_level3 import ct, itertools, np, sys, load_libraries, ptr
 
 rng = np.random.default_rng(550)
 
@@ -88,8 +88,7 @@ def large_queries():
 if __name__ == "__main__":
     ilp64 = "--ilp64" in sys.argv
     paths = [arg for arg in sys.argv[1:] if arg != "--ilp64"]
-    bismuth = load(paths[0])
-    reference = load(paths[1] if len(paths) > 1 else Path.home() / ".local/opt/openblas-0.3.34-lapack/lib/libopenblas.so")
+    bismuth, reference = load_libraries(paths)
     assert bismuth._handle != reference._handle and reference.openblas_get_config
     for family, dtype in zip(("ssyev", "dsyev", "cheev", "zheev"), (np.float32, np.float64, np.complex64, np.complex128)):
         for api, upper, vectors, case in itertools.product(

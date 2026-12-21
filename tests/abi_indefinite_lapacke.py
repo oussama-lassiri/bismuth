@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Verify LAPACKE indefinite factor/solve drivers in row and column layouts."""
-from abi_level3 import ct, itertools, np, Path, sys, load, ptr
+from abi_level3 import ct, itertools, np, sys, load_libraries, ptr
 
 
 def call(lib, name, row, upper, n, a, lda, piv, b=None, nrhs=0, ldb=1, work=None, lwork=0):
@@ -80,8 +80,7 @@ def errors():
 
 
 if __name__ == "__main__":
-    bismuth = load(sys.argv[1])
-    reference = load(sys.argv[2] if len(sys.argv) > 2 else Path.home() / ".local/opt/openblas-0.3.34-lapack/lib/libopenblas.so")
+    bismuth, reference = load_libraries(sys.argv[1:])
     assert bismuth._handle != reference._handle and reference.openblas_get_config
     for prefix, dtype in zip("sdcz", (np.float32, np.float64, np.complex64, np.complex128)):
         for row, upper, low in itertools.product((False,True),repeat=3):

@@ -194,14 +194,17 @@ pub fn run() {
     println!("Order alternates by precision or caller count. TRSM includes both RHS resets.");
     println!("load = {}", std::fs::read_to_string("/proc/loadavg").unwrap_or_default());
     let mut table = String::new();
-    let mkl_lib = std::env::var("BISMUTH_MKL_LIB").unwrap_or_else(|_| {
-        std::env::var("HOME").unwrap_or_default() + "/.t3/scratch/bismuth-coordinator/persistent/physics/vendor/lib/libmkl_rt.so.2"
-    });
-    let mkl_dir = std::path::Path::new(&mkl_lib).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-    let ld_path = match std::env::var("LD_LIBRARY_PATH") {
-        Ok(cur) if !cur.is_empty() => format!("{mkl_dir}:{cur}"),
-        _ => mkl_dir,
-    };
+    let mkl_lib = std::env::var("BISMUTH_MKL_LIB").ok();
+    let ld_path = mkl_lib.as_deref().and_then(|lib| std::path::Path::new(lib).parent())
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .map(|dir| {
+            let mut path = dir.as_os_str().to_os_string();
+            if let Some(current) = std::env::var_os("LD_LIBRARY_PATH").filter(|p| !p.is_empty()) {
+                path.push(":");
+                path.push(current);
+            }
+            path
+        });
     for (suite, single) in [("1t",false), ("8p",false), ("24c",false), ("24c",true)] {
         let run: Vec<_> = cats.iter().filter(|&&c| (c == "nested1") == single).copied().collect();
         if run.is_empty() { continue }
@@ -209,7 +212,10 @@ pub fn run() {
         let mut cmd = Command::new(std::env::current_exe().expect("current_exe"));
         cmd.arg("--suite").arg(suite).args(&run).env("OPENBLAS_NUM_THREADS", count.to_string()).stderr(Stdio::inherit());
         if mkl {
-            cmd.env("BISMUTH_REF", "mkl").env("BISMUTH_MKL_LIB", &mkl_lib).env("LD_LIBRARY_PATH", &ld_path)
+            if let Some(path) = &ld_path {
+                cmd.env("LD_LIBRARY_PATH", path);
+            }
+            cmd.env("BISMUTH_REF", "mkl")
                 .env("MKL_THREADING_LAYER", "GNU").env("MKL_INTERFACE_LAYER", "LP64")
                 .env("MKL_DYNAMIC", "FALSE").env("MKL_NUM_THREADS", count.to_string()).env("OMP_NUM_THREADS", count.to_string());
         }

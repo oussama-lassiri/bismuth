@@ -1,6 +1,6 @@
 # APEX_VERDICT.md — Bismuth APEX RSI Campaign Final Report
 
-> **Campaign scope:** Two-level Recursive Self-Improvement (RSI) campaign on `/home/oussama/bismuth` from base tag `v2.0-dirac` (`7b9650e`) to `4c86b70` (`astra-interim` & `main` fast-forwarded, 19 consecutive `<= 118/120` LOC `gate PASS` commits).
+> **Campaign scope:** Two-level Recursive Self-Improvement (RSI) campaign in the Bismuth repository from base tag `v2.0-dirac` (`7b9650e`) to `4c86b70` (`astra-interim` & `main` fast-forwarded, 19 consecutive `<= 118/120` LOC `gate PASS` commits).
 > **Hardware:** Intel Core i9-14900KF (24c hybrid: 8P AVX2+FMA + 16E, 53.5 GB/s DRAM) + NVIDIA RTX 5080 16 GiB GDDR7 Blackwell `sm_120` (822.2 GB/s GDDR7, 64 MiB L2, 2 async copy engines).
 > **External references (all compiled & executed live on this host):** OpenBLAS 0.3.34 (`HASWELL`), Intel oneMKL 2025.3 (`libmkl_rt.so.2`), and upstream **`openQCD 2.4.3`** (`-DAVX -DFMA3`, 24 MPI ranks via MPICH 4.2.3).
 > **Governance & Safety:** All 6 frozen files match `7b9650e` and `main`; `scripts/gate.sh` (mode `555`) passed on every commit; **25/25 `bismuth_ukr_*` CPU micro-kernels = 0 stack spills**; **80/80 `sm_90` CUDA kernels = 0 spill bytes** (73 `dirac_gpu` + 7 `meson_gpu`); zero external Rust runtime dependencies (`std`/`core` only); every `[CRITICAL]` and `[MEDIUM]` finding from GPT-6.2 Sol's final audit was fixed and hardware-verified.

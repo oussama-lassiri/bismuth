@@ -3716,6 +3716,27 @@ The coordinator retained `persistent/options325/` with the generator, hashes, de
 | 228 | `039f37a` | D26 | Full-scale Em1 `48×24³` On-GPU Distillation (`--distill-em1`, `N_ev=16`, 64 RHS/slice, 48 sink `cublasZgemm` projections; `42 LOC`): Charm **`2,310.8 ms/slice` (`36.11 ms/RHS`, `1.85 min` / 48 slices, `g5_err=3.17e-11`)**, Light **`7,397.2 ms/slice` (`115.58 ms/RHS`, `5.9 min` / 48 slices, `g5_err=6.24e-11`)**, `VmHWM=4.2 GiB`. |
 | 229 | `8adc873`..`4c86b70` | D27a–c | GPT-6.2 Sol final audit hardening (91 + 59 + 65 LOC): fixed all 6 `[CRITICAL]`s & 8 `[MEDIUM]`s (`mg_coarse_apply_k` barrier, `1e-200` power-of-2 FP64 norm rescale, MG stream drain + open-BC `D_c`, monotonic `diag_k.fetch_max` + `AbortGuard` + delayed `+=A` cancellation + completed-prefix writeback, unwind-safe `for_each_worker`, checked openQCD dims/NaN/SU(3) det, raw-pointer Fortran LAPACK staging & `sgetri` `f32_work_ceil`). `80/80` CUDA + `25/25` CPU kernels 0 spills; `SOL_CUDA_REPRO_PASS`, `SOL_RUST_REPRO_PASS`, `CABI_CONFORMANCE_PASS`, `NUMPY_LD_PRELOAD_PASS`, `GATE PASS`. |
 
+## Row 230 (ADOPT1–6) debug-build fix, thread limit and Fortran TRSM/SYRK names
+
+2026-12-21 on `f7501f8` (six commits on `0799c3b`, tested tree `7e5c0504ce`), load average 4.10 at the start of the bench and 6.90 at its end. Frozen gate passed with the default cap (110/120 changed lines, 6/6 frozen files, 102 tests, 25/25 `bismuth_ukr_*` kernels 0 spills). The largest commit is +50/−0, which is not above the 50-line threshold of the Complexity Tax. No commit targets a throughput row and none claims a gain. One-core 2048³ measured 86.22 and 174.45 GFLOP/s for f64 and f32. The host was busy, so the multi-thread rows of this run are not comparable with earlier rows.
+
+| Commit | File | Lines | Change |
+|---|---|--:|---|
+| `94e4065` | `src/dirac/mrhs.rs` | +2/−2 | The packed clover index computed `c * (c - 1)` at `c = 0`. Release wraps and multiplies by zero; debug panics. |
+| `de29c5e` | `tests/cancellation_torture.rs` | +3/−1 | The expected value `2f64.powi(-1074)` is zero without constant folding. Use the bit pattern of the smallest subnormal. |
+| `c627212` | `src/pool.rs` | +23/−2 | A positive `BISMUTH_NUM_THREADS` lowers the core count that sizes jobs and spawned workers. `OMP_NUM_THREADS` is not read, because `comparisons/em1/buw5/run.py` sets it to 1 and requires a full pool. |
+| `d7bc34c` | `src/capi.rs` | +23/−0 | Fortran names `dtrsm_`, `strsm_`, `dsyrk_`, `ssyrk_` delegating to the CBLAS wrappers. The shared library now exports 38 symbols. |
+| `95c5e2c` | `include/bismuth.h` | +4/−0 | Their declarations. |
+| `f7501f8` | `tests/capi_test.c` | +50/−0 | All 24 `dtrsm_` and 6 `dsyrk_` option combinations by residual, plus quick returns and single precision. |
+
+Before these commits the `core/Cargo.toml` suite failed 6 of 80 tests in a debug build (5 Dirac tests on the index, 1 on the expected value). After them 81 of 81 pass in debug and in release. Outside the repository, the four new entry points matched the system's reference BLAS 3.12 over 3,390 cases of size, option, scalar and leading dimension (worst relative difference 1.9e-14 in double, 1.1e-5 in single). Three LAPACK routines that Bismuth does not export (`dtrtrs_`, `dpbtrf_`, `dlauum_`) returned the same checksum to 13 digits with and without `LD_PRELOAD`, with their inner `dtrsm_`, `dsyrk_` and `dgemm_` calls bound to Bismuth. Under preload `BISMUTH_NUM_THREADS=3` created 2 threads and an unset variable 31 on this 32-CPU host.
+
+### Row 230a (ADOPT7) `OMP_NUM_THREADS` fallback
+
+2026-12-21 on `4705947` (one commit on `ac81cf3`, `src/pool.rs` +10/−9). It supersedes the `c627212` line above: `BISMUTH_NUM_THREADS` wins when it is a positive integer, otherwise the first entry of `OMP_NUM_THREADS` is used, and with neither the pool takes every CPU the process may use. The reason given in row 230 for not reading `OMP_NUM_THREADS` did not hold: the buw5 comparison builds pinned source revisions, so its scripts are unaffected. A new comparison that exports `OMP_NUM_THREADS=1` and wants a full pool must set `BISMUTH_NUM_THREADS`. Frozen gate passed again with the default cap (111/120 changed lines, 6/6 frozen files, 102 tests, 25/25 kernels 0 spills), load average 4.56 at the start of the bench and 5.53 at its end. One-core 2048³: `86.33` (f64) and `174.45` (f32) GFLOP/s. The debug suite passes 81 of 81, also with `OMP_NUM_THREADS=1` exported. The thread test passes with either variable alone and fails as intended with neither on this 32-CPU host. The commit does not target a throughput row.
+
+Preloading in front of other libraries, checked with `LD_DEBUG=bindings` and identical checksums: calls a program makes itself go to Bismuth in front of reference BLAS 3.12, OpenBLAS 0.3.34 and oneMKL 2025.3 (LP64). LAPACK routines inside OpenBLAS and oneMKL keep their own inner kernels; only a separate reference LAPACK sends its inner `dgemm_`, `dtrsm_` and `dsyrk_` calls to Bismuth.
+
 ## Em1 CPU and GPU validation · 16 December 2026
 
 **Row 230 — baseline.** Local i9-14900KF, rustc 1.100.1, Linux, main `d10eafb`; start load
@@ -4158,7 +4179,7 @@ probe alternates the existing branches, requires equal bytes and residuals
 (73 kernel reports, zero spills); mock positive/negative output checks and
 log parser tests passed. No A100 timing or QUDA comparison inferred.
 
-Local evidence: `~/.t3/scratch/bismuth-coordinator/persistent/two-paths-222248c/`
+Local evidence: `evidence:two-paths-222248c/`
 contains REPLAY.md, metrics.json, logs, audit.py and pleiades-200.tar.gz.
 
 ### Rows 247–248 — Reuse within a source and across analyses (16 December 2026)
@@ -4247,7 +4268,7 @@ the same Bismuth full FP64 operator and relative residual ≤1e−10. Not a
 comparison of tuned methods, the updated CPU solver, GPU performance or
 an end-to-end production run. No speed attribution from this sample.
 
-Reproduction on fugg2: `~/bi-rivals.iGFcScNE/paired-23635940.log`,
+Reproduction on fugg2: `replay:paired-23635940.log`,
 inputs in `pair.yB2FmHhY`. Build SHA-256 from the unmodified build job,
 **not** the input-exporting paired ms4:
 ms4 `f9e4673e35e63a111e85b8475d2de516ccd84a4f3980678e7f5f77a70dc7e660`,
@@ -4257,7 +4278,7 @@ invert_test `272ebe0ff4b1d6a0ccfc1b0b9bb71abb3b1ad456c864848896f6b9c4af058de7`.
 
 Isolated source export of 2ab8a44. Rust 1.88 -O, local i9-14900KF CPUs
 16–23, bench_openblas, initial loads 1.20/1.36/1.61 (first probe).
-Working files: `~/.t3/scratch/bismuth-coordinator/persistent/cpu-win-249/`.
+Working files: `evidence:cpu-win-249/`.
 16×8³ generated anti-periodic test, three openQCD sources at t=5, per mass.
 FGMRES(16) on the even Schur system, full-site local sweeps on (r_e,0),
 return even components. Four local MR iterations per sweep on 4⁴ blocks.
@@ -4304,7 +4325,7 @@ start 2.46/1.34/1.44. 2048³ f64/f32 Bismuth GFLOP/s 83.55/172.12 (1T),
 ### Row 252 — PLEIADES replay 23636121, before the restart change
 
 16 December 2026. User-supplied log excerpt: COMPLETED 0:0 in 29:14 on
-wn21250, CPU REPLAY PASS. Directory `~/bi-rivals.iGFcScNE/gap.UZP57QDm`.
+wn21250, CPU REPLAY PASS. Directory `replay:gap.UZP57QDm`.
 No A100 timing. Same generated field and 16 saved inputs per mass as row
 249, alternating original vs updated build order for three rounds. The
 updated build is d10eafb with the two Dirac files from 2ab8a44. The open
@@ -4369,7 +4390,7 @@ first gate overlapped another local run; excluded from performance claims.
 16 December 2026. Rust 1.88 -O and openQCD 2.4.3/MPICH; i9-14900KF,
 separate bench_openblas driver and disposable builds of 1b4a7a1.
 Results and reproducer under
-`~/.t3/scratch/bismuth-coordinator/persistent/cpu-exec-251/`.
+`evidence:cpu-exec-251/`.
 These tests precede row 253's restart change. Different loads, some
 overlap with work on other cores. No local time is a cluster estimate.
 Every accepted answer checked against the original full FP64 equation

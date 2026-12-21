@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Verify LAPACK signed pivot formats by exchanging factors and solvers."""
-from abi_level3 import ct, itertools, np, Path, sys, load, ptr
+from abi_level3 import ct, itertools, np, sys, load_libraries, ptr
 
 rng = np.random.default_rng(2029)
 
@@ -87,8 +87,7 @@ def verify(prefix, dtype, upper, case):
 
 
 if __name__ == "__main__":
-    bismuth = load(sys.argv[1])
-    reference = load(sys.argv[2] if len(sys.argv) > 2 else Path.home() / ".local/opt/openblas-0.3.34-lapack/lib/libopenblas.so")
+    bismuth, reference = load_libraries(sys.argv[1:])
     assert bismuth._handle != reference._handle and reference.openblas_get_config
     for prefix, dtype in zip("sdcz", (np.float32, np.float64, np.complex64, np.complex128)):
         for upper, case in itertools.product((False, True), ("pivot", "random", "blocked", "unconditioned", "singular")):
