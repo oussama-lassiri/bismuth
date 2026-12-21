@@ -52,7 +52,7 @@ pub fn cgemm(layout: Layout, transa: CTranspose, transb: CTranspose, m: usize, n
 /// Never omit a multiplication by zero for nonfinite A. The normal full range
 /// decision below also rules out overflow of A's sum plane before skipping zeros.
 pub(crate) fn neg_upper(m: usize, n: usize, a: &[[f64; 2]], b: &[[f64; 2]], c: &mut [[f64; 2]], ldc: usize) {
-    let width = if n > 384 && n <= 2048 && crate::pool::threads() == 1 && a[..m * n].iter().fold(true, |ok, v| ok & v[0].is_finite() & v[1].is_finite()) {
+    let width = if cfg!(target_arch = "x86_64") && n > 384 && n <= 2048 && crate::pool::threads() == 1 && a[..m * n].iter().fold(true, |ok, v| ok & v[0].is_finite() & v[1].is_finite()) {
         n.div_ceil(n.div_ceil(384)) // balanced reduction depth of blis::avx2_f64
     } else { 0 };
     gemm3m(crate::gemm_f64, &S64, [f64::MAX / 8.0, n as f64], width, None, Layout::ColMajor,
@@ -69,7 +69,7 @@ pub(crate) fn inplace_upper(m: usize, n: usize, c: &mut [[f64;2]], ld: usize) ->
     // A nonfinite U12 can change the product even where U22 contains zeros.
     // Keep the full reduction in that case. Finite planes can omit trailing zeros.
     let width = if n > 384 && (crate::pool::threads() == 1 || m*n*n >= 1<<24)
-        && is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") {
+        && crate::avx2_fma() {
         use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
         let finite = AtomicBool::new(true);
         each(crate::pool::threads() > 1, c.chunks(ld * 8).take(n.div_ceil(8)), |q, cols| {
@@ -83,8 +83,12 @@ pub(crate) fn inplace_upper(m: usize, n: usize, c: &mut [[f64;2]], ld: usize) ->
         if finite.into_inner() { n.div_ceil(n.div_ceil(384)) } else { 0 }
     } else { 0 };
     // Only the unsplit plane route can pass a whole upper factor to the real driver.
+    #[cfg(target_arch = "x86_64")]
     let parallel = width != 0 && m*n*n >= 1<<24 && crate::pool::threads() > 1;
+    #[cfg(target_arch = "x86_64")]
     let real: Real<f64> = if parallel { crate::blis::upper_f64 } else { crate::gemm_f64 };
+    #[cfg(not(target_arch = "x86_64"))]
+    let (parallel, real): (bool, Real<f64>) = (false, crate::gemm_f64);
     gemm3m(real, &S64, [f64::MAX / 8.0, n as f64], if parallel { 0 } else { width }, Some(FromC::Upper), Layout::ColMajor,
         CTranspose::NoTrans, CTranspose::NoTrans, m, n, n, [-1.,0.], &[], ld, &[], ld, [0.;2], c, ld);
     true
@@ -98,9 +102,12 @@ pub(crate) fn update_rows(copy: &mut Vec<[f64;2]>, ta: CTranspose, m: usize, n: 
                           a: &[[f64;2]], lda: usize, src: usize, dst: usize, b: &mut [[f64;2]], ld: usize, bounded: bool) {
     assert!((src+k <= dst || dst+m <= src) && (src+k).max(dst+m) <= ld);
     let (neg,one) = ([-1.,0.], [1.,0.]);
-    if ta == CTranspose::NoTrans && dst == k && src == 0 && packed3m(m,n,k,a,lda,b,ld,bounded) { return }
-    if ta == CTranspose::NoTrans && dst == k && src == 0 &&
-        narrow(copy,m,n,k,a,lda,b,ld,bounded) { return }
+    #[cfg(target_arch = "x86_64")]
+    if ta == CTranspose::NoTrans && dst == k && src == 0 {
+        if packed3m(m,n,k,a,lda,b,ld,bounded) || narrow(copy,m,n,k,a,lda,b,ld,bounded) { return }
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    let _ = bounded;
     if m.max(n).max(k) > TILE {
         // Tiled reductions can revisit the source during writeback. Keep the
         // existing compact copy for this path, bounded by the solved panel.
@@ -120,10 +127,11 @@ pub(crate) fn update_rows(copy: &mut Vec<[f64;2]>, ta: CTranspose, m: usize, n: 
 /// recombines its live entries once. Reduction boundaries match the real path for the
 /// original shape: blocks of 64 and k-64 only where it runs direct with 65 <= k <= 128
 /// (m%8 == 0, n%4 == 0, n <= m), else one block. Returns false, C untouched, to decline.
+#[cfg(target_arch = "x86_64")]
 #[allow(clippy::too_many_arguments)]
 fn packed3m(m: usize, n: usize, k: usize, a: &[[f64;2]], lda: usize, c: &mut [[f64;2]], ld: usize, bounded: bool) -> bool {
     if !(40..=256).contains(&k) || k%8 != 0 || m.min(n) < 48 || m.max(n) > 4096
-        || crate::pool::threads() < 2 || !(is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma"))
+        || crate::pool::threads() < 2 || !crate::avx2_fma()
         || lda < m || ld < k+m
         || (k-1).checked_mul(lda).and_then(|x| x.checked_add(m)).is_none_or(|x| x > a.len())
         || (n-1).checked_mul(ld).and_then(|x| x.checked_add(k+m)).is_none_or(|x| x > c.len()) { return false }
@@ -217,11 +225,12 @@ fn packed3m(m: usize, n: usize, k: usize, a: &[[f64;2]], lda: usize, c: &mut [[f
 }
 /// A narrow LU update. Bound all inputs before the first write, retaining
 /// the scalar range fallback and the exact operation order of all three sums.
+#[cfg(target_arch = "x86_64")]
 #[allow(clippy::too_many_arguments)]
 fn narrow(copy: &mut Vec<[f64;2]>, m: usize, n: usize, k: usize, a: &[[f64;2]],
           lda: usize, c: &mut [[f64;2]], ldc: usize, bounded: bool) -> bool {
     if m < 64 || !(4..=32).contains(&n) || n%2 != 0 || !(1..=32).contains(&k)
-        || !(is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")) { return false }
+        || !crate::avx2_fma() { return false }
     let size = 3*k*(n/2);
     if copy.len() < size { copy.resize(size,[0.;2]); }
     let packed = copy[..size].as_flattened_mut().as_chunks_mut::<6>().0;
@@ -273,6 +282,7 @@ fn narrow(copy: &mut Vec<[f64;2]>, m: usize, n: usize, k: usize, a: &[[f64;2]],
 /// # Safety
 /// Caller detected AVX2/FMA, x and y have m entries (m a multiple of 4),
 /// and A has m rows in each of b.len() columns at stride lda.
+#[cfg(target_arch = "x86_64")]
 #[inline(never)]
 #[target_feature(enable = "avx2,fma")]
 unsafe fn bismuth_ukr_c64_4x2_sub(a: &[[f64;2]], lda: usize, b: &[[f64;6]],
@@ -317,6 +327,7 @@ unsafe fn bismuth_ukr_c64_4x2_sub(a: &[[f64;2]], lda: usize, b: &[[f64;6]],
 /// Returns max(|re|+|im|) from +0, ignoring NaN and keeping infinity, as in `split`.
 /// # Safety
 /// Caller detected AVX2/FMA. T is f64. The asserts below bound every access.
+#[cfg(target_arch = "x86_64")]
 #[inline(never)]
 #[target_feature(enable = "avx2,fma")]
 unsafe fn bismuth_ukr_c64_4x1_split<T: Copy + 'static>(x: &[[T;2]], ld: usize, rows: usize, planes: &mut [T]) -> T {
@@ -348,6 +359,7 @@ unsafe fn bismuth_ukr_c64_4x1_split<T: Copy + 'static>(x: &[[T;2]], ld: usize, r
 /// C += alpha * (P1-P2, P3-P1-P2) over the three tight planes in `p`, four rows at a time.
 /// # Safety
 /// Caller detected AVX2/FMA. T is f64. The asserts below bound every access.
+#[cfg(target_arch = "x86_64")]
 #[inline(never)]
 #[target_feature(enable = "avx2,fma")]
 unsafe fn bismuth_ukr_c64_4x1_join<T: 'static>(p: &[T], rows: usize, c: &mut [[T;2]], ld: usize, alpha: [T;2]) {
@@ -533,15 +545,20 @@ fn gemm3m<T>(real: Real<T>, scratch: &'static std::thread::LocalKey<RefCell<Vec<
         let (pb, pc) = rest.split_at_mut(3 * sb.min(len));
         // A single worker converts four interleaved complex entries per step.
         // Leave the global range test and all three real products in this driver.
+        #[cfg(target_arch = "x86_64")]
         let vector = prod && !upper && beta == [one, zero] && ta == CTranspose::NoTrans && tb == ta
             && m%4 == 0 && k%4 == 0 && std::any::TypeId::of::<T>() == std::any::TypeId::of::<f64>()
-            && crate::pool::threads() == 1 && is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma");
-        let slow = if vector {
+            && crate::pool::threads() == 1 && crate::avx2_fma();
+        #[cfg(target_arch = "x86_64")]
+        let simd_peaks = if vector {
             let b = shared.map_or(b, |(src,_)| &c[src..]);
             // SAFETY: checked f64 type and ISA. Staging reads both full sources before writing C.
             let (ma,mb) = unsafe { (bismuth_ukr_c64_4x1_split(a,lda,m,pa), bismuth_ukr_c64_4x1_split(b,ldb,k,pb)) };
-            !(ma * mb * kf <= lim)
-        } else { prod && !(split(big && sa >= 16384, cw(ac, sa), if upper { c } else { a }, lda, ar, ac, ta == CTranspose::ConjTrans, false, pa)
+            Some(ma * mb)
+        } else { None };
+        #[cfg(not(target_arch = "x86_64"))]
+        let simd_peaks: Option<T> = None;
+        let slow = if let Some(peaks) = simd_peaks { !(peaks * kf <= lim) } else { prod && !(split(big && sa >= 16384, cw(ac, sa), if upper { c } else { a }, lda, ar, ac, ta == CTranspose::ConjTrans, false, pa)
             * split(big && sb >= 16384, cw(bc, sb), shared.map_or(b, |(src,_)| &c[src..]), ldb, br, bc, tb == CTranspose::ConjTrans, upper, pb) * kf <= lim) };
         if slow { return scalar(c) }
         // Every RHS read is complete before we take the writable row slice.
@@ -637,6 +654,7 @@ fn gemm3m<T>(real: Real<T>, scratch: &'static std::thread::LocalKey<RefCell<Vec<
             for p in 0..3 { real(Layout::ColMajor, rt(ta), rt(tb), m, n, k, one, &pa[p * sa..][..sa], ar,
                 &pb[p * sb..][..sb], br, zero, &mut pc[p * mn..][..mn], m) }
         }
+        #[cfg(target_arch = "x86_64")]
         if vector {
             // SAFETY: vector requires AVX2/FMA and T=f64. All three m*n planes have been initialized.
             return unsafe { bismuth_ukr_c64_4x1_join(pc,m,c,ldc,alpha) }
@@ -664,7 +682,12 @@ pub enum MesonOp<'a> {
     Cross(&'a [[f64; 2]]),
 }
 const CHUNK: usize = 4096; // trace-index elements per final-stage product
-const KS: usize = 1152; const GP: usize = 2; const NB: usize = 16; // max K slab (3*384), 8-row panels per IC job, operators per batch
+#[cfg(target_arch = "x86_64")]
+const KS: usize = 1152;
+#[cfg(target_arch = "x86_64")]
+const GP: usize = 2;
+#[cfg(target_arch = "x86_64")]
+const NB: usize = 16; // max K slab (3*384), 8-row panels per IC job, operators per batch
 #[inline(always)] fn fmax(a: f64, b: f64) -> f64 { if a > b { a } else { b } }
 #[inline(always)] fn imbal_pair(re: f64, im: f64) -> bool {
     let (a, b) = (re.abs(), im.abs()); a != 0. && b != 0. && (a > 1e9 * b || b > 1e9 * a)
@@ -673,6 +696,7 @@ const KS: usize = 1152; const GP: usize = 2; const NB: usize = 16; // max K slab
     let (mr, mi, sw) = xs.iter().fold((0f64, 0f64, false), |(r, i, s), &[a, b]| (fmax(r, a.abs()), fmax(i, b.abs()), s || imbal_pair(a, b)));
     sw || (mr > 0. && mi > 0. && (mr > 1e6 * mi || mi > 1e6 * mr))
 }
+#[cfg(target_arch = "x86_64")]
 #[cold]
 #[allow(clippy::too_many_arguments)]
 fn meson_fast_4m_job(ap: &[f64], bp: &[f64], spn: usize, ks: usize, kg: usize, rows: usize, m_g: usize, w: usize,
@@ -729,6 +753,7 @@ fn zgemm4m(ta: bool, tb: bool, m: usize, n: usize, k: usize, alpha: f64, a: &[[f
 /// dense operators on one side only it returns false (general path). Caller: AVX2/FMA, h in 256..=512, h % 8 == 0, so every size here
 /// is small. The shared `bp` (at most about 5.1 MB, excluding views) is freed on return. Each job uses at most 192 KiB of A planes and
 /// a 2.3 KB tile array. The shared thread-local S64 buffer can retain more.
+#[cfg(target_arch = "x86_64")]
 fn meson_fast(h: usize, n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forward: &[[f64; 2]], reverse: &[[f64; 2]],
               ops: &mut [[f64; 2]]) -> bool {
     use {std::sync::atomic::{AtomicBool, Ordering::Relaxed}, MesonOp::{Cross, Paired}};
@@ -842,12 +867,15 @@ fn meson_fast(h: usize, n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], 
 /// (beta 0, then 1), one recombination per part onto +0 sums and, for two parts, zgemm's unit epilogue. Returns false, `p` untouched,
 /// off its shape (AVX2/FMA, s and t in 8..=32, len in 256..=CHUNK) or if a component read is NaN or above 1e145 in magnitude: accepted
 /// plane products stay below 4e290 * 4096 < MAX / 8, where zgemm takes this route too. Scratch is S64, released before returning.
+#[cfg(target_arch = "x86_64")]
 fn meson_trace(s: usize, t: usize, len: usize, u: &[[f64; 2]], w: &[[f64; 2]], ld: usize, p: &mut [[f64; 2]]) -> bool {
     trace_with(s, t, len, u, w, ld, p, None, None)
 }
+#[cfg(target_arch = "x86_64")]
 struct Lead<'a, 'b> { n: usize, c0: usize, sink: &'a [MesonOp<'b>], source: &'a [MesonOp<'b>], forward: &'a [[f64; 2]], reverse: &'a [[f64; 2]] }
 /// Fills lane `k` of `dg` (384 apart) with trace entries `xs..xs + kk` of the block `ops[k]` stores on the dense path, the same
 /// products: `U = d[x % n] F[x]` (`sunk`), `W = d[x / n] R[x % n * n + x / n]`. Runs down one column at a time, one division per call.
+#[cfg(target_arch = "x86_64")]
 fn diag_lanes(sunk: bool, ops: &[MesonOp<'_>], m: &[[f64; 2]], n: usize, xs: usize, kk: usize, dg: &mut [[f64; 2]]) {
     let (mut col, mut row, mut l) = (xs / n, xs % n, 0);
     while l < kk {
@@ -862,12 +890,13 @@ fn diag_lanes(sunk: bool, ops: &[MesonOp<'_>], m: &[[f64; 2]], n: usize, xs: usi
     }
 }
 /// With a leading diagonal group, `u` and `w` begin at the first stored operator. Every sum keeps its original order.
+#[cfg(target_arch = "x86_64")]
 #[allow(clippy::too_many_arguments)]
 fn trace_with(s: usize, t: usize, len: usize, u: &[[f64; 2]], w: &[[f64; 2]], ld: usize, p: &mut [[f64; 2]], lead: Option<&Lead>, norms: Option<&Mutex<Vec<[f64; 4]>>>) -> bool {
     static Z: [[f64; 2]; 384] = [[0.; 2]; 384]; // what the lanes past the last operator read
     let min_len = if lead.is_some() { 1 } else { 256 };
     if !((8..=32).contains(&s) && (8..=32).contains(&t) && (min_len..=CHUNK).contains(&len)
-        && is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")) { return false }
+        && crate::avx2_fma()) { return false }
     let (sp, tp, (ds, dt), mut loc) = (s.div_ceil(8), t.div_ceil(6), lead.map_or((0, 0), |e| (e.sink.len(), e.source.len())), [[0f64; 4]; 64]);
     S64.with_borrow_mut(|sc| {
         let need = 1152 * (8 * sp + 6 * tp) + 240 * sp * tp + if lead.is_some() { 6144 } else { 0 }; // one K group of U and W planes, per tile 3 planes and (re, im) sums, 8 lanes
@@ -980,17 +1009,26 @@ pub fn meson_correlators(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>],
     let need = nn.div_ceil(CHUNK).checked_mul(pairs).and_then(|p| p.checked_add(ops)).expect("scratch size overflows");
     if pairs == 0 { return; }
     // Packed tiled meson path: >= 4 threads, any h >= 64 (arbitrary even/odd block size), AVX2/FMA.
+    #[cfg(target_arch = "x86_64")]
     const COMPACT_THREADS: usize = 4;
+    #[cfg(target_arch = "x86_64")]
     const FAST_THREADS: usize = 4;
-    let (threads, avx) = (crate::pool::threads(), is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma"));
+    #[cfg(target_arch = "x86_64")]
+    let (threads, avx) = (crate::pool::threads(), crate::avx2_fma());
+    #[cfg(target_arch = "x86_64")]
     let guard = h >= 64 && avx; // shared by both thresholds
+    #[cfg(target_arch = "x86_64")]
     let wide = threads >= FAST_THREADS && guard;
+    #[cfg(target_arch = "x86_64")]
     if threads >= COMPACT_THREADS && guard && meson_compact(n, sink, source, forward, reverse, work, out) { return } // MC6; on a decline nothing was written to out
     grow_meson(work, need);
     let (ops, parts) = work[..need].split_at_mut(ops);
     let big = s.saturating_add(t).saturating_mul(nn) >= 1 << 14; // below this the pool costs more than it saves
     // MC2b: 16+ threads, both banks >= 8 operators, h in 256..=512 divisible by 8: one packed schedule, any range miss reruns MC1.
+    #[cfg(target_arch = "x86_64")]
     let fast = wide && s >= 8 && t >= 8 && meson_fast(h, n, sink, source, forward, reverse, ops);
+    #[cfg(not(target_arch = "x86_64"))]
+    let fast = false;
     let use4m_gen = !fast && (imbal_slice(forward) || imbal_slice(reverse)
         || sink.iter().chain(source).any(|op| match *op { Paired(m) | Cross(m) => imbal_slice(m), Diagonal(_) => false }));
     each(big, ops.chunks_mut(nn), |q, dst| { // sink blocks U_i = A F, then source blocks W_j = (B R)^T, in place
@@ -1016,6 +1054,7 @@ pub fn meson_correlators(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>],
     let (u, w) = (&*ops).split_at(s * nn);
     each(big, parts.chunks_mut(pairs), |q, p| { // partial[i + s * j] = sum over this chunk of U_i[x] * W_j[x]
         let (c0, len) = (q * CHUNK, CHUNK.min(nn - q * CHUNK));
+        #[cfg(target_arch = "x86_64")]
         if n >= 256 && meson_trace(s, t, len, &u[c0..], &w[c0..], nn, p) { return } // MC3; when it declines, p is untouched
         zgemm(Layout::ColMajor, CTranspose::Trans, CTranspose::NoTrans, s, t, len, [1., 0.], &u[c0..], nn, &w[c0..], nn, [0.; 2], p, s);
     });
@@ -1174,6 +1213,7 @@ fn fold(parts: &[[f64; 2]], out: &mut [[f64; 2]]) {
 }
 /// Generate up to eight leading diagonal operators on each side inside the trace. Store only the dense suffix.
 /// On an unsupported layout or range, leave `out` untouched and let the caller retry with full storage.
+#[cfg(target_arch = "x86_64")]
 fn meson_compact(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forward: &[[f64; 2]], reverse: &[[f64; 2]],
                  work: &mut Vec<[f64; 2]>, out: &mut [[f64; 2]]) -> bool {
     use {std::sync::atomic::{AtomicBool, Ordering::Relaxed}, MesonOp::Diagonal};
@@ -1406,9 +1446,10 @@ fn shared_upper_keeps_multipliers_out_of_the_product() {
     assert!(!inplace_upper(16,TILE+1,&mut [],TILE+17));
 }
 
+#[cfg(target_arch = "x86_64")]
 #[test]
 fn narrow_update_and_range() {
-    if !(is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")) { return }
+    if !crate::avx2_fma() { return }
     for (m,n,k) in [(520,12,17),(257,10,7),(258,8,7),(515,30,31),(516,6,9)] {
         let ld = m + k + 5;
         let mut a: Vec<_> = (0..ld*(k-1)+m).map(|p| [((p%257) as f64-119.)/837., (p%29) as f64/31.]).collect();
@@ -1424,9 +1465,10 @@ fn narrow_update_and_range() {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
 #[test]
 fn shared_complex_update_groups_and_range() {
-    if crate::pool::threads()<2 || !(is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")) { return }
+    if crate::pool::threads()<2 || !crate::avx2_fma() { return }
     for (m,n,k) in [(192,64,64),(128,128,128),(192,128,128),(128,192,128),(256,256,256),(88,84,80),(83,81,80),(263,257,256)] {
         let (lda,ld) = (m+3,k+m+5);
         let mut a = vec![[0.;2];(k-1)*lda+m];
@@ -1534,10 +1576,11 @@ fn meson_table_matches_dense_traces() {
     } }
     meson_correlators(n, &sink, &[], &f, &r, &mut work, &mut []); // empty bank: no-op
 }
+#[cfg(target_arch = "x86_64")]
 #[test]
 fn meson_fast_stage_matches_zgemm_bitwise() {
     use MesonOp::{Cross, Diagonal, Paired};
-    if !(is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")) { return }
+    if !crate::avx2_fma() { return }
     let (h, n, nn) = (400, 800, 640000); // two k groups, 25 full 16-row IC groups, a 188-column last slab ending in a 2-column panel
     let fill = |len: usize, s: usize| -> Vec<[f64; 2]> { (0..len).map(|i| if i % h % 7 == s { [0., -0.] } // exact zero rows
         else { [((i * 7 + s * 13) % 29) as f64 / 14. - 1., ((i * 11 + s * 5) % 31) as f64 / 15. - 1.] }).collect() };
@@ -1563,10 +1606,11 @@ fn meson_fast_stage_matches_zgemm_bitwise() {
     assert!(!meson_fast(h, n, &sink, &source, &big, &r, &mut got)); // bank out of range
     assert!(!meson_fast(h, n, &[Paired(&nan), Diagonal(&d), Cross(&m[1])], &source, &f, &r, &mut got)); // operator out of range
 }
+#[cfg(target_arch = "x86_64")]
 #[test]
 fn meson_trace_matches_zgemm_bitwise() {
     use {CTranspose::{NoTrans, Trans}, Layout::ColMajor};
-    if !(is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")) { return }
+    if !crate::avx2_fma() { return }
     let same = |a: &[[f64; 2]], b: &[[f64; 2]]| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (0..2).all(|k| x[k].to_bits() == y[k].to_bits()));
     let fill = |ld: usize, cols: usize, len: usize, m: usize| -> Vec<[f64; 2]> { (0..cols * ld).map(|i| if i % ld >= len { [f64::NAN; 2] } // never read
         else if i % 13 == m { [0., -0.] } // exact zeros, then im spread over 2^-18..2^18
@@ -1601,10 +1645,11 @@ fn meson_trace_matches_zgemm_bitwise() {
         assert!(same(p, &want), "chunk {q}");
     });
 }
+#[cfg(target_arch = "x86_64")]
 #[test]
 fn meson_compact_matches_stored_path_bitwise() {
     use MesonOp::{Cross, Diagonal, Paired};
-    if !(is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")) { return }
+    if !crate::avx2_fma() { return }
     let (n, h, nn) = (528, 264, 528 * 528); // 68 chunks, origins mid-column, and one of 256; generated lanes fill U panel 0, span W panels 0 and 1
     let same = |a: &[[f64; 2]], b: &[[f64; 2]]| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (0..2).all(|k| x[k].to_bits() == y[k].to_bits()));
     let fill = |len: usize, s: usize| -> Vec<[f64; 2]> { (0..len).map(|i| if i % 13 == s { [0., -0.] }
@@ -1622,6 +1667,7 @@ fn meson_compact_matches_stored_path_bitwise() {
     let untouched = |g: &[[f64; 2]]| g.iter().all(|v| v[0].is_nan() && v[1].is_nan());
     let (mut big, mut fb) = (d[0].clone(), f.clone());
     (big[n - 1], fb[nn - 1]) = (1e100, [0., 1e50]); // the last entry: a generated U entry of 1e150, F itself in range
+    #[cfg(target_arch = "x86_64")]
     let wide: Vec<_> = [Diagonal(&big)].into_iter().chain(sink[1..].iter().copied()).collect();
     let (late, long) = ([&source[..], &[Diagonal(&d[0])]].concat(), [&sink[..8], &[Diagonal(&d[8])], &sink[8..]].concat());
     for (a, b, f) in [(&wide[..], &source[..], &fb), (&sink[..8], &source[..], &f), (&sink[..], &late[..], &f), (&long[..], &source[..], &f)] {

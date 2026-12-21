@@ -84,14 +84,43 @@ The function uses f64 throughout. It computes the full residual `R = I − AX` a
 | Independent products | `gemm_batched_*`, `gemm_strided_batched_*` |
 | Triangular solve and symmetric rank-k update | `trsm_*`, `syrk_*` |
 | LU, solve and inverse | `getrf_*`, `getrs_*`, `gesv_*`, `getri_*` |
-| Complex f64 LU | `zgetrf`, `zgetrs`, `zgetri` |
+| Complex LU | `cgetrf`, `cgetrs`, `cgetri`, `zgetrf`, `zgetrs`, `zgetri` |
+| Compact tridiagonal and general-band LU | [`tridiagonal`](src/tridiagonal.rs), [`band_lu`](src/band_lu.rs) |
+| Indefinite symmetric or Hermitian solve | `ssysv`, `dsysv`, `chesv`, `zhesv` |
+| QR/LQ and least squares | [`orthogonal`](src/orthogonal.rs) |
+| Eigenvalues and singular values | `ssyev`, `dsyev`, `cheev`, `zheev`, [`geev`](src/geev.rs), [`svd`](src/svd.rs) |
 | Rook pivoting with row and column swaps | `getrf_full_piv` |
 | Cholesky, solve and inverse | `potrf_*`, `potrs_*`, `potri_*` |
 | Inverse with f64 verification throughout | `invert_f64_checked` |
 | Adaptive single-RHS solve | `solve_f64_auto` |
 | Mixed precision with f64 verification | `solve_f64_ir`, `invert_f64_ir` |
 
-Pivots and failure indices are zero-based. Complex values use interleaved `[real, imaginary]` pairs. Floating-point reduction order can vary with shape and thread count. The optional `capi` feature exports the CBLAS, Fortran and Dirac entry points declared in [bismuth.h](include/bismuth.h).
+Rust pivot and failure indices are zero-based unless documented otherwise. The indefinite
+factorizations use signed, one-based LAPACK `IPIV` entries to encode 1×1 and 2×2 pivots.
+Complex values use interleaved `[real, imaginary]` pairs. Floating-point reduction order can vary with shape and thread count. The optional `capi` feature exports the CBLAS, Fortran and Dirac entry points declared in [bismuth.h](include/bismuth.h).
+
+### C, Fortran and LAPACKE ABI
+
+The optional [C header](include/bismuth.h) lists the supported routines. The shared library includes
+real and complex CBLAS and Fortran Level 1–3 operations, including structured, packed and banded
+Level 2; grouped and strided GEMM; dense, general-band and tridiagonal LU; Cholesky and
+symmetric/Hermitian indefinite solves; QR/LQ least-squares drivers; eigensolvers and SVD;
+and selected high-level and workspace LAPACKE routines. These are supported entry points, not a promise of
+complete OpenBLAS or LAPACK coverage. Fortran indices are one-based; CBLAS index results are
+zero-based. OpenBLAS-compatible thread controls set Bismuth's native worker limit, not OpenMP state.
+When preloading Bismuth over a compatible vendor library already in the process, symbols Bismuth
+does not implement can resolve to that vendor library. Linking Bismuth alone provides no such fallback.
+
+Build with `--features capi` for LP64. For 64-bit BLAS dimensions, strides, pivots, and LAPACK
+status values, build a **separate** library with `--features ilp64` and compile C callers with
+`-DBISMUTH_ILP64`. Both variants export the same routine names and are binary-incompatible:
+do not mix the header setting, callers, or libraries. The C ABI uses the standard library and
+the system C runtime; building it requires Rust's C-variadic support (tested with Rust 1.100.1).
+
+The AVX2/FMA fast paths and conformance audit target Linux x86-64. Portable builds have been
+cross-linked for Windows x64 and Apple arm64/x64. Solver smoke checks have run under QEMU on
+POWER, ARM64 and RISC-V Linux. These checks do not establish native performance or tuning on
+those targets. The library itself does not link to OpenBLAS.
 
 ## Build and verify
 
@@ -107,6 +136,24 @@ From the repository, build and run the independent tests offline. Enable `capi` 
 ```sh
 cargo test --release --locked --offline --manifest-path core/Cargo.toml
 cargo build --release --locked --offline --manifest-path core/Cargo.toml --features capi
+```
+
+For reproducible ABI validation, install a C compiler and Python 3 with NumPy, and point to a
+separate **LP64** OpenBLAS build with both LAPACK and LAPACKE:
+
+```sh
+BISMUTH_LAPACK_LIB=/path/to/openblas/lib/libopenblas.so ./scripts/check_abi.sh
+```
+
+The check builds separate release libraries under `target/abi/`, links native C callers against
+each integer ABI, and compares LP64 results with the independent reference. It does not measure
+throughput.
+
+A standalone ILP64 build uses a different output directory:
+
+```sh
+cargo build --release --locked --offline --manifest-path core/Cargo.toml \
+  --features ilp64 --target-dir target/ilp64
 ```
 
 The root Cargo manifest discovers `libopenblas.so` at build time, including with default features disabled. It runs the OpenBLAS validation and benchmark suites on the audited host.

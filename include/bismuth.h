@@ -1,46 +1,91 @@
 #ifndef BISMUTH_H
 #define BISMUTH_H
 #include <stddef.h>
+#include "bismuth_int.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
 #ifndef CBLAS_H
 typedef enum { CblasRowMajor = 101, CblasColMajor = 102 } CBLAS_LAYOUT;
-typedef enum { CblasNoTrans = 111, CblasTrans = 112, CblasConjTrans = 113 } CBLAS_TRANSPOSE;
+typedef enum { CblasNoTrans = 111, CblasTrans = 112, CblasConjTrans = 113, CblasConjNoTrans = 114 } CBLAS_TRANSPOSE;
 typedef enum { CblasUpper = 121, CblasLower = 122 } CBLAS_UPLO;
 typedef enum { CblasNonUnit = 131, CblasUnit = 132 } CBLAS_DIAG;
 typedef enum { CblasLeft = 141, CblasRight = 142 } CBLAS_SIDE;
-void cblas_dgemm(int order, int ta, int tb, int m, int n, int k, double alpha, const double *a, int lda, const double *b, int ldb, double beta, double *c, int ldc);
-void cblas_sgemm(int order, int ta, int tb, int m, int n, int k, float alpha, const float *a, int lda, const float *b, int ldb, float beta, float *c, int ldc);
-void cblas_zgemm(int order, int ta, int tb, int m, int n, int k, const void *alpha, const void *a, int lda, const void *b, int ldb, const void *beta, void *c, int ldc);
-void cblas_cgemm(int order, int ta, int tb, int m, int n, int k, const void *alpha, const void *a, int lda, const void *b, int ldb, const void *beta, void *c, int ldc);
-void cblas_dtrsm(int order, int side, int uplo, int ta, int diag, int m, int n, double alpha, const double *a, int lda, double *b, int ldb);
-void cblas_strsm(int order, int side, int uplo, int ta, int diag, int m, int n, float alpha, const float *a, int lda, float *b, int ldb);
-void cblas_dsyrk(int order, int uplo, int trans, int n, int k, double alpha, const double *a, int lda, double beta, double *c, int ldc);
-void cblas_ssyrk(int order, int uplo, int trans, int n, int k, float alpha, const float *a, int lda, float beta, float *c, int ldc);
+void cblas_dgemm(int order, int ta, int tb, bismuth_int m, bismuth_int n, bismuth_int k, double alpha, const double *a, bismuth_int lda, const double *b, bismuth_int ldb, double beta, double *c, bismuth_int ldc);
+void cblas_sgemm(int order, int ta, int tb, bismuth_int m, bismuth_int n, bismuth_int k, float alpha, const float *a, bismuth_int lda, const float *b, bismuth_int ldb, float beta, float *c, bismuth_int ldc);
+void cblas_zgemm(int order, int ta, int tb, bismuth_int m, bismuth_int n, bismuth_int k, const void *alpha, const void *a, bismuth_int lda, const void *b, bismuth_int ldb, const void *beta, void *c, bismuth_int ldc);
+void cblas_cgemm(int order, int ta, int tb, bismuth_int m, bismuth_int n, bismuth_int k, const void *alpha, const void *a, bismuth_int lda, const void *b, bismuth_int ldb, const void *beta, void *c, bismuth_int ldc);
+void cblas_dtrsm(int order, int side, int uplo, int ta, int diag, bismuth_int m, bismuth_int n, double alpha, const double *a, bismuth_int lda, double *b, bismuth_int ldb);
+void cblas_strsm(int order, int side, int uplo, int ta, int diag, bismuth_int m, bismuth_int n, float alpha, const float *a, bismuth_int lda, float *b, bismuth_int ldb);
+void cblas_dsyrk(int order, int uplo, int trans, bismuth_int n, bismuth_int k, double alpha, const double *a, bismuth_int lda, double beta, double *c, bismuth_int ldc);
+void cblas_ssyrk(int order, int uplo, int trans, bismuth_int n, bismuth_int k, float alpha, const float *a, bismuth_int lda, float beta, float *c, bismuth_int ldc);
+void cblas_ctrsm(int order, int side, int uplo, int ta, int diag, bismuth_int m, bismuth_int n, const void *alpha, const void *a, bismuth_int lda, void *b, bismuth_int ldb);
+void cblas_ztrsm(int order, int side, int uplo, int ta, int diag, bismuth_int m, bismuth_int n, const void *alpha, const void *a, bismuth_int lda, void *b, bismuth_int ldb);
+void cblas_cherk(int order, int uplo, int trans, bismuth_int n, bismuth_int k, float alpha, const void *a, bismuth_int lda, float beta, void *c, bismuth_int ldc);
+void cblas_zherk(int order, int uplo, int trans, bismuth_int n, bismuth_int k, double alpha, const void *a, bismuth_int lda, double beta, void *c, bismuth_int ldc);
+/* The diagnostic writes to stderr and terminates the process. */
+void cblas_xerbla(bismuth_int p, const char *routine, const char *format, ...);
 #endif
-void dgemm_(const char *ta, const char *tb, const int *m, const int *n, const int *k, const double *alpha, const double *a, const int *lda, const double *b, const int *ldb, const double *beta, double *c, const int *ldc);
-void sgemm_(const char *ta, const char *tb, const int *m, const int *n, const int *k, const float *alpha, const float *a, const int *lda, const float *b, const int *ldb, const float *beta, float *c, const int *ldc);
-void zgemm_(const char *ta, const char *tb, const int *m, const int *n, const int *k, const void *alpha, const void *a, const int *lda, const void *b, const int *ldb, const void *beta, void *c, const int *ldc);
-void cgemm_(const char *ta, const char *tb, const int *m, const int *n, const int *k, const void *alpha, const void *a, const int *lda, const void *b, const int *ldb, const void *beta, void *c, const int *ldc);
-void dgetrf_(const int *m, const int *n, double *a, const int *lda, int *ipiv, int *info);
-void dgetrs_(const char *trans, const int *n, const int *nrhs, const double *a, const int *lda, const int *ipiv, double *b, const int *ldb, int *info);
-void dgetri_(const int *n, double *a, const int *lda, const int *ipiv, double *work, const int *lwork, int *info);
-void dgesv_(const int *n, const int *nrhs, double *a, const int *lda, int *ipiv, double *b, const int *ldb, int *info);
-void sgetrf_(const int *m, const int *n, float *a, const int *lda, int *ipiv, int *info);
-void sgetrs_(const char *trans, const int *n, const int *nrhs, const float *a, const int *lda, const int *ipiv, float *b, const int *ldb, int *info);
-void sgetri_(const int *n, float *a, const int *lda, const int *ipiv, float *work, const int *lwork, int *info);
-void sgesv_(const int *n, const int *nrhs, float *a, const int *lda, int *ipiv, float *b, const int *ldb, int *info);
-void dpotrf_(const char *uplo, const int *n, double *a, const int *lda, int *info);
-void dpotrs_(const char *uplo, const int *n, const int *nrhs, const double *a, const int *lda, double *b, const int *ldb, int *info);
-void dpotri_(const char *uplo, const int *n, double *a, const int *lda, int *info);
-void spotrf_(const char *uplo, const int *n, float *a, const int *lda, int *info);
-void spotrs_(const char *uplo, const int *n, const int *nrhs, const float *a, const int *lda, float *b, const int *ldb, int *info);
-void spotri_(const char *uplo, const int *n, float *a, const int *lda, int *info);
-void zgetrf_(const int *m, const int *n, void *a, const int *lda, int *ipiv, int *info);
-void zgetrs_(const char *trans, const int *n, const int *nrhs, const void *a, const int *lda, const int *ipiv, void *b, const int *ldb, int *info);
-void zgetri_(const int *n, void *a, const int *lda, const int *ipiv, void *work, const int *lwork, int *info);
-void zgesv_(const int *n, const int *nrhs, void *a, const int *lda, int *ipiv, void *b, const int *ldb, int *info);
+void openblas_set_num_threads(int threads);
+void goto_set_num_threads(int threads);
+int openblas_set_num_threads_local(int threads);
+int openblas_get_num_threads(void);
+int openblas_get_num_procs(void);
+int openblas_get_parallel(void);
+#ifndef CBLAS_H
+const char *openblas_get_config(void);
+const char *openblas_get_corename(void);
+#endif
+void openblas_set_num_threads_(const int *threads);
+int openblas_get_num_threads_(void);
+int openblas_get_num_procs_(void);
+int openblas_get_parallel_(void);
+void dgemm_(const char *ta, const char *tb, const bismuth_int *m, const bismuth_int *n, const bismuth_int *k, const double *alpha, const double *a, const bismuth_int *lda, const double *b, const bismuth_int *ldb, const double *beta, double *c, const bismuth_int *ldc);
+void sgemm_(const char *ta, const char *tb, const bismuth_int *m, const bismuth_int *n, const bismuth_int *k, const float *alpha, const float *a, const bismuth_int *lda, const float *b, const bismuth_int *ldb, const float *beta, float *c, const bismuth_int *ldc);
+void zgemm_(const char *ta, const char *tb, const bismuth_int *m, const bismuth_int *n, const bismuth_int *k, const void *alpha, const void *a, const bismuth_int *lda, const void *b, const bismuth_int *ldb, const void *beta, void *c, const bismuth_int *ldc);
+void cgemm_(const char *ta, const char *tb, const bismuth_int *m, const bismuth_int *n, const bismuth_int *k, const void *alpha, const void *a, const bismuth_int *lda, const void *b, const bismuth_int *ldb, const void *beta, void *c, const bismuth_int *ldc);
+void dtrsm_(const char *side, const char *uplo, const char *ta, const char *diag, const bismuth_int *m, const bismuth_int *n, const double *alpha, const double *a, const bismuth_int *lda, double *b, const bismuth_int *ldb);
+void strsm_(const char *side, const char *uplo, const char *ta, const char *diag, const bismuth_int *m, const bismuth_int *n, const float *alpha, const float *a, const bismuth_int *lda, float *b, const bismuth_int *ldb);
+void ctrsm_(const char *side, const char *uplo, const char *ta, const char *diag, const bismuth_int *m, const bismuth_int *n, const void *alpha, const void *a, const bismuth_int *lda, void *b, const bismuth_int *ldb);
+void ztrsm_(const char *side, const char *uplo, const char *ta, const char *diag, const bismuth_int *m, const bismuth_int *n, const void *alpha, const void *a, const bismuth_int *lda, void *b, const bismuth_int *ldb);
+void dsyrk_(const char *uplo, const char *trans, const bismuth_int *n, const bismuth_int *k, const double *alpha, const double *a, const bismuth_int *lda, const double *beta, double *c, const bismuth_int *ldc);
+void ssyrk_(const char *uplo, const char *trans, const bismuth_int *n, const bismuth_int *k, const float *alpha, const float *a, const bismuth_int *lda, const float *beta, float *c, const bismuth_int *ldc);
+void cherk_(const char *uplo, const char *trans, const bismuth_int *n, const bismuth_int *k, const float *alpha, const void *a, const bismuth_int *lda, const float *beta, void *c, const bismuth_int *ldc);
+void zherk_(const char *uplo, const char *trans, const bismuth_int *n, const bismuth_int *k, const double *alpha, const void *a, const bismuth_int *lda, const double *beta, void *c, const bismuth_int *ldc);
+#ifndef LAPACK_H
+void dgetrf_(const bismuth_int *m, const bismuth_int *n, double *a, const bismuth_int *lda, bismuth_int *ipiv, bismuth_int *info);
+void dgetrs_(const char *trans, const bismuth_int *n, const bismuth_int *nrhs, const double *a, const bismuth_int *lda, const bismuth_int *ipiv, double *b, const bismuth_int *ldb, bismuth_int *info);
+void dgetri_(const bismuth_int *n, double *a, const bismuth_int *lda, const bismuth_int *ipiv, double *work, const bismuth_int *lwork, bismuth_int *info);
+void dgesv_(const bismuth_int *n, const bismuth_int *nrhs, double *a, const bismuth_int *lda, bismuth_int *ipiv, double *b, const bismuth_int *ldb, bismuth_int *info);
+void sgetrf_(const bismuth_int *m, const bismuth_int *n, float *a, const bismuth_int *lda, bismuth_int *ipiv, bismuth_int *info);
+void sgetrs_(const char *trans, const bismuth_int *n, const bismuth_int *nrhs, const float *a, const bismuth_int *lda, const bismuth_int *ipiv, float *b, const bismuth_int *ldb, bismuth_int *info);
+void sgetri_(const bismuth_int *n, float *a, const bismuth_int *lda, const bismuth_int *ipiv, float *work, const bismuth_int *lwork, bismuth_int *info);
+void sgesv_(const bismuth_int *n, const bismuth_int *nrhs, float *a, const bismuth_int *lda, bismuth_int *ipiv, float *b, const bismuth_int *ldb, bismuth_int *info);
+void dpotrf_(const char *uplo, const bismuth_int *n, double *a, const bismuth_int *lda, bismuth_int *info);
+void dpotrs_(const char *uplo, const bismuth_int *n, const bismuth_int *nrhs, const double *a, const bismuth_int *lda, double *b, const bismuth_int *ldb, bismuth_int *info);
+void dpotri_(const char *uplo, const bismuth_int *n, double *a, const bismuth_int *lda, bismuth_int *info);
+void spotrf_(const char *uplo, const bismuth_int *n, float *a, const bismuth_int *lda, bismuth_int *info);
+void spotrs_(const char *uplo, const bismuth_int *n, const bismuth_int *nrhs, const float *a, const bismuth_int *lda, float *b, const bismuth_int *ldb, bismuth_int *info);
+void spotri_(const char *uplo, const bismuth_int *n, float *a, const bismuth_int *lda, bismuth_int *info);
+void dposv_(const char *uplo, const bismuth_int *n, const bismuth_int *nrhs, double *a, const bismuth_int *lda, double *b, const bismuth_int *ldb, bismuth_int *info);
+void sposv_(const char *uplo, const bismuth_int *n, const bismuth_int *nrhs, float *a, const bismuth_int *lda, float *b, const bismuth_int *ldb, bismuth_int *info);
+void cpotrf_(const char *uplo, const bismuth_int *n, void *a, const bismuth_int *lda, bismuth_int *info);
+void cpotrs_(const char *uplo, const bismuth_int *n, const bismuth_int *nrhs, const void *a, const bismuth_int *lda, void *b, const bismuth_int *ldb, bismuth_int *info);
+void cpotri_(const char *uplo, const bismuth_int *n, void *a, const bismuth_int *lda, bismuth_int *info);
+void cposv_(const char *uplo, const bismuth_int *n, const bismuth_int *nrhs, void *a, const bismuth_int *lda, void *b, const bismuth_int *ldb, bismuth_int *info);
+void zpotrf_(const char *uplo, const bismuth_int *n, void *a, const bismuth_int *lda, bismuth_int *info);
+void zpotrs_(const char *uplo, const bismuth_int *n, const bismuth_int *nrhs, const void *a, const bismuth_int *lda, void *b, const bismuth_int *ldb, bismuth_int *info);
+void zpotri_(const char *uplo, const bismuth_int *n, void *a, const bismuth_int *lda, bismuth_int *info);
+void zposv_(const char *uplo, const bismuth_int *n, const bismuth_int *nrhs, void *a, const bismuth_int *lda, void *b, const bismuth_int *ldb, bismuth_int *info);
+void cgetrf_(const bismuth_int *m, const bismuth_int *n, void *a, const bismuth_int *lda, bismuth_int *ipiv, bismuth_int *info);
+void cgetrs_(const char *trans, const bismuth_int *n, const bismuth_int *nrhs, const void *a, const bismuth_int *lda, const bismuth_int *ipiv, void *b, const bismuth_int *ldb, bismuth_int *info);
+void cgetri_(const bismuth_int *n, void *a, const bismuth_int *lda, const bismuth_int *ipiv, void *work, const bismuth_int *lwork, bismuth_int *info);
+void cgesv_(const bismuth_int *n, const bismuth_int *nrhs, void *a, const bismuth_int *lda, bismuth_int *ipiv, void *b, const bismuth_int *ldb, bismuth_int *info);
+void zgetrf_(const bismuth_int *m, const bismuth_int *n, void *a, const bismuth_int *lda, bismuth_int *ipiv, bismuth_int *info);
+void zgetrs_(const char *trans, const bismuth_int *n, const bismuth_int *nrhs, const void *a, const bismuth_int *lda, const bismuth_int *ipiv, void *b, const bismuth_int *ldb, bismuth_int *info);
+void zgetri_(const bismuth_int *n, void *a, const bismuth_int *lda, const bismuth_int *ipiv, void *work, const bismuth_int *lwork, bismuth_int *info);
+void zgesv_(const bismuth_int *n, const bismuth_int *nrhs, void *a, const bismuth_int *lda, bismuth_int *ipiv, void *b, const bismuth_int *ldb, bismuth_int *info);
+#endif
 typedef struct BismuthDirac BismuthDirac;
 BismuthDirac *bismuth_dirac_setup(int lt, int lx, int ly, int lz, double m0, double c_sw, const double *links18_lex);
 int bismuth_dirac_solve_mrhs(const BismuthDirac *op, int nrhs, const double *rhs_lex, double *sol_lex, double tol, int max_iters, int *out_iters, double *out_max_res);
@@ -50,5 +95,26 @@ int meson_gpu_release(void);
 void dirac_gpu_release_workspace(void *ctx);
 #ifdef __cplusplus
 }
+#endif
+#include "bismuth_level1.h"
+#include "bismuth_rotation.h"
+#include "bismuth_vector_extensions.h"
+#include "bismuth_level2.h"
+#include "bismuth_structured.h"
+#include "bismuth_level2_compact.h"
+#include "bismuth_level3.h"
+#include "bismuth_gemm_extensions.h"
+#include "bismuth_extensions.h"
+#include "bismuth_tridiagonal.h"
+#include "bismuth_band_lu.h"
+#include "bismuth_svd.h"
+#include "bismuth_geev.h"
+#include "bismuth_eigen.h"
+#include "bismuth_indefinite.h"
+#include "bismuth_condition.h"
+#include "bismuth_generalized_eigen.h"
+#include "bismuth_lapacke.h"
+#ifndef LAPACK_H
+#include "bismuth_orthogonal.h"
 #endif
 #endif

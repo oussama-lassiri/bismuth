@@ -28,10 +28,37 @@ pub mod pivot;
 pub use pivot::{getrf_full_piv};
 pub mod zlu;
 pub use zlu::{zgetrf, zgetri, zgetrs};
+mod complex_trsm;
+pub use complex_trsm::{ctrsm, ztrsm};
+mod herk;
+pub use herk::{cherk, zherk};
+mod complex_pot;
+pub use complex_pot::{cpotrf, cpotri, cpotrs, zpotrf, zpotri, zpotrs};
+mod clu;
+pub use clu::{cgesv, cgetrf, cgetri, cgetrs};
 pub mod dirac;
+pub mod orthogonal;
+pub mod tridiagonal;
+pub mod band_lu;
+pub mod condition;
+pub mod svd;
+pub mod geev;
+mod eigen;
+mod indefinite;
+pub use indefinite::{ssytrf, ssytrs, ssysv, dsytrf, dsytrs, dsysv, chetrf, chetrs, chesv, zhetrf, zhetrs, zhesv};
+pub use eigen::{ssyev, dsyev, cheev, zheev, ssygv, dsygv, chegv, zhegv};
 mod blis;
 mod pool;
+#[cfg(target_arch = "x86_64")]
 mod ukr;
+
+#[inline]
+pub(crate) fn avx2_fma() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    { std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("fma") }
+    #[cfg(not(target_arch = "x86_64"))]
+    { false }
+}
 
 #[cfg(any(test, feature = "bench"))]
 pub mod ffi_openblas;

@@ -1,9 +1,12 @@
 //! BLIS 5-loop driver (SPEC.md section 6), generic over f64/f32: packs A and B, feeds one MR x NR micro-kernel tile at a time.
+#[cfg(target_arch = "x86_64")]
 use crate::ukr::{bismuth_ukr_f32_16x3, bismuth_ukr_f32_16x4_direct, bismuth_ukr_f32_16x6, bismuth_ukr_f32_16x6_direct, bismuth_ukr_f32_8x6, bismuth_ukr_f64_4x6, bismuth_ukr_f64_8x3, bismuth_ukr_f64_8x4_direct, bismuth_ukr_f64_8x6, bismuth_ukr_f64_8x6_direct};
+#[cfg(target_arch = "x86_64")]
 type Ukr<T> = unsafe fn(usize, *const T, *const T, *mut T, usize, T, T);
 /// Dispatches a partial/edge packed tile to half-height (MR/2 x 6), half-width (MR x 3), or full MR x NR kernel.
 /// # Safety: AVX2+FMA; `ap`/`bp` hold `MR*kc`/`NR*kc`, `dst` covers disjoint `mr x nr` at `ldc` (`beta==0`: C not read).
 #[inline(always)]
+#[cfg(target_arch = "x86_64")]
 unsafe fn ukr_edge<T: Copy + PartialEq + From<i8>, const MR: usize, const NR: usize>(
     u: (Ukr<T>, Ukr<T>, Ukr<T>), kc: usize, ap: *const T, bp: *const T, dst: *mut T, ldc: usize, alpha: T, beta: T, mr: usize, nr: usize,
 ) {
@@ -21,8 +24,13 @@ unsafe fn ukr_edge<T: Copy + PartialEq + From<i8>, const MR: usize, const NR: us
     }
 }
 use std::cell::RefCell;
-use std::sync::{atomic::{AtomicUsize, Ordering::Relaxed}, Mutex, OnceLock, TryLockError};
-const MC: usize = 288; const NC: usize = 4080;
+use std::sync::{Mutex, OnceLock};
+#[cfg(target_arch = "x86_64")]
+use std::sync::{atomic::{AtomicUsize, Ordering::Relaxed}, TryLockError};
+#[cfg(target_arch = "x86_64")]
+const MC: usize = 288;
+#[cfg(target_arch = "x86_64")]
+const NC: usize = 4080;
 thread_local!(static BUF64: RefCell<(Vec<f64>, Vec<f64>)> = const { RefCell::new((Vec::new(), Vec::new())) };
               static BUF32: RefCell<(Vec<f32>, Vec<f32>)> = const { RefCell::new((Vec::new(), Vec::new())) });
 static SHB64: Mutex<(Vec<f64>, Vec<f64>)> = Mutex::new((Vec::new(), Vec::new())); // shared packed (A, B), parallel path, grow-only
@@ -40,20 +48,26 @@ pub(crate) fn trim_shared() -> usize {
     b
 }
 /// C shared by the parallel workers as a raw pointer: they write disjoint tiles, so no `&mut` slices may overlap.
+#[cfg(target_arch = "x86_64")]
 struct CPtr<T>(*mut T);
 // SAFETY: workers only write disjoint C tiles through the pointer, and the scope ends before `c` is used again.
+#[cfg(target_arch = "x86_64")]
 unsafe impl<T: Send> Send for CPtr<T> {}
 // SAFETY: as for Send; no two workers ever touch the same element.
+#[cfg(target_arch = "x86_64")]
 unsafe impl<T: Send> Sync for CPtr<T> {}
+#[cfg(target_arch = "x86_64")]
 impl<T> CPtr<T> {
     /// # Safety: i must lie inside the validated C length ldc * (n - 1) + m.
     unsafe fn at(&self, i: usize) -> *mut T { unsafe { self.0.add(i) } }
 }
 /// Runs f on `threads` scoped threads; the one spawn site (a persistent pool replaces it). Panics propagate at join.
+#[cfg(target_arch = "x86_64")]
 fn run(threads: usize, f: impl Fn() + Sync) {
     crate::pool::run(threads, &f);
 }
 /// [`pack_into`] a grow-only Vec; returns off: the rows.div_ceil(w) panels start at dst[off], 64-byte aligned.
+#[cfg(target_arch = "x86_64")]
 fn pack<T: Copy + From<i8> + 'static, const W: usize>(dst: &mut Vec<T>, src: &[T], rows: usize, kc: usize, rs: usize, cs: usize) -> usize {
     let len = rows.div_ceil(W) * W * kc; // grow-only: dst.len() >= whole panels for this block
     if dst.len() < len + 64 / size_of::<T>() { dst.resize(len + 64 / size_of::<T>(), T::from(0)); }
@@ -68,6 +82,7 @@ fn pack<T: Copy + From<i8> + 'static, const W: usize>(dst: &mut Vec<T>, src: &[T
 }
 /// Packs x(r, p) = src[r*rs + p*cs] (r < rows, p < kc) into the whole w-lane panels of dst, (r, p) at
 /// [(r/w)*w*kc + w*p + r%w], pads 0.0.
+#[cfg(target_arch = "x86_64")]
 fn pack_into<T: Copy + From<i8>>(dst: &mut [T], src: &[T], rows: usize, kc: usize, rs: usize, cs: usize, w: usize) {
     // Full panels, lanes contiguous: sweep each source column once, scattering w-wide runs into the panels (one stream).
     let full = if rs == 1 { (rows / w).min(dst.len() / (w * kc)) } else { 0 };
@@ -87,6 +102,7 @@ fn pack_into<T: Copy + From<i8>>(dst: &mut [T], src: &[T], rows: usize, kc: usiz
 type GemmFn<T> = fn(bool, bool, usize, usize, usize, T, &[T], usize, &[T], usize, T, &mut [T], usize);
 /// Per-process backend: one whole monomorphized driver per type, so its kernels stay direct, compile-time-constant calls.
 struct ArchOps { f64: GemmFn<f64>, f32: GemmFn<f32> }
+#[cfg(target_arch = "x86_64")]
 static AVX2_FMA: ArchOps = ArchOps { f64: avx2_f64, f32: avx2_f32 };
 static REFERENCE: ArchOps = ArchOps {
     f64: |ta,tb,m,n,k,g,a,da,b,db,s,c,dc| portable(ta,tb,m,n,k,g,a,da,b,db,s,c,dc,f64::mul_add,|x| x),
@@ -176,11 +192,12 @@ fn ops() -> &'static ArchOps {
     static OPS: OnceLock<&'static ArchOps> = OnceLock::new();
     OPS.get_or_init(|| {
         #[cfg(target_arch = "x86_64")]
-        if is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") { return &AVX2_FMA }
+        if crate::avx2_fma() { return &AVX2_FMA }
         &REFERENCE
     })
 }
 /// Demand-zero growth (`calloc`) so parallel workers first-touch packed panels onto their local NUMA node.
+#[cfg(target_arch = "x86_64")]
 fn numa_grow<T: Copy + From<i8>>(v: &mut Vec<T>, need: usize) {
     if v.len() < need { *v = Vec::new(); *v = vec![T::from(0); need]; }
 }
@@ -197,12 +214,14 @@ pub fn gemm_f32(ta: bool, tb: bool, m: usize, n: usize, k: usize, alpha: f32, a:
     (ops().f32)(ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
 }
 /// AVX2+FMA f64 backend: 8x6 packed, 8x4 direct (+prefetch), 8x6 direct. Only [`ops`] selects it, after detection.
+#[cfg(target_arch = "x86_64")]
 #[allow(clippy::too_many_arguments)]
 fn avx2_f64(ta: bool, tb: bool, m: usize, n: usize, k: usize, alpha: f64, a: &[f64], lda: usize,
             b: &[f64], ldb: usize, beta: f64, c: &mut [f64], ldc: usize) {
     gemm::<f64, 8, 6, 384>(f64::mul_add, (bismuth_ukr_f64_8x6, bismuth_ukr_f64_4x6, bismuth_ukr_f64_8x3), bismuth_ukr_f64_8x4_direct::<false>, bismuth_ukr_f64_8x4_direct::<true>, bismuth_ukr_f64_8x6_direct, &BUF64, &SHB64, None, None, ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
 }
 /// AVX2+FMA f32 backend: 16x6 packed, 16x4 direct (+prefetch), 16x6 direct. Only [`ops`] selects it, after detection.
+#[cfg(target_arch = "x86_64")]
 #[allow(clippy::too_many_arguments)]
 fn avx2_f32(ta: bool, tb: bool, m: usize, n: usize, k: usize, alpha: f32, a: &[f32], lda: usize,
             b: &[f32], ldb: usize, beta: f32, c: &mut [f32], ldc: usize) {
@@ -229,6 +248,7 @@ fn avx2_f32(ta: bool, tb: bool, m: usize, n: usize, k: usize, alpha: f32, a: &[f
 /// # Safety
 /// AVX2/FMA and live column-major A (32 by k), B (k by 3) and disjoint
 /// readable and writable C (32 by 3) with the given strides.
+#[cfg(target_arch = "x86_64")]
 #[inline(never)]
 #[target_feature(enable = "avx2,fma")]
 unsafe fn bismuth_ukr_f32_32x3_update(k: usize, a: *const f32, lda: usize, b: *const f32,
@@ -254,19 +274,28 @@ unsafe fn bismuth_ukr_f32_32x3_update(k: usize, a: *const f32, lda: usize, b: *c
 /// path, only the `lower` / upper triangle read or written. Sizes validated by the caller. Returns false, touching
 /// nothing, unless AVX2+FMA, a sufficiently large update and alpha != 0, k > 0 (that path is then certain).
 #[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(target_arch = "x86_64"), allow(unused_variables))]
 pub(crate) fn syrk_f64(lower: bool, tr: bool, n: usize, k: usize, alpha: f64, a: &[f64], lda: usize, beta: f64, c: &mut [f64], ldc: usize) -> bool {
-    if !syrk_ok(n, k, alpha == 0.0, beta != 0.0) { return false; }
-    gemm::<f64, 8, 6, 384>(f64::mul_add, (bismuth_ukr_f64_8x6, bismuth_ukr_f64_4x6, bismuth_ukr_f64_8x3), bismuth_ukr_f64_8x4_direct::<false>, bismuth_ukr_f64_8x4_direct::<true>, bismuth_ukr_f64_8x6_direct, &BUF64, &SHB64, Some(lower), None, tr, !tr, n, n, k, alpha, a, lda, a, lda, beta, c, ldc);
-    true
+    #[cfg(target_arch = "x86_64")]
+    if syrk_ok(n, k, alpha == 0.0, beta != 0.0) {
+        gemm::<f64, 8, 6, 384>(f64::mul_add, (bismuth_ukr_f64_8x6, bismuth_ukr_f64_4x6, bismuth_ukr_f64_8x3), bismuth_ukr_f64_8x4_direct::<false>, bismuth_ukr_f64_8x4_direct::<true>, bismuth_ukr_f64_8x6_direct, &BUF64, &SHB64, Some(lower), None, tr, !tr, n, n, k, alpha, a, lda, a, lda, beta, c, ldc);
+        return true;
+    }
+    false // Caller uses the recursive GEMM path when packing is unavailable.
 }
 /// Single-precision [`syrk_f64`].
 #[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(target_arch = "x86_64"), allow(unused_variables))]
 pub(crate) fn syrk_f32(lower: bool, tr: bool, n: usize, k: usize, alpha: f32, a: &[f32], lda: usize, beta: f32, c: &mut [f32], ldc: usize) -> bool {
-    if !syrk_ok(n, k, alpha == 0.0, beta != 0.0) { return false; }
-    gemm::<f32, 16, 6, 512>(f32::mul_add, (bismuth_ukr_f32_16x6, bismuth_ukr_f32_8x6, bismuth_ukr_f32_16x3), bismuth_ukr_f32_16x4_direct::<false>, bismuth_ukr_f32_16x4_direct::<true>, bismuth_ukr_f32_16x6_direct, &BUF32, &SHB32, Some(lower), None, tr, !tr, n, n, k, alpha, a, lda, a, lda, beta, c, ldc);
-    true
+    #[cfg(target_arch = "x86_64")]
+    if syrk_ok(n, k, alpha == 0.0, beta != 0.0) {
+        gemm::<f32, 16, 6, 512>(f32::mul_add, (bismuth_ukr_f32_16x6, bismuth_ukr_f32_8x6, bismuth_ukr_f32_16x3), bismuth_ukr_f32_16x4_direct::<false>, bismuth_ukr_f32_16x4_direct::<true>, bismuth_ukr_f32_16x6_direct, &BUF32, &SHB32, Some(lower), None, tr, !tr, n, n, k, alpha, a, lda, a, lda, beta, c, ldc);
+        return true;
+    }
+    false
 }
 /// SYRK uses the packed path in both drivers because ta != tb.
+#[cfg(target_arch = "x86_64")]
 fn syrk_ok(n: usize, k: usize, alpha_zero: bool, update: bool) -> bool {
     !alpha_zero && k > 0 && ((n >= 256 && n.saturating_mul(n).saturating_mul(k) >= 1 << 24)
         || (update && n >= 192 && crate::pool::threads() == 1))
@@ -295,6 +324,7 @@ pub(crate) fn pack_columns<T: Copy, const W: usize>(dst: &mut [T], src: &[T], kc
 
 /// AVX2 transpose packers for `cs == 1` full panels (`W = 16/8/6`).
 /// # Safety: CPU has AVX2; `dst` has `W * kc` and `src` covers `W` rows of stride `rs` and length `kc`.
+#[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 unsafe fn pack_t_f32_16(dst: &mut [f32], src: &[f32], kc: usize, rs: usize) {
     use core::arch::x86_64::*;
@@ -317,6 +347,7 @@ unsafe fn pack_t_f32_16(dst: &mut [f32], src: &[f32], kc: usize, rs: usize) {
     }
     for pp in p..kc { for l in 0..16 { dst[pp * 16 + l] = src[l * rs + pp]; } }
 }
+#[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 unsafe fn pack_t_f64<const W: usize>(dst: &mut [f64], src: &[f64], kc: usize, rs: usize) {
     use core::arch::x86_64::*;
@@ -342,6 +373,7 @@ unsafe fn pack_t_f64<const W: usize>(dst: &mut [f64], src: &[f64], kc: usize, rs
     }
     for pp in p..kc { for l in 0..W { dst[pp * W + l] = src[l * rs + pp]; } }
 }
+#[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 unsafe fn pack_t_f32_6(dst: &mut [f32], src: &[f32], kc: usize, rs: usize) {
     use core::arch::x86_64::*;
@@ -364,6 +396,7 @@ unsafe fn pack_t_f32_6(dst: &mut [f32], src: &[f32], kc: usize, rs: usize) {
 /// Pack full panels in groups. When K is contiguous in the source,
 /// interleave the lanes in destination order, including in a short last
 /// group. The final partial panel still needs padding.
+#[cfg(target_arch = "x86_64")]
 fn stream_pack<T: Copy + From<i8> + 'static, const W: usize>(dst: &mut [T], src: &[T], rows: usize, kc: usize, rs: usize, cs: usize) {
     let count = dst.len() / kc;
     if count <= rows && rs == 1 {
@@ -398,6 +431,7 @@ fn stream_pack<T: Copy + From<i8> + 'static, const W: usize>(dst: &mut [T], src:
     }
 }
 /// Skip only structurally zero terms of the indicated triangular operand.
+#[cfg(target_arch = "x86_64")]
 #[derive(Clone, Copy, PartialEq)]
 enum Cut { Lower(bool), UpperRight }
 
@@ -407,6 +441,7 @@ enum Cut { Lower(bool), UpperRight }
 /// KC caps the k-block (f64 384, f32 512: panels fit L1d). Caller: an AVX2+FMA backend, so AVX2 and FMA are detected.
 /// `cut`: a triangular inverse update with a lower left (true) or right (false) factor.
 /// `tri` = Some(lower): only that triangle of the m x m C is read or written.
+#[cfg(target_arch = "x86_64")]
 #[allow(clippy::too_many_arguments)]
 fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T, T) -> T + Copy + Sync, ukr: (Ukr<T>, Ukr<T>, Ukr<T>),
         dir: unsafe fn(usize, *const T, usize, *const T, usize, *mut T, usize, T, T),
@@ -435,6 +470,7 @@ fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T,
     drive::<T,MR,NR,KC>(fma, ukr, dir, dirp, dir6, buf, shb, tri, cut.map(Cut::Lower),
         ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
 }
+#[cfg(target_arch = "x86_64")]
 #[allow(clippy::too_many_arguments)]
 fn drive<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T, T) -> T + Copy + Sync, ukr: (Ukr<T>, Ukr<T>, Ukr<T>),
         dir: unsafe fn(usize, *const T, usize, *const T, usize, *mut T, usize, T, T),
@@ -803,6 +839,7 @@ fn drive<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T
 }
 /// Compute a real plane of the complex update using the upper triangular B.
 /// The caller has verified A is finite. B is zero below the diagonal.
+#[cfg(target_arch = "x86_64")]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn upper_f64(layout: crate::Layout, ta: crate::Transpose, tb: crate::Transpose,
         m: usize, n: usize, k: usize, alpha: f64, a: &[f64], lda: usize, b: &[f64], ldb: usize,
@@ -818,44 +855,53 @@ pub(crate) fn upper_f64(layout: crate::Layout, ta: crate::Transpose, tb: crate::
 }
 /// W is a dense n by n array, explicitly zero above its lower triangle.
 /// Use one packing pass per K panel for the active triangle of WᵀW.
-pub(crate) fn gram_f64(lower: bool, n: usize, w: &[f64], c: &mut [f64], ldc: usize) -> bool {
+pub(crate) fn gram_f64(_lower: bool, n: usize, w: &[f64], c: &mut [f64], ldc: usize) -> bool {
     assert!(n>0 && w.len()/n >= n && ldc >= n && c.len() >= n && (c.len()-n)/ldc >= n-1);
-    if !std::ptr::eq(ops(), &AVX2_FMA) { return false }
-    gemm::<f64, 8, 6, 384>(f64::mul_add, (bismuth_ukr_f64_8x6, bismuth_ukr_f64_4x6, bismuth_ukr_f64_8x3), bismuth_ukr_f64_8x4_direct::<false>, bismuth_ukr_f64_8x4_direct::<true>, bismuth_ukr_f64_8x6_direct, &BUF64, &SHB64, Some(lower), Some(false),
-        true, false, n, n, n, 1., w, n, w, n, 0., c, ldc);
-    true
+    #[cfg(target_arch = "x86_64")]
+    if std::ptr::eq(ops(), &AVX2_FMA) {
+        gemm::<f64, 8, 6, 384>(f64::mul_add, (bismuth_ukr_f64_8x6, bismuth_ukr_f64_4x6, bismuth_ukr_f64_8x3), bismuth_ukr_f64_8x4_direct::<false>, bismuth_ukr_f64_8x4_direct::<true>, bismuth_ukr_f64_8x6_direct, &BUF64, &SHB64, Some(_lower), Some(false),
+            true, false, n, n, n, 1., w, n, w, n, 0., c, ldc);
+        return true;
+    }
+    false // Caller computes the Gram product using SYRK/GEMM.
 }
-pub(crate) fn gram_f32(lower: bool, n: usize, w: &[f32], c: &mut [f32], ldc: usize) -> bool {
+pub(crate) fn gram_f32(_lower: bool, n: usize, w: &[f32], c: &mut [f32], ldc: usize) -> bool {
     assert!(n>0 && w.len()/n >= n && ldc >= n && c.len() >= n && (c.len()-n)/ldc >= n-1);
-    if !std::ptr::eq(ops(), &AVX2_FMA) { return false }
-    gemm::<f32, 16, 6, 512>(f32::mul_add, (bismuth_ukr_f32_16x6, bismuth_ukr_f32_8x6, bismuth_ukr_f32_16x3), bismuth_ukr_f32_16x4_direct::<false>, bismuth_ukr_f32_16x4_direct::<true>, bismuth_ukr_f32_16x6_direct, &BUF32, &SHB32, Some(lower), Some(false),
-        true, false, n, n, n, 1., w, n, w, n, 0., c, ldc);
-    true
+    #[cfg(target_arch = "x86_64")]
+    if std::ptr::eq(ops(), &AVX2_FMA) {
+        gemm::<f32, 16, 6, 512>(f32::mul_add, (bismuth_ukr_f32_16x6, bismuth_ukr_f32_8x6, bismuth_ukr_f32_16x3), bismuth_ukr_f32_16x4_direct::<false>, bismuth_ukr_f32_16x4_direct::<true>, bismuth_ukr_f32_16x6_direct, &BUF32, &SHB32, Some(_lower), Some(false),
+            true, false, n, n, n, 1., w, n, w, n, 0., c, ldc);
+        return true;
+    }
+    false
 }
 /// Invert a block triangular factor with W21 = −W22 (L21 W11).
 /// The caller checks scaling and provides lower W or transposed storage for L.
 pub(crate) fn cross_f64(l: bool, n1: usize, n2: usize, a: &[f64], lda: usize, w: &mut [f64], ldw: usize) {
-    cross(l,n1,n2,a,lda,w,ldw,|left,ta,m,n,k,alpha,a,lda,b,ldb,c,ldc| {
+    #[cfg(target_arch = "x86_64")]
+    if crate::avx2_fma() { return cross(l,n1,n2,a,lda,w,ldw,|left,ta,m,n,k,alpha,a,lda,b,ldb,c,ldc| {
         gemm::<f64, 8, 6, 384>(f64::mul_add, (bismuth_ukr_f64_8x6, bismuth_ukr_f64_4x6, bismuth_ukr_f64_8x3), bismuth_ukr_f64_8x4_direct::<false>, bismuth_ukr_f64_8x4_direct::<true>, bismuth_ukr_f64_8x6_direct, &BUF64, &SHB64, None, Some(left),
             ta, false, m, n, k, alpha, a, lda, b, ldb, 0., c, ldc);
-    });
+    }) }
+    cross(l,n1,n2,a,lda,w,ldw,|_,ta,m,n,k,g,a,da,b,db,c,dc| gemm_f64(ta,false,m,n,k,g,a,da,b,db,0.,c,dc));
 }
 pub(crate) fn cross_f32(l: bool, n1: usize, n2: usize, a: &[f32], lda: usize, w: &mut [f32], ldw: usize) {
-    cross(l,n1,n2,a,lda,w,ldw,|left,ta,m,n,k,alpha,a,lda,b,ldb,c,ldc| {
+    #[cfg(target_arch = "x86_64")]
+    if crate::avx2_fma() { return cross(l,n1,n2,a,lda,w,ldw,|left,ta,m,n,k,alpha,a,lda,b,ldb,c,ldc| {
         gemm::<f32, 16, 6, 512>(f32::mul_add, (bismuth_ukr_f32_16x6, bismuth_ukr_f32_8x6, bismuth_ukr_f32_16x3), bismuth_ukr_f32_16x4_direct::<false>, bismuth_ukr_f32_16x4_direct::<true>, bismuth_ukr_f32_16x6_direct, &BUF32, &SHB32, None, Some(left),
             ta, false, m, n, k, alpha, a, lda, b, ldb, 0., c, ldc);
-    });
+    }) }
+    cross(l,n1,n2,a,lda,w,ldw,|_,ta,m,n,k,g,a,da,b,db,c,dc| gemm_f32(ta,false,m,n,k,g,a,da,b,db,0.,c,dc));
 }
 #[allow(clippy::too_many_arguments)]
 fn cross<T: Copy + From<i8>>(l: bool, n1: usize, n2: usize, a: &[T], lda: usize, w: &mut [T], ldw: usize,
         g: impl Fn(bool,bool,usize,usize,usize,T,&[T],usize,&[T],usize,&mut [T],usize)) {
-    assert!(is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma"));
     let n = n1.checked_add(n2).unwrap();
     assert!(n1 > 0 && n2 > 0 && ldw >= n && w.len() >= (n-1).checked_mul(ldw).unwrap().checked_add(n).unwrap());
     let (r,c) = if l { (n2,n1) } else { (n1,n2) };
     assert!(lda >= r && a.len() >= (c-1).checked_mul(lda).unwrap().checked_add(r).unwrap());
     let (w0,w1) = w.split_at_mut(n1*ldw);
-    if n1 * n2 >= (16 << 20) / size_of::<T>() && n == ldw && n1 == n2 && n1 % crate::cholesky::PRODUCT_NB == 0 && crate::pool::threads() > 1 {
+    if crate::avx2_fma() && n1 * n2 >= (16 << 20) / size_of::<T>() && n == ldw && n1 == n2 && n1 % crate::cholesky::PRODUCT_NB == 0 && crate::pool::threads() > 1 {
         // Reuse only large allocation-sized blocks at the root. Neither
         // LAUUM nor the blocked W^T W reads the upper-right quadrant again.
         // Store L21 W11 there instead of allocating another dense square.
@@ -868,6 +914,7 @@ fn cross<T: Copy + From<i8>>(l: bool, n1: usize, n2: usize, a: &[T], lda: usize,
     }
 }
 /// The single-threaded packed path (its own function so edits elsewhere in `gemm` never move its code).
+#[cfg(target_arch = "x86_64")]
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn serial<T, const MR: usize, const NR: usize, const TRI: bool, const CUT: bool>(ukr: (Ukr<T>, Ukr<T>, Ukr<T>),
@@ -936,6 +983,7 @@ fn serial<T, const MR: usize, const NR: usize, const TRI: bool, const CUT: bool>
 /// gemm's k-chunked direct path when every column of A starts r0 = (64 - a % 64) / size_of::<T>() elements before a
 /// 64-byte boundary: strips start at rows r0, r0 + MR, ..., so their MR-row A loads never split a cache line; rows
 /// 0..r0 (head) and m-MR+r0..m (tail) go through a local tile. Caller: gemm's k-chunked direct loop, m >= 32*MR.
+#[cfg(target_arch = "x86_64")]
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn direct_aligned<T, const MR: usize>(dir: unsafe fn(usize, *const T, usize, *const T, usize, *mut T, usize, T, T),
@@ -974,6 +1022,7 @@ fn direct_aligned<T, const MR: usize>(dir: unsafe fn(usize, *const T, usize, *co
 /// per term (no intermediate rounding or overflow of a product), like the packed micro-kernels.
 /// # Safety
 /// CPU has AVX2+FMA. Bounds: one up-front assert, then one slice check per column (none in the row loop).
+#[cfg(target_arch = "x86_64")]
 #[inline(never)]
 #[target_feature(enable = "avx2,fma")]
 unsafe fn bismuth_ukr_gemv<T: Copy, F: Fn(T, T, T) -> T + Copy>(fma: F, a: &[T], lda: usize, x: &[T], incx: usize, kk: usize, s: &mut [T]) {
@@ -986,7 +1035,7 @@ unsafe fn bismuth_ukr_gemv<T: Copy, F: Fn(T, T, T) -> T + Copy>(fma: F, a: &[T],
 
 #[test]
 fn busy_packing_buffer_allows_progress() {
-    if crate::pool::threads() == 1 || !std::ptr::eq(ops(), &AVX2_FMA) { return }
+    if crate::pool::threads() == 1 || !crate::avx2_fma() { return }
     // A caller whose whole product fits the contention cutoff must make
     // progress even while another caller owns this precision's workspace.
     let held = SHB64.lock().unwrap();
@@ -1005,7 +1054,7 @@ fn busy_packing_buffer_allows_progress() {
 
 #[test]
 fn gram_starts_at_first_live_panel() {
-    if !std::ptr::eq(ops(), &AVX2_FMA) { return }
+    if !crate::avx2_fma() { return }
     // With W exactly one on and below the diagonal, the dot is the
     // length of the common suffix. The last row has only one live term.
     let (n, ld) = (769, 774);
@@ -1079,7 +1128,7 @@ fn scalar_guarded_reductions() {
 #[test]
 fn short_wide_products_preserve_direct_arithmetic() {
     use crate::{gemm_f64, Layout::ColMajor, Transpose::NoTrans};
-    if !(is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")) { return }
+    if !crate::avx2_fma() { return }
     let h = 0.75 * f64::MAX;
     for (m,n,k) in [(512,512,96), (512,516,96), (2048,8,777)] {
         let ld = m + 3;
@@ -1109,7 +1158,7 @@ fn short_wide_products_preserve_direct_arithmetic() {
 
 #[test]
 fn partial_tiles_fuse_alpha_like_the_interior() {
-    if !std::ptr::eq(ops(), &AVX2_FMA) { return }
+    if !crate::avx2_fma() { return }
     fn check<T: Copy + Into<f64>>(g: GemmFn<T>, cast: fn(f64) -> T, max: f64, (m,n,k): (usize,usize,usize)) {
         let ld = m + 3;
         let mut a = vec![cast(0.); (k-1)*ld+m];

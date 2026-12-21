@@ -13,6 +13,8 @@ crate-type = ["rlib", "cdylib"]
 
 [features]
 capi = []
+# Exports an ILP64 artifact instead of the default LP64 ABI.
+ilp64 = ["capi"]
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("bench"))'] }
@@ -36,3 +38,7 @@ path = "../tests/pivot_correctness.rs"
 [[test]]
 name = "solver_correctness"
 path = "../tests/solver_correctness.rs"
+
+[[test]]
+name = "safe_solver_integration"
+path = "../tests/safe_solver_integration.rs"

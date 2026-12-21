@@ -19,6 +19,8 @@ crate-type = ["rlib", "cdylib"]
 default = ["bench"]
 bench = []
 capi = []
+# Exports the same symbols with 64-bit BLAS integers; not binary compatible with LP64.
+ilp64 = ["capi"]
 
 [[bin]]
 name = "bench_openblas"

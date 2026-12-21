@@ -20,25 +20,33 @@ const F32: Ops<f32> = (crate::trsm_f32, crate::syrk_f32, crate::gemm_f32, f32::s
 /// Factors the `n x n` `A` in place; on `Err` the factorization stopped at that column.
 pub fn potrf_f64(uplo: Uplo, n: usize, a: &mut [f64], lda: usize) -> Result<(), usize> {
     check("A", a.len(), lda, n, n); // before any arithmetic on n: n*n <= a.len() from here on
-    if n >= 512 && crate::pool::threads() > 1 && is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") {
-        if let Some(res) = potrf_tiled_f64(uplo, n, a, lda) { return res }
-    }
-    // One worker, Lower, n % 8 == 0 and 4n^2 bytes <= half the 36 MiB LLC (4096 keeps the old path).
-    let hist = uplo == Uplo::Lower && (384..=2172).contains(&n) && n % 8 == 0 && 4 * n * n <= 18 << 20
-        && crate::pool::threads() == 1 && is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")
-        && HIST.try_with(|s| s.try_borrow_mut().is_ok_and(|mut s| {
-            let (need, len) = (n * n / 2 + 7, s.0.len()); // n^2/2 slab doubles + up to 7 for 64-byte alignment
-            if len < need && s.0.try_reserve_exact(need - len).is_err() { return false }
-            s.0.resize(need.max(len), 0.); // grow-only
-            s.1 = (n, a.as_ptr() as usize, lda, 0); // rebuilt every call: no column is appended yet
-            true
-        })).unwrap_or(false);
-    potrf(if hist { &HIST_OPS } else { &F64 }, uplo, n, a, lda)
+    #[cfg(target_arch = "x86_64")]
+    let ops = {
+        if n >= 512 && crate::pool::threads() > 1 && crate::avx2_fma() {
+            if let Some(res) = potrf_tiled_f64(uplo, n, a, lda) { return res }
+        }
+        // One worker, Lower, n % 8 == 0 and 4n^2 bytes <= half the 36 MiB LLC (4096 keeps the old path).
+        let hist = uplo == Uplo::Lower && (384..=2172).contains(&n) && n % 8 == 0 && 4 * n * n <= 18 << 20
+            && crate::pool::threads() == 1 && crate::avx2_fma()
+            && HIST.try_with(|s| s.try_borrow_mut().is_ok_and(|mut s| {
+                let (need, len) = (n * n / 2 + 7, s.0.len()); // n^2/2 slab doubles + up to 7 for 64-byte alignment
+                if len < need && s.0.try_reserve_exact(need - len).is_err() { return false }
+                s.0.resize(need.max(len), 0.); // grow-only
+                s.1 = (n, a.as_ptr() as usize, lda, 0); // rebuilt every call: no column is appended yet
+                true
+            })).unwrap_or(false);
+        if hist { &HIST_OPS } else { &F64 }
+    };
+    #[cfg(not(target_arch = "x86_64"))]
+    let ops = &F64;
+    potrf(ops, uplo, n, a, lda)
 }
+#[cfg(target_arch = "x86_64")]
 static TILE_F64: std::sync::Mutex<Vec<f64>> = std::sync::Mutex::new(Vec::new());
 /// Single-barrier pre-packed compact-tile Atomic-DAG Cholesky (f64, Lower & Upper) on 2+ workers.
 /// Tile `b` is a multiple of 24 (`lcm(8,6)`): off-diagonal tiles pack once after TRSM into MR=8 / NR=6
 /// panels so every trailing GEMM and diagonal SYRK calls `bismuth_ukr_f64_8x6` directly with zero re-packing.
+#[cfg(target_arch = "x86_64")]
 fn potrf_tiled_f64(uplo: Uplo, n: usize, a: &mut [f64], lda: usize) -> Option<Result<(), usize>> {
     use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::{Acquire, Relaxed, Release}};
     #[derive(Clone, Copy)] struct Ptr(*mut f64);
@@ -151,20 +159,31 @@ fn potrf_tiled_f64(uplo: Uplo, n: usize, a: &mut [f64], lda: usize) -> Option<Re
     let e = err_col.load(Acquire);
     Some(if e == usize::MAX { Ok(()) } else { Err(e) })
 }
+#[cfg(target_arch = "x86_64")]
 thread_local!(static HIST: std::cell::RefCell<(Vec<f64>, (usize, usize, usize, usize))> = const { std::cell::RefCell::new((Vec::new(), (0, 0, 0, 0))) });
 pub(crate) fn trim_local() -> usize {
-    HIST.try_with(|c| c.try_borrow_mut().map_or(0, |mut g| { let b = g.0.capacity() * 8; *g = (Vec::new(), (0, 0, 0, 0)); b })).unwrap_or(0)
+    #[cfg(target_arch = "x86_64")]
+    return HIST.try_with(|c| c.try_borrow_mut().map_or(0, |mut g| { let b = g.0.capacity() * 8; *g = (Vec::new(), (0, 0, 0, 0)); b })).unwrap_or(0);
+    #[cfg(not(target_arch = "x86_64"))]
+    0
 }
 pub(crate) fn trim_shared() -> usize {
-    let mut g = TILE_F64.lock().unwrap_or_else(|e| e.into_inner());
-    let b = g.capacity() * 8; *g = Vec::new(); b
+    #[cfg(target_arch = "x86_64")]
+    {
+        let mut g = TILE_F64.lock().unwrap_or_else(|e| e.into_inner());
+        let b = g.capacity() * 8; *g = Vec::new(); b
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    0
 }
 // F64 with the panel products (slots 2 and 5) read from one packed copy of the solved prefix, which the 192-column
 // right solve (slot 0) writes as it goes. Diagonal children (< 384) never use slots 2 and 5 and never solve 192
 // columns; any other call falls through to F64 unchanged.
+#[cfg(target_arch = "x86_64")]
 const HIST_OPS: Ops<f64> = (hist_trsm, F64.1, hist_gemm, F64.3, F64.4, hist_syrk, F64.6, F64.7);
 /// History H (64-byte aligned): L(r + t, p) at H[r^2/2 + 8p + t], r % 8 == 0, t < 8, p < r. Record: (root n, root
 /// address, lda, columns appended). Runs `f` on (H, record) only if `ok` holds; a miss falls back for good.
+#[cfg(target_arch = "x86_64")]
 fn with_hist(ok: impl FnOnce(&(usize, usize, usize, usize)) -> bool, f: impl FnOnce(&mut [f64], &mut (usize, usize, usize, usize))) -> bool {
     HIST.try_with(|s| s.try_borrow_mut().is_ok_and(|mut s| {
         let (off, (v, r)) = (s.0.as_ptr().align_offset(64), &mut *s);
@@ -174,6 +193,7 @@ fn with_hist(ok: impl FnOnce(&(usize, usize, usize, usize)) -> bool, f: impl FnO
         true
     })).unwrap_or(false)
 }
+#[cfg(target_arch = "x86_64")]
 #[allow(clippy::too_many_arguments)]
 fn hist_syrk(lower: bool, tr: bool, d: usize, j: usize, alpha: f64, a: &[f64], lda: usize, beta: f64, c: &mut [f64], ldc: usize) -> bool {
     with_hist(|&(n, root, ld, done)| lower && !tr && alpha == -1. && beta == 1. && a.as_ptr() as usize == root + 8 * j
@@ -189,6 +209,7 @@ fn hist_syrk(lower: bool, tr: bool, d: usize, j: usize, alpha: f64, a: &[f64], l
         hist_product(h, j, (j, j + d), (j, j + d), c, ldc);
     }) || F64.5(lower, tr, d, j, alpha, a, lda, beta, c, ldc)
 }
+#[cfg(target_arch = "x86_64")]
 #[allow(clippy::too_many_arguments)]
 fn hist_gemm(l: crate::Layout, ta: Transpose, tb: Transpose, m: usize, d: usize, j: usize, alpha: f64, a: &[f64], lda: usize, b: &[f64], ldb: usize, beta: f64, c: &mut [f64], ldc: usize) {
     if !with_hist(|&(n, root, ld, done)| l == ColMajor && ta == NoTrans && tb == Trans && alpha == -1. && beta == 1.
@@ -199,6 +220,7 @@ fn hist_gemm(l: crate::Layout, ta: Transpose, tb: Transpose, m: usize, d: usize,
 }
 /// X U = B for B = rows done + 192..n of columns done..done + 192 (U = L^T of that panel's diagonal, ld 192), with
 /// trsm's values, also storing X in H. Any other call (diagonal children included) goes to F64.0 before the record.
+#[cfg(target_arch = "x86_64")]
 #[allow(clippy::too_many_arguments)]
 fn hist_trsm(l: crate::Layout, s: Side, up: Uplo, t: Transpose, dg: Diag, m: usize, d: usize, alpha: f64, u: &[f64], ldu: usize, b: &mut [f64], ldb: usize) {
     let (bp, bl) = (b.as_ptr() as usize, b.len()); // validated before the first store
@@ -215,6 +237,7 @@ fn hist_trsm(l: crate::Layout, s: Side, up: Uplo, t: Transpose, dg: Diag, m: usi
 }
 /// Columns c..c + w of X U = B in trsm's forward right halving (192, 96, 48, 24 = 8 + 16, 16 = 8 + 8). Each join
 /// subtracts H x U with gemm's direct NN tiles: K cut at 64 (only the 96 join), widths 6, else 4, from the target start.
+#[cfg(target_arch = "x86_64")]
 fn emit_solve(h: &mut [f64], (j, start, end): (usize, usize, usize), (c, w): (usize, usize), unit: bool, u: &[f64], b: &mut [f64], ld: usize) {
     if w == 8 {
         for i in (start..end).step_by(8) {
@@ -254,6 +277,7 @@ fn emit_solve(h: &mut [f64], (j, start, end): (usize, usize, usize), (c, w): (us
 /// # Safety
 /// AVX2+FMA. Slice lengths are asserted.
 #[inline(never)]
+#[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,fma")]
 unsafe fn bismuth_ukr_f64_4x8_emit(unit: bool, u: &[f64], b: &mut [f64], ld: usize, h: &mut [f64]) {
     use core::arch::x86_64::*;
@@ -272,6 +296,7 @@ unsafe fn bismuth_ukr_f64_4x8_emit(unit: bool, u: &[f64], b: &mut [f64], ld: usi
     } }
 }
 /// C(i - r.0, q - s.0) -= L(i, 0..k) . L(q, 0..k) for i in r, q in s, i >= q, per balanced K block, as blis `serial`.
+#[cfg(target_arch = "x86_64")]
 fn hist_product(h: &[f64], k: usize, r: (usize, usize), s: (usize, usize), c: &mut [f64], ldc: usize) {
     let kb = k.div_ceil(k.div_ceil(384));
     for pc in (0..k).step_by(kb) {
@@ -303,6 +328,7 @@ fn hist_product(h: &[f64], k: usize, r: (usize, usize), s: (usize, usize), c: &m
 /// # Safety
 /// AVX2+FMA; k >= 1; a readable for 8k doubles, each b[h] for 8(k-1)+2; c + j*ldc .. +8 read/writable for j < 6.
 #[inline(never)]
+#[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,fma")]
 unsafe fn bismuth_ukr_f64_8x6_history(k: usize, a: *const f64, b: [*const f64; 3], c: *mut f64, ldc: usize) {
     use core::arch::x86_64::*;
@@ -649,7 +675,7 @@ where T: Copy + PartialOrd + Add<Output = T> + Sub<Output = T> + Mul<Output = T>
         }
         return inverse_wide || wide_cross(w);
     }
-    if n1 > 128 && is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") {
+    if n1 > 128 && crate::avx2_fma() {
         (o.6)(l, n1, n2, &a[off..], lda, w, ldw);
         return wide_cross(w)
     }
@@ -823,9 +849,10 @@ fn tiny_gram_diagonal_keeps_lauum_grouping() {
     });
 }
 
+#[cfg(target_arch = "x86_64")]
 #[test]
 fn single_worker_cholesky_preserves_panel_cancellation() {
-    if !is_x86_feature_detected!("avx2") || !is_x86_feature_detected!("fma") { return }
+    if !crate::avx2_fma() { return }
     crate::pool::run(1, &|| {
         // A cut before the second term loses the unit value in the second partial.
         // Exercise both the diagonal and rectangular updates in minimally backed storage.

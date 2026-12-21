@@ -1,0 +1,78 @@
+use super::*;
+
+macro_rules! complete_diag {
+    (symmetric, $a:expr, $ld:expr, $copy:expr, $n:expr) => {};
+    (hermitian, $a:expr, $ld:expr, $copy:expr, $n:expr) => {
+        for i in 0..$n { $copy[i * $n + i] = [std::ptr::addr_of!((*$a.add(i * $ld + i))[0]).read(), 0.0]; }
+    };
+}
+
+macro_rules! symm {
+    ($cblas:ident, $fortran:ident, $ty:ty, $mode:ident, $gemm:ident, $tr:ident, $one:expr,
+     $kind:ident, $strict:expr, $mirror:expr, $mul:expr) => {
+    #[no_mangle] pub unsafe extern "C" fn $cblas(
+        order: c_int, sd: c_int, up: c_int, m: BlasInt, n: BlasInt, al: scalar_type!($mode, $ty),
+        a: *const $ty, lda: BlasInt, b: *const $ty, ldb: BlasInt, be: scalar_type!($mode, $ty), c: *mut $ty, ldc: BlasInt,
+    ) {
+        ffi(|| {
+            let (Some(lay), Some(sd), Some(up)) = (layout(order), side(sd), uplo(up)) else { return };
+            if m <= 0 || n <= 0 { return }
+            let (Ok(m), Ok(n), Ok(lda), Ok(ldb), Ok(ldc)) =
+                (usize::try_from(m), usize::try_from(n), usize::try_from(lda), usize::try_from(ldb), usize::try_from(ldc)) else { return };
+            let d = if sd == Side::Left { m } else { n };
+            let (minor, major) = storage(lay, m, n);
+            if lda < d || ldb < minor || ldc < minor { return }
+            let zero = <$ty>::default();
+            // SAFETY: ABI caller provides scalar arguments and live matrix cells; inputs are
+            // staged before writing C, and ignored cells are never read.
+            unsafe {
+                let (alpha, beta) = (value!($mode, al), value!($mode, be));
+                if alpha == zero && beta == $one { return }
+                if !valid(c, minor, major, ldc) { return }
+                if alpha == zero {
+                    scale_rect(lay, m, n, ldc, c, zero, beta == zero, |x| ($mul)(beta, x));
+                    return;
+                }
+                if !valid(a, d, d, lda) || !valid(b, minor, major, ldb) { return }
+                let part = stored_uplo(lay, up);
+                let mut sa = tri_ref(a, d, lda, part, $strict);
+                let mirror: fn($ty) -> $ty = $mirror;
+                for j in 0..d {
+                    let rows = if part == Uplo::Upper { 0..j } else { j + 1..d };
+                    for i in rows { sa[i * d + j] = mirror(sa[j * d + i]); }
+                }
+                complete_diag!($kind, a, lda, sa, d);
+                let sb = rect_ref(b, minor, major, ldb);
+                let mut sc = if beta == zero { vec![zero; minor * major] } else { rect_ref(c, minor, major, ldc) };
+                let ((lhs, ldl), (rhs, ldr)) = if sd == Side::Left { ((&sa, d), (&sb, minor)) } else { ((&sb, minor), (&sa, d)) };
+                $gemm(lay, $tr::NoTrans, $tr::NoTrans, m, n, d, alpha, lhs, ldl, rhs, ldr, beta, &mut sc, minor);
+                copy_cols(sc.as_ptr(), minor, c, ldc, None, minor, major);
+            }
+        });
+    }
+
+    #[no_mangle] pub unsafe extern "C" fn $fortran(
+        sd: *const c_char, up: *const c_char, m: *const BlasInt, n: *const BlasInt, al: *const $ty, a: *const $ty,
+        lda: *const BlasInt, b: *const $ty, ldb: *const BlasInt, be: *const $ty, c: *mut $ty, ldc: *const BlasInt,
+    ) {
+        if [m, n, lda, ldb, ldc].iter().any(|p| p.is_null() || !p.is_aligned()) { return }
+        // SAFETY: ABI caller supplies the non-null scalar arguments; CBLAS validates matrix storage.
+        unsafe {
+            let (Some(s), Some(u)) = (f_flag(rd_ch(sd), b'L', b'R', (141, 142)), f_flag(rd_ch(up), b'U', b'L', (121, 122))) else { return };
+            let (m, n, lda, ldb, ldc) = (*m, *n, *lda, *ldb, *ldc);
+            if m <= 0 || n <= 0 || lda < (if s == 141 { m } else { n }) || ldb < m || ldc < m { return }
+            $cblas(102, s, u, m, n, forwarded!($mode, al), a, lda, b, ldb, forwarded!($mode, be), c, ldc);
+        }
+    }
+}; }
+
+symm!(cblas_ssymm, ssymm_, f32, val, gemm_f32, Transpose, 1.0, symmetric, false, |x| x, |a, b| a * b);
+symm!(cblas_dsymm, dsymm_, f64, val, gemm_f64, Transpose, 1.0, symmetric, false, |x| x, |a, b| a * b);
+macro_rules! complex { ($cb:ident, $f:ident, $ty:ty, $g:ident, $kind:ident, $strict:expr, $mirror:expr) => {
+    symm!($cb, $f, [$ty; 2], ptr, $g, CTranspose, [1.0, 0.0], $kind, $strict, $mirror,
+        |a: [$ty; 2], b: [$ty; 2]| [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]]);
+}; }
+complex!(cblas_csymm, csymm_, f32, cgemm, symmetric, false, |x| x);
+complex!(cblas_zsymm, zsymm_, f64, zgemm, symmetric, false, |x| x);
+complex!(cblas_chemm, chemm_, f32, cgemm, hermitian, true, |x| [x[0], -x[1]]);
+complex!(cblas_zhemm, zhemm_, f64, zgemm, hermitian, true, |x| [x[0], -x[1]]);

@@ -10,7 +10,7 @@ fn mul(a: C, b: C) -> C { [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]]
 fn sub(a: C, b: C) -> C { [a[0] - b[0], a[1] - b[1]] }
 fn cabs1(a: C) -> f64 { a[0].abs() + a[1].abs() }
 /// Smith division with a shared power-of-two scale to keep the two-term sums in range.
-fn div(a: C, b: C) -> C {
+pub(crate) fn div(a: C, b: C) -> C {
     let mag = |z: C| z[0].abs().max(z[1].abs());
     let peak = mag(a).max(mag(b));
     let scale = if peak > f64::MAX / 2. && mag(b) >= f64::MIN_POSITIVE { 0.5 }
@@ -69,7 +69,9 @@ fn short_left(lower: bool, unit: bool, n: usize, nrhs: usize, a: &[C], lda: usiz
     short_left(lower, unit, m, nrhs, &a[dst * (lda + 1)..], lda, &mut b[dst..], ldb);
 }
 /// Solves `op(T) X = B` in place, `T` the `n x n` lower (`lower`) or upper triangle of `a`, unit diagonal if `unit`.
-fn trs(scratch: &mut Vec<C>, lower: bool, unit: bool, t: CTranspose, n: usize, nrhs: usize, a: &[C], lda: usize, b: &mut [C], ldb: usize) {
+/// Precondition (unchecked; callers validate): `n >= 1`, `nrhs >= 1`, `lda >= n`, `ldb >= n`,
+/// `a.len() >= (n - 1) * lda + n` and `b.len() >= (nrhs - 1) * ldb + n`. `scratch` is reusable workspace.
+pub(crate) fn trs(scratch: &mut Vec<C>, lower: bool, unit: bool, t: CTranspose, n: usize, nrhs: usize, a: &[C], lda: usize, b: &mut [C], ldb: usize) {
     let (nt, fwd) = (t == NoTrans, lower == (t == NoTrans)); // fwd: op(T) is lower triangular, substitute forward
     if n <= 16 || nrhs < 4 {
         let get = |i: usize, j: usize| match t { NoTrans => a[i + j * lda], Trans => a[j + i * lda],
@@ -125,7 +127,8 @@ fn rec(s: &mut Vec<C>, m: usize, n: usize, a: &mut [C], lda: usize, ipiv: &mut [
     let k = m.min(n);
     if k <= 8 { // unblocked: pivot, swap the panel's rows, scale below the pivot, rank-1 update the panel's rest
         let mut info = Ok(());
-        let vector = m >= 16 && is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma");
+        #[cfg(target_arch = "x86_64")]
+        let vector = m >= 16 && crate::avx2_fma();
         for j in 0..k {
             let col = &a[j * lda..][..m];
             let (mut p, mut best) = (j, cabs1(col[j]));
@@ -177,11 +180,14 @@ fn rec(s: &mut Vec<C>, m: usize, n: usize, a: &mut [C], lda: usize, ipiv: &mut [
             for c in trailing.chunks_mut(lda).take(n - 1 - j) {
                 let f = c[j];
                 let out = &mut c[j+1..m];
+                #[cfg(target_arch = "x86_64")]
                 let copied = if vector {
                     // SAFETY: AVX2 and FMA checked above. Rows match and come from disjoint columns.
                     unsafe { crate::ukr::bismuth_ukr_c64_2x1_sub(out, below, f) }
                     out.len() / 2 * 2
                 } else { 0 };
+                #[cfg(not(target_arch = "x86_64"))]
+                let copied = 0;
                 for (x, &l) in out[copied..].iter_mut().zip(&below[copied..]) { *x = sub(*x, mul(l, f)) }
             }
         }
@@ -313,7 +319,7 @@ fn trsm_rlu(m: usize, n: usize, x: &mut [C], ldx: usize, t: &[C], ldt: usize) {
     // < 8 each) and 15 three-product updates (growth < 1024 each) preserve
     // the full-width 3M choice. Every real dot has at most 64 terms.
     if matches!(n,64|80|96|128) && (256..=2048).contains(&m) && crate::pool::threads() > 1
-        && is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")
+        && crate::avx2_fma()
         && (0..n-1).all(|j| t[j*ldt..][j+1..n].iter().flatten().all(|v| v.abs() <= 2.))
         && x.chunks(ldx).take(n).all(|c| c[..m].iter().flatten().all(|v| v.abs() <= 1e75)) {
         let h = if m / 64 < crate::pool::threads() { 32 } else { 64 };

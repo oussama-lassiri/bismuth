@@ -1,0 +1,43 @@
+use super::*;
+
+/// Caller provides initialized input vectors and an initialized, writable output
+/// triangle (only real diagonal components need be initialized for Hermitian A).
+unsafe fn apply<T: Copy + Default + PartialEq>(
+    tri: Triangle, n: BlasInt, alpha: T, x: *const T, ix: BlasInt, y: Option<(*const T, BlasInt)>, a: *mut T,
+    add: fn(T, T) -> T, mul: fn(T, T) -> T, scale: fn(T, T) -> T, conj: fn(T) -> T,
+    read_diag: unsafe fn(*const T) -> T, real_diag: fn(T) -> T,
+) {
+    if ix == 0 || y.is_some_and(|(_, iy)| iy == 0) || alpha == T::default() || !readable(a) { return }
+    let Some(vx) = Vector::new(n, x, ix) else { return };
+    let y = match y {
+        Some((y, iy)) => {
+            let Some(vy) = Vector::new(n, y, iy) else { return };
+            Some((y, vy))
+        }
+        None => None,
+    };
+    let adjoint = conj(alpha);
+    for (i, j, ij) in tri.cells() {
+        // SAFETY: accesses only validated live cells; for a Hermitian diagonal
+        // read_diag loads just its real component, and real_diag writes +0 imaginary.
+        unsafe {
+            let xi = x.add(vx.at(i)).read();
+            let xj = conj(x.add(vx.at(j)).read());
+            let term = if let Some((y, vy)) = y {
+                let yi = y.add(vy.at(i)).read();
+                let yj = conj(y.add(vy.at(j)).read());
+                add(mul(xi, scale(alpha, yj)), mul(yi, scale(adjoint, xj)))
+            } else {
+                scale(alpha, mul(xi, xj))
+            };
+            let dst = a.add(ij);
+            if i == j {
+                dst.write(real_diag(add(read_diag(dst), term)));
+            } else {
+                dst.write(add(dst.read(), term));
+            }
+        }
+    }
+}
+
+mod entries;

@@ -61,6 +61,21 @@ int main(void) {
     float sa[4] = {1, 3, 2, 4}, sb[4] = {5, 7, 6, 8}, sc[4] = {NAN, NAN, NAN, NAN};
     cblas_sgemm(CblasColMajor, CblasNoTrans, CblasNoTrans, 2, 2, 2, 1.0f, sa, 2, sb, 2, 0.0f, sc, 2);
     assert(fabsf(sc[0] - 19.0f) < 1e-5f && fabsf(sc[3] - 50.0f) < 1e-5f);
+    double padded_a[5], padded_b[5];
+    padded_a[0] = 1; padded_a[1] = 3;
+    padded_b[0] = 5; padded_b[1] = 7;
+    padded_a[3] = 2; padded_a[4] = 4;
+    padded_b[3] = 6; padded_b[4] = 8;
+    double padded_c[5];
+    padded_c[2] = 99;
+    cblas_dgemm(102, 111, 111, 2, 2, 2, 1, padded_a, 3, padded_b, 3, 0, padded_c, 3);
+    assert(padded_c[0] == 19 && padded_c[1] == 43 && padded_c[2] == 99 &&
+           padded_c[3] == 22 && padded_c[4] == 50);
+    cblas_dgemm(102, 111, 111, 2, 2, 2, 1, NULL, 1, padded_b, 3, 0, padded_c, 3);
+    cblas_dgemm(102, 111, 111, 2, 2, 2, 0, NULL, 2, NULL, 1, 0, padded_c, 3);
+    cblas_dgemm(102, 111, 111, 2, 2, 2, 0, NULL, 2, NULL, 2, 0, padded_c, 1);
+    assert(padded_c[0] == 19 && padded_c[1] == 43 && padded_c[2] == 99 &&
+           padded_c[3] == 22 && padded_c[4] == 50);
     // 2. Complex zgemm/cgemm + trsm + syrk
     double za[2] = {1, 2}, zb[2] = {3, 4}, zc[2] = {NAN, NAN}, z1[2] = {1, 0}, z0[2] = {0, 0};
     cblas_zgemm(CblasColMajor, CblasNoTrans, CblasNoTrans, 1, 1, 1, z1, za, 1, zb, 1, z0, zc, 1);

@@ -31,8 +31,14 @@ fn cpus() -> usize {
     static N: OnceLock<usize> = OnceLock::new();
     *N.get_or_init(|| std::thread::available_parallelism().map_or(1, |t| t.get()))
 }
-/// Threads to use for parallel work: 1 inside a job (nested calls run serially on their thread), else `cpus()`.
-pub(crate) fn threads() -> usize { if IN_JOB.get() { 1 } else { cpus() } }
+/// Threads to use for parallel work: 1 inside a job (nested calls run serially on their thread).
+pub(crate) fn threads() -> usize {
+    if IN_JOB.get() { return 1 }
+    #[cfg(feature = "capi")]
+    { capi::limit() }
+    #[cfg(not(feature = "capi"))]
+    { cpus() }
+}
 /// Worker `i` runs every job whose participant count exceeds `i + 1`, spinning ~100 us between jobs, then parking.
 fn worker(i: usize) {
     let (mut seen, mut last) = (0, Instant::now()); // 0: the epoch before the first publish (spawns precede it)
@@ -65,6 +71,9 @@ fn worker(i: usize) {
 /// returned. `f` pulls its work from shared atomics, so correctness never depends on how many participants run.
 pub(crate) fn run(threads: usize, f: &(dyn Fn() + Sync)) {
     if IN_JOB.get() { return f() }
+    // Sample the cap once per job so concurrent setters never change the expected completion count.
+    #[cfg(feature = "capi")]
+    let threads = threads.min(capi::limit());
     let spawn = || (0..(cpus()-1).min(65534)).take_while(|&i| std::thread::Builder::new().spawn(move || worker(i)).is_ok()).count();
     let p = if threads > 1 { threads.min(*WORKERS.get_or_init(spawn) + 1) } else { 1 };
     let busy = if p > 1 { POOL.busy.try_lock().ok() } else { None };
@@ -109,6 +118,79 @@ pub(crate) fn for_each_worker(f: &(dyn Fn() + Sync)) {
     drop(busy);
     if let Err(p) = mine { if let Err(n) = catch_unwind(AssertUnwindSafe(|| drop(p))) { std::mem::forget(n) } }
     for other in errors { if let Err(n) = catch_unwind(AssertUnwindSafe(|| drop(other))) { std::mem::forget(n) } }
+}
+
+#[cfg(feature = "capi")]
+mod capi {
+    use super::{cpus, AtomicUsize, OnceLock, Relaxed};
+    use std::ffi::{c_char, c_int};
+
+    fn max_threads() -> usize { cpus().min(u16::MAX as usize) }
+
+    fn configured_limit() -> &'static AtomicUsize {
+        static LIMIT: OnceLock<AtomicUsize> = OnceLock::new();
+        LIMIT.get_or_init(|| {
+            let requested = ["OPENBLAS_NUM_THREADS", "OPENBLAS_DEFAULT_NUM_THREADS", "GOTO_NUM_THREADS", "OMP_NUM_THREADS"]
+                .into_iter()
+                .filter_map(|name| std::env::var(name).ok()?.trim().parse::<usize>().ok())
+                .find(|&n| n > 0)
+                .unwrap_or_else(max_threads);
+            AtomicUsize::new(requested.min(max_threads()))
+        })
+    }
+
+    pub(super) fn limit() -> usize { configured_limit().load(Relaxed) }
+
+    #[no_mangle]
+    pub extern "C" fn openblas_set_num_threads_local(threads: c_int) -> c_int {
+        if threads <= 0 { return limit() as c_int }
+        let next = (threads as usize).min(max_threads());
+        configured_limit().swap(next, Relaxed) as c_int
+    }
+
+    #[no_mangle]
+    pub extern "C" fn openblas_set_num_threads(threads: c_int) {
+        openblas_set_num_threads_local(threads);
+    }
+
+    #[no_mangle]
+    pub extern "C" fn goto_set_num_threads(threads: c_int) {
+        openblas_set_num_threads(threads);
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn openblas_set_num_threads_(threads: *const c_int) {
+        if !threads.is_null() {
+            // SAFETY: Fortran callers pass a readable LP64 integer by reference.
+            openblas_set_num_threads(unsafe { *threads });
+        }
+    }
+
+    #[no_mangle]
+    pub extern "C" fn openblas_get_num_threads() -> c_int { limit() as c_int }
+    #[no_mangle]
+    pub extern "C" fn openblas_get_num_threads_() -> c_int { openblas_get_num_threads() }
+    #[no_mangle]
+    pub extern "C" fn openblas_get_num_procs() -> c_int { cpus().min(c_int::MAX as usize) as c_int }
+    #[no_mangle]
+    pub extern "C" fn openblas_get_num_procs_() -> c_int { openblas_get_num_procs() }
+
+    // OpenBLAS's enum value 1 denotes native threads, not OpenMP.
+    #[no_mangle]
+    pub extern "C" fn openblas_get_parallel() -> c_int { 1 }
+    #[no_mangle]
+    pub extern "C" fn openblas_get_parallel_() -> c_int { openblas_get_parallel() }
+
+    #[no_mangle]
+    pub extern "C" fn openblas_get_config() -> *const c_char {
+        #[cfg(feature = "ilp64")]
+        { c"Bismuth Rust native thread pool ILP64 USE64BITINT".as_ptr() }
+        #[cfg(not(feature = "ilp64"))]
+        { c"Bismuth Rust native thread pool LP64".as_ptr() }
+    }
+
+    #[no_mangle]
+    pub extern "C" fn openblas_get_corename() -> *const c_char { c"Bismuth".as_ptr() }
 }
 
 #[test]

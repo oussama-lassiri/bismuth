@@ -49,8 +49,12 @@ pub fn trsm_f64(layout: Layout, side: Side, uplo: Uplo, transa: Transpose, diag:
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn trsm_width_f64(layout: Layout, side: Side, uplo: Uplo, transa: Transpose, diag: Diag, m: usize, n: usize,
                 alpha: f64, a: &[f64], lda: usize, b: &mut [f64], ldb: usize, width: Option<usize>) {
-    let direct: Direct<f64> = (8, crate::ukr::bismuth_ukr_f64_8x4_direct::<false>, crate::ukr::bismuth_ukr_f64_8x6_direct, leaf8_f64);
-    S64.with(|s| trsm(crate::gemm_f64, &mut s.borrow_mut(), (layout, side, uplo, transa, diag), m, n, alpha, 1.0, Some(leaf8_f64), direct, a, lda, b, ldb, width))
+    #[cfg(target_arch = "x86_64")]
+    let (leaf, direct): (Option<Leaf<f64>>, Option<Direct<f64>>) =
+        (Some(leaf8_f64), crate::avx2_fma().then_some((8, crate::ukr::bismuth_ukr_f64_8x4_direct::<false>, crate::ukr::bismuth_ukr_f64_8x6_direct, leaf8_f64)));
+    #[cfg(not(target_arch = "x86_64"))]
+    let (leaf, direct) = (None, None);
+    S64.with(|s| trsm(crate::gemm_f64, &mut s.borrow_mut(), (layout, side, uplo, transa, diag), m, n, alpha, 1.0, leaf, direct, a, lda, b, ldb, width))
 }
 
 /// Single-precision TRSM. Same contract as [`trsm_f64`].
@@ -63,8 +67,12 @@ pub fn trsm_f32(layout: Layout, side: Side, uplo: Uplo, transa: Transpose, diag:
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn trsm_width_f32(layout: Layout, side: Side, uplo: Uplo, transa: Transpose, diag: Diag, m: usize, n: usize,
                 alpha: f32, a: &[f32], lda: usize, b: &mut [f32], ldb: usize, width: Option<usize>) {
-    let direct: Direct<f32> = (16, crate::ukr::bismuth_ukr_f32_16x4_direct::<false>, crate::ukr::bismuth_ukr_f32_16x6_direct, leaf8_f32);
-    S32.with(|s| trsm(crate::gemm_f32, &mut s.borrow_mut(), (layout, side, uplo, transa, diag), m, n, alpha, 1.0, Some(leaf16_f32), direct, a, lda, b, ldb, width))
+    #[cfg(target_arch = "x86_64")]
+    let (leaf, direct): (Option<Leaf<f32>>, Option<Direct<f32>>) =
+        (Some(leaf16_f32), crate::avx2_fma().then_some((16, crate::ukr::bismuth_ukr_f32_16x4_direct::<false>, crate::ukr::bismuth_ukr_f32_16x6_direct, leaf8_f32)));
+    #[cfg(not(target_arch = "x86_64"))]
+    let (leaf, direct) = (None, None);
+    S32.with(|s| trsm(crate::gemm_f32, &mut s.borrow_mut(), (layout, side, uplo, transa, diag), m, n, alpha, 1.0, leaf, direct, a, lda, b, ldb, width))
 }
 
 /// LU also uses this width to interleave swaps and copies with each independent solve.
@@ -80,7 +88,7 @@ pub(crate) fn left_width(d: usize, o: usize, t: usize) -> usize {
 /// Checks, maps row-major to column-major (flip side and uplo, swap m and n), scales by alpha, solves.
 #[allow(clippy::too_many_arguments)]
 fn trsm<T>(g: Gemm<T>, s: &mut Vec<T>, (layout, side, uplo, transa, diag): (Layout, Side, Uplo, Transpose, Diag),
-           m: usize, n: usize, alpha: T, one: T, leaf: Option<Leaf<T>>, direct: Direct<T>, a: &[T], lda: usize, b: &mut [T], ldb: usize, width: Option<usize>)
+            m: usize, n: usize, alpha: T, one: T, leaf: Option<Leaf<T>>, direct: Option<Direct<T>>, a: &[T], lda: usize, b: &mut [T], ldb: usize, width: Option<usize>)
 where T: Copy + PartialEq + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output = T> + Send + Sync {
     let row = layout == Layout::RowMajor;
     let (m, n, left) = if row { (n, m, side == Side::Right) } else { (m, n, side == Side::Left) };
@@ -99,7 +107,6 @@ where T: Copy + PartialEq + Add<Output = T> + Sub<Output = T> + Mul<Output = T> 
         for j in 0..n { for x in &mut b[j * ldb..][..m] { *x = if alpha == zero { zero } else { alpha * *x }; } }
         if alpha == zero { return; }
     }
-    let direct = (is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")).then_some(direct);
     // A normalized triangular factor may have its diagonal explicitly stored.
     // Amortize the check across RHS vectors. An implicit diagonal is never read.
     let unit = diag == Diag::Unit || (o >= 4 && (0..d).all(|j| a[j*lda+j] == one));
@@ -286,6 +293,7 @@ where T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output
                     // column j..j+w. A has a full mr x kc tile at i in either layout.
                     unsafe {
                         let y = ptr.add(to + i + j*ldb);
+                        #[cfg(target_arch = "x86_64")]
                         if step != 1 {
                             use core::arch::x86_64::{_mm_prefetch, _MM_HINT_T0};
                             for h in 0..w {
@@ -321,8 +329,9 @@ where T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output
 }
 
 /// f32 [`Leaf`] with AVX2+FMA (else 0): the same values as halving into two d = 8 leaves around the f32 GEMM update.
+#[cfg(target_arch = "x86_64")]
 fn leaf16_f32(fwd: bool, unit: bool, c: &[[f32; 16]; 16], b: &mut [f32], ldb: usize, o: usize) -> usize {
-    if !(is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")) { return 0 }
+    if !crate::avx2_fma() { return 0 }
     let n8 = o / 8 * 8;
     // SAFETY: AVX2 and FMA were detected just above; group16 only indexes slices.
     unsafe {
@@ -335,6 +344,7 @@ fn leaf16_f32(fwd: bool, unit: bool, c: &[[f32; 16]; 16], b: &mut [f32], ldb: us
 /// Transpose one 8x8 RHS tile. Rows are contiguous during substitution.
 /// # Safety
 /// Caller detected AVX2 and FMA. Both views span eight rows by eight columns.
+#[cfg(target_arch = "x86_64")]
 #[inline(never)]
 #[target_feature(enable = "avx2,fma")]
 unsafe fn bismuth_ukr_f32_8x8_transpose(a: &[f32], lda: usize, b: &mut [f32], ldb: usize) {
@@ -369,6 +379,7 @@ unsafe fn bismuth_ukr_f32_8x8_transpose(a: &[f32], lda: usize, b: &mut [f32], ld
 }
 
 /// Substitute eight rows in a transposed RHS tile. Keep the scalar arithmetic order.
+#[cfg(target_arch = "x86_64")]
 #[inline(never)]
 #[target_feature(enable = "avx2,fma")]
 unsafe fn bismuth_ukr_f32_8x8_sub<const FWD: bool, const UNIT: bool>(c: &[[f32;16];16], r: usize, rhs: &mut [f32]) {
@@ -388,6 +399,7 @@ unsafe fn bismuth_ukr_f32_8x8_sub<const FWD: bool, const UNIT: bool>(c: &[[f32;1
     for j in 0..8 { unsafe { _mm256_storeu_ps(rhs[j*8..].as_mut_ptr(), v[j]) } }
 }
 
+#[cfg(target_arch = "x86_64")]
 fn sub8(fwd: bool, unit: bool) -> unsafe fn(&[[f32; 16]; 16], usize, &mut [f32]) {
     match (fwd, unit) {
         (true,true) => bismuth_ukr_f32_8x8_sub::<true,true>, (true,false) => bismuth_ukr_f32_8x8_sub::<true,false>,
@@ -396,8 +408,9 @@ fn sub8(fwd: bool, unit: bool) -> unsafe fn(&[[f32; 16]; 16], usize, &mut [f32])
 }
 
 /// Uneven recursion can reach eight rows without going through a 16-row leaf.
+#[cfg(target_arch = "x86_64")]
 fn leaf8_f32(fwd: bool, unit: bool, c: &[[f32; 16]; 16], b: &mut [f32], ldb: usize, o: usize) -> usize {
-    if !(is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")) { return 0 }
+    if !crate::avx2_fma() { return 0 }
     let sub = sub8(fwd, unit);
     let mut tile = [0f32; 64];
     for q in b.chunks_mut(8 * ldb).take(o / 8) {
@@ -414,6 +427,7 @@ fn leaf8_f32(fwd: bool, unit: bool, c: &[[f32; 16]; 16], b: &mut [f32], ldb: usi
 
 /// Solves the first `o / L * L` columns L at a time: eight pivot rows exactly as the d == 8 leaf, the other eight minus
 /// the 8-term dot of the GEMM kernel (fused per term from zero, sources ascending, then subtracted), then those eight.
+#[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,fma")]
 fn group16<const L: usize>(fwd: bool, unit: bool, c: &[[f32; 16]; 16], b: &mut [f32], ldb: usize, o: usize) {
     let sub = sub8(fwd, unit);
@@ -455,8 +469,9 @@ fn group16<const L: usize>(fwd: bool, unit: bool, c: &[[f32; 16]; 16], b: &mut [
 }
 
 /// f64 [`Leaf`] for d = 8 with AVX2 (else 0): the d == 8 leaf's values, each 8x4 tile of B transposed into row registers.
+#[cfg(target_arch = "x86_64")]
 fn leaf8_f64(fwd: bool, unit: bool, c: &[[f64; 16]; 16], b: &mut [f64], ldb: usize, o: usize) -> usize {
-    if !(is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")) { return 0 }
+    if !crate::avx2_fma() { return 0 }
     let kernel = match (fwd, unit) {
         (true, true) => bismuth_ukr_f64_8x4_sub::<true, true>, (true, false) => bismuth_ukr_f64_8x4_sub::<true, false>,
         (false, true) => bismuth_ukr_f64_8x4_sub::<false, true>, (false, false) => bismuth_ukr_f64_8x4_sub::<false, false>,
@@ -469,6 +484,7 @@ fn leaf8_f64(fwd: bool, unit: bool, c: &[[f64; 16]; 16], b: &mut [f64], ldb: usi
 }
 
 /// 4x4 f64 transpose in registers: r[l][i] -> out[i][l] (its own inverse).
+#[cfg(target_arch = "x86_64")]
 #[inline]
 #[target_feature(enable = "avx2")]
 fn tr4(r: [std::arch::x86_64::__m256d; 4]) -> [std::arch::x86_64::__m256d; 4] {
@@ -480,6 +496,7 @@ fn tr4(r: [std::arch::x86_64::__m256d; 4]) -> [std::arch::x86_64::__m256d; 4] {
 }
 
 /// Solve one 8x4 tile, preserving the scalar divisions and unfused subtractions.
+#[cfg(target_arch = "x86_64")]
 #[inline(never)]
 #[target_feature(enable = "avx2,fma")]
 unsafe fn bismuth_ukr_f64_8x4_sub<const FWD: bool, const UNIT: bool>(c: &[[f64; 16]; 16], q: &mut [f64], ldb: usize) {
@@ -659,7 +676,7 @@ fn right_solve_preserves_unsplit_rhs_reductions() {
     let (d, m, ld) = (256, 192, 259);
     let h = 2f32.powi(127);
     for tr in [Trans, NoTrans] {
-        let single = tr == Trans || !(is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma"));
+        let single = tr == Trans || !crate::avx2_fma();
         let up = if tr == Trans { Uplo::Lower } else { Uplo::Upper };
         let mut a = vec![0.; (d-1)*ld+d];
         for i in 0..d { a[i*ld+i] = f32::NAN; }
@@ -747,7 +764,7 @@ fn incomplete_solve_keeps_one_dot_through_both_edges() {
 
 #[test]
 fn scaled_diagonal_preserves_finite_cancellations() {
-    if !is_x86_feature_detected!("avx2") || !is_x86_feature_detected!("fma") { return; }
+    if !crate::avx2_fma() { return; }
     // A one-column leaf and a two-panel leaf. With the latter, adding C
     // early saves the first diagonal but overflows the off-diagonal entry.
     let f = f64::MAX;
