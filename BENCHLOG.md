@@ -4442,6 +4442,67 @@ Every ranked answer had to pass the original full equation at 1e-10.
   clean timings, the winning totals and ratios, and four pilot summaries
   checked. No new library code or gate claim.
 
+### Row 256 — 2026-12-21 · Standalone BLAS and LAPACK ABI integration
+
+- `b6fa75039342` (tree `e9bae0fc330c`), relative to coordinator tip `67e4557`: 161 code/test files, +11561/-208 (net +11353).
+  Sol integration on the i9-14900KF. The owner accepted numerical and ABI
+  conformance for **new APIs only**. No new throughput claim or waiver
+  for existing algorithms. The table below records the unchanged GEMM
+  suite, not a timing of the newly implemented routines. In particular,
+  the 8P 1024³ f64 OpenBLAS value (71.58) was below the single-thread
+  value (75.51). Treat that comparison as anomalous, not a speedup.
+- Frozen `scripts/gate.sh 13394` **GATE PASS** at the measured cumulative
+  diff from the main merge base (including earlier coordinator work).
+  All six frozen paths match; 112 release tests, all seven required controls,
+  reference DGEMM/SGEMM imports from OpenBLAS, 25 named kernels with
+  zero spills. Benchmark load averages: 5.56 5.09 4.08 → 5.48 5.10 4.11.
+- ABI: separate core LP64 and ILP64 libraries; `scripts/check_abi.sh` PASS
+  against LP64 OpenBLAS 0.3.34 (C callers, 23 Python suites).
+  Fifteen additional ILP64 differential suites used the prefixed NumPy
+  OpenBLAS 0.3.34.237.2 library, not LP64 symbols. C and GNU Fortran callers
+  linked to Bismuth alone. Three C caller runs under Memcheck: 0 errors.
+- OpenBLAS BLAT numerical checks: 46 Level-1 cases plus 267,084 Level-2/3
+  calls for each Fortran integer width. CBLAS LP64: 42 Level-1 cases and
+  620,226 Level-2/3 calls, both layouts. Loader traces bound all 96 Level-2/3
+  CBLAS entries to Bismuth. Error-exit tests disabled: the explicit CBLAS
+  diagnostic is subprocess-tested; BLAS wrappers do not implement vendor
+  error callbacks. No vendor library in the standalone dynamic dependencies.
+- Independent controls: 96 recursive complex triangular solves, 80 cross-vendor
+  indefinite solves (backward error <2 eps), 50,000-row banded solves with
+  three RHS in all four types, 384 SVD/symmetric/Hermitian decompositions
+  and 432 nonsymmetric left/right eigenvector checks. Max reconstruction
+  error <18 eps, max GEEV residual divided by max(1, matrix Frobenius norm)
+  <7 eps. Matrices included rank deficiency, repeated values and extreme scales.
+
+| Suite | m×n×k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|---:|---:|---:|
+| Small (1T) | 16x16x16 | f64 | 1 | 42.47 | 56.70 |
+| Small (1T) | 16x16x16 | f32 | 1 | 69.03 | 104.13 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.20 | 68.34 |
+| Small (1T) | 32x32x32 | f32 | 1 | 111.25 | 140.89 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.96 | 74.10 |
+| Small (1T) | 64x64x64 | f32 | 1 | 132.93 | 153.88 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 42.84 | 57.47 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 103.85 | 126.88 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 34.61 | 43.41 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.32 | 146.72 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 54.04 | 56.37 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 106.38 | 116.31 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.74 | 80.56 |
+| Large (1T) | 512x512x512 | f32 | 1 | 164.66 | 163.04 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.51 | 83.32 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 160.85 | 169.81 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.04 | 84.07 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 166.49 | 172.53 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 519.22 | 748.05 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 871.14 | 1304.12 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 520.62 | 817.81 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1128.04 | 1690.78 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 71.58 | 395.11 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 411.80 | 763.82 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 290.39 | 542.95 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 572.66 | 927.40 |
+
 ## Killed hypotheses
 
 - Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.

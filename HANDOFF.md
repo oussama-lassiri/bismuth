@@ -5,6 +5,40 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-21 · BLAS/LAPACK migration — see BENCHLOG row 256
+
+Verified `b6fa75039342` on `astra-interim`. The two ABI builds each export 767 symbols:
+211/211 CBLAS names in the supplied NumPy reference, 202 Fortran BLAS and
+extension names, 112 Fortran LAPACK routines, 226 LAPACKE entries (112 high
+level, 112 work, two NaN controls), 12 thread/config names including the Goto
+alias, and four Bismuth-specific entries. Counts are symbol coverage, not
+guarantees of identical algorithms, diagnostics or speed.
+
+- Reproduce via [README](README.md) and [check_abi.sh](scripts/check_abi.sh).
+  The core manifest is independent of vendor libraries. Use the same integer
+  width throughout a process: `capi` selects LP64 and `ilp64` replaces
+  that ABI under the same names. Both widths passed the standalone C and
+  Fortran checks. The host debug oracle now uses the exact smallest subnormal
+  instead of `powi(-1074)`, which yielded zero only in debug on the baseline.
+- The portable core passed 91 tests in debug and in both release ABI configurations.
+  The independent Sol audit caught silent no-ops for OpenBLAS `R`/114; the
+  corrected paths now have differential coverage without admitting `R` in
+  LAPACK GETRS. Plain Clippy is not green: both `67e4557` and this build
+  report the same 21 `eq_op` errors in LU, complex LU, Cholesky and Level 3.
+- CPU scope: native Linux x86-64 AVX2/FMA, portable fallback elsewhere.
+  Cross-linked Windows x64 and macOS x64/arm64. QEMU Linux ARM64, POWER
+  little-endian and RISC-V 64 passed the solver suite and a nine-operation
+  probe covering GEMM, GESV, HERK, POTRF/POTRS, GELS, GTSV, HEEV and GESVD.
+  No native performance claims for emulated or cross-linked targets.
+- Still not standalone OpenBLAS parity: most LAPACK helpers/drivers and
+  LAPACKE wrappers, general matrix pencils, affinity and callback controls,
+  and tuned AVX-512/ARM/POWER/RISC-V backends remain outside this build.
+  A compatible vendor library already loaded beneath Bismuth can still
+  supply missing symbols. Verified vendor GESDD binding and reconstruction,
+  and a GGEV pencil residual of 4.47e-15, with Bismuth preloaded.
+  Jacobi GESVD reports nonconvergence via positive INFO without a
+  bidiagonal superdiagonal. Full-rank GELS is not a rank-revealing solver.
+
 ## 2026-12-16 · CPU251 finished on PLEIADES — no repeat submission
 
 BENCHLOG 255 supersedes the earlier CPU gap. Jobs 23636300–302 passed.
