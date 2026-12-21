@@ -126,6 +126,29 @@ cblas_syrk_impl!(cblas_ssyrk, f32, syrk_f32);
 unsafe fn rd_ch(p: *const c_char) -> u8 { if p.is_null() { 0 } else { unsafe { *p as u8 }.to_ascii_uppercase() } }
 fn f_tr(c: u8) -> Option<c_int> { match c { b'N' => Some(111), b'T' => Some(112), b'C' => Some(113), _ => None } }
 fn f_up(c: u8) -> Option<Uplo> { match c { b'U' => Some(Uplo::Upper), b'L' => Some(Uplo::Lower), _ => None } }
+// One Fortran option letter to its CBLAS code: `first` gives `code`, `second` gives `code + 1`.
+fn f_opt(c: u8, first: u8, second: u8, code: c_int) -> Option<c_int> { if c == first { Some(code) } else if c == second { Some(code + 1) } else { None } }
+macro_rules! fortran_trsm { ($name:ident, $cblas:ident, $ty:ty) => {
+    #[no_mangle] pub unsafe extern "C" fn $name(sd: *const c_char, up: *const c_char, ta: *const c_char, dg: *const c_char, m: *const c_int, n: *const c_int,
+        al: *const $ty, a: *const $ty, la: *const c_int, b: *mut $ty, lb: *const c_int) {
+        if [m, n, la, lb].iter().any(|p| p.is_null()) || al.is_null() { return }
+        // SAFETY: null-checked Fortran scalar pointers; delegates to the aliasing-safe, unwind-catching CBLAS implementation.
+        unsafe { let (Some(sd), Some(up), Some(ta), Some(dg)) = (f_opt(rd_ch(sd), b'L', b'R', 141), f_opt(rd_ch(up), b'U', b'L', 121),
+                f_tr(rd_ch(ta)), f_opt(rd_ch(dg), b'N', b'U', 131)) else { return };
+            $cblas(102, sd, up, ta, dg, *m, *n, *al, a, *la, b, *lb) }
+    }
+} }
+fortran_trsm!(dtrsm_, cblas_dtrsm, f64); fortran_trsm!(strsm_, cblas_strsm, f32);
+macro_rules! fortran_syrk { ($name:ident, $cblas:ident, $ty:ty) => {
+    #[no_mangle] pub unsafe extern "C" fn $name(up: *const c_char, tr: *const c_char, n: *const c_int, k: *const c_int,
+        al: *const $ty, a: *const $ty, la: *const c_int, be: *const $ty, c: *mut $ty, lc: *const c_int) {
+        if [n, k, la, lc].iter().any(|p| p.is_null()) || al.is_null() || be.is_null() { return }
+        // SAFETY: null-checked Fortran scalar pointers; delegates to the aliasing-safe, unwind-catching CBLAS implementation.
+        unsafe { let (Some(up), Some(tr)) = (f_opt(rd_ch(up), b'U', b'L', 121), f_tr(rd_ch(tr))) else { return };
+            $cblas(102, up, tr, *n, *k, *al, a, *la, *be, c, *lc) }
+    }
+} }
+fortran_syrk!(dsyrk_, cblas_dsyrk, f64); fortran_syrk!(ssyrk_, cblas_ssyrk, f32);
 unsafe fn set_info(p: *mut c_int, v: c_int) { if !p.is_null() { unsafe { *p = v } } } // SAFETY: caller passes valid `info` out-ptr
 fn ffi_info(info: *mut c_int, f: impl FnOnce()) { if catch_unwind(AssertUnwindSafe(f)).is_err() { unsafe { set_info(info, -1) } } } // SAFETY: prevents stale `info` on unwind
 unsafe fn wr_piv(ipiv: *mut c_int, piv: &[usize]) {
