@@ -209,7 +209,7 @@ pub fn solve_single_bicgstab(op: &DiracOp, b: &[Spinor], tol: f64, max_iters: us
     (x, SolveStats { outer_restarts: restarts, inner_matvecs: matvecs, max_true_rel_res: true_res, converged: true_res.is_finite() && true_res <= tol })
 }
 
-fn dot_mrhs(a: &[MrhsHalf<f32, 8>], b: &[MrhsHalf<f32, 8>], r_cnt: usize) -> Vec<C64> {
+fn dot_mrhs<const W: usize>(a: &[MrhsHalf<f32, W>], b: &[MrhsHalf<f32, W>], r_cnt: usize) -> Vec<C64> {
     let h = a[0].half;
     let chunk = 256usize;
     let nthr = if h > chunk { pool::threads() } else { 1 };
@@ -227,11 +227,11 @@ fn dot_mrhs(a: &[MrhsHalf<f32, 8>], b: &[MrhsHalf<f32, 8>], r_cnt: usize) -> Vec
             // SAFETY: each chunk index is claimed once and stride >= r_cnt + 4, so partial slices are disjoint.
             let loc = unsafe { core::slice::from_raw_parts_mut(pp.ptr().add(ci * stride), r_cnt) };
             for (ti, (ta, tb)) in a.iter().zip(b).enumerate() {
-                let br = ti * 8; let lim = (r_cnt - br).min(8);
+                let br = ti * W; let lim = (r_cnt - br).min(W);
                 for s in s0..s1 {
-                    let off = s * 192;
+                    let off = s * 24 * W;
                     for kc in 0..12 {
-                        let (ro, io) = (off + kc * 16, off + kc * 16 + 8);
+                        let (ro, io) = (off + kc * 2 * W, off + (kc * 2 + 1) * W);
                         for l in 0..lim {
                             let (ar, ai, brv, biv) = (ta.data[ro+l] as f64, ta.data[io+l] as f64, tb.data[ro+l] as f64, tb.data[io+l] as f64);
                             loc[br + l][0] += ar*brv + ai*biv;
@@ -252,7 +252,7 @@ fn dot_mrhs(a: &[MrhsHalf<f32, 8>], b: &[MrhsHalf<f32, 8>], r_cnt: usize) -> Vec
     sum
 }
 
-fn norm2_mrhs(a: &[MrhsHalf<f32, 8>], r_cnt: usize) -> Vec<f64> {
+fn norm2_mrhs<const W: usize>(a: &[MrhsHalf<f32, W>], r_cnt: usize) -> Vec<f64> {
     let h = a[0].half;
     let chunk = 256usize;
     let nthr = if h > chunk { pool::threads() } else { 1 };
@@ -270,11 +270,11 @@ fn norm2_mrhs(a: &[MrhsHalf<f32, 8>], r_cnt: usize) -> Vec<f64> {
             // SAFETY: each chunk index is claimed once and stride >= r_cnt + 8, so partial slices are disjoint.
             let loc = unsafe { core::slice::from_raw_parts_mut(pp.ptr().add(ci * stride), r_cnt) };
             for (ti, ta) in a.iter().enumerate() {
-                let br = ti * 8; let lim = (r_cnt - br).min(8);
+                let br = ti * W; let lim = (r_cnt - br).min(W);
                 for s in s0..s1 {
-                    let off = s * 192;
+                    let off = s * 24 * W;
                     for k in 0..24 {
-                        let o = off + k * 8;
+                        let o = off + k * W;
                         for l in 0..lim { let v = ta.data[o + l] as f64; loc[br + l] += v * v; }
                     }
                 }
@@ -308,10 +308,21 @@ fn par_rhs<I: Iterator + Send>(n: usize, items: I, f: impl Fn(I::Item) + Sync) {
     });
 }
 
-/// Multi-RHS even-odd mixed-precision BiCGStab on 24 cores (`R` RHS packed in `W=8` AVX2 tiles).
+/// Multi-RHS even-odd mixed-precision BiCGStab (`W=4` tiles for up to 4 sources, `W=8` above).
 /// Guarantees exact unpreconditioned f64 residual `<= tol` for EVERY individual RHS.
 pub fn solve_mrhs_bicgstab(op: &DiracOp, bs: &[Vec<Spinor>], tol: f64, max_iters: usize) -> (Vec<Vec<Spinor>>, SolveStats) {
     let _timer = crate::monitor::enter("solver.solve_mrhs_bicgstab");
+    if bs.len() <= 4 {
+        solve_mrhs_impl::<4>(op, bs, tol, max_iters, |op, x, y, t| op.apply_schur_f32_w4(&x[0], &mut y[0], &mut t[0]))
+    } else {
+        solve_mrhs_impl::<8>(op, bs, tol, max_iters, DiracOp::apply_schur_batch_f32)
+    }
+}
+
+fn solve_mrhs_impl<const W: usize>(
+    op: &DiracOp, bs: &[Vec<Spinor>], tol: f64, max_iters: usize,
+    apply_schur: fn(&DiracOp, &[MrhsHalf<f32, W>], &mut [MrhsHalf<f32, W>], &mut [MrhsHalf<f32, W>]),
+) -> (Vec<Vec<Spinor>>, SolveStats) {
     let nrhs = bs.len();
     let (v, h) = (op.lat.vol, op.lat.half);
     if nrhs == 0 {
@@ -321,7 +332,8 @@ pub fn solve_mrhs_bicgstab(op: &DiracOp, bs: &[Vec<Spinor>], tol: f64, max_iters
     let failed = || (field(v), SolveStats { outer_restarts: 0, inner_matvecs: 0, max_true_rel_res: f64::NAN, converged: false });
     if !tol.is_finite() || tol < 0.0 { return failed(); }
     for (r, b) in bs.iter().enumerate() { assert_eq!(b.len(), v, "solve_mrhs_bicgstab: bs[{r}].len() != vol"); }
-    let nb = (nrhs + 7) / 8;
+    let nb = (nrhs + W - 1) / W;
+    let stride = 24 * W;
     let (mut xes, mut bts, mut re64) = (field(h), field(h), field(h));
     let (mut bmaxs, mut bns) = (vec![0.0f64; nrhs], vec![1.0f64; nrhs]);
     par_rhs(nrhs, bs.iter().zip(&mut bmaxs).zip(&mut bns).zip(&mut xes).zip(&mut bts).zip(&mut re64), |(((((b, bm), bn), xe), bt), w)| {
@@ -339,7 +351,7 @@ pub fn solve_mrhs_bicgstab(op: &DiracOp, bs: &[Vec<Spinor>], tol: f64, max_iters
     if bmaxs.iter().chain(&bns).any(|z| !z.is_finite()) { return failed(); }
     let mut active: Vec<bool> = bmaxs.iter().map(|&bm| bm > 0.0).collect();
 
-    let mk = || -> Vec<MrhsHalf<f32, 8>> { (0..nb).map(|_| MrhsHalf::<f32, 8>::zeros(h)).collect() };
+    let mk = || -> Vec<MrhsHalf<f32, W>> { (0..nb).map(|_| MrhsHalf::<f32, W>::zeros(h)).collect() };
     let (mut r_v, mut r0_v, mut p_v, mut vv_v, mut s_v, mut t_v, mut dx_v, mut to_v) = (mk(), mk(), mk(), mk(), mk(), mk(), mk(), mk());
     let (mut x64, mut y64, mut o64) = (MrhsHalf::<f64, 4>::zeros(h), MrhsHalf::<f64, 4>::zeros(h), MrhsHalf::<f64, 4>::zeros(h));
     let (mut matvecs, mut restarts) = (0usize, 0usize);
@@ -389,25 +401,25 @@ pub fn solve_mrhs_bicgstab(op: &DiracOp, bs: &[Vec<Spinor>], tol: f64, max_iters
         }
 
         // Fill consecutive site groups once, including inactive and padding lanes.
-        const WORDS: usize = 192 * 256;
+        let words = stride * 256;
         for ti in 0..nb {
-            let br = ti * 8;
-            let end = (br + 8).min(nrhs);
+            let br = ti * W;
+            let end = (br + W).min(nrhs);
             let tiles = r_v[ti]
                 .data
-                .chunks_mut(WORDS)
-                .zip(r0_v[ti].data.chunks_mut(WORDS))
-                .zip(p_v[ti].data.chunks_mut(WORDS))
-                .zip(vv_v[ti].data.chunks_mut(WORDS))
-                .zip(dx_v[ti].data.chunks_mut(WORDS));
+                .chunks_mut(words)
+                .zip(r0_v[ti].data.chunks_mut(words))
+                .zip(p_v[ti].data.chunks_mut(words))
+                .zip(vv_v[ti].data.chunks_mut(words))
+                .zip(dx_v[ti].data.chunks_mut(words));
             par_rhs(h.div_ceil(256), tiles.enumerate(), |(j, buffers)| {
                 let ((((out, r0), p), v), dx) = buffers;
                 out.fill(0.0);
                 for r in (br..end).filter(|&r| active[r]) {
                     let inv = 1.0 / scales[r];
-                    for (site, x) in out.chunks_exact_mut(192).zip(&residual[r][j * 256..]) {
+                    for (site, x) in out.chunks_exact_mut(stride).zip(&residual[r][j * 256..]) {
                         let values = x.iter().flatten().flatten();
-                        for (row, &value) in site.chunks_exact_mut(8).zip(values) {
+                        for (row, &value) in site.chunks_exact_mut(W).zip(values) {
                             row[r - br] = (value * inv) as f32;
                         }
                     }
@@ -440,12 +452,12 @@ pub fn solve_mrhs_bicgstab(op: &DiracOp, bs: &[Vec<Spinor>], tol: f64, max_iters
             let v_ptrs: Vec<SyncPtr<f32>> = vv_v.iter().map(|v| SyncPtr(v.data.as_ptr() as *mut f32)).collect();
             par_mrhs_sites(h, |s0, s1| {
                 for ti in 0..nb {
-                    let br = ti * 8; let lim = (nrhs - br).min(8);
+                    let br = ti * W; let lim = (nrhs - br).min(W);
                     let (pp, rp, vp) = (p_ptrs[ti].ptr(), r_ptrs[ti].ptr(), v_ptrs[ti].ptr());
                     for s in s0..s1 {
-                        let off = s * 192;
+                        let off = s * stride;
                         for kc in 0..12 {
-                            let (ro, io) = (off + kc*16, off + kc*16 + 8);
+                            let (ro, io) = (off + kc * 2 * W, off + (kc * 2 + 1) * W);
                             for l in 0..lim {
                                 let r = br + l;
                                 // SAFETY: disjoint [s0, s1) site slices across threads.
@@ -462,7 +474,7 @@ pub fn solve_mrhs_bicgstab(op: &DiracOp, bs: &[Vec<Spinor>], tol: f64, max_iters
                     }
                 }
             });
-            op.apply_schur_batch_f32(&p_v, &mut vv_v, &mut to_v);
+            apply_schur(op, &p_v, &mut vv_v, &mut to_v);
             matvecs += 1;
             let r0v = dot_mrhs(&r0_v, &vv_v, nrhs);
             for r in 0..nrhs {
@@ -475,12 +487,12 @@ pub fn solve_mrhs_bicgstab(op: &DiracOp, bs: &[Vec<Spinor>], tol: f64, max_iters
             let v_ptrs: Vec<SyncPtr<f32>> = vv_v.iter().map(|v| SyncPtr(v.data.as_ptr() as *mut f32)).collect();
             par_mrhs_sites(h, |s0, s1| {
                 for ti in 0..nb {
-                    let br = ti * 8; let lim = (nrhs - br).min(8);
+                    let br = ti * W; let lim = (nrhs - br).min(W);
                     let (sp_, rp, vp) = (s_ptrs[ti].ptr(), r_ptrs[ti].ptr(), v_ptrs[ti].ptr());
                     for s in s0..s1 {
-                        let off = s * 192;
+                        let off = s * stride;
                         for kc in 0..12 {
-                            let (ro, io) = (off + kc*16, off + kc*16 + 8);
+                            let (ro, io) = (off + kc * 2 * W, off + (kc * 2 + 1) * W);
                             for l in 0..lim {
                                 let r = br + l; let al = alpha[r];
                                 // SAFETY: disjoint [s0, s1) site slices.
@@ -503,10 +515,10 @@ pub fn solve_mrhs_bicgstab(op: &DiracOp, bs: &[Vec<Spinor>], tol: f64, max_iters
                 let p_ptrs: Vec<SyncPtr<f32>> = p_v.iter().map(|v| SyncPtr(v.data.as_ptr() as *mut f32)).collect();
                 par_mrhs_sites(h, |s0, s1| {
                     for ti in 0..nb {
-                        let br = ti * 8; let lim = (nrhs - br).min(8);
+                        let br = ti * W; let lim = (nrhs - br).min(W);
                         let (dxp, pp) = (dx_ptrs[ti].ptr(), p_ptrs[ti].ptr());
-                        for s in s0..s1 { let off = s * 192; for kc in 0..12 {
-                            let (ro, io) = (off + kc*16, off + kc*16 + 8);
+                        for s in s0..s1 { let off = s * stride; for kc in 0..12 {
+                            let (ro, io) = (off + kc * 2 * W, off + (kc * 2 + 1) * W);
                             for l in 0..lim {
                                 let r = br + l; if !inner_act[r] { continue; }
                                 let al = alpha[r];
@@ -521,7 +533,7 @@ pub fn solve_mrhs_bicgstab(op: &DiracOp, bs: &[Vec<Spinor>], tol: f64, max_iters
                 });
                 break;
             }
-            op.apply_schur_batch_f32(&s_v, &mut t_v, &mut to_v);
+            apply_schur(op, &s_v, &mut t_v, &mut to_v);
             matvecs += 1;
             let ts = dot_mrhs(&t_v, &s_v, nrhs);
             let tt = norm2_mrhs(&t_v, nrhs);
@@ -537,10 +549,10 @@ pub fn solve_mrhs_bicgstab(op: &DiracOp, bs: &[Vec<Spinor>], tol: f64, max_iters
             let t_ptrs: Vec<SyncPtr<f32>> = t_v.iter().map(|v| SyncPtr(v.data.as_ptr() as *mut f32)).collect();
             par_mrhs_sites(h, |s0, s1| {
                 for ti in 0..nb {
-                    let br = ti * 8; let lim = (nrhs - br).min(8);
+                    let br = ti * W; let lim = (nrhs - br).min(W);
                     let (dxp, rp, pp, sp_, tp) = (dx_ptrs[ti].ptr(), r_ptrs[ti].ptr(), p_ptrs[ti].ptr(), s_ptrs[ti].ptr(), t_ptrs[ti].ptr());
-                    for s in s0..s1 { let off = s * 192; for kc in 0..12 {
-                        let (ro, io) = (off + kc*16, off + kc*16 + 8);
+                    for s in s0..s1 { let off = s * stride; for kc in 0..12 {
+                        let (ro, io) = (off + kc * 2 * W, off + (kc * 2 + 1) * W);
                         for l in 0..lim {
                             let r = br + l; if !inner_act[r] { continue; }
                             let (al, om) = (alpha[r], omega[r]);
@@ -567,9 +579,9 @@ pub fn solve_mrhs_bicgstab(op: &DiracOp, bs: &[Vec<Spinor>], tol: f64, max_iters
         // Unpack f32 increments back into exact f64 solution xes
         par_rhs(nrhs, xes.iter_mut().enumerate(), |(r, x)| {
             if active[r] {
-                for (site, dx) in x.iter_mut().zip(dx_v[r / 8].data.chunks_exact(192)) {
-                    for (v, row) in site.iter_mut().flatten().flatten().zip(dx.chunks_exact(8)) {
-                        *v += scales[r] * row[r % 8] as f64;
+                for (site, dx) in x.iter_mut().zip(dx_v[r / W].data.chunks_exact(stride)) {
+                    for (v, row) in site.iter_mut().flatten().flatten().zip(dx.chunks_exact(W)) {
+                        *v += scales[r] * row[r % W] as f64;
                     }
                 }
             }
