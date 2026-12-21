@@ -1,14 +1,25 @@
 use super::*;
 use super::gemv::matrix_vector;
 
+fn bad_gbmv(name: Routine, order: c_int, trans: c_int, m: BlasInt, n: BlasInt,
+    kl: BlasInt, ku: BlasInt, ld: BlasInt, ix: BlasInt, iy: BlasInt) -> bool {
+    let (m, n) = row_major_pair(order, m, n);
+    let (kl, ku) = row_major_pair(order, kl, ku);
+    let band = kl as i128 + ku as i128 + 1;
+    invalid(name, &[(0, layout(order).is_none()), (1, operation(trans).is_none()),
+        (2, m < 0), (3, n < 0), (4, kl < 0), (5, ku < 0), (8, (ld as i128) < band),
+        (10, ix == 0), (13, iy == 0)])
+}
+
 macro_rules! gbmv {
     ($t:ty, $mode:ident, $cblas:ident, $fortran:ident, $zero:expr, $one:expr, $add:expr, $mul:expr, $conj:expr) => {
         #[no_mangle] pub unsafe extern "C" fn $cblas(
             order: c_int, trans: c_int, m: BlasInt, n: BlasInt, kl: BlasInt, ku: BlasInt, al: scalar_type!($mode, $t),
             a: *const $t, ld: BlasInt, x: *const $t, ix: BlasInt, be: scalar_type!($mode, $t), y: *mut $t, iy: BlasInt,
         ) {
+            if bad_gbmv(const { routine(stringify!($cblas)) }, order, trans, m, n, kl, ku, ld, ix, iy) { return }
             let (Some(lay), Some((transpose, conjugate))) = (layout(order), operation(trans)) else { return };
-            if m <= 0 || n <= 0 || ix == 0 || iy == 0 { return }
+            if m <= 0 || n <= 0 { return }
             let [Ok(ld), Ok(kl), Ok(ku), Ok(rows), Ok(cols)] = [ld, kl, ku, m, n].map(usize::try_from) else { return };
             let Some(band) = kl.checked_add(ku).and_then(|k| k.checked_add(1)) else { return };
             let (stored_cols, stored_upper) = if lay == Layout::RowMajor { (rows, kl) } else { (cols, ku) };
@@ -34,9 +45,9 @@ macro_rules! gbmv {
         ) {
             if ![m, n, kl, ku, ld, ix, iy].into_iter().all(readable) { return }
             // SAFETY: Fortran callers pass readable flags, dimensions, and increments by reference.
-            let (m, n, kl, ku, ld, ix, iy, trans) = unsafe { (*m, *n, *kl, *ku, *ld, *ix, *iy, f_blas_tr(rd_ch(trans))) };
+            let (m, n, kl, ku, ld, ix, iy, trans) = unsafe { (*m, *n, *kl, *ku, *ld, *ix, *iy, f_blas_tr(rd_ch(trans)).unwrap_or(0)) };
+            if bad_gbmv(const { routine(stringify!($fortran)) }, 102, trans, m, n, kl, ku, ld, ix, iy) { return }
             if m <= 0 || n <= 0 { return }
-            let Some(trans) = trans else { return };
             let (al, be) = (forward!($mode, al), forward!($mode, be));
             // SAFETY: column-major CBLAS validates the structures supplied by the Fortran caller.
             unsafe { $cblas(102, trans, m, n, kl, ku, al, a, ld, x, ix, be, y, iy) };

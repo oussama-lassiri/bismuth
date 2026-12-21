@@ -24,7 +24,7 @@ macro_rules! factor_abi {
         pub unsafe extern "C" fn $name(m: *const BlasInt, n: *const BlasInt, a: *mut $t, lda: *const BlasInt,
                                        tau: *mut $t, work: *mut $t, lwork: *const BlasInt, info: *mut BlasInt) {
             // SAFETY: Fortran supplies initialized live matrix cells, scalar inputs and writable TAU/WORK/INFO.
-            unsafe { lapack_info(info, || {
+            unsafe { lapack_info(const { routine(stringify!($name)) }, info, || {
                 let m = argument(m, 0, 1)?;
                 let n = argument(n, 0, 2)?;
                 let lda = argument(lda, (m as BlasInt).max(1), 4)?;
@@ -48,7 +48,7 @@ macro_rules! form_abi {
         pub unsafe extern "C" fn $name(m: *const BlasInt, n: *const BlasInt, k: *const BlasInt, a: *mut $t, lda: *const BlasInt,
                                        tau: *const $t, work: *mut $t, lwork: *const BlasInt, info: *mut BlasInt) {
             // SAFETY: only the reflector tails and TAU must be initialized; every output cell is writable.
-            unsafe { lapack_info(info, || {
+            unsafe { lapack_info(const { routine(stringify!($name)) }, info, || {
                 let m = argument(m, 0, 1)?;
                 let n = argument(n, if $lq { m as BlasInt } else { 0 }, 2)?;
                 if !$lq && n > m { return Err(-2) }

@@ -8,7 +8,7 @@ macro_rules! indefinite {
         ) {
             if info.is_null() || !info.is_aligned() { return }
             // SAFETY: caller provides scalar arguments; live operand extents are validated below.
-            unsafe { lapack_info(info, || {
+            unsafe { lapack_info(const { routine(stringify!($rf)) }, info, || {
                 let up = f_up(rd_ch(up)).ok_or(-1)?;
                 let n = argument(n,0,2)?;
                 let ld = argument(ld,(n as BlasInt).max(1),4)?;
@@ -25,7 +25,7 @@ macro_rules! indefinite {
         ) {
             if info.is_null() || !info.is_aligned() { return }
             // SAFETY: caller provides scalar arguments and initialized factors/RHS at the checked extents.
-            unsafe { lapack_info(info, || {
+            unsafe { lapack_info(const { routine(stringify!($rs)) }, info, || {
                 let up = f_up(rd_ch(up)).ok_or(-1)?;
                 let n = argument(n,0,2)?;
                 let nrhs = argument(nrhs,0,3)?;
@@ -45,7 +45,7 @@ macro_rules! indefinite {
         ) {
             if info.is_null() || !info.is_aligned() { return }
             // SAFETY: Fortran caller provides validated matrix/scalar storage; query touches WORK(1) only.
-            unsafe { lapack_info(info, || {
+            unsafe { lapack_info(const { routine(stringify!($sv)) }, info, || {
                 let up = f_up(rd_ch(up)).ok_or(-1)?;
                 let n = argument(n,0,2)?;
                 let nrhs = argument(nrhs,0,3)?;

@@ -4,7 +4,7 @@ macro_rules! gttrf {
     ($abi:ident, $t:ty, $func:ident) => {
         #[no_mangle] pub unsafe extern "C" fn $abi(n: *const BlasInt, dl: *mut $t, d: *mut $t, du: *mut $t, du2: *mut $t, ipiv: *mut BlasInt, info: *mut BlasInt) {
             // SAFETY: caller supplies readable dimension and writable status references.
-            unsafe { status(info, || {
+            unsafe { status(const { routine(stringify!($abi)) }, info, || {
                 if !provided(n) { return Err(-1) }
                 let n = usize::try_from(n.read()).map_err(|_| -1)?;
                 let (off, second) = (n.saturating_sub(1), n.saturating_sub(2));

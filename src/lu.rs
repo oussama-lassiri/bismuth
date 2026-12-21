@@ -93,7 +93,7 @@ where T: Copy + Send + Sync + PartialOrd + Sub<Output = T> + Mul<Output = T> + D
     if m == 0 || n == 0 { return Ok(()) }
     let piv = &mut ipiv[..m.min(n)];
     let plan = m==n && (1024..=8192).contains(&n) && crate::pool::threads()>=8 && predict(o,n,a,lda,piv);
-    o.4.with(|s| fact(o,&mut s.borrow_mut(),m,n,a,lda,piv,plan))
+    crate::pool::with_scratch(o.4, |s| fact(o,s,m,n,a,lda,piv,plan))
 }
 fn rec<T>(o: Ops<T>, s: &mut Vec<T>, m: usize, n: usize, a: &mut [T], lda: usize, ipiv: &mut [usize]) -> Result<(), usize>
 where T: Copy + Send + Sync + PartialOrd + Sub<Output = T> + Mul<Output = T> + Div<Output = T> {
@@ -101,6 +101,7 @@ where T: Copy + Send + Sync + PartialOrd + Sub<Output = T> + Mul<Output = T> + D
 }
 fn fact<T>(o: Ops<T>, s: &mut Vec<T>, m: usize, n: usize, a: &mut [T], lda: usize, ipiv: &mut [usize], plan: bool) -> Result<(), usize>
 where T: Copy + Send + Sync + PartialOrd + Sub<Output = T> + Mul<Output = T> + Div<Output = T> {
+    #[expect(clippy::eq_op, reason = "Subtracting the typed one gives positive zero.")]
     let ((gemm, trsm, abs, one, _), k, zero) = (o, m.min(n), o.3 - o.3);
     if k <= 8 { // unblocked: pivot, swap the panel's rows, scale below the pivot, rank-1 update the panel's rest
         let mut info = Ok(());
@@ -108,7 +109,7 @@ where T: Copy + Send + Sync + PartialOrd + Sub<Output = T> + Mul<Output = T> + D
             // First index of the largest |x|: NaNs never win unless the first entry is NaN (then it stays), as in a
             // strict serial fold. Long columns: 8 independent max lanes, then the first entry equal to the maximum.
             let c = &a[j * lda..][j..m];
-            let p = j + if c.len() < 32 || c[0] != c[0] {
+            let p = j + if c.len() < 32 || c[0].partial_cmp(&c[0]).is_none() {
                 c.iter().enumerate().fold(0, |p, (i, &x)| if abs(x) > abs(c[p]) { i } else { p })
             } else {
                 let (mut v, w) = ([abs(c[0]); 8], c.chunks_exact(8));
@@ -201,11 +202,11 @@ where T: Copy + Send + Sync + Into<f64> + PartialOrd + Sub<Output = T> + Mul<Out
     chk("getri", "a", a.len(), lda, n, n);
     assert!(ipiv.len() >= n, "bismuth::getri: ipiv has {} elements, needs {n}", ipiv.len());
     if let Some(i) = (0..n).find(|&i| ipiv[i] < i || ipiv[i] >= n) { panic!("bismuth::getri: ipiv[{i}]={} outside {i}..{n}", ipiv[i]) }
+    #[expect(clippy::eq_op, reason = "Subtracting the typed one gives positive zero.")]
     let ((gemm, trsm, _, one, _), zero) = (o, o.3 - o.3);
     if let Some(j) = (0..n).find(|&j| a[j + j * lda] == zero) { return Err(j) }
     if n == 0 { return Ok(()) }
-    o.4.with(|s| {
-        let s = &mut *s.borrow_mut();
+    crate::pool::with_scratch(o.4, |s| {
         let t = crate::pool::threads();
         if n >= 512 && t > 1 {
             // Parents consume the original diagonal blocks first. Once all
@@ -280,6 +281,7 @@ where T: Copy + Send + Sync + Into<f64> + PartialOrd + Sub<Output = T> + Mul<Out
     if n <= 256 {
         if let Some(jobs) = pending { jobs.push((n,a)); return }
     }
+    #[expect(clippy::eq_op, reason = "Subtracting the typed one gives positive zero.")]
     let ((_, trsm, _, one, _), zero) = (o, o.3 - o.3);
     if n <= 8 { // column j: x = -d * T x with T the already inverted leading block, i ascending in place
         for j in 0..n {
@@ -349,6 +351,7 @@ fn predict<T>(o: Ops<T>, n: usize, a: &[T], lda: usize, piv: &mut [usize]) -> bo
 where T: Copy + Send + Sync + PartialOrd + Sub<Output=T> + Mul<Output=T> + Div<Output=T> {
     use crate::pool;
     use std::sync::Mutex;
+    #[expect(clippy::eq_op, reason = "Subtracting the typed one gives positive zero.")]
     let ((_,_,abs,one,_),zero) = (o,o.3-o.3);
     let pivot = |c:&[T]| {
         let (mut sums, mut peaks) = ([zero;8],[zero;8]);
@@ -361,6 +364,7 @@ where T: Copy + Send + Sync + PartialOrd + Sub<Output=T> + Mul<Output=T> + Div<O
         let rest = sums.into_iter().fold(zero,|a,b| a-b) - mx;
         let sq = mx*mx;
         // A 3:2 margin absorbs summation error. Exclude extreme scales.
+        #[expect(clippy::eq_op, reason = "Self-subtraction checks finiteness in the working precision.")]
         if !(mx-rest > rest/(one-(zero-one)) && sq>zero && sq-sq==zero) { return n }
         c.iter().position(|&x| abs(x)==mx).unwrap()
     };
@@ -387,6 +391,7 @@ fn predicted_panel<T>(o: Ops<T>, s:&mut Vec<T>, m:usize, a:&mut [T], lda:usize, 
 where T: Copy + Send + Sync + PartialOrd + Sub<Output=T> + Mul<Output=T> + Div<Output=T> {
     use crate::pool;
     use std::sync::{Mutex,atomic::{AtomicBool, Ordering::Relaxed}};
+    #[expect(clippy::eq_op, reason = "Subtracting the typed one gives positive zero.")]
     let ((_,trsm,abs,one,_),zero)=(o,o.3-o.3);
     let (b,t)=(piv.len(),pool::threads());
     if s.len()<m*b { s.resize(m*b,zero); }
@@ -421,6 +426,7 @@ where T: Copy + Send + Sync + PartialOrd + Sub<Output=T> + Mul<Output=T> + Div<O
         for (i,(c,x)) in cols.chunks_mut(m).zip(tile.chunks(pitch)).enumerate() {
             c[..b].copy_from_slice(&x[..b]);
             let (u,l)=c.split_at(8*q+i+1);
+            #[expect(clippy::eq_op, reason = "Self-subtraction checks finiteness in the working precision.")]
             if !u.iter().all(|&x| x-x==zero) || !l.iter().all(|&x| abs(x)<one) { valid.store(false,Relaxed); break }
         }
     });

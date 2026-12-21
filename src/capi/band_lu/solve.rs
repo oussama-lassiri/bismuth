@@ -7,7 +7,7 @@ macro_rules! gbtrs {
             ab: *const $t, ldab: *const BlasInt, ipiv: *const BlasInt, b: *mut $t, ldb: *const BlasInt, info: *mut BlasInt,
         ) {
             // SAFETY: caller supplies readable factor band and initialized, writable live RHS cells.
-            unsafe { status(info, || {
+            unsafe { status(const { routine(stringify!($abi)) }, info, || {
                 let t = f_tr(rd_ch(trans)).and_then(ctrans).ok_or(-1)?;
                 let (n, kl, ku, nrhs) = (dimension(n, -2)?, dimension(kl, -3)?, dimension(ku, -4)?, dimension(nrhs, -5)?);
                 let storage = Storage::new::<$t>(n, n, kl, ku, ldab, -7)?;
@@ -34,7 +34,7 @@ macro_rules! gbsv {
             ab: *mut $t, ldab: *const BlasInt, ipiv: *mut BlasInt, b: *mut $t, ldb: *const BlasInt, info: *mut BlasInt,
         ) {
             // SAFETY: mutable arguments refer only to live cells; overlap is rejected before use.
-            unsafe { status(info, || {
+            unsafe { status(const { routine(stringify!($abi)) }, info, || {
                 let (n, kl, ku, nrhs) = (dimension(n, -1)?, dimension(kl, -2)?, dimension(ku, -3)?, dimension(nrhs, -4)?);
                 let storage = Storage::new::<$t>(n, n, kl, ku, ldab, -6)?;
                 let ldb = rhs::<$t>(n, nrhs, ldb, -9)?;

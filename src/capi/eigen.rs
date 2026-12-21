@@ -52,7 +52,7 @@ macro_rules! eigen_entry {
         ) {
             if info.is_null() || !info.is_aligned() { return }
             // SAFETY: caller supplies the non-null scalar references. The query branch only writes WORK(1).
-            ffi_info(info, || unsafe {
+            ffi_info(const { routine(stringify!($name)) }, info, |info| unsafe {
                 let status = (|| {
                     let vectors = job(rd_ch(jobz)).ok_or(-1)?;
                     let up = f_up(rd_ch(up)).ok_or(-2)?;

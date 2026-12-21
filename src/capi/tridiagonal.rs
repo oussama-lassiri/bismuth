@@ -37,10 +37,10 @@ unsafe fn vector_mut<'a, T>(p: *mut T, n: usize) -> &'a mut [T] {
 
 pub(super) fn provided<T>(ptr: *const T) -> bool { !ptr.is_null() && ptr.is_aligned() }
 
-pub(super) unsafe fn status(info: *mut BlasInt, f: impl FnOnce() -> Result<BlasInt, BlasInt>) {
+pub(super) unsafe fn status(name: Routine, info: *mut BlasInt, f: impl FnOnce() -> Result<BlasInt, BlasInt>) {
     if !provided(info) { return }
     // SAFETY: caller provides the aligned status output per Fortran ABI.
-    ffi_info(info, || unsafe { set_info(info, f().unwrap_or_else(|code| code)) });
+    unsafe { super::complex_lapack::lapack_info(name, info, f) };
 }
 
 pub(super) use factor::{cgttrf_, dgttrf_, sgttrf_, zgttrf_};

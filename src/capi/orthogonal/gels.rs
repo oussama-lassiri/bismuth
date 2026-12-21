@@ -7,7 +7,7 @@ macro_rules! gels_abi {
                                        a: *mut $t, lda: *const BlasInt, b: *mut $t, ldb: *const BlasInt,
                                        work: *mut $t, lwork: *const BlasInt, info: *mut BlasInt) {
             // SAFETY: arguments follow the Fortran ABI; output-only rows in B need not be initialized.
-            unsafe { lapack_info(info, || {
+            unsafe { lapack_info(const { routine(stringify!($name)) }, info, || {
                 let trans = match rd_ch(trans) {
                     b'N' => CTranspose::NoTrans,
                     c if c == $adjoint => CTranspose::ConjTrans,

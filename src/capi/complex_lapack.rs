@@ -21,9 +21,9 @@ pub(super) fn extent<T>(p: *const T, n: usize, cols: usize, ld: usize, index: Bl
     Ok(len)
 }
 /// Runs a checked LAPACK action and writes its status, including negative argument indices.
-pub(super) unsafe fn lapack_info(info: *mut BlasInt, action: impl FnOnce() -> Result<BlasInt, BlasInt>) {
+pub(super) unsafe fn lapack_info(name: Routine, info: *mut BlasInt, action: impl FnOnce() -> Result<BlasInt, BlasInt>) {
     // SAFETY: the caller passes a writable info scalar or null.
-    ffi_info(info, || unsafe { set_info(info, action().unwrap_or_else(|arg| arg)) });
+    ffi_info(name, info, |info| unsafe { set_info(info, action().unwrap_or_else(|arg| arg)) });
 }
 
 macro_rules! complex_pot_matrix {
@@ -31,7 +31,7 @@ macro_rules! complex_pot_matrix {
         #[no_mangle]
         pub unsafe extern "C" fn $name(up: *const c_char, n: *const BlasInt, a: *mut [$t; 2], lda: *const BlasInt, info: *mut BlasInt) {
             // SAFETY: Fortran ABI supplies each live cell and scalar; POTRF's input diagonal need only be real.
-            unsafe { lapack_info(info, || {
+            unsafe { lapack_info(const { routine(stringify!($name)) }, info, || {
                 let u = f_up(rd_ch(up)).ok_or(-1)?;
                 let n = argument(n, 0, 2)?;
                 let lda = argument(lda, (n as BlasInt).max(1), 4)?;
@@ -66,7 +66,7 @@ macro_rules! complex_pot_solve {
         pub unsafe extern "C" fn $rs(up: *const c_char, n: *const BlasInt, nrhs: *const BlasInt, a: *const [$t; 2], lda: *const BlasInt,
                                      b: *mut [$t; 2], ldb: *const BlasInt, info: *mut BlasInt) {
             // SAFETY: copy only initialized factor cells; after the copy, the RHS can be borrowed or copied independently.
-            unsafe { lapack_info(info, || {
+            unsafe { lapack_info(const { routine(stringify!($rs)) }, info, || {
                 let u = f_up(rd_ch(up)).ok_or(-1)?;
                 let n = argument(n, 0, 2)?;
                 let nrhs = argument(nrhs, 0, 3)?;
@@ -97,7 +97,7 @@ macro_rules! fortran_posv {
         pub unsafe extern "C" fn $name(up: *const c_char, n: *const BlasInt, nrhs: *const BlasInt, a: *mut $t, lda: *const BlasInt,
                                        b: *mut $t, ldb: *const BlasInt, info: *mut BlasInt) {
             // SAFETY: Fortran ABI supplies live cells and scalars. Validate both operands before factorizing.
-            unsafe { lapack_info(info, || {
+            unsafe { lapack_info(const { routine(stringify!($name)) }, info, || {
                 f_up(rd_ch(up)).ok_or(-1)?;
                 let order = argument(n, 0, 2)?;
                 let rhs = argument(nrhs, 0, 3)?;

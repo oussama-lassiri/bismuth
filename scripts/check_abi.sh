@@ -41,17 +41,23 @@ build=(cargo build --release --locked --offline --manifest-path core/Cargo.toml)
 "${build[@]}" --features ilp64 --target-dir "$ilp64_dir"
 
 compiler=("${CC:-cc}" -std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror -Iinclude)
-"${compiler[@]}" tests/capi_test.c -L"$lp64_dir/release" -lbismuth \
-    -Wl,-rpath,"$lp64_dir/release" -lm -pthread -o "$output/capi_test"
-"$output/capi_test"
+for test in tests/capi_test.c tests/abi_errors.c; do
+    binary="$output/$(basename -- "$test" .c)"
+    "${compiler[@]}" "$test" -L"$lp64_dir/release" -lbismuth \
+        -Wl,-rpath,"$lp64_dir/release" -lm -pthread -o "$binary"
+    "$binary"
+done
 
 for test in tests/capi_vectors.c tests/capi_banded.c; do
     binary="$output/$(basename -- "$test" .c)"
     "${compiler[@]}" "$test" -ldl -lm -o "$binary"
     "$binary" "$lp64_lib" "$reference"
 done
-for test in tests/*_ilp64.c; do
+for test in tests/*_ilp64.c tests/abi_errors.c; do
     binary="$output/$(basename -- "$test" .c)"
+    if [[ "$test" == tests/abi_errors.c ]]; then
+        binary="${binary}_ilp64"
+    fi
     "${compiler[@]}" -DBISMUTH_ILP64 "$test" -L"$ilp64_dir/release" -lbismuth \
         -Wl,-rpath,"$ilp64_dir/release" -lm -pthread -o "$binary"
     "$binary"
@@ -59,5 +65,6 @@ done
 for test in tests/abi_*.py; do
     python3 -B "$test" "$lp64_lib" "$reference"
 done
+python3 -B tests/abi_threads.py "$ilp64_lib" --ilp64
 
 echo 'ABI CONFORMANCE PASS'

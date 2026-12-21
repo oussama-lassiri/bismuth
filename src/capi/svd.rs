@@ -37,7 +37,7 @@ macro_rules! gesvd_abi {
             vt: *mut $t, ldvt: *const BlasInt, work: *mut $t, lwork: *const BlasInt, $($rwork: *mut $r,)? info: *mut BlasInt) {
             // SAFETY: Fortran supplies readable scalars and live input/output cells at their checked strides.
             // Jobs N/O do not access the corresponding external vector matrix.
-            unsafe { lapack_info(info, || {
+            unsafe { lapack_info(const { routine(stringify!($name)) }, info, || {
                 let left = svd_job(rd_ch(ju)).ok_or(-1)?;
                 let right = svd_job(rd_ch(jv)).filter(|x| !(left.1 && x.1)).ok_or(-2)?;
                 let m = argument(m, 0, 3)?;

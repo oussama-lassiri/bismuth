@@ -38,6 +38,7 @@ macro_rules! trmm { ($cblas:ident, $fortran:ident, $ty:ty, $mode:ident, $one:exp
         al: scalar_type!($mode, $ty), a: *const $ty, lda: BlasInt, b: *mut $ty, ldb: BlasInt,
     ) {
         ffi(|| {
+            if bad_triangular_mm(const { routine(stringify!($cblas)) }, order, sd, up, ta, dg, m, n, lda, ldb) { return }
             let conj_only = ta == 114;
             let (Some(lay), Some(sd), Some(up), Some(ta), Some(dg)) =
                 (layout(order), side(sd), uplo(up), ctrans(if conj_only { 111 } else { ta }), diag(dg)) else { return };
@@ -73,10 +74,13 @@ macro_rules! trmm { ($cblas:ident, $fortran:ident, $ty:ty, $mode:ident, $one:exp
         if [m, n, lda, ldb].iter().any(|p| p.is_null() || !p.is_aligned()) { return }
         // SAFETY: ABI caller supplies the non-null scalar arguments; CBLAS validates matrix storage.
         unsafe {
-            let (Some(s), Some(u), Some(t), Some(d)) = (f_flag(rd_ch(sd), b'L', b'R', (141, 142)),
-                f_flag(rd_ch(up), b'U', b'L', (121, 122)), f_blas_tr(rd_ch(ta)), f_flag(rd_ch(dg), b'N', b'U', (131, 132))) else { return };
+            let s = f_flag(rd_ch(sd), b'L', b'R', (141, 142)).unwrap_or(0);
+            let u = f_flag(rd_ch(up), b'U', b'L', (121, 122)).unwrap_or(0);
+            let t = f_blas_tr(rd_ch(ta)).unwrap_or(0);
+            let d = f_flag(rd_ch(dg), b'N', b'U', (131, 132)).unwrap_or(0);
             let (m, n, lda, ldb) = (*m, *n, *lda, *ldb);
-            if m <= 0 || n <= 0 || lda < (if s == 141 { m } else { n }) || ldb < m { return }
+            if bad_triangular_mm(const { routine(stringify!($fortran)) }, 102, s, u, t, d, m, n, lda, ldb)
+                || m == 0 || n == 0 { return }
             $cblas(102, s, u, t, d, m, n, forwarded!($mode, al), a, lda, b, ldb);
         }
     }

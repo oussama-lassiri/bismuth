@@ -12,6 +12,20 @@ enum Factor { Lu(ConditionNorm), Cholesky(Uplo) }
 type Z = [f64; 2];
 const ZERO: Z = [0.0, 0.0];
 
+fn rescale_tiny(kind: Factor, n: usize, factor: &mut [Z], anorm: f64) -> f64 {
+    if anorm >= 2f64.powi(-510) { return anorm }
+    let lu = matches!(kind, Factor::Lu(_));
+    let multiplier = 2f64.powi(if lu { 768 } else { 384 });
+    if factor.iter().flatten().any(|x| x.abs() > f64::MAX / multiplier) { return anorm }
+    for (j, col) in factor.chunks_exact_mut(n).enumerate() {
+        // Scaling A scales U but not the unit lower triangular L. For
+        // Cholesky, scaling the entire factor scales A by the square.
+        let stored = if lu { &mut col[..=j] } else { col };
+        for x in stored.iter_mut().flatten() { *x *= multiplier; }
+    }
+    anorm * 2f64.powi(768)
+}
+
 fn condition<T: Copy>(kind: Factor, n: usize, a: &[T], lda: usize, anorm: f64, get: fn(T) -> Z) -> f64 {
     assert!(lda >= n.max(1));
     if n == 0 { return 1.0 }
@@ -41,8 +55,9 @@ fn condition<T: Copy>(kind: Factor, n: usize, a: &[T], lda: usize, anorm: f64, g
     let mut row_sums = if infinity { vec![0.0; n] } else { Vec::new() };
     let block = n.min(16);
     let mut rhs = vec![ZERO; n * block];
-    // Solve with a scaled identity. This avoids overflow on reciprocals of
-    // subnormal pivots and leaves headroom even when rcond is subnormal.
+    // Keep the relative identity scale small enough for a subnormal rcond,
+    // but normalize a tiny A first so the identity itself retains precision.
+    let anorm = rescale_tiny(kind, n, &mut factor, anorm);
     let seed = (anorm * 2f64.powi(-512)).max(f64::from_bits(1));
     let mut max_col: f64 = 0.0;
     for start in (0..n).step_by(block) {
@@ -88,3 +103,19 @@ condition_api!(sgecon, spocon, f32, f32, |x| [x as f64, 0.0]);
 condition_api!(dgecon, dpocon, f64, f64, |x| [x, 0.0]);
 condition_api!(cgecon, cpocon, [f32; 2], f32, |x| x.map(f64::from));
 condition_api!(zgecon, zpocon, Z, f64, |x| x);
+
+#[test]
+fn tiny_lu_norm_preserves_unit_triangular_solve() {
+    let norm = ConditionNorm::One;
+    let scale = 2f64.powi(-970);
+    let real_lu = [scale, 0.5, 0., scale];
+    let complex_lu = [[scale, 0.], [0., 0.5], ZERO, [scale, 0.]];
+    let expected = 4. / 9.;
+    assert!((dgecon(norm, 2, &real_lu, 2, 1.5 * scale) - expected).abs() < 1e-14);
+    assert!((zgecon(norm, 2, &complex_lu, 2, 1.5 * scale) - expected).abs() < 1e-14);
+
+    // Off-diagonal growth can produce a subnormal rcond even when A is tiny.
+    let small = f64::from_bits(1);
+    let upper = 2f64.powi(-550);
+    assert_eq!(dgecon(norm, 2, &[small, 0., upper, small], 2, upper), f64::from_bits(1 << 26));
+}

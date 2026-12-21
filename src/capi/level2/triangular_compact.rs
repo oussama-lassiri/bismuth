@@ -10,7 +10,7 @@ unsafe fn compact<T: Copy>(
     inc: BlasInt, storage: Compact, solve: bool, ops: TriOps<T>,
 ) {
     let (Some((transpose, conjugate)), Some(up), Some(dg)) = (operation(trans), uplo(up), diag(dg)) else { return };
-    if n <= 0 || inc == 0 || (n == 1 && dg == Diag::Unit) || !readable(a) { return }
+    if n <= 0 || (n == 1 && dg == Diag::Unit) || !readable(a) { return }
     let Some(v) = Vector::new(n, x, inc) else { return };
     let n = n as usize;
     let upper = up == Uplo::Upper;
@@ -19,9 +19,10 @@ unsafe fn compact<T: Copy>(
     unsafe { apply(a, x, v, n, matrix.width(), (upper != transpose, dg == Diag::Unit, conjugate, solve), |i, j| matrix.at(i, j), ops) };
 }
 
-unsafe fn fortran_flags(up: *const c_char, trans: *const c_char, dg: *const c_char) -> Option<(c_int, c_int, c_int)> {
+unsafe fn fortran_flags(up: *const c_char, trans: *const c_char, dg: *const c_char) -> (c_int, c_int, c_int) {
     // SAFETY: the caller passes readable Fortran character arguments; null is mapped to invalid flags.
-    unsafe { Some((f_flag(rd_ch(up), b'U', b'L', (121, 122))?, f_blas_tr(rd_ch(trans))?, f_flag(rd_ch(dg), b'N', b'U', (131, 132))?)) }
+    unsafe { (f_flag(rd_ch(up), b'U', b'L', (121, 122)).unwrap_or(0),
+        f_blas_tr(rd_ch(trans)).unwrap_or(0), f_flag(rd_ch(dg), b'N', b'U', (131, 132)).unwrap_or(0)) }
 }
 
 macro_rules! band {
@@ -30,6 +31,7 @@ macro_rules! band {
             order: c_int, up: c_int, trans: c_int, dg: c_int, n: BlasInt, k: BlasInt, a: *const $t,
             ld: BlasInt, x: *mut $t, inc: BlasInt,
         ) {
+            if bad_triangular(const { routine(stringify!($cblas)) }, order, up, trans, dg, n, Some(k), Some(ld), inc) { return }
             // SAFETY: compact validates the storage supplied by the caller before accessing cells.
             unsafe { compact(order, up, trans, dg, n, a, x, inc, Compact::Band { k, ld }, $solve, $ops) };
         }
@@ -41,7 +43,7 @@ macro_rules! band {
             if ![n, k, ld, inc].into_iter().all(readable) { return }
             // SAFETY: the Fortran caller provides the flags and dimensions by reference.
             unsafe {
-                let Some((up, trans, dg)) = fortran_flags(up, trans, dg) else { return };
+                let (up, trans, dg) = fortran_flags(up, trans, dg);
                 $cblas(102, up, trans, dg, *n, *k, a, *ld, x, *inc);
             }
         }
@@ -53,6 +55,7 @@ macro_rules! packed {
         #[no_mangle] pub unsafe extern "C" fn $cblas(
             order: c_int, up: c_int, trans: c_int, dg: c_int, n: BlasInt, a: *const $t, x: *mut $t, inc: BlasInt,
         ) {
+            if bad_triangular(const { routine(stringify!($cblas)) }, order, up, trans, dg, n, None, None, inc) { return }
             // SAFETY: compact validates the storage supplied by the caller before accessing cells.
             unsafe { compact(order, up, trans, dg, n, a, x, inc, Compact::Packed, $solve, $ops) };
         }
@@ -64,7 +67,7 @@ macro_rules! packed {
             if ![n, inc].into_iter().all(readable) { return }
             // SAFETY: the Fortran caller provides the flags and dimensions by reference.
             unsafe {
-                let Some((up, trans, dg)) = fortran_flags(up, trans, dg) else { return };
+                let (up, trans, dg) = fortran_flags(up, trans, dg);
                 $cblas(102, up, trans, dg, *n, a, x, *inc);
             }
         }

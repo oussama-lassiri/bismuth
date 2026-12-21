@@ -59,17 +59,21 @@ fn potrf_tiled_f64(uplo: Uplo, n: usize, a: &mut [f64], lda: usize) -> Option<Re
     let (nt, b2, lower) = (n.div_ceil(b), b * b, uplo == Uplo::Lower);
     let (num, t) = (nt * (nt + 1) / 2, crate::pool::threads().min(nt * (nt + 1) / 2));
     let need = (2 * num + t) * b2 + 8;
-    let mut guard = TILE_F64.try_lock().ok()?;
-    let cur_len = guard.len();
-    if cur_len < need { guard.try_reserve_exact(need - cur_len).ok()?; guard.resize(need, 0.0); }
-    let off = guard.as_ptr().align_offset(64);
-    let (ap, tp, busy) = (Ptr(a.as_mut_ptr()), Ptr(guard[off..].as_mut_ptr()), 1u32 << 31);
+    let dispatch = crate::pool::Dispatch::current();
+    // Never call a foreign scheduler while holding the shared tile cache.
+    let mut guard = if dispatch.custom() { None } else { Some(TILE_F64.try_lock().ok()?) };
+    let mut local = Vec::new();
+    let tiles = guard.as_deref_mut().unwrap_or(&mut local);
+    let cur_len = tiles.len();
+    if cur_len < need { tiles.try_reserve_exact(need - cur_len).ok()?; tiles.resize(need, 0.0); }
+    let off = tiles.as_ptr().align_offset(64);
+    let (ap, tp, busy) = (Ptr(a.as_mut_ptr()), Ptr(tiles[off..].as_mut_ptr()), 1u32 << 31);
     let state: Vec<Slot> = (0..num).map(|_| Slot(AtomicU32::new(0))).collect();
     let (diag_k, min_col, next_w, abort, err_col) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0), AtomicBool::new(false), AtomicUsize::new(usize::MAX));
     let (id, dim) = (|i: usize, j: usize| i * (i + 1) / 2 + j, |q: usize| b.min(n - q * b));
     struct AbortGuard<'a>(&'a AtomicBool, bool);
     impl Drop for AbortGuard<'_> { fn drop(&mut self) { if !self.1 { self.0.store(true, Release); } } }
-    crate::pool::run(t, &|| {
+    dispatch.run(t, &|| {
         let mut _ag = AbortGuard(&abort, false);
         let ((ap, tp), wid) = (({ let x = ap; x.0 }, { let x = tp; x.0 }), next_w.fetch_add(1, Relaxed));
         // SAFETY: each worker gets a unique wid < t, owning its private b2 scratch slice at (2*num + wid)*b2.
@@ -374,10 +378,12 @@ fn check(name: &str, len: usize, ld: usize, rows: usize, cols: usize) {
 }
 /// Index of `L(i, j)`, `i >= j`, where `L = U^T` for `Upper`: only the stored triangle is ever addressed.
 fn at(lower: bool, lda: usize) -> impl Fn(usize, usize) -> usize { move |i, j| if lower { i + j * lda } else { j + i * lda } }
+#[expect(clippy::eq_op, reason = "Self-subtraction rejects infinite pivots without converting precision.")]
 fn bad<T: Copy + PartialOrd + Sub<Output = T>>(d: T, zero: T) -> bool { !(d > zero && d - d == zero) } // also NaN, inf
 fn potrf<T>(o: &Ops<T>, uplo: Uplo, n: usize, a: &mut [T], lda: usize) -> Result<(), usize>
 where T: Copy + PartialOrd + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output = T> {
     check("A", a.len(), lda, n, n); // re-checked per level on the sub-slice: O(1)
+    #[expect(clippy::eq_op, reason = "Subtracting the typed one gives positive zero.")]
     let (l, one, zero, id) = (uplo == Uplo::Lower, o.4, o.4 - o.4, at(uplo == Uplo::Lower, lda));
     // On one worker, update an entire block column from the preceding columns. Store its
     // diagonal factor transposed for the direct NN kernels in the right solve.
@@ -511,6 +517,7 @@ fn potrs<T: Copy>(o: &Ops<T>, uplo: Uplo, n: usize, nrhs: usize, a: &[T], lda: u
 }
 fn potri<T: Send + Sync + Into<f64>>(o: &Ops<T>, range: (f64, f64, fn(f64) -> T), uplo: Uplo, n: usize, a: &mut [T], lda: usize) -> Result<(), usize>
 where T: Copy + PartialOrd + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output = T> {
+    #[expect(clippy::eq_op, reason = "Subtracting the typed one gives positive zero.")]
     let zero = o.4 - o.4; check("A", a.len(), lda, n, n);
     if let Some(j) = (0..n).find(|&j| bad(a[j + j * lda], zero)) { return Err(j) } else if n == 0 { return Ok(()) }
     // A^-1 = W^T W with W = L^-1. Zero the upper triangle initially. The
@@ -555,6 +562,7 @@ pub(crate) const PRODUCT_NB: usize = 256;
 fn product<T>(o: &Ops<T>, uplo: Uplo, n: usize, w: &[T], c: &mut [T], ldc: usize, cast: fn(f64) -> T, gram: bool) -> bool
 where T: Copy + Send + Sync + Into<f64> + Sub<Output = T> {
     use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    #[expect(clippy::eq_op, reason = "Subtracting the typed one gives positive zero.")]
     let (one, zero, l) = (o.4, o.4 - o.4, uplo == Uplo::Lower);
     let (eps, tiny, max) = if std::mem::size_of::<T>() == 8 { (f64::EPSILON, f64::MIN_POSITIVE, f64::MAX) }
         else { (f32::EPSILON as f64, f32::MIN_POSITIVE as f64, f32::MAX as f64) };
@@ -600,6 +608,7 @@ where T: Copy + Send + Sync + Into<f64> + Sub<Output = T> {
 /// The `l` triangle of `C <- W^T W`, `W = [X 0; Y Z]` lower in owned zero-padded scratch: C11 = X^T X + Y^T Y,
 /// C21 = Z^T Y (upper: C12 = Y^T Z), C22 = Z^T Z. Split reductions change the rounding order.
 fn lauum<T: Copy + Sub<Output = T>>(o: &Ops<T>, l: bool, n: usize, w: &[T], ldw: usize, c: &mut [T], ldc: usize) {
+    #[expect(clippy::eq_op, reason = "Subtracting the typed one gives positive zero.")]
     let (one, zero, uplo) = (o.4, o.4 - o.4, if l { Uplo::Lower } else { Uplo::Upper });
     if n <= 64 { return (o.1)(ColMajor, uplo, Trans, n, n, one, w, ldw, zero, c, ldc) }
     let (n1, n2) = (n / 2 / 16 * 16, n - n / 2 / 16 * 16);
@@ -612,6 +621,7 @@ fn lauum<T: Copy + Sub<Output = T>>(o: &Ops<T>, l: bool, n: usize, w: &[T], ldw:
 #[allow(clippy::too_many_arguments)]
 fn trmm<T: Copy + Sub<Output = T>>(o: &Ops<T>, l: bool, m: usize, k: usize, z: &[T], ldz: usize, y: &[T], ldy: usize,
                                    c: &mut [T], ldc: usize) {
+    #[expect(clippy::eq_op, reason = "Subtracting the typed one gives positive zero.")]
     let (one, zero) = (o.4, o.4 - o.4);
     let g = |m: usize, kk: usize, z: &[T], y: &[T], beta: T, c: &mut [T]| if l {
         (o.2)(ColMajor, Trans, NoTrans, m, k, kk, one, z, ldz, y, ldy, beta, c, ldc)
@@ -626,6 +636,7 @@ fn trmm<T: Copy + Sub<Output = T>>(o: &Ops<T>, l: bool, m: usize, k: usize, z: &
 fn trtri<T: Send + Sync + Into<f64>>(o: &Ops<T>, (small, large, cast): (f64, f64, fn(f64) -> T), l: bool, n: usize,
             a: &[T], lda: usize, w: &mut [T], ldw: usize, cutoff: usize) -> bool
 where T: Copy + PartialOrd + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output = T> {
+    #[expect(clippy::eq_op, reason = "Subtracting the typed one gives positive zero.")]
     let (one, zero, id) = (o.4, o.4 - o.4, at(l, lda));
     // Reserve room for two-factor products at the low end and two matrix products at the high end.
     let wide = |x: T| { let x = x.into().abs(); (x != 0.) & ((x < small) | !(x <= large)) };

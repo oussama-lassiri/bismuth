@@ -12,6 +12,8 @@ macro_rules! symmetric {
         a: *const $ty, lda: BlasInt, $($b: *const $ty, $ldb: BlasInt,)? be: scalar_type!($mode, $ty), c: *mut $ty, ldc: BlasInt,
     ) {
         ffi(|| {
+            if bad_rankk(const { routine(stringify!($cblas)) }, order, up, tr, $tr(tr).is_some(),
+                n, k, lda, None $(.or(Some($ldb)))?, ldc) { return }
             let (Some(lay), Some(up), Some(ta)) = (layout(order), uplo(up), $tr(tr)) else { return };
             if n <= 0 || k < 0 { return }
             let no_trans = ta == $enum::NoTrans;
@@ -39,10 +41,11 @@ macro_rules! symmetric {
         if [n, k, lda, ldc $(, $ldb)?].iter().any(|p| p.is_null() || !p.is_aligned()) { return }
         // SAFETY: ABI caller supplies the non-null scalar arguments; CBLAS validates live matrix storage.
         unsafe {
-            let (Some(u), Some(t)) = (f_flag(rd_ch(up), b'U', b'L', (121, 122)), f_tr(rd_ch(tr))) else { return };
+            let u = f_flag(rd_ch(up), b'U', b'L', (121, 122)).unwrap_or(0);
+            let t = f_tr(rd_ch(tr)).unwrap_or(0);
             let (n, k, lda, ldc $(, $ldb)?) = (*n, *k, *lda, *ldc $(, *$ldb)?);
-            let minor = if t == 111 { n } else { k };
-            if $tr(t).is_none() || n <= 0 || k < 0 || lda < minor.max(1) $(|| $ldb < minor.max(1))? || ldc < n { return }
+            if bad_rankk(const { routine(stringify!($fortran)) }, 102, u, t, $tr(t).is_some(),
+                n, k, lda, None $(.or(Some($ldb)))?, ldc) || n == 0 { return }
             let alpha = if k == 0 { unused!($mode, $ty) } else { forwarded!($mode, al) };
             $cblas(102, u, t, n, k, alpha, a, lda, $($b, $ldb,)? forwarded!($mode, be), c, ldc);
         }

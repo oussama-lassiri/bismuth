@@ -1,5 +1,6 @@
 use super::*;
 use super::grouped::batch_trans;
+use crate::capi::diagnostic::routine_with_space;
 
 macro_rules! three_m {
     ($cblas:ident, $fortran:ident, $t:ty, $ops:expr) => {
@@ -9,6 +10,7 @@ macro_rules! three_m {
             beta: *const $t, c: *mut $t, ldc: BlasInt,
         ) {
             let shape = Shape { order, trans: [ta, tb], size: [m, n, k], ld: [lda, ldb, ldc] };
+            if shape.invalid(const { routine_with_space(stringify!($cblas)) }) { return }
             let Some(stored) = shape.storage::<$t>() else { return };
             // SAFETY: ABI caller provides readable scalar pointers and live matrices of the validated shape.
             unsafe { gemm(shape, stored, if k == 0 { <$t>::default() } else { read_c(alpha) }, a, b, read_c(beta), c, $ops) };

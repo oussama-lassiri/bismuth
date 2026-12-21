@@ -1,4 +1,13 @@
 use super::*;
+use crate::capi::diagnostic::invalid;
+
+fn bad_symm(name: Routine, order: c_int, sd: c_int, up: c_int,
+    m: BlasInt, n: BlasInt, lda: BlasInt, ldb: BlasInt, ldc: BlasInt) -> bool {
+    let size_a = if sd == 141 { m } else { n };
+    let (m, n) = if order == 101 { (n, m) } else { (m, n) };
+    invalid(name, &[(0, layout(order).is_none()), (1, side(sd).is_none()), (2, uplo(up).is_none()),
+        (3, m < 0), (4, n < 0), (7, lda < size_a.max(1)), (9, ldb < m.max(1)), (12, ldc < m.max(1))])
+}
 
 macro_rules! complete_diag {
     (symmetric, $a:expr, $ld:expr, $copy:expr, $n:expr) => {};
@@ -15,6 +24,7 @@ macro_rules! symm {
         a: *const $ty, lda: BlasInt, b: *const $ty, ldb: BlasInt, be: scalar_type!($mode, $ty), c: *mut $ty, ldc: BlasInt,
     ) {
         ffi(|| {
+            if bad_symm(const { routine(stringify!($cblas)) }, order, sd, up, m, n, lda, ldb, ldc) { return }
             let (Some(lay), Some(sd), Some(up)) = (layout(order), side(sd), uplo(up)) else { return };
             if m <= 0 || n <= 0 { return }
             let (Ok(m), Ok(n), Ok(lda), Ok(ldb), Ok(ldc)) =
@@ -58,9 +68,11 @@ macro_rules! symm {
         if [m, n, lda, ldb, ldc].iter().any(|p| p.is_null() || !p.is_aligned()) { return }
         // SAFETY: ABI caller supplies the non-null scalar arguments; CBLAS validates matrix storage.
         unsafe {
-            let (Some(s), Some(u)) = (f_flag(rd_ch(sd), b'L', b'R', (141, 142)), f_flag(rd_ch(up), b'U', b'L', (121, 122))) else { return };
+            let s = f_flag(rd_ch(sd), b'L', b'R', (141, 142)).unwrap_or(0);
+            let u = f_flag(rd_ch(up), b'U', b'L', (121, 122)).unwrap_or(0);
             let (m, n, lda, ldb, ldc) = (*m, *n, *lda, *ldb, *ldc);
-            if m <= 0 || n <= 0 || lda < (if s == 141 { m } else { n }) || ldb < m || ldc < m { return }
+            if bad_symm(const { routine(stringify!($fortran)) }, 102, s, u, m, n, lda, ldb, ldc)
+                || m == 0 || n == 0 { return }
             $cblas(102, s, u, m, n, forwarded!($mode, al), a, lda, b, ldb, forwarded!($mode, be), c, ldc);
         }
     }

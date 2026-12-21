@@ -138,12 +138,15 @@ fn rec(s: &mut Vec<C>, m: usize, n: usize, a: &mut [C], lda: usize, ipiv: &mut [
             if m - j >= 32 {
                 let (mut v, mut s, w) = ([best; 8], [0.; 8], col[j..].chunks_exact(8));
                 let r = w.remainder(); // folded in after the lanes, so all eight lanes stay packed in the loop
+                #[expect(clippy::eq_op, reason = "Accumulate NaN for nonfinite magnitudes without branching in the packed lanes.")]
                 for w in w {
                     for l in 0..8 { let x = cabs1(w[l]); v[l] = if x > v[l] { x } else { v[l] }; s[l] += x - x }
                 }
                 let r = r.iter().map(|&x| cabs1(x));
                 let mx = v.into_iter().chain(r.clone()).fold(v[0], |m, x| if x > m { x } else { m });
-                z = s.into_iter().chain(r.map(|x| x - x)).sum();
+                #[expect(clippy::eq_op, reason = "Apply the same nonfinite check to the remainder.")]
+                let finite_sum = s.into_iter().chain(r.map(|x| x - x)).sum();
+                z = finite_sum;
                 if z == 0. { best = mx; p = col.iter().skip(j).position(|&x| cabs1(x) == mx).unwrap() + j }
             }
             let mut finite = z == 0. || best.is_finite();

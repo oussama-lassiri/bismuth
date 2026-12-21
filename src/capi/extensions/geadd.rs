@@ -1,4 +1,16 @@
 use super::*;
+use crate::capi::diagnostic::{invalid, routine_with_space};
+
+fn bad_geadd(name: Routine, order: c_int, ta: bool, tc: bool, m: BlasInt, n: BlasInt,
+    lda: BlasInt, ldc: BlasInt, fortran: bool) -> bool {
+    let (rows, cols) = if order == 101 { (n, m) } else { (m, n) };
+    let minor = |t| if t { cols.max(1) } else { rows.max(1) };
+    let a = (5, lda < minor(ta));
+    let c = (8, ldc < minor(tc));
+    let (first, second) = if fortran { (c, a) } else { (a, c) };
+    let (m_arg, n_arg) = if order == 101 { (2, 1) } else { (1, 2) };
+    invalid(name, &[(0, layout(order).is_none()), (m_arg, rows < 0), (n_arg, cols < 0), first, second])
+}
 
 unsafe fn add_matrix<T: Copy + Default + PartialEq>(
     layout: Layout, ta: bool, tc: bool, m: usize, n: usize, alpha: T, a: *const T, lda: BlasInt,
@@ -35,6 +47,8 @@ macro_rules! geadd_abi {
         pub unsafe extern "C" fn $cblas(order: c_int, ta: c_int, tc: c_int, m: BlasInt, n: BlasInt, alpha: $scalar,
                                         a: *const $t, lda: BlasInt, beta: $scalar, c: *mut $t, ldc: BlasInt) {
             ffi(|| {
+                if bad_geadd(const { routine_with_space(stringify!($cblas)) }, order, !matches!(ta, 111 | 114),
+                    !matches!(tc, 111 | 114), m, n, lda, ldc, false) { return }
                 let (Some(layout), Some((ta, _)), Some((tc, _)), Some((m, n))) =
                     (layout(order), transpose_flags(ta), transpose_flags(tc), shape(m, n)) else { return };
                 if m == 0 || n == 0 { return }
@@ -50,10 +64,12 @@ macro_rules! geadd_abi {
             if [m, n, lda, ldc].iter().any(|p| p.is_null() || !p.is_aligned()) { return }
             // SAFETY: Fortran supplies readable non-null scalars and live operands at their specified strides.
             ffi(|| unsafe {
+                let t = |p| matches!(rd_ch(p), b'T' | b'C');
+                let (ta, tc) = (t(ta), t(tc));
+                if bad_geadd(const { routine_with_space(stringify!($fortran)) }, 102, ta, tc, *m, *n, *lda, *ldc, true) { return }
                 let Some((m, n)) = shape(*m, *n) else { return };
                 if m == 0 || n == 0 { return }
-                let t = |p| matches!(rd_ch(p), b'T' | b'C');
-                add_matrix(Layout::ColMajor, t(ta), t(tc), m, n, read_c(alpha), a, *lda, read_c(beta), c, *ldc, $ops);
+                add_matrix(Layout::ColMajor, ta, tc, m, n, read_c(alpha), a, *lda, read_c(beta), c, *ldc, $ops);
             });
         }
     };

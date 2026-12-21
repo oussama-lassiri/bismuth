@@ -12,6 +12,7 @@ macro_rules! complex_trsm { ($cblas:ident, $fortran:ident, $func:ident, $real:ty
         alpha: *const [$real; 2], a: *const [$real; 2], lda: BlasInt, b: *mut [$real; 2], ldb: BlasInt,
     ) {
         ffi(|| {
+            if bad_triangular_mm(const { routine(stringify!($cblas)) }, order, sd, up, ta, dg, m, n, lda, ldb) { return }
             let conjugate = ta == 114;
             let (Some(lay), Some(sd), Some(up), Some(ta), Some(dg)) =
                 (layout(order), side(sd), uplo(up), ctrans(if conjugate { 111 } else { ta }), diag(dg)) else { return };
@@ -48,8 +49,10 @@ macro_rules! complex_trsm { ($cblas:ident, $fortran:ident, $func:ident, $real:ty
         if [m, n, lda, ldb].iter().any(|p| p.is_null() || !p.is_aligned()) { return }
         // SAFETY: ABI caller supplies the non-null scalar arguments; CBLAS applies the same checks to matrices.
         unsafe {
-            let (Some(s), Some(u), Some(t), Some(d)) = (f_flag(rd_ch(sd), b'L', b'R', (141, 142)),
-                f_flag(rd_ch(up), b'U', b'L', (121, 122)), f_blas_tr(rd_ch(ta)), f_flag(rd_ch(dg), b'N', b'U', (131, 132))) else { return };
+            let s = f_flag(rd_ch(sd), b'L', b'R', (141, 142)).unwrap_or(0);
+            let u = f_flag(rd_ch(up), b'U', b'L', (121, 122)).unwrap_or(0);
+            let t = f_blas_tr(rd_ch(ta)).unwrap_or(0);
+            let d = f_flag(rd_ch(dg), b'N', b'U', (131, 132)).unwrap_or(0);
             $cblas(102, s, u, t, d, *m, *n, al, a, *lda, b, *ldb);
         }
     }
@@ -61,6 +64,8 @@ macro_rules! complex_herk { ($cblas:ident, $fortran:ident, $func:ident, $real:ty
         alpha: $real, a: *const [$real; 2], lda: BlasInt, beta: $real, c: *mut [$real; 2], ldc: BlasInt,
     ) {
         ffi(|| {
+            if bad_rankk(const { routine(stringify!($cblas)) }, order, up, tr, matches!(tr, 111 | 113),
+                n, k, lda, None, ldc) { return }
             let (Some(lay), Some(up), Some(tr)) = (layout(order), uplo(up), ctrans(tr)) else { return };
             if tr == CTranspose::Trans || n <= 0 || k < 0 { return }
             let (Ok(n), Ok(k), Ok(lda), Ok(ldc)) =
@@ -96,9 +101,11 @@ macro_rules! complex_herk { ($cblas:ident, $fortran:ident, $func:ident, $real:ty
         if [n, k, lda, ldc].iter().any(|p| p.is_null() || !p.is_aligned()) { return }
         // SAFETY: ABI caller supplies the non-null scalar arguments; CBLAS validates live matrix storage.
         unsafe {
-            let (Some(u), Some(t)) = (f_flag(rd_ch(up), b'U', b'L', (121, 122)), f_flag(rd_ch(tr), b'N', b'C', (111, 113))) else { return };
+            let u = f_flag(rd_ch(up), b'U', b'L', (121, 122)).unwrap_or(0);
+            let t = f_flag(rd_ch(tr), b'N', b'C', (111, 113)).unwrap_or(0);
             let (n, k, lda, ldc) = (*n, *k, *lda, *ldc);
-            if n <= 0 || k < 0 || lda < (if t == 111 { n } else { k }).max(1) || ldc < n
+            if bad_rankk(const { routine(stringify!($fortran)) }, 102, u, t, matches!(t, 111 | 113),
+                n, k, lda, None, ldc) || n == 0
                 || be.is_null() || !be.is_aligned() || (k != 0 && (al.is_null() || !al.is_aligned())) { return }
             $cblas(102, u, t, n, k, if k == 0 { 0.0 } else { al.read() }, a, lda, be.read(), c, ldc);
         }

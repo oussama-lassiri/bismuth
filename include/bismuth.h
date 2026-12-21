@@ -23,8 +23,6 @@ void cblas_ctrsm(int order, int side, int uplo, int ta, int diag, bismuth_int m,
 void cblas_ztrsm(int order, int side, int uplo, int ta, int diag, bismuth_int m, bismuth_int n, const void *alpha, const void *a, bismuth_int lda, void *b, bismuth_int ldb);
 void cblas_cherk(int order, int uplo, int trans, bismuth_int n, bismuth_int k, float alpha, const void *a, bismuth_int lda, float beta, void *c, bismuth_int ldc);
 void cblas_zherk(int order, int uplo, int trans, bismuth_int n, bismuth_int k, double alpha, const void *a, bismuth_int lda, double beta, void *c, bismuth_int ldc);
-/* The diagnostic writes to stderr and terminates the process. */
-void cblas_xerbla(bismuth_int p, const char *routine, const char *format, ...);
 #endif
 void openblas_set_num_threads(int threads);
 void goto_set_num_threads(int threads);
@@ -97,6 +95,8 @@ void dirac_gpu_release_workspace(void *ctx);
 }
 #endif
 #include "bismuth_level1.h"
+#include "bismuth_threads.h"
+#include "bismuth_diagnostic.h"
 #include "bismuth_rotation.h"
 #include "bismuth_vector_extensions.h"
 #include "bismuth_level2.h"

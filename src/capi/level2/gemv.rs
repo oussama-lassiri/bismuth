@@ -2,6 +2,13 @@ use super::*;
 
 use std::ops::Range;
 
+fn bad_gemv(name: Routine, order: c_int, trans: c_int, m: BlasInt, n: BlasInt,
+    ld: BlasInt, ix: BlasInt, iy: BlasInt) -> bool {
+    let (m, n) = row_major_pair(order, m, n);
+    invalid(name, &[(0, layout(order).is_none()), (1, operation(trans).is_none()),
+        (2, m < 0), (3, n < 0), (6, ld < m.max(1)), (8, ix == 0), (11, iy == 0)])
+}
+
 /// The caller supplies initialized matrix elements at `offset` for each live row interval.
 #[inline]
 pub(super) unsafe fn matrix_vector<T: Copy + PartialEq>(
@@ -42,8 +49,8 @@ macro_rules! gemv {
             order: c_int, trans: c_int, m: BlasInt, n: BlasInt, al: scalar_type!($mode, $t),
             a: *const $t, ld: BlasInt, x: *const $t, ix: BlasInt, be: scalar_type!($mode, $t), y: *mut $t, iy: BlasInt,
         ) {
+            if bad_gemv(const { routine(stringify!($cblas)) }, order, trans, m, n, ld, ix, iy) { return }
             let (Some((rs, cs)), Some((transpose, conjugate))) = (matrix::<$t>(order, m, n, ld), operation(trans)) else { return };
-            if ix == 0 || iy == 0 { return }
             let (m, n, rs, cs) = if transpose { (n, m, cs, rs) } else { (m, n, rs, cs) };
             let (alpha, beta) = (scalar!($mode, al), scalar!($mode, be));
             // SAFETY: the stored matrix extent was checked; only logical elements are addressed.
@@ -57,9 +64,9 @@ macro_rules! gemv {
         ) {
             if ![m, n, ld, ix, iy].into_iter().all(readable) { return }
             // SAFETY: Fortran caller provides the flag, dimension, and increment pointers.
-            let (m, n, ld, ix, iy, trans) = unsafe { (*m, *n, *ld, *ix, *iy, f_blas_tr(rd_ch(trans))) };
+            let (m, n, ld, ix, iy, trans) = unsafe { (*m, *n, *ld, *ix, *iy, f_blas_tr(rd_ch(trans)).unwrap_or(0)) };
+            if bad_gemv(const { routine(stringify!($fortran)) }, 102, trans, m, n, ld, ix, iy) { return }
             if m <= 0 || n <= 0 { return }
-            let Some(trans) = trans else { return };
             let (al, be) = (forward!($mode, al), forward!($mode, be));
             // SAFETY: operands are passed through to the validated column-major CBLAS entry point.
             unsafe { $cblas(102, trans, m, n, al, a, ld, x, ix, be, y, iy) }

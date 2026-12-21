@@ -1,5 +1,16 @@
 use super::*;
 
+fn bad_mv(name: Routine, order: c_int, up: c_int, n: BlasInt, shape: Shape,
+    ix: BlasInt, iy: BlasInt) -> bool {
+    let (bad_k, ld_arg, bad_ld, ix_arg, iy_arg) = match shape {
+        Shape::Dense(ld) => (false, 5, ld < n.max(1), 7, 10),
+        Shape::Packed => (false, 0, false, 6, 9),
+        Shape::Banded(k, ld) => (k < 0, 6, ld <= k, 8, 11),
+    };
+    invalid(name, &[(0, layout(order).is_none()), (1, uplo(up).is_none()), (2, n < 0),
+        (3, bad_k), (ld_arg, bad_ld), (ix_arg, ix == 0), (iy_arg, iy == 0)])
+}
+
 /// Caller provides initialized cells in the selected triangle and live vector cells.
 unsafe fn apply<T: Copy + Default + PartialEq>(
     tri: Triangle, n: BlasInt, alpha: T, a: *const T, x: *const T, ix: BlasInt,
@@ -7,7 +18,7 @@ unsafe fn apply<T: Copy + Default + PartialEq>(
     conj: fn(T) -> T, read_diag: unsafe fn(*const T) -> T,
 ) {
     let zero = T::default();
-    if ix == 0 || iy == 0 || (alpha == zero && beta == one) { return }
+    if alpha == zero && beta == one { return }
     let Some(vy) = Vector::new(n, y, iy) else { return };
     let mut product = Vec::new();
     if alpha != zero {
@@ -45,7 +56,9 @@ macro_rules! mv {
         order: c_int, up: c_int, n: BlasInt, $($k: BlasInt,)? alpha: scalar_type!($mode, $ty),
         a: *const $ty, $($ld: BlasInt,)? x: *const $ty, ix: BlasInt, beta: scalar_type!($mode, $ty), y: *mut $ty, iy: BlasInt,
     ) {
-        let Some(tri) = Triangle::new::<$ty>(order, up, n, shape!($variant $(, $k)? $(, $ld)?)) else { return };
+        let shape = shape!($variant $(, $k)? $(, $ld)?);
+        if bad_mv(const { routine(stringify!($cblas)) }, order, up, n, shape, ix, iy) { return }
+        let Some(tri) = Triangle::new::<$ty>(order, up, n, shape) else { return };
         let (alpha, beta) = (scalar!($mode, alpha), scalar!($mode, beta));
         // SAFETY: the triangle validates storage extents; apply only accesses live caller-provided cells.
         unsafe { apply(tri, n, alpha, a, x, ix, beta, y, iy, $one, $add, $mul, $conj, $diag) };
@@ -58,10 +71,10 @@ macro_rules! mv {
         if ![n, ix, iy $(, $k)? $(, $ld)?].into_iter().all(readable) { return }
         // SAFETY: caller provides flag and dimensions; the CBLAS function checks extents.
         let (u, n, ix, iy $(, $k)? $(, $ld)?) = unsafe {
-            let Some(u) = f_flag(rd_ch(up), b'U', b'L', (121, 122)) else { return };
+            let u = f_flag(rd_ch(up), b'U', b'L', (121, 122)).unwrap_or(0);
             (u, *n, *ix, *iy $(, *$k)? $(, *$ld)?)
         };
-        if n <= 0 { return }
+        if bad_mv(const { routine(stringify!($fortran)) }, 102, u, n, shape!($variant $(, $k)? $(, $ld)?), ix, iy) || n <= 0 { return }
         let (alpha, beta) = (forward!($mode, alpha), forward!($mode, beta));
         // SAFETY: passes original live operands to the column-major entry point.
         unsafe { $cblas(102, u, n, $($k,)? alpha, a, $($ld,)? x, ix, beta, y, iy) };

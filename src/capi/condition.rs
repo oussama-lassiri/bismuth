@@ -16,7 +16,7 @@ macro_rules! condition_abi {
         pub unsafe extern "C" fn $name(opt: *const c_char, n: *const BlasInt, a: *const $t, lda: *const BlasInt,
             anorm: *const $r, rcond: *mut $r, _work: *mut $t, _aux: *mut $w, info: *mut BlasInt) {
             // SAFETY: Fortran supplies readable input scalars and live factor cells, and writable RCOND/INFO outputs.
-            unsafe { lapack_info(info, || {
+            unsafe { lapack_info(const { routine(stringify!($name)) }, info, || {
                 let kind = $flag(rd_ch(opt)).ok_or(-1)?;
                 let n = argument(n, 0, 2)?;
                 let lda = argument(lda, (n as BlasInt).max(1), 4)?;

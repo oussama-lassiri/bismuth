@@ -11,6 +11,8 @@ macro_rules! her2k { ($cblas:ident, $fortran:ident, $real:ty, $gemm:ident) => {
         a: *const [$real; 2], lda: BlasInt, b: *const [$real; 2], ldb: BlasInt, be: $real, c: *mut [$real; 2], ldc: BlasInt,
     ) {
         ffi(|| {
+            if bad_rankk(const { routine(stringify!($cblas)) }, order, up, tr, matches!(tr, 111 | 113),
+                n, k, lda, Some(ldb), ldc) { return }
             let (Some(lay), Some(up), Some(ta)) = (layout(order), uplo(up), ctrans(tr)) else { return };
             if ta == CTranspose::Trans || n <= 0 || k < 0 { return }
             let no_trans = ta == CTranspose::NoTrans;
@@ -39,10 +41,11 @@ macro_rules! her2k { ($cblas:ident, $fortran:ident, $real:ty, $gemm:ident) => {
         if [n, k, lda, ldb, ldc].iter().any(|p| p.is_null() || !p.is_aligned()) { return }
         // SAFETY: ABI caller supplies the non-null scalar arguments; CBLAS validates live matrix storage.
         unsafe {
-            let (Some(u), Some(t)) = (f_flag(rd_ch(up), b'U', b'L', (121, 122)), f_flag(rd_ch(tr), b'N', b'C', (111, 113))) else { return };
+            let u = f_flag(rd_ch(up), b'U', b'L', (121, 122)).unwrap_or(0);
+            let t = f_flag(rd_ch(tr), b'N', b'C', (111, 113)).unwrap_or(0);
             let (n, k, lda, ldb, ldc) = (*n, *k, *lda, *ldb, *ldc);
-            let minor = if t == 111 { n } else { k };
-            if n <= 0 || k < 0 || lda < minor.max(1) || ldb < minor.max(1) || ldc < n { return }
+            if bad_rankk(const { routine(stringify!($fortran)) }, 102, u, t, matches!(t, 111 | 113),
+                n, k, lda, Some(ldb), ldc) || n == 0 { return }
             $cblas(102, u, t, n, k, al, a, lda, b, ldb, value!(ptr, be), c, ldc);
         }
     }

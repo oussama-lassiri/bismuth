@@ -8,7 +8,7 @@ macro_rules! real_geev {
             lda: *const BlasInt, wr: *mut $t, wi: *mut $t, vl: *mut $t, ldvl: *const BlasInt, vr: *mut $t,
             ldvr: *const BlasInt, work: *mut $t, lwork: *const BlasInt, info: *mut BlasInt) {
             // SAFETY: Fortran supplies initialized live A and writable WR/WI, plus the requested vector outputs.
-            unsafe { lapack_info(info, || {
+            unsafe { lapack_info(const { routine(stringify!($name)) }, info, || {
                 let left = super::super::eigen::job(rd_ch(jl)).ok_or(-1)?;
                 let right = super::super::eigen::job(rd_ch(jr)).ok_or(-2)?;
                 let n = argument(n, 0, 3)?;

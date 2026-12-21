@@ -54,7 +54,7 @@ pub(crate) fn trsm_width_f64(layout: Layout, side: Side, uplo: Uplo, transa: Tra
         (Some(leaf8_f64), crate::avx2_fma().then_some((8, crate::ukr::bismuth_ukr_f64_8x4_direct::<false>, crate::ukr::bismuth_ukr_f64_8x6_direct, leaf8_f64)));
     #[cfg(not(target_arch = "x86_64"))]
     let (leaf, direct) = (None, None);
-    S64.with(|s| trsm(crate::gemm_f64, &mut s.borrow_mut(), (layout, side, uplo, transa, diag), m, n, alpha, 1.0, leaf, direct, a, lda, b, ldb, width))
+    crate::pool::with_scratch(&S64, |s| trsm(crate::gemm_f64, s, (layout, side, uplo, transa, diag), m, n, alpha, 1.0, leaf, direct, a, lda, b, ldb, width))
 }
 
 /// Single-precision TRSM. Same contract as [`trsm_f64`].
@@ -72,7 +72,7 @@ pub(crate) fn trsm_width_f32(layout: Layout, side: Side, uplo: Uplo, transa: Tra
         (Some(leaf16_f32), crate::avx2_fma().then_some((16, crate::ukr::bismuth_ukr_f32_16x4_direct::<false>, crate::ukr::bismuth_ukr_f32_16x6_direct, leaf8_f32)));
     #[cfg(not(target_arch = "x86_64"))]
     let (leaf, direct) = (None, None);
-    S32.with(|s| trsm(crate::gemm_f32, &mut s.borrow_mut(), (layout, side, uplo, transa, diag), m, n, alpha, 1.0, leaf, direct, a, lda, b, ldb, width))
+    crate::pool::with_scratch(&S32, |s| trsm(crate::gemm_f32, s, (layout, side, uplo, transa, diag), m, n, alpha, 1.0, leaf, direct, a, lda, b, ldb, width))
 }
 
 /// LU also uses this width to interleave swaps and copies with each independent solve.
@@ -92,6 +92,7 @@ fn trsm<T>(g: Gemm<T>, s: &mut Vec<T>, (layout, side, uplo, transa, diag): (Layo
 where T: Copy + PartialEq + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output = T> + Send + Sync {
     let row = layout == Layout::RowMajor;
     let (m, n, left) = if row { (n, m, side == Side::Right) } else { (m, n, side == Side::Left) };
+    #[expect(clippy::eq_op, reason = "Subtracting the typed one gives positive zero.")]
     let (tr, lower, zero) = (transa == Trans, (uplo == Uplo::Lower) != row, one - one);
     let (d, o) = if left { (m, n) } else { (n, m) };
     for (name, ld, minor) in [("A", lda, d), ("B", ldb, m)] {
@@ -129,6 +130,7 @@ where T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output
 fn solve_strip<T>(g: Gemm<T>, s: &mut Vec<T>, p: (bool, bool, bool, Transpose, bool, T, Option<Leaf<T>>, &Option<Direct<T>>), d: usize, o: usize,
           a: &[T], lda: usize, b: &mut [T], ldb: usize, width: usize)
 where T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output = T> + Send + Sync {
+    #[expect(clippy::eq_op, reason = "Subtracting the typed one gives positive zero.")]
     let ((left, lo, lower, ta, unit, one, leaf, direct), zero) = (p, p.5 - p.5);
     let t = if !left && (64..=1024).contains(&d) && o >= 128 { crate::pool::threads() } else { 1 }; // 1 inside a job
     if t > 1 { // rows of B are independent: each participant solves h-row strips on private contiguous scratch
@@ -529,14 +531,14 @@ unsafe fn bismuth_ukr_f64_8x4_sub<const FWD: bool, const UNIT: bool>(c: &[[f64; 
 #[allow(clippy::too_many_arguments)]
 pub fn syrk_f64(layout: Layout, uplo: Uplo, trans: Transpose, n: usize, k: usize, alpha: f64, a: &[f64], lda: usize,
                 beta: f64, c: &mut [f64], ldc: usize) {
-    S64.with(|s| syrk(crate::gemm_f64, crate::blis::syrk_f64, &mut s.borrow_mut(), (layout, uplo, trans), n, k, [alpha, beta, 1.0], a, lda, c, ldc))
+    crate::pool::with_scratch(&S64, |s| syrk(crate::gemm_f64, crate::blis::syrk_f64, s, (layout, uplo, trans), n, k, [alpha, beta, 1.0], a, lda, c, ldc))
 }
 
 /// Single-precision SYRK. Same contract as [`syrk_f64`].
 #[allow(clippy::too_many_arguments)]
 pub fn syrk_f32(layout: Layout, uplo: Uplo, trans: Transpose, n: usize, k: usize, alpha: f32, a: &[f32], lda: usize,
                 beta: f32, c: &mut [f32], ldc: usize) {
-    S32.with(|s| syrk(crate::gemm_f32, crate::blis::syrk_f32, &mut s.borrow_mut(), (layout, uplo, trans), n, k, [alpha, beta, 1.0], a, lda, c, ldc))
+    crate::pool::with_scratch(&S32, |s| syrk(crate::gemm_f32, crate::blis::syrk_f32, s, (layout, uplo, trans), n, k, [alpha, beta, 1.0], a, lda, c, ldc))
 }
 
 /// Checks like gemm, maps row-major to column-major (flip uplo and trans), handles alpha == 0 / k == 0, recurses.
@@ -547,6 +549,7 @@ fn syrk<T>(g: Gemm<T>, packed: fn(bool, bool, usize, usize, T, &[T], usize, T, &
 where T: Copy + PartialEq + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Send + Sync {
     crate::check(layout, trans, if trans == Trans { NoTrans } else { Trans }, n, n, k, a.len(), lda, a.len(), lda, c.len(), ldc);
     let row = layout == Layout::RowMajor;
+    #[expect(clippy::eq_op, reason = "Subtracting the typed one gives positive zero.")]
     let (lower, tr, zero) = ((uplo == Uplo::Lower) != row, (trans == Trans) != row, one - one);
     if n == 0 || alpha == zero || k == 0 { // C = beta * C on the triangle, A unread
         if beta == one { return }
@@ -581,6 +584,7 @@ fn tri(lower: bool, n: usize, j: usize) -> std::ops::Range<usize> { if lower { j
 fn syrk_rec<T>(g: Gemm<T>, s: &mut Vec<T>, p: (bool, bool, T, T, T), n: usize, k: usize, a: &[T], lda: usize,
                c: &mut [T], ldc: usize)
 where T: Copy + PartialEq + Add<Output = T> + Sub<Output = T> + Mul<Output = T> {
+    #[expect(clippy::eq_op, reason = "Subtracting the typed one gives positive zero.")]
     let ((lower, tr, alpha, beta, _), zero) = (p, p.4 - p.4);
     let (ta, tb) = if tr { (Trans, NoTrans) } else { (NoTrans, Trans) };
     if n <= 64 {

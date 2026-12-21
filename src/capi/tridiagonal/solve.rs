@@ -14,7 +14,7 @@ macro_rules! gttrs {
             du2: *const $t, ipiv: *const BlasInt, b: *mut $t, ldb: *const BlasInt, info: *mut BlasInt,
         ) {
             // SAFETY: ABI caller provides scalar pointers; slices are limited to validated live elements below.
-            unsafe { status(info, || {
+            unsafe { status(const { routine(stringify!($abi)) }, info, || {
                 let t = f_tr(rd_ch(trans)).and_then(ctrans).ok_or(-1)?;
                 if !provided(n) || *n < 0 { return Err(-2) }
                 if !provided(nrhs) || *nrhs < 0 { return Err(-3) }
@@ -44,7 +44,7 @@ macro_rules! gtsv {
             b: *mut $t, ldb: *const BlasInt, info: *mut BlasInt,
         ) {
             // SAFETY: ABI caller provides scalar pointers; mutable operand overlap is rejected before slicing.
-            unsafe { status(info, || {
+            unsafe { status(const { routine(stringify!($abi)) }, info, || {
                 if !provided(n) || *n < 0 { return Err(-1) }
                 if !provided(nrhs) || *nrhs < 0 { return Err(-2) }
                 if !provided(ldb) { return Err(-7) }

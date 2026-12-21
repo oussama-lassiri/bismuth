@@ -82,7 +82,12 @@ fn pack<T: Copy + From<i8> + 'static, const W: usize>(dst: &mut Vec<T>, src: &[T
 }
 /// Packs x(r, p) = src[r*rs + p*cs] (r < rows, p < kc) into the whole w-lane panels of dst, (r, p) at
 /// [(r/w)*w*kc + w*p + r%w], pads 0.0.
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(
+    target_arch = "x86_64",
+    target_arch = "aarch64",
+    all(target_arch = "powerpc64", target_endian = "little", target_os = "linux"),
+    all(target_arch = "riscv64", target_os = "linux"),
+))]
 fn pack_into<T: Copy + From<i8>>(dst: &mut [T], src: &[T], rows: usize, kc: usize, rs: usize, cs: usize, w: usize) {
     // Full panels, lanes contiguous: sweep each source column once, scattering w-wide runs into the panels (one stream).
     let full = if rs == 1 { (rows / w).min(dst.len() / (w * kc)) } else { 0 };
@@ -187,10 +192,25 @@ fn portable<T>(ta: bool, tb: bool, m: usize, n: usize, k: usize, alpha: T, a: &[
         }
     }
 }
-/// The backend, chosen on first use: AVX2+FMA on x86_64 when detected, else scalar reference (multi-ISA safe).
+#[cfg(any(
+    target_arch = "x86_64",
+    target_arch = "aarch64",
+    all(target_arch = "powerpc64", target_endian = "little", target_os = "linux"),
+    all(target_arch = "riscv64", target_os = "linux"),
+))]
+mod wide;
+
+/// Select a supported GEMM backend once per process; RVV also checks each calling thread.
 fn ops() -> &'static ArchOps {
     static OPS: OnceLock<&'static ArchOps> = OnceLock::new();
     OPS.get_or_init(|| {
+        #[cfg(any(
+            target_arch = "x86_64",
+            target_arch = "aarch64",
+            all(target_arch = "powerpc64", target_endian = "little", target_os = "linux"),
+            all(target_arch = "riscv64", target_os = "linux"),
+        ))]
+        if wide::available() { return &wide::OPS }
         #[cfg(target_arch = "x86_64")]
         if crate::avx2_fma() { return &AVX2_FMA }
         &REFERENCE
@@ -622,7 +642,11 @@ fn drive<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T
     static CONFLICTS: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
     let conflicts = &CONFLICTS[usize::from(size_of::<T>() == 8)];
     let probe = (contended || ACTIVE.load(Relaxed) > 1) && work < 1 << 25 && tri.is_none();
-    let guard = if threads <= 1 { None } else if work < 1 << 26 && tri.is_none() {
+    let dispatch = crate::pool::Dispatch::current();
+    // A foreign scheduler may re-enter Bismuth while jobs are pending.
+    // Its packing panels cannot be borrowed under the native cache lock.
+    let custom = threads > 1 && dispatch.custom();
+    let mut guard = if threads <= 1 || custom { None } else if work < 1 << 26 && tri.is_none() {
         match shb.try_lock() {
             Ok(g) => Some(g), Err(TryLockError::Poisoned(e)) => Some(e.into_inner()),
             Err(TryLockError::WouldBlock) => { conflicts.fetch_add(1, Relaxed); None }
@@ -632,7 +656,7 @@ fn drive<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T
     // normal K partition and pack only A. All tiles are full for these dimensions.
     // Four-wide endings fuse beta*C rather than alpha*sum. Use them only
     // when both multiplications are exact, including on later K blocks.
-    if guard.is_none() && cut.is_none() && !ta && !tb && m % MR == 0 && (n % NR == 0 || (n % 4 == 0 && units))
+    if guard.is_none() && !custom && cut.is_none() && !ta && !tb && m % MR == 0 && (n % NR == 0 || (n % 4 == 0 && units))
         && m <= 2 * MC && k > 128 {
         // The shared panels are busy. Limit fresh per-caller scratch to one A panel.
         // Keep at most half the P-core L2 occupied by A. If the panel fits,
@@ -678,7 +702,7 @@ fn drive<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T
     let right = if n % NR == 0 { 0 } else { m.div_ceil(MR) };
     let bottom = if m % MR == 0 { 0 } else { n / NR };
     let fringe = right + bottom + if tri.is_some() { 2 * (n / NR) } else { 0 };
-    if let Some(mut v) = guard.filter(|_| fringe <= (8 << 20) / size_of::<Mutex<[T;96]>>()) {
+    if (guard.is_some() || custom) && fringe <= (8 << 20) / size_of::<Mutex<[T;96]>>() {
         let seen = if probe { conflicts.load(Relaxed) } else { 0 };
         // Per k block: pack A (m x kc, MR-row panels) and B (kc x n, NR-column panels) once, shared by all participants,
         // then compute mt x nt tiles of C (48x48 on large matrices; halved to MR/NR multiples to feed all workers on smaller shapes).
@@ -687,7 +711,8 @@ fn drive<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T
         while nt > NR && m.div_ceil(mt) * n.div_ceil(nt) < 3 * threads { nt = (nt / 2).max(NR) / NR * NR; }
         assert!(mt % MR == 0 && nt % NR == 0, "tiles hold whole micro-tiles except at the m/n edges");
         let (mp, np, al) = (m.div_ceil(MR), n.div_ceil(NR), 64 / size_of::<T>());
-        let (va, vb) = &mut *v;
+        let mut local = (Vec::new(), Vec::new());
+        let (va, vb) = guard.as_deref_mut().unwrap_or(&mut local);
         // Two buffer sets per Vec (set 1 starts sa / sb after set 0, both 64-byte aligned): block r is packed into set r % 2.
         let (sa, sb, blocks) = ((mp * MR * kb).next_multiple_of(al), (np * NR * kb).next_multiple_of(al), k.div_ceil(kb));
         numa_grow(va, 2 * sa + al);
@@ -819,7 +844,7 @@ fn drive<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T
             };
             let start = AtomicUsize::new(0);
             let workers = if probe && (s == 0 || conflicts.load(Relaxed) != seen) { 1 } else { threads };
-            run(workers, || {
+            dispatch.run(workers, &|| {
                 let i = start.fetch_add(1, Relaxed) % count;
                 for band in bands[i..].iter().chain(&bands[..i]) { drain(band); }
             });
@@ -827,6 +852,7 @@ fn drive<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T
         transfer(c, &mut tiles, false);
         return;
     }
+    drop(guard);
     if let (Some(lower), Some(_)) = (tri,cut) {
         serial::<T, MR, NR, true, true>(ukr, buf, m, n, k, kb, mb, (rsa, csa, rsb, csb), alpha, a, b, beta, c, ldc, lower);
     } else if let Some(Cut::Lower(left)) = cut {

@@ -11,7 +11,7 @@ macro_rules! geev_abi {
             work: *mut $t, lwork: *const BlasInt, _rwork: *mut $r, info: *mut BlasInt) {
             // SAFETY: Fortran supplies initialized live A and writable W, plus the requested vector outputs.
             // Query validates scalar dimensions without accessing any operand other than WORK.
-            unsafe { lapack_info(info, || {
+            unsafe { lapack_info(const { routine(stringify!($name)) }, info, || {
                 let left = super::eigen::job(rd_ch(jl)).ok_or(-1)?;
                 let right = super::eigen::job(rd_ch(jr)).ok_or(-2)?;
                 let n = argument(n, 0, 3)?;

@@ -1,13 +1,21 @@
 use super::*;
 
+fn bad_ger(name: Routine, order: c_int, m: BlasInt, n: BlasInt, ix: BlasInt,
+    iy: BlasInt, ld: BlasInt) -> bool {
+    let (m, n) = row_major_pair(order, m, n);
+    let (ix, iy) = row_major_pair(order, ix, iy);
+    invalid(name, &[(0, layout(order).is_none()), (1, m < 0), (2, n < 0),
+        (5, ix == 0), (7, iy == 0), (9, ld < m.max(1))])
+}
+
 macro_rules! ger {
     ($t:ty, $mode:ident, $cblas:ident, $fortran:ident, $zero:expr, $add:expr, $mul:expr, $y:expr) => {
         #[no_mangle] pub unsafe extern "C" fn $cblas(
             order: c_int, m: BlasInt, n: BlasInt, al: scalar_type!($mode, $t), x: *const $t, ix: BlasInt,
             y: *const $t, iy: BlasInt, a: *mut $t, ld: BlasInt,
         ) {
+            if bad_ger(const { routine(stringify!($cblas)) }, order, m, n, ix, iy, ld) { return }
             let Some((rs, cs)) = matrix::<$t>(order, m, n, ld) else { return };
-            if ix == 0 || iy == 0 { return }
             let alpha = scalar!($mode, al);
             if alpha == $zero || !readable(a) { return }
             let (Some(vx), Some(vy)) = (Vector::new(m, x, ix), Vector::new(n, y, iy)) else { return };
@@ -34,6 +42,7 @@ macro_rules! ger {
             if ![m, n, ld, ix, iy].into_iter().all(readable) { return }
             // SAFETY: Fortran caller provides the dimension and increment pointers.
             let (m, n, ld, ix, iy) = unsafe { (*m, *n, *ld, *ix, *iy) };
+            if bad_ger(const { routine(stringify!($fortran)) }, 102, m, n, ix, iy, ld) { return }
             if m <= 0 || n <= 0 { return }
             let al = forward!($mode, al);
             // SAFETY: operands are passed through to the validated column-major CBLAS entry point.

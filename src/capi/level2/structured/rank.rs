@@ -28,7 +28,9 @@ unsafe fn apply<T: Copy + Default + PartialEq>(
                 let yj = conj(y.add(vy.at(j)).read());
                 add(mul(xi, scale(alpha, yj)), mul(yi, scale(adjoint, xj)))
             } else {
-                scale(alpha, mul(xi, xj))
+                // Scale before forming the product so x_i*x_j does not underflow
+                // or overflow on its own when the scaled result is representable.
+                mul(xi, scale(alpha, xj))
             };
             let dst = a.add(ij);
             if i == j {

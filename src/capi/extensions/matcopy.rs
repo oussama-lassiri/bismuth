@@ -1,4 +1,15 @@
 use super::*;
+use crate::capi::diagnostic::invalid;
+
+fn bad_matcopy(name: Routine, order: c_int, trans: c_int, m: BlasInt, n: BlasInt,
+    lda: BlasInt, ldb: BlasInt, out_of_place: bool) -> bool {
+    let (a, b) = if order == 101 { (n, m) } else { (m, n) };
+    let target = if matches!(trans, 112 | 113) { b } else { a };
+    // The complex IMATCOPY implementations retain OMATCOPY's LDB index.
+    let ldb_arg = if out_of_place || matches!(name.0[0], b'C' | b'Z') { 9 } else { 8 };
+    invalid(name, &[(1, layout(order).is_none()), (2, transpose_flags(trans).is_none()),
+        (3, m < 0), (4, n < 0), (7, lda < a.max(1)), (ldb_arg, ldb < target.max(1))])
+}
 
 unsafe fn matcopy<T: Copy + Default + PartialEq>(
     layout: Layout, t: bool, conjugate: bool, m: usize, n: usize, alpha: T, a: *const T, lda: BlasInt,
@@ -33,6 +44,7 @@ macro_rules! matcopy_abi {
         pub unsafe extern "C" fn $out(order: c_int, trans: c_int, m: BlasInt, n: BlasInt, alpha: $scalar,
                                       a: *const $t, lda: BlasInt, b: *mut $t, ldb: BlasInt) {
             ffi(|| {
+                if bad_matcopy(const { routine(stringify!($out)) }, order, trans, m, n, lda, ldb, true) { return }
                 let (Some(layout), Some((t, c)), Some((m, n))) =
                     (layout(order), transpose_flags(trans), shape(m, n)) else { return };
                 if m == 0 || n == 0 { return }
@@ -44,6 +56,7 @@ macro_rules! matcopy_abi {
         #[no_mangle]
         pub unsafe extern "C" fn $in(order: c_int, trans: c_int, m: BlasInt, n: BlasInt, alpha: $scalar,
                                      a: *mut $t, lda: BlasInt, ldb: BlasInt) {
+            if bad_matcopy(const { routine(stringify!($in)) }, order, trans, m, n, lda, ldb, false) { return }
             // SAFETY: IMATCOPY uses the same backing allocation for the two validated shapes.
             unsafe { $out(order, trans, m, n, alpha, a, lda, a, ldb) };
         }
@@ -54,8 +67,10 @@ macro_rules! matcopy_abi {
             if [m, n, lda, ldb].iter().any(|p| p.is_null() || !p.is_aligned()) { return }
             // SAFETY: Fortran supplies readable non-null ABI scalars and live matrix cells.
             ffi(|| unsafe {
-                let Some(layout) = f_flag(rd_ch(order), b'R', b'C', (101, 102)).and_then(layout) else { return };
-                let (Some((t, c)), Some((m, n))) = (ext_trans(rd_ch(trans)).and_then(transpose_flags), shape(*m, *n)) else { return };
+                let order = f_flag(rd_ch(order), b'R', b'C', (101, 102)).unwrap_or(0);
+                let trans = ext_trans(rd_ch(trans)).unwrap_or(0);
+                if bad_matcopy(const { routine(stringify!($fout)) }, order, trans, *m, *n, *lda, *ldb, true) { return }
+                let (Some(layout), Some((t, c)), Some((m, n))) = (layout(order), transpose_flags(trans), shape(*m, *n)) else { return };
                 if m == 0 || n == 0 { return }
                 matcopy(layout, t, c, m, n, read_c(alpha), a, *lda, b, *ldb, $ops);
             });
@@ -64,8 +79,14 @@ macro_rules! matcopy_abi {
         #[no_mangle]
         pub unsafe extern "C" fn $fin(order: *const c_char, trans: *const c_char, m: *const BlasInt, n: *const BlasInt,
                                       alpha: *const $t, a: *mut $t, lda: *const BlasInt, ldb: *const BlasInt) {
-            // SAFETY: IMATCOPY uses the same backing allocation for the two validated shapes.
-            unsafe { $fout(order, trans, m, n, alpha, a, lda, a, ldb) };
+            if [m, n, lda, ldb].iter().any(|p| p.is_null() || !p.is_aligned()) { return }
+            // SAFETY: Fortran provides the flags and dimensions by reference, and one live backing allocation.
+            unsafe {
+                let ord = f_flag(rd_ch(order), b'R', b'C', (101, 102)).unwrap_or(0);
+                let op = ext_trans(rd_ch(trans)).unwrap_or(0);
+                if bad_matcopy(const { routine(stringify!($fin)) }, ord, op, *m, *n, *lda, *ldb, false) { return }
+                $fout(order, trans, m, n, alpha, a, lda, a, ldb);
+            }
         }
     };
 }

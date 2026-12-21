@@ -14,6 +14,13 @@ pub(super) struct Shape {
 }
 
 impl Shape {
+    fn invalid(self, name: Routine) -> bool {
+        let [ta, tb] = self.trans;
+        let [m, n, k] = self.size;
+        let [lda, ldb, ldc] = self.ld;
+        bad_gemm(name, self.order, ta, tb, m, n, k, lda, ldb, ldc)
+    }
+
     fn storage<T>(self) -> Option<[(usize, usize, usize); 3]> {
         let lay = layout(self.order)?;
         let [m, n, k] = self.size;

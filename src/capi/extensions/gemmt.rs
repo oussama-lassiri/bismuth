@@ -1,6 +1,18 @@
 use super::*;
+use crate::capi::diagnostic::{invalid, routine_with_space};
 
 type Gemm<T> = fn(usize, usize, T, &[T], &[T], &mut [T]);
+
+fn bad_gemmt(name: Routine, order: c_int, up: c_int, ta: c_int, tb: c_int, n: BlasInt, k: BlasInt,
+    lda: BlasInt, ldb: BlasInt, ldc: BlasInt) -> bool {
+    let a_trans = matches!(ta, 112 | 113);
+    let b_trans = matches!(tb, 112 | 113);
+    let ar = if a_trans == (order == 101) { n } else { k };
+    let br = if b_trans == (order == 101) { k } else { n };
+    invalid(name, &[(0, layout(order).is_none()), (1, uplo(up).is_none()),
+        (2, transpose_flags(ta).is_none()), (3, transpose_flags(tb).is_none()), (4, n < 0), (5, k < 0),
+        (8, lda < ar.max(1)), (10, ldb < br.max(1)), (13, ldc < n.max(1))])
+}
 
 unsafe fn gemmt<T: Copy + Default + PartialEq>(
     layout: Layout, uplo: Uplo, ta: (bool, bool), tb: (bool, bool), n: usize, k: usize, alpha: T,
@@ -46,6 +58,7 @@ macro_rules! gemmt_abi {
         pub unsafe extern "C" fn $cblas(order: c_int, up: c_int, ta: c_int, tb: c_int, n: BlasInt, k: BlasInt,
             alpha: $scalar, a: *const $t, lda: BlasInt, b: *const $t, ldb: BlasInt, beta: $scalar, c: *mut $t, ldc: BlasInt) {
             ffi(|| {
+                if bad_gemmt(const { routine_with_space(stringify!($cblas)) }, order, up, ta, tb, n, k, lda, ldb, ldc) { return }
                 let (Some(layout), Some(up), Some(ta), Some(tb), Some((n, k))) =
                     (layout(order), uplo(up), transpose_flags(ta), transpose_flags(tb), shape(n, k)) else { return };
                 if n == 0 { return }
@@ -61,6 +74,7 @@ macro_rules! gemmt_abi {
         #[no_mangle]
         pub unsafe extern "C" fn $cblas_alias(order: c_int, up: c_int, ta: c_int, tb: c_int, n: BlasInt, k: BlasInt,
             alpha: $scalar, a: *const $t, lda: BlasInt, b: *const $t, ldb: BlasInt, beta: $scalar, c: *mut $t, ldc: BlasInt) {
+            if bad_gemmt(const { routine(stringify!($cblas_alias)) }, order, up, ta, tb, n, k, lda, ldb, ldc) { return }
             // SAFETY: legacy GEMMTR has the identical ABI and extent requirements.
             unsafe { $cblas(order, up, ta, tb, n, k, alpha, a, lda, b, ldb, beta, c, ldc); }
         }
@@ -72,8 +86,10 @@ macro_rules! gemmt_abi {
             if [n, k, lda, ldb, ldc].iter().any(|p| p.is_null() || !p.is_aligned()) { return }
             // SAFETY: Fortran supplies readable non-null scalars and live matrices.
             ffi(|| unsafe {
-                let (Some(up), Some(ta), Some(tb), Some((n, k))) = (f_up(rd_ch(up)),
-                    ext_trans(rd_ch(ta)).and_then(transpose_flags), ext_trans(rd_ch(tb)).and_then(transpose_flags), shape(*n, *k))
+                let up = f_flag(rd_ch(up), b'U', b'L', (121, 122)).unwrap_or(0);
+                let (ta, tb) = (ext_trans(rd_ch(ta)).unwrap_or(0), ext_trans(rd_ch(tb)).unwrap_or(0));
+                if bad_gemmt(const { routine_with_space(stringify!($fortran)) }, 102, up, ta, tb, *n, *k, *lda, *ldb, *ldc) { return }
+                let (Some(up), Some(ta), Some(tb), Some((n, k))) = (uplo(up), transpose_flags(ta), transpose_flags(tb), shape(*n, *k))
                     else { return };
                 if n == 0 { return }
                 let alpha = if k == 0 { $zero } else { read_c(alpha) };
@@ -86,8 +102,14 @@ macro_rules! gemmt_abi {
         pub unsafe extern "C" fn $fortran_alias(up: *const c_char, ta: *const c_char, tb: *const c_char, n: *const BlasInt,
             k: *const BlasInt, alpha: *const $t, a: *const $t, lda: *const BlasInt, b: *const $t, ldb: *const BlasInt,
             beta: *const $t, c: *mut $t, ldc: *const BlasInt) {
-            // SAFETY: legacy GEMMTR has the identical ABI and extent requirements.
-            unsafe { $fortran(up, ta, tb, n, k, alpha, a, lda, b, ldb, beta, c, ldc); }
+            if [n, k, lda, ldb, ldc].iter().any(|p| p.is_null() || !p.is_aligned()) { return }
+            // SAFETY: the scalar pointers are checked and GEMMTR has the same extent requirements.
+            unsafe {
+                let u = f_flag(rd_ch(up), b'U', b'L', (121, 122)).unwrap_or(0);
+                let (t, r) = (ext_trans(rd_ch(ta)).unwrap_or(0), ext_trans(rd_ch(tb)).unwrap_or(0));
+                if bad_gemmt(const { routine(stringify!($fortran_alias)) }, 102, u, t, r, *n, *k, *lda, *ldb, *ldc) { return }
+                $fortran(up, ta, tb, n, k, alpha, a, lda, b, ldb, beta, c, ldc);
+            }
         }
     };
 }

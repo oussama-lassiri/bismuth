@@ -85,6 +85,17 @@ def check(prefix, dtype, real, abi, row):
         np.testing.assert_allclose(*out, atol=tol, rtol=tol, err_msg=f"{prefix}{name}: {abi=} {row=} {upper=} {use_alpha=} {use_beta=} {k=}")
 
 
+def rank_one_extremes():
+    for symbol, dtype in (("cblas_dsyr", np.float64), ("cblas_zher", np.complex128)):
+        func = getattr(bismuth, symbol)
+        func.restype = None
+        for value, alpha in ((1e-300, 1e300), (1e300, 1e-300)):
+            x = np.array([value, value], dtype=dtype)
+            a = np.zeros(4, dtype=dtype)
+            func(102, 121, 2, ct.c_double(alpha), ptr(x), 1, ptr(a), 2)
+            np.testing.assert_allclose(a, [value, 0, value, value], rtol=2e-15, atol=0)
+
+
 if __name__ == "__main__":
     bismuth = load(sys.argv[1])
     reference = load(sys.argv[2] if len(sys.argv) > 2 else
@@ -94,4 +105,5 @@ if __name__ == "__main__":
                                     (ct.c_float, ct.c_double, ct.c_float, ct.c_double)):
         for abi, row in ((False, False), (True, False), (True, True)):
             check(prefix, np.dtype(dtype), real, abi, row)
+    rank_one_extremes()
     print("Structured level-2 CBLAS and Fortran symbols match OpenBLAS")

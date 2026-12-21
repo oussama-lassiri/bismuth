@@ -12,6 +12,8 @@ use std::ops::{Range, Sub};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering::Relaxed};
 use std::sync::Mutex;
+use diagnostic::{routine, Routine};
+use diagnostic::level3::{bad_gemm, bad_rankk, bad_triangular_mm};
 fn layout(o: c_int) -> Option<Layout> { match o { 101 => Some(Layout::RowMajor), 102 => Some(Layout::ColMajor), _ => None } }
 fn trans(t: c_int) -> Option<Transpose> { match t { 111 | 114 => Some(Transpose::NoTrans), 112 | 113 => Some(Transpose::Trans), _ => None } }
 fn ctrans(t: c_int) -> Option<CTranspose> { match t { 111 => Some(CTranspose::NoTrans), 112 => Some(CTranspose::Trans), 113 => Some(CTranspose::ConjTrans), _ => None } }
@@ -50,6 +52,7 @@ macro_rules! cblas_gemm_impl {
             alpha: $alpha_arg, a: *const $ty, lda: BlasInt, b: *const $ty, ldb: BlasInt, beta: $beta_arg, c: *mut $ty, ldc: BlasInt,
         ) {
             ffi(|| {
+                if bad_gemm(const { routine(stringify!($name)) }, order, ta, tb, m, n, k, lda, ldb, ldc) { return }
                 if ta == 114 || tb == 114 {
                     let shape = gemm_extensions::Shape { order, trans: [ta, tb], size: [m, n, k], ld: [lda, ldb, ldc] };
                     let alpha = || ($get_a)(alpha);
@@ -65,6 +68,8 @@ macro_rules! cblas_gemm_impl {
                 let (br, bc) = if tb == $tr(111).unwrap() { (k, n) } else { (n, k) };
                 let ((ar, ac), (br, bc), (cr, cc)) = (storage(lay, ar, ac), storage(lay, br, bc), storage(lay, m, n));
                 if !valid_extent::<$ty>(ar, ac, lda) || !valid_extent::<$ty>(br, bc, ldb) || !valid_extent::<$ty>(cr, cc, ldc) { return }
+                use crate::pool::cancel;
+                let operation = cancel::begin();
                 let (al, be): ($ty, $ty) = (if k == 0 { $zero } else { ($get_a)(alpha) }, ($get_b)(beta));
                 if al == $zero {
                     if be == $one { return }
@@ -89,7 +94,17 @@ macro_rules! cblas_gemm_impl {
                 };
                 // SAFETY: A and B's live cells are initialized; C writes are isolated or disjoint.
                 let (sa, sb) = unsafe { (col_ref(a, ar, ac, lda), col_ref(b, br, bc, ldb)) };
-                $func(lay, ta, tb, m, n, k, al, &sa, ar, &sb, br, be, sc.slice(), cr);
+                let Some(operation) = operation else {
+                    return $func(lay, ta, tb, m, n, k, al, &sa, ar, &sb, br, be, sc.slice(), cr);
+                };
+                let (ta_swapped, tb_swapped) = (ta != $tr(111).unwrap(), tb != $tr(111).unwrap());
+                let sc = sc.slice();
+                operation.tiles([m, n, k], |[i, j], [mc, nc]| {
+                    let a = cancel::offset(lay, ta_swapped, i, 0, ar);
+                    let b = cancel::offset(lay, tb_swapped, 0, j, br);
+                    let c = cancel::offset(lay, false, i, j, cr);
+                    $func(lay, ta, tb, mc, nc, k, al, &sa[a..], ar, &sb[b..], br, be, &mut sc[c..], cr);
+                });
             });
         }
     };
@@ -130,6 +145,7 @@ macro_rules! cblas_trsm_impl {
             m: BlasInt, n: BlasInt, alpha: $ty, a: *const $ty, lda: BlasInt, b: *mut $ty, ldb: BlasInt,
         ) {
             ffi(|| {
+                if bad_triangular_mm(const { routine(stringify!($name)) }, order, sd, up, ta, dg, m, n, lda, ldb) { return }
                 let (Some(lay), Some(sd), Some(up), Some(ta), Some(dg)) = (layout(order), side(sd), uplo(up), trans(ta), diag(dg)) else { return };
                 if m <= 0 || n <= 0 || lda <= 0 || ldb <= 0 || b.is_null() { return }
                 let (m, n, lda, ldb) = (m as usize, n as usize, lda as usize, ldb as usize);
@@ -157,6 +173,7 @@ macro_rules! cblas_syrk_impl {
             alpha: $ty, a: *const $ty, lda: BlasInt, beta: $ty, c: *mut $ty, ldc: BlasInt,
         ) {
             ffi(|| {
+                if bad_rankk(const { routine(stringify!($name)) }, order, up, tr, trans(tr).is_some(), n, k, lda, None, ldc) { return }
                 let (Some(lay), Some(up), Some(tr)) = (layout(order), uplo(up), trans(tr)) else { return };
                 if n <= 0 || k < 0 || lda <= 0 || ldc <= 0 || c.is_null() { return }
                 let (n, k, lda, ldc) = (n as usize, k as usize, lda as usize, ldc as usize);
@@ -192,7 +209,14 @@ fn f_tr(c: u8) -> Option<c_int> { match c { b'N' => Some(111), b'T' => Some(112)
 fn f_blas_tr(c: u8) -> Option<c_int> { if c == b'R' { Some(114) } else { f_tr(c) } }
 fn f_up(c: u8) -> Option<Uplo> { match c { b'U' => Some(Uplo::Upper), b'L' => Some(Uplo::Lower), _ => None } }
 unsafe fn set_info(p: *mut BlasInt, v: BlasInt) { if !p.is_null() { unsafe { *p = v } } } // SAFETY: caller passes valid `info` out-ptr
-fn ffi_info(info: *mut BlasInt, f: impl FnOnce()) { if catch_unwind(AssertUnwindSafe(f)).is_err() { unsafe { set_info(info, -1) } } } // SAFETY: prevents stale `info` on unwind
+fn ffi_info(name: Routine, info: *mut BlasInt, f: impl FnOnce(*mut BlasInt)) {
+    let mut status = 0;
+    let ok = catch_unwind(AssertUnwindSafe(|| f(&mut status))).is_ok();
+    // SAFETY: ABI caller provides a writable info scalar or null. Use -1 on
+    // unwind without reporting an illegal argument (there may not be one).
+    unsafe { set_info(info, if ok { status } else { -1 }) };
+    if ok && status < 0 { diagnostic::report(name, -status); }
+}
 unsafe fn wr_piv(ipiv: *mut BlasInt, piv: &[usize]) {
     // SAFETY: caller passes writable `ipiv` for `piv.len()` BlasInts (raw write handles uninitialized Fortran storage).
     for (i, &p) in piv.iter().enumerate() { unsafe { ipiv.add(i).write((p + 1) as BlasInt) } }
@@ -367,10 +391,12 @@ unsafe fn rd_piv(p: *const BlasInt, n: usize) -> Option<Vec<usize>> {
 macro_rules! fortran_gemm { ($name:ident, $cblas:ident, $ty:ty, $d:tt) => {
     #[no_mangle] pub unsafe extern "C" fn $name(ta: *const c_char, tb: *const c_char, m: *const BlasInt, n: *const BlasInt, k: *const BlasInt,
         al: *const $ty, a: *const $ty, la: *const BlasInt, b: *const $ty, lb: *const BlasInt, be: *const $ty, c: *mut $ty, lc: *const BlasInt) {
-        if [m, n, k, la, lb, lc].iter().any(|p| p.is_null()) || al.is_null() || be.is_null() { return }
+        if [m, n, k, la, lb, lc].iter().any(|p| p.is_null()) { return }
         // SAFETY: null-checked Fortran scalar pointers; delegates to aliasing-safe CBLAS implementation.
         unsafe {
-            let (Some(ta), Some(tb)) = (f_blas_tr(rd_ch(ta)), f_blas_tr(rd_ch(tb))) else { return };
+            let (ta, tb) = (f_blas_tr(rd_ch(ta)).unwrap_or(0), f_blas_tr(rd_ch(tb)).unwrap_or(0));
+            if bad_gemm(const { routine(stringify!($name)) }, 102, ta, tb, *m, *n, *k, *la, *lb, *lc)
+                || *m == 0 || *n == 0 || al.is_null() || be.is_null() { return }
             fortran_gemm!(@c $d $cblas, ta, tb, *m, *n, *k, al, a, *la, b, *lb, be, c, *lc); }
     }
 }; (@c val $f:ident, $ta:expr, $tb:expr, $m:expr, $n:expr, $k:expr, $al:expr, $a:expr, $la:expr, $b:expr, $lb:expr, $be:expr, $c:expr, $lc:expr) => { $f(102,$ta,$tb,$m,$n,$k,*$al,$a,$la,$b,$lb,*$be,$c,$lc) };
@@ -388,11 +414,13 @@ macro_rules! fortran_trsm { ($name:ident, $cblas:ident, $ty:ty) => {
         // SAFETY: null-checked Fortran scalar pointers; flags and leading dimensions are validated before `alpha`
         // is read, and the aliasing-safe CBLAS implementation reads `a` only when `alpha != 0`.
         unsafe {
-            let (Some(s), Some(u), Some(t), Some(d)) = (f_flag(rd_ch(sd), b'L', b'R', (141, 142)), f_flag(rd_ch(up), b'U', b'L', (121, 122)),
-                f_blas_tr(rd_ch(ta)), f_flag(rd_ch(dg), b'N', b'U', (131, 132))) else { return };
+            let s = f_flag(rd_ch(sd), b'L', b'R', (141, 142)).unwrap_or(0);
+            let u = f_flag(rd_ch(up), b'U', b'L', (121, 122)).unwrap_or(0);
+            let t = f_blas_tr(rd_ch(ta)).unwrap_or(0);
+            let d = f_flag(rd_ch(dg), b'N', b'U', (131, 132)).unwrap_or(0);
             let (m, n, la, lb) = (*m, *n, *la, *lb);
-            let nrowa = if s == 141 { m } else { n };
-            if m < 0 || n < 0 || la < nrowa.max(1) || lb < m.max(1) || m == 0 || n == 0 || al.is_null() { return }
+            if bad_triangular_mm(const { routine(stringify!($name)) }, 102, s, u, t, d, m, n, la, lb)
+                || m == 0 || n == 0 || al.is_null() { return }
             $cblas(102, s, u, t, d, m, n, *al, a, la, b, lb);
         }
     }
@@ -405,10 +433,11 @@ macro_rules! fortran_syrk { ($name:ident, $cblas:ident, $ty:ty) => {
         // SAFETY: null-checked Fortran scalar pointers; flags and leading dimensions are validated before `alpha`
         // and `beta` are read, and the aliasing-safe CBLAS implementation reads `a` only when `k > 0` and `alpha != 0`.
         unsafe {
-            let (Some(u), Some(t)) = (f_flag(rd_ch(up), b'U', b'L', (121, 122)), f_tr(rd_ch(tr))) else { return };
+            let u = f_flag(rd_ch(up), b'U', b'L', (121, 122)).unwrap_or(0);
+            let t = f_tr(rd_ch(tr)).unwrap_or(0);
             let (n, k, la, lc) = (*n, *k, *la, *lc);
-            let nrowa = if t == 111 { n } else { k };
-            if n < 0 || k < 0 || la < nrowa.max(1) || lc < n.max(1) || n == 0 || al.is_null() || be.is_null() { return }
+            if bad_rankk(const { routine(stringify!($name)) }, 102, u, t, trans(t).is_some(), n, k, la, None, lc)
+                || n == 0 || al.is_null() || be.is_null() { return }
             $cblas(102, u, t, n, k, *al, a, la, *be, c, lc);
         }
     }
@@ -416,7 +445,7 @@ macro_rules! fortran_syrk { ($name:ident, $cblas:ident, $ty:ty) => {
 fortran_syrk!(dsyrk_, cblas_dsyrk, f64); fortran_syrk!(ssyrk_, cblas_ssyrk, f32);
 macro_rules! fortran_getrf { ($name:ident, $ty:ty, $func:ident) => {
     #[no_mangle] pub unsafe extern "C" fn $name(m: *const BlasInt, n: *const BlasInt, a: *mut $ty, lda: *const BlasInt, ipiv: *mut BlasInt, info: *mut BlasInt) {
-        ffi_info(info, || unsafe { // SAFETY: null-checked LAPACK args; `a` and `ipiv` sized per Fortran ABI.
+        ffi_info(const { routine(stringify!($name)) }, info, |info| unsafe { // SAFETY: null-checked LAPACK args; `a` and `ipiv` sized per Fortran ABI.
             if [m, n, lda].iter().any(|p| p.is_null()) { set_info(info, -1); return }
             let (m, n, lda) = (*m, *n, *lda);
             if m < 0 || n < 0 || lda < m.max(1) { set_info(info, if m < 0 { -1 } else if n < 0 { -2 } else { -4 }); return }
@@ -434,7 +463,7 @@ macro_rules! fortran_getrf { ($name:ident, $ty:ty, $func:ident) => {
 fortran_getrf!(dgetrf_, f64, getrf_f64); fortran_getrf!(sgetrf_, f32, getrf_f32); fortran_getrf!(zgetrf_, [f64; 2], zgetrf);
 macro_rules! fortran_getrs { ($name:ident, $ty:ty, $func:ident, $tr:ident) => {
     #[no_mangle] pub unsafe extern "C" fn $name(tr: *const c_char, n: *const BlasInt, nrhs: *const BlasInt, a: *const $ty, lda: *const BlasInt, ipiv: *const BlasInt, b: *mut $ty, ldb: *const BlasInt, info: *mut BlasInt) {
-        ffi_info(info, || unsafe { // SAFETY: null-checked LAPACK args; a `b` that overlaps `a` is solved in a copy, written back after the last use of `a`.
+        ffi_info(const { routine(stringify!($name)) }, info, |info| unsafe { // SAFETY: null-checked LAPACK args; a `b` that overlaps `a` is solved in a copy, written back after the last use of `a`.
             let Some(tr) = f_tr(rd_ch(tr)).and_then($tr) else { set_info(info, -1); return };
             if [n, nrhs, lda, ldb].iter().any(|p| p.is_null()) { set_info(info, -2); return }
             let (n, nrhs, lda, ldb) = (*n, *nrhs, *lda, *ldb);
@@ -457,7 +486,7 @@ macro_rules! fortran_getrs { ($name:ident, $ty:ty, $func:ident, $tr:ident) => {
 fortran_getrs!(dgetrs_, f64, getrs_f64, trans); fortran_getrs!(sgetrs_, f32, getrs_f32, trans); fortran_getrs!(zgetrs_, [f64; 2], zgetrs, ctrans);
 macro_rules! fortran_getri { ($name:ident, $ty:ty, $func:ident, $wset:expr) => {
     #[no_mangle] pub unsafe extern "C" fn $name(n: *const BlasInt, a: *mut $ty, lda: *const BlasInt, ipiv: *const BlasInt, work: *mut $ty, lwork: *const BlasInt, info: *mut BlasInt) {
-        ffi_info(info, || unsafe { // SAFETY: null-checked LAPACK args; supports `lwork == -1` workspace query.
+        ffi_info(const { routine(stringify!($name)) }, info, |info| unsafe { // SAFETY: null-checked LAPACK args; supports `lwork == -1` workspace query.
             if [n, lda, lwork].iter().any(|p| p.is_null()) { set_info(info, -1); return }
             let (n, lda, lw) = (*n, *lda, *lwork);
             if n < 0 || lda < n.max(1) || (lw != -1 && lw < n.max(1)) { set_info(info, if n < 0 { -1 } else if lda < n.max(1) { -3 } else { -6 }); return }
@@ -476,7 +505,7 @@ macro_rules! fortran_getri { ($name:ident, $ty:ty, $func:ident, $wset:expr) => {
 fortran_getri!(dgetri_, f64, getri_f64, f64_work_ceil); fortran_getri!(sgetri_, f32, getri_f32, f32_work_ceil); fortran_getri!(zgetri_, [f64; 2], zgetri, |x| [f64_work_ceil(x), 0.0]);
 macro_rules! fortran_gesv { ($name:ident, $ty:ty, $rf:ident, $rs:ident, $nt:expr) => {
 #[no_mangle] pub unsafe extern "C" fn $name(n: *const BlasInt, nrhs: *const BlasInt, a: *mut $ty, lda: *const BlasInt, ipiv: *mut BlasInt, b: *mut $ty, ldb: *const BlasInt, info: *mut BlasInt) {
-    ffi_info(info, || unsafe { // SAFETY: null-checked LAPACK args; factors even at nrhs==0, leaves B untouched on singularity.
+    ffi_info(const { routine(stringify!($name)) }, info, |info| unsafe { // SAFETY: null-checked LAPACK args; factors even at nrhs==0, leaves B untouched on singularity.
         if [n, nrhs, lda, ldb].iter().any(|p| p.is_null()) { set_info(info, -1); return }
         let (n, nrhs, lda, ldb) = (*n, *nrhs, *lda, *ldb);
         if n < 0 || nrhs < 0 || lda < n.max(1) || ldb < n.max(1) { set_info(info, if n < 0 { -1 } else if nrhs < 0 { -2 } else if lda < n.max(1) { -4 } else { -7 }); return }
@@ -498,7 +527,7 @@ macro_rules! fortran_gesv { ($name:ident, $ty:ty, $rf:ident, $rs:ident, $nt:expr
 fortran_gesv!(dgesv_, f64, getrf_f64, getrs_f64, Transpose::NoTrans); fortran_gesv!(sgesv_, f32, getrf_f32, getrs_f32, Transpose::NoTrans); fortran_gesv!(zgesv_, [f64; 2], zgetrf, zgetrs, CTranspose::NoTrans);
 macro_rules! fortran_pot { ($name:ident, $ty:ty, $func:ident) => {
     #[no_mangle] pub unsafe extern "C" fn $name(up: *const c_char, n: *const BlasInt, a: *mut $ty, lda: *const BlasInt, info: *mut BlasInt) {
-        ffi_info(info, || unsafe { // SAFETY: null-checked LAPACK args.
+        ffi_info(const { routine(stringify!($name)) }, info, |info| unsafe { // SAFETY: null-checked LAPACK args.
             let Some(u) = f_up(rd_ch(up)) else { set_info(info, -1); return };
             if n.is_null() || lda.is_null() { set_info(info, -2); return }
             let (n, lda) = (*n, *lda);
@@ -678,7 +707,7 @@ unsafe fn potrs_tiled<T>(
 
 macro_rules! fortran_potrs { ($name:ident, $ty:ty, $trsm:ident, $gemm:ident) => {
 #[no_mangle] pub unsafe extern "C" fn $name(up: *const c_char, n: *const BlasInt, nrhs: *const BlasInt, a: *const $ty, lda: *const BlasInt, b: *mut $ty, ldb: *const BlasInt, info: *mut BlasInt) {
-    ffi_info(info, || unsafe { // SAFETY: null-checked LAPACK args; a `b` that overlaps `a` is solved in a copy, written back after the last use of `a`.
+    ffi_info(const { routine(stringify!($name)) }, info, |info| unsafe { // SAFETY: null-checked LAPACK args; a `b` that overlaps `a` is solved in a copy, written back after the last use of `a`.
         let Some(u) = f_up(rd_ch(up)) else { set_info(info, -1); return };
         if [n, nrhs, lda, ldb].iter().any(|p| p.is_null()) { set_info(info, -2); return }
         let (n, nrhs, lda, ldb) = (*n, *nrhs, *lda, *ldb);

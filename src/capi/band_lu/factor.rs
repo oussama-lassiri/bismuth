@@ -6,7 +6,7 @@ macro_rules! gbtrf {
             ab: *mut $t, ldab: *const BlasInt, ipiv: *mut BlasInt, info: *mut BlasInt,
         ) {
             // SAFETY: scalar pointers and all live cells are provided by the ABI caller.
-            unsafe { status(info, || {
+            unsafe { status(const { routine(stringify!($abi)) }, info, || {
                 let (m, n, kl, ku) = (dimension(m, -1)?, dimension(n, -2)?, dimension(kl, -3)?, dimension(ku, -4)?);
                 let storage = Storage::new::<$t>(m, n, kl, ku, ldab, -6)?;
                 if m == 0 || n == 0 { return Ok(0) }

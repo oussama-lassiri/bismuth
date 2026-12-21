@@ -1,9 +1,97 @@
 use super::{c_char, c_int, BlasInt};
 use std::ffi::{CStr, VaList};
 use std::io::{self, Write};
+use std::sync::Mutex;
+
+pub(super) mod level3;
 
 extern "C" {
     fn vsnprintf(out: *mut c_char, size: usize, fmt: *const c_char, args: VaList<'_>) -> c_int;
+    fn printf(fmt: *const c_char, ...) -> c_int;
+}
+
+pub type XerblaHandler = unsafe extern "C" fn(*const c_char, *const BlasInt, usize);
+pub(super) type Routine = ([u8; 24], usize);
+static HANDLER: Mutex<XerblaHandler> = Mutex::new(default_handler);
+
+unsafe extern "C" fn default_handler(name: *const c_char, info: *const BlasInt, len: usize) {
+    let name = if name.is_null() { c"".as_ptr() } else { name };
+    // SAFETY: dispatch supplies a readable info and len bytes of name unless it is null.
+    unsafe {
+        printf(c" ** On entry to %6.*s parameter number %2lld had an illegal value\n".as_ptr(),
+            len.min(c_int::MAX as usize) as c_int, name, info.read_unaligned() as std::ffi::c_longlong);
+    }
+}
+
+/// Installs a handler, or restores the default when passed NULL. Returns the previous handler.
+#[no_mangle]
+pub extern "C" fn openblas_set_xerbla(handler: Option<XerblaHandler>) -> XerblaHandler {
+    let mut current = HANDLER.lock().unwrap_or_else(|e| e.into_inner());
+    std::mem::replace(&mut *current, handler.unwrap_or(default_handler))
+}
+
+unsafe fn dispatch(name: *const c_char, info: *const BlasInt, len: usize) {
+    let handler = *HANDLER.lock().unwrap_or_else(|e| e.into_inner());
+    // SAFETY: the installed C handler is responsible for being callable concurrently. No lock is held.
+    unsafe { handler(name, info, len) };
+}
+
+/// Reports an illegal argument using the Fortran entry point. Returns zero.
+///
+/// # Safety
+/// A non-null name is readable for len bytes or through its NUL, whichever comes first;
+/// info must point to a readable BLAS integer.
+#[no_mangle]
+pub unsafe extern "C" fn xerbla_(name: *const c_char, info: *const BlasInt, len: BlasInt) -> c_int {
+    let limit = if name.is_null() { 0 } else { len.max(0) as usize };
+    let mut length = 0;
+    // SAFETY: short-circuiting avoids reads past the first NUL or supplied length.
+    while length < limit && unsafe { name.add(length).read() } != 0 { length += 1; }
+    // SAFETY: both pointers cover their documented extents for the duration of dispatch.
+    unsafe { dispatch(name, info, length) };
+    0
+}
+
+pub(super) const fn routine(symbol: &str) -> Routine {
+    let source = symbol.as_bytes();
+    let start = if source[0] == b'c' && source[1] == b'b' { 6 } else { 0 };
+    let mut bytes = [b' '; 24];
+    let mut end = 0;
+    let stop = if source[source.len() - 1] == b'_' { source.len() - 1 } else { source.len() };
+    while start + end < stop {
+        bytes[end] = source[start + end].to_ascii_uppercase();
+        end += 1;
+    }
+    // OpenBLAS pads standard names to six characters, and its complex GER entry
+    // points other than CGERC have one extra trailing space.
+    if end == 5 && (bytes[0] == b'Z' || (bytes[0] == b'C' && bytes[4] == b'U'))
+        && bytes[1] == b'G' && bytes[2] == b'E' && bytes[3] == b'R' {
+        end = 7;
+    }
+    (bytes, if end < 6 { 6 } else { end })
+}
+
+pub(super) const fn routine_with_space(symbol: &str) -> Routine {
+    let (bytes, len) = routine(symbol);
+    (bytes, len + 1)
+}
+
+#[cold]
+pub(super) fn report((name, len): Routine, info: BlasInt) {
+    // SAFETY: the local name and info cover their entire extents until the callback returns.
+    unsafe { dispatch(name.as_ptr().cast(), &info, len) };
+}
+
+/// Tests OpenBLAS argument conditions in priority order, using its one-based Fortran
+/// parameter numbers (and zero for an invalid CBLAS layout).
+#[inline]
+pub(super) fn invalid(name: Routine, checks: &[(BlasInt, bool)]) -> bool {
+    if let Some(&(info, _)) = checks.iter().find(|(_, bad)| *bad) {
+        report(name, info);
+        true
+    } else {
+        false
+    }
 }
 
 /// Writes the explicitly requested CBLAS diagnostic to stderr and terminates with exit status -1.

@@ -108,8 +108,18 @@ symmetric/Hermitian indefinite solves; QR/LQ least-squares drivers; eigensolvers
 and selected high-level and workspace LAPACKE routines. These are supported entry points, not a promise of
 complete OpenBLAS or LAPACK coverage. Fortran indices are one-based; CBLAS index results are
 zero-based. OpenBLAS-compatible thread controls set Bismuth's native worker limit, not OpenMP state.
+On Linux, `openblas_getaffinity` and `openblas_setaffinity` access native worker CPU masks
+(`_GNU_SOURCE` for C callers); the last configured thread index refers to the calling thread.
+`openblas_set_threads_callback_function` lets an application replace native parallel job
+dispatch with a synchronous scheduler. Passing `NULL` restores native dispatch.
+An issuing thread can request an `openblas_cancel_token` before starting CBLAS or Fortran
+GEMM. Another thread can atomically read and cancel that operation's generation with
+`openblas_cancel`. Cancelled output must be discarded; a stale generation cannot cancel
+later GEMM calls. The issuing thread must stay alive while its token is in use.
 When preloading Bismuth over a compatible vendor library already in the process, symbols Bismuth
 does not implement can resolve to that vendor library. Linking Bismuth alone provides no such fallback.
+For wider standalone coverage without a vendor shared library, use the optional
+[LAPACK compatibility build](scripts/full_lapack/README.md).
 
 Build with `--features capi` for LP64. For 64-bit BLAS dimensions, strides, pivots, and LAPACK
 status values, build a **separate** library with `--features ilp64` and compile C callers with
@@ -117,10 +127,15 @@ status values, build a **separate** library with `--features ilp64` and compile 
 do not mix the header setting, callers, or libraries. The C ABI uses the standard library and
 the system C runtime; building it requires Rust's C-variadic support (tested with Rust 1.100.1).
 
-The AVX2/FMA fast paths and conformance audit target Linux x86-64. Portable builds have been
-cross-linked for Windows x64 and Apple arm64/x64. Solver smoke checks have run under QEMU on
-POWER, ARM64 and RISC-V Linux. These checks do not establish native performance or tuning on
-those targets. The library itself does not link to OpenBLAS.
+The tuned AVX2/FMA paths and conformance audit target Linux x86-64. Real GEMM can also use
+NEON on AArch64, VSX on little-endian POWER Linux, and RVV 1.0 on RISC-V Linux when the CPU
+and calling thread enable it. On x86-64, set `BISMUTH_GEMM_BACKEND=avx512` before the first
+GEMM to opt into AVX-512F on supported hardware. Parallel calls still use AVX2/FMA where
+available; the additional packed drivers are single-threaded. Unsupported CPUs and
+range-sensitive operands fall back to the existing drivers. There is no SVE backend.
+Portable builds have been cross-linked for Windows x64 and Apple arm64/x64. Correctness
+checks for the additional SIMD paths used emulation and do not establish native performance
+or tuning on those targets. The library itself does not link to OpenBLAS.
 
 ## Build and verify
 

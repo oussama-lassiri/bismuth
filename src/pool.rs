@@ -1,10 +1,11 @@
 //! Persistent spin-then-park worker pool for the parallel BLIS driver: `cpus() - 1` workers, the caller is
 //! participant 0. Work is pulled from the job's own atomics, so any participant count is correct.
 use std::any::Any;
-use std::cell::{Cell, UnsafeCell};
+use std::cell::{Cell, RefCell, UnsafeCell};
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::{Acquire, Relaxed, Release, SeqCst}};
 use std::sync::{Condvar, Mutex, OnceLock};
+use std::thread::{JoinHandle, LocalKey};
 use std::time::{Duration, Instant};
 type Job = *const (dyn Fn() + Sync);
 struct Pool {
@@ -20,16 +21,36 @@ struct Pool {
 unsafe impl Sync for Pool {}
 static POOL: Pool = Pool { epoch: AtomicU64::new(0), job: UnsafeCell::new(None), done: AtomicUsize::new(0),
     sleepers: AtomicUsize::new(0), busy: Mutex::new(()), park: Mutex::new(()), cv: Condvar::new(), panics: Mutex::new(Vec::new()) };
-static WORKERS: OnceLock<usize> = OnceLock::new();
+static WORKERS: OnceLock<Vec<JoinHandle<()>>> = OnceLock::new();
 const SPIN: Duration = Duration::from_micros(100);
 thread_local!(static IN_JOB: Cell<bool> = const { Cell::new(false) }); // true while this thread runs a job closure
 struct InJob(bool); // sets IN_JOB while alive; drop (also on unwind) restores the previous value
 impl InJob { fn enter() -> Self { InJob(IN_JOB.replace(true)) } }
 impl Drop for InJob { fn drop(&mut self) { IN_JOB.set(self.0) } }
+
+/// Reuse this thread's scratch except during a reentrant call from its scheduler.
+pub(crate) fn with_scratch<T: 'static, R>(
+    key: &'static LocalKey<RefCell<Vec<T>>>, use_scratch: impl FnOnce(&mut Vec<T>) -> R,
+) -> R {
+    key.with(|cell| match cell.try_borrow_mut() {
+        Ok(mut cached) => use_scratch(&mut cached),
+        Err(_) => use_scratch(&mut Vec::new()),
+    })
+}
 /// `available_parallelism()` read once (OnceLock).
 fn cpus() -> usize {
     static N: OnceLock<usize> = OnceLock::new();
     *N.get_or_init(|| std::thread::available_parallelism().map_or(1, |t| t.get()))
+}
+fn workers() -> &'static [JoinHandle<()>] {
+    WORKERS.get_or_init(|| {
+        let mut workers = Vec::new();
+        for i in 0..(cpus() - 1).min(65534) {
+            let Ok(handle) = std::thread::Builder::new().spawn(move || worker(i)) else { break };
+            workers.push(handle);
+        }
+        workers
+    })
 }
 /// Threads to use for parallel work: 1 inside a job (nested calls run serially on their thread).
 pub(crate) fn threads() -> usize {
@@ -70,12 +91,48 @@ fn worker(i: usize) {
 /// Runs `f` once on each of `threads` participants (the caller is one of them) and returns when all have
 /// returned. `f` pulls its work from shared atomics, so correctness never depends on how many participants run.
 pub(crate) fn run(threads: usize, f: &(dyn Fn() + Sync)) {
-    if IN_JOB.get() { return f() }
-    // Sample the cap once per job so concurrent setters never change the expected completion count.
+    Dispatch::current().run(threads, f);
+}
+
+/// Snapshot the backend when an algorithm must pick scratch storage before scheduling jobs.
+pub(crate) struct Dispatch {
     #[cfg(feature = "capi")]
-    let threads = threads.min(capi::limit());
-    let spawn = || (0..(cpus()-1).min(65534)).take_while(|&i| std::thread::Builder::new().spawn(move || worker(i)).is_ok()).count();
-    let p = if threads > 1 { threads.min(*WORKERS.get_or_init(spawn) + 1) } else { 1 };
+    callback: Option<callback::Callback>,
+}
+
+impl Dispatch {
+    pub(crate) fn current() -> Self {
+        Self {
+            #[cfg(feature = "capi")]
+            callback: callback::get(),
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    pub(crate) fn custom(&self) -> bool {
+        #[cfg(feature = "capi")]
+        { self.callback.is_some() && !IN_JOB.get() }
+        #[cfg(not(feature = "capi"))]
+        { false }
+    }
+
+    pub(crate) fn run(&self, threads: usize, f: &(dyn Fn() + Sync)) {
+        if IN_JOB.get() { return f() }
+        #[cfg(feature = "capi")]
+        {
+            let threads = threads.min(capi::limit());
+            if let Some(callback) = self.callback.filter(|_| threads > 1) {
+                return callback::run(callback, threads, f);
+            }
+            run_native(threads, f);
+        }
+        #[cfg(not(feature = "capi"))]
+        run_native(threads, f);
+    }
+}
+
+fn run_native(threads: usize, f: &(dyn Fn() + Sync)) {
+    let p = if threads > 1 { threads.min(workers().len() + 1) } else { 1 };
     let busy = if p > 1 { POOL.busy.try_lock().ok() } else { None };
     let Some(busy) = busy else { let _j = InJob::enter(); return f() }; // one participant, or another caller owns the pool
     // SAFETY: only the `busy` holder writes `job`, and every worker of the previous job was counted in `done`
@@ -90,9 +147,13 @@ pub(crate) fn run(threads: usize, f: &(dyn Fn() + Sync)) {
     while POOL.done.load(Acquire) < p - 1 {
         if spins < 1 << 14 { spins += 1; std::hint::spin_loop() } else { std::thread::yield_now() }
     }
-    let mut errors = std::mem::take(&mut *POOL.panics.lock().unwrap());
+    let errors = std::mem::take(&mut *POOL.panics.lock().unwrap());
     drop(busy);
-    if let Some(first) = mine.err().or_else(|| (!errors.is_empty()).then(|| errors.swap_remove(0))) {
+    finish_job(mine.err(), errors);
+}
+
+fn finish_job(primary: Option<Box<dyn Any + Send>>, mut errors: Vec<Box<dyn Any + Send>>) {
+    if let Some(first) = primary.or_else(|| (!errors.is_empty()).then(|| errors.swap_remove(0))) {
         // Every worker has joined. Dispose of secondary payloads outside the
         // locks and suppress a second unwind from a pathological destructor.
         for other in errors {
@@ -105,7 +166,7 @@ pub(crate) fn run(threads: usize, f: &(dyn Fn() + Sync)) {
 pub(crate) fn for_each_worker(f: &(dyn Fn() + Sync)) {
     if IN_JOB.get() { return f() }
     let busy = POOL.busy.lock().unwrap_or_else(|e| e.into_inner());
-    let p = WORKERS.get().copied().unwrap_or(0) + 1;
+    let p = WORKERS.get().map_or(1, |workers| workers.len() + 1);
     if p <= 1 { let _j = InJob::enter(); f(); return }
     // SAFETY: `busy` is held exclusively; `job` stays alive until `POOL.done` reaches `p - 1`.
     unsafe { *POOL.job.get() = Some(std::mem::transmute::<&(dyn Fn() + Sync), &'static (dyn Fn() + Sync)>(f) as Job) };
@@ -119,6 +180,13 @@ pub(crate) fn for_each_worker(f: &(dyn Fn() + Sync)) {
     if let Err(p) = mine { if let Err(n) = catch_unwind(AssertUnwindSafe(|| drop(p))) { std::mem::forget(n) } }
     for other in errors { if let Err(n) = catch_unwind(AssertUnwindSafe(|| drop(other))) { std::mem::forget(n) } }
 }
+
+#[cfg(all(feature = "capi", target_os = "linux"))]
+mod affinity;
+#[cfg(feature = "capi")]
+mod callback;
+#[cfg(feature = "capi")]
+pub(crate) mod cancel;
 
 #[cfg(feature = "capi")]
 mod capi {

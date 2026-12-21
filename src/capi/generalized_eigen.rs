@@ -33,7 +33,7 @@ macro_rules! gen_entry {
         ) {
             if info.is_null() || !info.is_aligned() { return }
             // SAFETY: ABI caller provides scalar references; query reads no arrays and ordinary solves validate live extents.
-            unsafe { lapack_info(info, || {
+            unsafe { lapack_info(const { routine(stringify!($entry)) }, info, || {
                 let itype = argument(it, 1, 1)?;
                 if itype > 3 { return Err(-1) }
                 let vectors = job(rd_ch(jobz)).ok_or(-2)?;

@@ -137,7 +137,7 @@ fn packed3m(m: usize, n: usize, k: usize, a: &[[f64;2]], lda: usize, c: &mut [[f
         || (n-1).checked_mul(ld).and_then(|x| x.checked_add(k+m)).is_none_or(|x| x > c.len()) { return false }
     let (m8, n16) = (m.next_multiple_of(8), n.next_multiple_of(16));
     let (sa, sb, h) = (m8*k, n16*k, if m*n < 32768 { 16 } else { 32 });
-    S64.with_borrow_mut(|s| {
+    crate::pool::with_scratch(&S64, |s| {
         if s.len() < 3*(sa+sb) { s.resize(3*(sa+sb), 0.) }
         let (pa, pb) = s[..3*(sa+sb)].split_at_mut(3*sa);
         // Planes re, im, re+im: A panel P holds (i, l) at 8l+i, B column j holds l at jk+l.
@@ -539,7 +539,7 @@ fn gemm3m<T>(real: Real<T>, scratch: &'static std::thread::LocalKey<RefCell<Vec<
     let cw = |cols: usize, len: usize| if big && len >= 16384 { cols.div_ceil(4 * crate::pool::threads()) } else { cols }; // columns per chunk
     let (sa, sb, mn, cn) = (ar * ac, br * bc, m * n, cw(n, m * n));
     let len = if prod { 3 * (sa + sb + mn) } else { 0 };
-    scratch.with_borrow_mut(|s| {
+    crate::pool::with_scratch(scratch, |s| {
         if s.len() < len { s.resize(len, zero); }
         let (pa, rest) = s[..len].split_at_mut(3 * sa.min(len));
         let (pb, pc) = rest.split_at_mut(3 * sb.min(len));

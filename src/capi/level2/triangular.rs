@@ -13,7 +13,7 @@ macro_rules! triangular {
                 let (Some((rs, cs)), Some((transpose, conjugate)), Some(up), Some(dg)) =
                     (matrix::<$t>(order, n, n, ld), operation(trans), super::super::uplo(up), super::super::diag(dg))
                 else { return };
-                if inc == 0 || (n == 1 && dg == Diag::Unit) || !readable(a) { return }
+                if (n == 1 && dg == Diag::Unit) || !readable(a) { return }
                 let Some(v) = Vector::new(n, x, inc) else { return };
                 let (rs, cs) = if transpose { (cs, rs) } else { (rs, cs) };
                 let upper = (up == Uplo::Upper) != transpose;
@@ -33,6 +33,7 @@ macro_rules! tri_entrypoints {
         #[no_mangle] pub unsafe extern "C" fn $cblas(
             order: c_int, up: c_int, trans: c_int, dg: c_int, n: BlasInt, a: *const $t, ld: BlasInt, x: *mut $t, inc: BlasInt,
         ) {
+            if bad_triangular(const { routine(stringify!($cblas)) }, order, up, trans, dg, n, None, Some(ld), inc) { return }
             // SAFETY: run validates the shape and accesses only the live cells supplied by the caller.
             unsafe { run(order, up, trans, dg, n, a, ld, x, inc, $solve) }
         }
@@ -44,9 +45,9 @@ macro_rules! tri_entrypoints {
             if ![n, ld, inc].into_iter().all(readable) { return }
             // SAFETY: Fortran caller provides the flag, dimension, and increment pointers.
             unsafe {
-                let up = super::super::f_flag(rd_ch(up), b'U', b'L', (121, 122));
-                let dg = super::super::f_flag(rd_ch(dg), b'N', b'U', (131, 132));
-                let (Some(up), Some(trans), Some(dg)) = (up, f_blas_tr(rd_ch(trans)), dg) else { return };
+                let up = super::super::f_flag(rd_ch(up), b'U', b'L', (121, 122)).unwrap_or(0);
+                let dg = super::super::f_flag(rd_ch(dg), b'N', b'U', (131, 132)).unwrap_or(0);
+                let trans = f_blas_tr(rd_ch(trans)).unwrap_or(0);
                 $cblas(102, up, trans, dg, *n, a, *ld, x, *inc);
             }
         }
