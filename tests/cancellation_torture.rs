@@ -135,5 +135,7 @@ fn audit_repros_balanced_maxima_fold_overflow_and_subnormal() {
     let (f3, r3) = (vec![[2f64.powi(-538), 0.0], [0.0; 2], [0.0; 2], [2f64.powi(-538), 0.0]],
                     vec![[2f64.powi(-537), 0.0], [0.0; 2], [0.0; 2], [2f64.powi(-537), 0.0]]);
     meson_correlators(2, &[Diagonal(&[1.0, 1.0])], &[Diagonal(&[1.0, 1.0])], &f3, &r3, &mut work, &mut out1);
-    assert_eq!(out1[0][0], -2f64.powi(-1074), "subnormal underflow: {:?}", out1[0]);
+    // The smallest subnormal, 2^-1074. `2f64.powi(-1074)` is not it in a debug build: without constant folding
+    // it is computed as 1 / 2^1074, the power overflows to infinity and the expected value becomes zero.
+    assert_eq!(out1[0][0], -f64::from_bits(1), "subnormal underflow: {:?}", out1[0]);
 }
