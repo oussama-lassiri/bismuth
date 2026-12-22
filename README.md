@@ -135,6 +135,31 @@ fn main() {
 
 Results are bit-identical for every thread count if the operator's are. To need fewer steps with `cg` or `zcg`, pass the inverse diagonal as `Precond::Diagonal` or your own approximate inverse as `Precond::Rows` or `Precond::Whole`.
 
+## Analyse polarized light images of the brain
+
+`pli` computes nerve fibre orientations from 3D polarized light imaging (3D-PLI), with the published methods of the Fibre Architecture group at Forschungszentrum Jülich:
+
+- `tilt::fit` finds direction, inclination, relative thickness and their errors for every pixel from a flat and several tilted measurements. It minimizes the same error as the group's ROFL method.
+- `tilt::fit_together` fits a pixel together with those neighbours that show the same fibre.
+- `odf::distributions` describes how the fibres in a block of pixels are spread, in spherical harmonics.
+- `threshold` separates strongly from weakly myelinated tissue with bootstrapped thresholds, as PLImig does.
+
+Use them from Python:
+
+```sh
+cargo build --release --manifest-path core/Cargo.toml --features pli-capi
+```
+
+```python
+import numpy as np, bismuth_pli as pli          # python/bismuth_pli.py
+
+tilts = pli.five_tilts(np.radians(5.0))          # angle inside the tissue
+fibre = pli.fit(images, tilts, gain=3, radius=2) # images: [tilt, filter angle, rows, columns]
+fibre["inclination"], fibre["inclination_error"]
+```
+
+So far this has been tested on simulated measurements only. [compare.py](comparisons/pli/compare.py) repeats the comparison with the group's public code. The error bars of `fit_together` are about 10% too small, because it chooses the neighbours with the same data.
+
 ## Check an inverse
 
 Use `getri_f64` when you already have LU factors. To invert a matrix from scratch and verify the result, pass `invert_f64_checked` the original matrix in packed column-major order. It keeps the input intact.
@@ -172,6 +197,7 @@ The function uses f64 throughout. It computes the full residual `R = I − AX` a
 | Adaptive single-RHS solve | `solve_f64_auto` |
 | Real and complex sparse matrices: product and solve | [`sparse::Csr`](src/sparse.rs) |
 | Iterative solves for any operator | [`iterative`](src/iterative.rs): `cg`, `zcg`, `bicgstab`, `zbicgstab` |
+| 3D polarized light imaging | [`pli`](src/pli.rs): `tilt`, `odf`, `threshold` |
 | Mixed precision with f64 verification | `solve_f64_ir`, `invert_f64_ir` |
 
 Rust pivot and failure indices are zero-based unless documented otherwise. The indefinite
