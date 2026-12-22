@@ -8,10 +8,14 @@ this folder, linked with PLImig's library: it calls the library in the order of 
 
 The programs take turns. Bismuth uses the processor only, once with all threads and once with one. PLImig uses the graphics
 card and all threads. It sleeps for a second whenever it opens a file to write; the race also runs it without these sleeps.
+
+The race measures how much of the processor other programs use during every run. With --quiet, a run starts only when they
+use at most that many cores, and is thrown away and done again if they used more during it, whichever program it was.
 """
 import argparse
 import json
 import os
+import resource
 import statistics
 import subprocess
 import sys
@@ -30,6 +34,7 @@ parser.add_argument("--stages", type=Path)
 parser.add_argument("--program", type=Path)
 parser.add_argument("--files", type=Path, required=True)
 parser.add_argument("--rounds", type=int, default=5)
+parser.add_argument("--quiet", type=float, metavar="CORES")
 parser.add_argument("--one", metavar="FILE", help=argparse.SUPPRESS)  # times the function in a process of its own
 parser.add_argument("--json", type=Path)
 parser.add_argument("names", nargs="+")
@@ -49,16 +54,39 @@ if args.one:
     Path(args.one).write_text(json.dumps({**found["levels"], "times": times}))
     raise SystemExit
 
-log = []
+log, disturbed = [], []
 
 
-def load():
-    card = subprocess.run(["nvidia-smi", "--query-gpu=utilization.gpu,memory.used", "--format=csv,noheader,nounits"], capture_output=True, text=True).stdout
-    return [os.getloadavg()[0], *map(int, card.split(","))]
+def used():
+    """Seconds of processor time used by everything on this machine, and by the programs this one has run."""
+    own = resource.getrusage(resource.RUSAGE_CHILDREN)
+    user, nice, system, _, _, *rest = map(int, Path("/proc/stat").read_text().split("\n", 1)[0].split()[1:9])
+    return (user + nice + system + sum(rest)) / os.sysconf("SC_CLK_TCK"), own.ru_utime + own.ru_stime
 
 
-def note(name, who, seconds, before):
-    log.append({"section": name, "who": who, "seconds": seconds, "load": before})
+def run(name, who, command, env=None):
+    """Runs a program, again if others disturbed it; its seconds and how many cores the others used."""
+    while True:
+        while args.quiet is not None:
+            before = used()[0]
+            time.sleep(1)
+            if used()[0] - before <= args.quiet:
+                break
+            time.sleep(4)
+        card = subprocess.run(["nvidia-smi", "--query-gpu=utilization.gpu", "--format=csv,noheader,nounits"], capture_output=True, text=True).stdout
+        all_before, own_before = used()
+        start = time.perf_counter()
+        subprocess.run(command, check=True, env={**os.environ, **(env or {})}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        seconds = time.perf_counter() - start
+        everything, own = used()
+        others = max(0.0, everything - all_before - (own - own_before)) / seconds
+        if args.quiet is None or (others <= args.quiet and int(card) < 5):
+            return seconds, {"cores": others, "card": int(card)}
+        disturbed.append((name, who, others))
+
+
+def note(name, who, seconds, others):
+    log.append({"section": name, "who": who, "seconds": seconds, "others": others})
 
 
 def show(name, who, first):
@@ -79,31 +107,26 @@ with tempfile.TemporaryDirectory() as folder:
         ours, theirs = {}, {}
         for turn in range(args.rounds):
             if args.stages:
-                before = load()
                 out = folder / "theirs"
-                subprocess.run([args.stages, folder / f"{name}.t", folder / f"{name}.r", *map(str, data[0].shape), out, "2"], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                _, others = run(name, "PLImig, in memory", [args.stages, folder / f"{name}.t", folder / f"{name}.r", *map(str, data[0].shape), out, "2"])
                 # The first pass also starts the graphics card, so only the second counts.
                 for line in Path(f"{out}.times").read_text().splitlines():
-                    run, stage, *rest = line.split()
-                    if run == "1" and stage != "value":
-                        note(name, "PLImig, in memory" if stage == "total" else f"PLImig stage {stage}", float(rest[0]), before)
+                    which, stage, *rest = line.split()
+                    if which == "1" and stage != "value":
+                        note(name, "PLImig, in memory" if stage == "total" else f"PLImig stage {stage}", float(rest[0]), others)
                     if stage == "value":
-                        theirs[turn, run] = dict(zip(rest[::2], map(float, rest[1::2])))
-                for threads in ("", "1"):
-                    before = load()
-                    env = {**os.environ, **({"BISMUTH_NUM_THREADS": threads} if threads else {})}
-                    subprocess.run([sys.executable, __file__, "--files", args.files, "--one", folder / "ours.json", name], check=True, env=env)
+                        theirs[turn, which] = dict(zip(rest[::2], map(float, rest[1::2])))
+                for who, env in (("all threads", {}), ("1 thread", {"BISMUTH_NUM_THREADS": "1"})):
+                    who = f"Bismuth, in memory, {who}"
+                    _, others = run(name, who, [sys.executable, __file__, "--files", args.files, "--one", folder / "ours.json", name], env)
                     ours = json.loads((folder / "ours.json").read_text())
-                    note(name, f"Bismuth, in memory, {'1 thread' if threads else 'all threads'}", statistics.median(ours["times"]), before)
+                    note(name, who, statistics.median(ours["times"]), others)
             if args.program:
                 files = ["--itra", args.files / f"{name}_NTransmittance.h5", "--iret", args.files / f"{name}_Retardation.h5", "-o"]
                 for who, command, env in (("PLImig, program", [args.program], {}), ("PLImig, program without its sleeps", [args.program], {"LD_PRELOAD": str(folder / "nosleep.so")}),
                                           ("Bismuth, program", [sys.executable, bismuth.__file__], {}), ("Bismuth, program, 1 thread", [sys.executable, bismuth.__file__], {"BISMUTH_NUM_THREADS": "1"})):
                     with tempfile.TemporaryDirectory(dir=folder) as out:
-                        before = load()
-                        start = time.perf_counter()
-                        subprocess.run([*command, *files, out], check=True, env={**os.environ, **env}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                        note(name, who, time.perf_counter() - start, before)
+                        note(name, who, *run(name, who, [*command, *files, out], env))
         print(f"{name}: {data[0].shape[0]} x {data[0].shape[1]} pixels")
         for group in ("in memory", "program"):
             first = None
@@ -120,4 +143,5 @@ with tempfile.TemporaryDirectory() as folder:
                 print(f"  PLImig {key}: {min(values):.6g}" + (f" to {max(values):.6g} in {len(values)} runs" if min(values) < max(values) else ""))
 if args.json:
     args.json.write_text(json.dumps(log, indent=1))
-print("machine: load average %.1f to %.1f, graphics card used by others up to %d%%" % (min(e["load"][0] for e in log), max(e["load"][0] for e in log), max(e["load"][1] for e in log)))
+print("other programs used %.1f cores on average, at most %.1f; %d disturbed runs were repeated" % (
+    statistics.mean(e["others"]["cores"] for e in log), max(e["others"]["cores"] for e in log), len(disturbed)))
