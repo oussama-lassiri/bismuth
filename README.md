@@ -76,7 +76,7 @@ A small backward error means that the computed solution satisfies a nearby syste
 
 ## Solve a sparse system
 
-`Csr` stores only the nonzero entries. Its `solve` needs no tuning: it uses conjugate gradients for symmetric matrices with a positive diagonal and BiCGStab for all others, and tries a dense factorization for up to 4096 unknowns if those fail. Most steps run in single precision; the residual is always measured in double precision on the returned numbers. Check `converged`, because a hard system can miss the tolerance.
+`Csr` stores only the nonzero entries. Its `solve` needs no tuning: it uses conjugate gradients for symmetric matrices with a positive diagonal and BiCGStab for all others. If the first cheap steps are too slow, it builds a multigrid preconditioner. Up to 4096 unknowns it can also fall back to a dense factorization. Most steps run in single precision; the residual is always measured in double precision on the returned numbers. Check `converged`, because a hard system can miss the tolerance.
 
 ```rust
 use bismuth::{iterative::Settings, sparse::Csr};
@@ -96,6 +96,17 @@ fn main() {
     assert!((x[0] - 500.0).abs() < 1e-3);
     println!("{method:?}, {} steps", report.steps);
 }
+```
+
+Complex matrices are built with `Csr::from_complex_entries` and solved by the same call. For many products with one matrix, `a.prepare()` returns a rearranged copy that multiplies single vectors faster with bit-identical results. The [comparison with AMGCL and Intel oneMKL](comparisons/sparse/README.md) shows where the solver is fast and where it is not.
+
+From C, call `bismuth_dsparse_solve` or `bismuth_zsparse_solve` from the [header](include/bismuth.h). They take the three usual arrays with indices from 0 or 1, so Fortran arrays work unchanged:
+
+```c
+int steps;
+double worst;
+/* 0: solved to 1e-10. 1: x holds the best result found; worst is its relative residual. */
+int info = bismuth_dsparse_solve(n, nrhs, start, col, val, b, n, x, n, 1e-10, 100000, &steps, &worst);
 ```
 
 ### Solve without storing the matrix
@@ -122,7 +133,7 @@ fn main() {
 }
 ```
 
-Results are bit-identical for every thread count if the operator's are.
+Results are bit-identical for every thread count if the operator's are. To need fewer steps, pass the inverse diagonal as `Precond::Diagonal` or your own approximate inverse as `Precond::Rows` or `Precond::Whole`.
 
 ## Check an inverse
 
@@ -159,7 +170,7 @@ The function uses f64 throughout. It computes the full residual `R = I − AX` a
 | Cholesky, solve and inverse | `potrf_*`, `potrs_*`, `potri_*` |
 | Inverse with f64 verification throughout | `invert_f64_checked` |
 | Adaptive single-RHS solve | `solve_f64_auto` |
-| Sparse matrices: product and solve | [`sparse::Csr`](src/sparse.rs) |
+| Real and complex sparse matrices: product and solve | [`sparse::Csr`](src/sparse.rs) |
 | Iterative solves for any operator | [`iterative`](src/iterative.rs): `cg`, `zcg`, `bicgstab`, `zbicgstab` |
 | Mixed precision with f64 verification | `solve_f64_ir`, `invert_f64_ir` |
 

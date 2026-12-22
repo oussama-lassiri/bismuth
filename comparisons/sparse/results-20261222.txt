@@ -1,0 +1,66 @@
+ 15:10:42 up 15 days, 19:44,  2 users,  load average: 7.52, 9.01, 9.32
+ecology2.mtx bismuth 0.225 s, 44 steps, residual 3.8e-11, converged true, ConjugateGradients
+ecology2.csr AMGCL aggregation+spai0 0.245 s, 18 steps, residual 5.3e-11
+ecology2.csr AMGCL ruge-stuben+spai0 0.430 s, 16 steps, residual 7.2e-11
+ecology2.csr AMGCL aggregation+ilu0 0.858 s, 12 steps, residual 9.5e-11
+ecology2.csr AMGCL aggregation+chebyshev 1.041 s, 14 steps, residual 3.3e-11
+ecology2.csr PARDISO 0.746 s, residual 8.3e-15
+parabolic_fem.mtx bismuth 0.149 s, 55 steps, residual 3.3e-11, converged true, ConjugateGradients
+parabolic_fem.csr AMGCL aggregation+spai0 0.176 s, 31 steps, residual 4.7e-11
+parabolic_fem.csr AMGCL ruge-stuben+spai0 0.250 s, 15 steps, residual 5.9e-11
+parabolic_fem.csr AMGCL aggregation+ilu0 0.251 s, 20 steps, residual 3.1e-11
+parabolic_fem.csr AMGCL aggregation+chebyshev 0.242 s, 18 steps, residual 6.2e-11
+parabolic_fem.csr PARDISO 0.752 s, residual 1.1e-14
+tmt_sym.mtx bismuth 0.520 s, 62 steps, residual 2.2e-11, converged true, ConjugateGradients
+tmt_sym.csr AMGCL aggregation+spai0 0.429 s, 21 steps, residual 5.4e-11
+tmt_sym.csr AMGCL ruge-stuben+spai0 0.548 s, 17 steps, residual 7.0e-11
+tmt_sym.csr PARDISO 0.909 s, residual 1.8e-13
+tmt_unsym.mtx bismuth 0.582 s, 42 steps, residual 1.1e-11, converged true, BiCgStab
+tmt_unsym.csr AMGCL aggregation+spai0 0.740 s, 15 steps, residual 2.6e-11
+tmt_unsym.csr AMGCL ruge-stuben+spai0 0.798 s, 10 steps, residual 4.4e-11
+tmt_unsym.csr PARDISO 1.087 s, residual 2.4e-13
+atmosmodd.mtx bismuth 0.488 s, 59 steps, residual 2.6e-11, converged true, BiCgStab
+atmosmodd.csr AMGCL aggregation+spai0 0.430 s, 8 steps, residual 4.9e-11
+atmosmodd.csr AMGCL ruge-stuben+spai0 3.372 s, 197 steps, residual 4.7e-11
+atmosmodd.csr AMGCL aggregation+ilu0 0.780 s, 4 steps, residual 2.8e-11
+atmosmodd.csr PARDISO 78.852 s, residual 1.6e-16
+atmosmodj.mtx bismuth 0.478 s, 60 steps, residual 7.9e-12, converged true, BiCgStab
+atmosmodj.csr AMGCL aggregation+spai0 0.436 s, 8 steps, residual 8.7e-11
+atmosmodj.csr AMGCL ruge-stuben+spai0 3.167 s, 184 steps, residual 9.5e-11
+atmosmodj.csr AMGCL aggregation+ilu0 0.757 s, 4 steps, residual 3.0e-11
+atmosmodj.csr PARDISO 72.522 s, residual 1.6e-16
+G2_circuit.mtx bismuth 0.066 s, 54 steps, residual 4.3e-11, converged true, ConjugateGradients
+G2_circuit.csr AMGCL aggregation+spai0 0.110 s, 28 steps, residual 8.6e-11
+G2_circuit.csr AMGCL ruge-stuben+spai0 0.105 s, 19 steps, residual 4.7e-11
+G2_circuit.csr AMGCL aggregation+ilu0 0.480 s, 14 steps, residual 3.7e-11
+G2_circuit.csr AMGCL aggregation+chebyshev 0.971 s, 272 steps, residual 9.1e-11
+G2_circuit.csr PARDISO 0.115 s, residual 1.7e-14
+G3_circuit.mtx bismuth 0.586 s, 56 steps, residual 2.8e-11, converged true, ConjugateGradients
+G3_circuit.csr AMGCL aggregation+spai0 0.858 s, 29 steps, residual 8.7e-11
+G3_circuit.csr AMGCL ruge-stuben+spai0 1.028 s, 22 steps, residual 4.9e-11
+G3_circuit.csr AMGCL aggregation+ilu0 2.374 s, 15 steps, residual 2.4e-11
+G3_circuit.csr AMGCL aggregation+chebyshev 15.521 s, 282 steps, residual 9.2e-11
+G3_circuit.csr PARDISO 1.835 s, residual 6.9e-15
+apache2.mtx bismuth 0.346 s, 60 steps, residual 4.1e-11, converged true, ConjugateGradients
+apache2.csr AMGCL aggregation+spai0 0.526 s, 31 steps, residual 5.8e-11
+apache2.csr AMGCL ruge-stuben+spai0 0.493 s, 16 steps, residual 7.5e-11
+apache2.csr AMGCL aggregation+ilu0 2.386 s, 13 steps, residual 4.2e-11
+apache2.csr AMGCL aggregation+chebyshev 1.019 s, 23 steps, residual 9.3e-11
+apache2.csr PARDISO 1.644 s, residual 4.7e-15
+thermal2.mtx bismuth 0.696 s, 56 steps, residual 4.4e-11, converged true, ConjugateGradients
+thermal2.csr AMGCL aggregation+spai0 1.088 s, 32 steps, residual 6.5e-11
+thermal2.csr AMGCL ruge-stuben+spai0 1.438 s, 28 steps, residual 7.2e-11
+thermal2.csr AMGCL aggregation+ilu0 1.819 s, 18 steps, residual 6.6e-11
+thermal2.csr AMGCL aggregation+chebyshev 0.968 s, 18 steps, residual 6.9e-11
+thermal2.csr PARDISO 1.585 s, residual 5.3e-14
+FEM_3D_thermal2.mtx bismuth 0.053 s, 37 steps, residual 1.1e-11, converged true, BiCgStab
+FEM_3D_thermal2.csr AMGCL aggregation+spai0 11.467 s, 1000 steps, residual 2.9e-02
+FEM_3D_thermal2.csr AMGCL ruge-stuben+spai0 23.430 s, 1000 steps, residual 5.3e-03
+FEM_3D_thermal2.csr AMGCL aggregation+ilu0 0.815 s, 3 steps, residual 2.4e-11
+FEM_3D_thermal2.csr AMGCL aggregation+chebyshev 2.308 s, 67 steps, residual 8.9e-11
+FEM_3D_thermal2.csr PARDISO 0.519 s, residual 3.0e-16
+af_shell7.mtx bismuth 13.561 s, 4039 steps, residual 4.8e-11, converged true, ConjugateGradients
+af_shell7.csr AMGCL aggregation+spai0 23.050 s, 1000 steps, residual 1.2e-06
+af_shell7.csr AMGCL ruge-stuben+spai0 32.349 s, 1000 steps, residual 5.9e-10
+af_shell7.csr PARDISO 1.007 s, residual 7.5e-15
+ 15:22:47 up 15 days, 19:56,  2 users,  load average: 7.43, 9.44, 10.24
