@@ -1,4 +1,4 @@
-//! Dense linear algebra with typed Rust slices and explicit leading dimensions.
+//! Dense and sparse linear algebra with typed Rust slices and explicit leading dimensions.
 //!
 //! [`gemm_f64`] and [`gemm_f32`] compute `C ← α op(A) op(B) + β C` in row-
 //! or column-major order. Zero β ignores C on entry. Zero α skips A and B.
@@ -8,6 +8,9 @@
 //! The real and complex factorization routines use column-major matrices,
 //! zero-based pivots and zero-based failure indices. [`solve_f64_ir`] and
 //! [`invert_f64_ir`] report a measured residual and whether f64 fallback ran.
+//!
+//! [`sparse`] holds sparse matrices and solves with them in one call. [`iterative`]
+//! solves for any linear operator given as a function, stored or not.
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
@@ -39,6 +42,9 @@ pub use complex_pot::{cpotrf, cpotri, cpotrs, zpotrf, zpotri, zpotrs};
 mod clu;
 pub use clu::{cgesv, cgetrf, cgetri, cgetrs};
 pub mod dirac;
+#[macro_use]
+pub mod iterative;
+pub mod sparse;
 pub mod orthogonal;
 pub mod tridiagonal;
 pub mod band_lu;

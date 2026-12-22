@@ -44,3 +44,11 @@ path = "../tests/solver_correctness.rs"
 [[test]]
 name = "safe_solver_integration"
 path = "../tests/safe_solver_integration.rs"
+
+[[test]]
+name = "sparse_correctness"
+path = "../tests/sparse_correctness.rs"
+
+[[test]]
+name = "iterative_correctness"
+path = "../tests/iterative_correctness.rs"

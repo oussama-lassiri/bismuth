@@ -266,8 +266,27 @@ fn run_suite(suite: &Suite) {
     }
 }
 
+#[path = "bench/sparse.rs"]
+mod sparse;
+/// `sparse` (explicit only, needs `BISMUTH_MKL_LIB`): one pinned child per thread count, see `bench/sparse.rs`.
+fn sparse_suite(child: bool) {
+    let exe = std::env::current_exe().expect("current_exe");
+    if child {
+        let threads: usize = std::env::var("BISMUTH_NUM_THREADS").unwrap().parse().unwrap();
+        pin_all_threads(if threads == 1 { &[DEFAULT_PIN_1T] } else { &P_CORES });
+        return sparse::run(threads);
+    }
+    check_host();
+    println!("loadavg = {}\n\tmatrix\twhat\tthreads\tMKL\tBismuth\tBismuth faster by (GFLOP/s for products, s for solves)", read("/proc/loadavg"));
+    for threads in ["1", "8"] {
+        let status = Command::new(&exe).args(["sparse", "child"]).env("BISMUTH_NUM_THREADS", threads).status().expect("spawn");
+        assert!(status.success());
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.get(1).is_some_and(|a| a == "sparse") { return sparse_suite(args.get(2).is_some()) }
     let mut all = suites();
     if args[1..].iter().any(|a| a == ALLOCATED) {
         all.push(allocated_suite());

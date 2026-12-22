@@ -1,6 +1,6 @@
 # Bismuth
 
-Bismuth is a dense linear algebra library for Rust. It implements real and complex matrix operations, factorizations, solves, and inversion with zero runtime dependencies. The optimized backend uses AVX2 and FMA on x86-64. The public interface uses Rust slices and explicit leading dimensions.
+Bismuth is a linear algebra library for Rust, for dense and sparse matrices. It implements real and complex matrix operations, factorizations, solves, and inversion with zero runtime dependencies. Its iterative solvers also take operators that are never stored as a matrix, such as stencils and lattice operators. The optimized backend uses AVX2 and FMA on x86-64. The public interface uses Rust slices and explicit leading dimensions.
 
 Speed depends on the calculation, matrix dimensions, number format and CPU. The [standard comparison with OpenBLAS](DOMINANCE.md) includes times, accuracy and thread counts. The [broader comparison](BREADTH.md) shows how the results changed on new matrix sizes and layouts, including what happened when each library ran first. The [experiment log](BENCHLOG.md) records accepted changes and unsuccessful attempts.
 
@@ -74,6 +74,56 @@ fn main() {
 
 A small backward error means that the computed solution satisfies a nearby system. For an ill-conditioned matrix the computed solution can still be far from the exact one. Use the same factorization with `getrs_*` for repeated solves against the same matrix.
 
+## Solve a sparse system
+
+`Csr` stores only the nonzero entries. Its `solve` needs no tuning: it uses conjugate gradients for symmetric matrices with a positive diagonal and BiCGStab for all others, and tries a dense factorization for up to 4096 unknowns if those fail. Most steps run in single precision; the residual is always measured in double precision on the returned numbers. Check `converged`, because a hard system can miss the tolerance.
+
+```rust
+use bismuth::{iterative::Settings, sparse::Csr};
+
+fn main() {
+    // Heat flow along a rod of 1000 cells with fixed ends.
+    let n = 1000;
+    let mut entries = Vec::new();
+    for i in 0..n {
+        entries.push((i, i, 2.0));
+        if i > 0 { entries.push((i, i - 1, -1.0)) }
+        if i + 1 < n { entries.push((i, i + 1, -1.0)) }
+    }
+    let a = Csr::from_entries(n, n, &entries).unwrap();
+    let (x, report, method) = a.solve(1, &vec![1.0; n], &Settings::default());
+    assert!(report.converged && report.residuals[0] <= 1e-10);
+    assert!((x[0] - 500.0).abs() < 1e-3);
+    println!("{method:?}, {} steps", report.steps);
+}
+```
+
+### Solve without storing the matrix
+
+`cg`, `zcg`, `bicgstab` and `zbicgstab` take the operator as a function that computes the rows it is asked for. The solver divides the rows among the threads and handles up to eight real or four complex right-hand sides at once. Entry `i` of vector `l` out of `k` is `x[i * k + l]`.
+
+```rust
+use bismuth::iterative::{cg, Precond, Settings};
+
+fn main() {
+    let n = 1000;
+    let rod = |rows: std::ops::Range<usize>, k: usize, x: &[f64], y: &mut [f64]| {
+        for (i, y) in rows.zip(y.chunks_exact_mut(k)) {
+            for l in 0..k {
+                let left = if i > 0 { x[(i - 1) * k + l] } else { 0.0 };
+                let right = if i + 1 < n { x[(i + 1) * k + l] } else { 0.0 };
+                y[l] = 2.0 * x[i * k + l] - left - right;
+            }
+        }
+    };
+    let b = vec![1.0; 3 * n]; // three right-hand sides, one after the other
+    let (x, report) = cg(n, 3, &rod, Precond::None, &b, &Settings::default());
+    assert!(report.converged && (x[0] - 500.0).abs() < 1e-3);
+}
+```
+
+Results are bit-identical for every thread count if the operator's are.
+
 ## Check an inverse
 
 Use `getri_f64` when you already have LU factors. To invert a matrix from scratch and verify the result, pass `invert_f64_checked` the original matrix in packed column-major order. It keeps the input intact.
@@ -109,6 +159,8 @@ The function uses f64 throughout. It computes the full residual `R = I − AX` a
 | Cholesky, solve and inverse | `potrf_*`, `potrs_*`, `potri_*` |
 | Inverse with f64 verification throughout | `invert_f64_checked` |
 | Adaptive single-RHS solve | `solve_f64_auto` |
+| Sparse matrices: product and solve | [`sparse::Csr`](src/sparse.rs) |
+| Iterative solves for any operator | [`iterative`](src/iterative.rs): `cg`, `zcg`, `bicgstab`, `zbicgstab` |
 | Mixed precision with f64 verification | `solve_f64_ir`, `invert_f64_ir` |
 
 Rust pivot and failure indices are zero-based unless documented otherwise. The indefinite
