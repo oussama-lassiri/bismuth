@@ -133,7 +133,7 @@ fn main() {
 }
 ```
 
-Results are bit-identical for every thread count if the operator's are. To need fewer steps, pass the inverse diagonal as `Precond::Diagonal` or your own approximate inverse as `Precond::Rows` or `Precond::Whole`.
+Results are bit-identical for every thread count if the operator's are. To need fewer steps with `cg` or `zcg`, pass the inverse diagonal as `Precond::Diagonal` or your own approximate inverse as `Precond::Rows` or `Precond::Whole`.
 
 ## Check an inverse
 
