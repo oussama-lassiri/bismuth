@@ -6,7 +6,7 @@ use std::sync::Mutex;
 
 /// One number per position of a cache line. Position `j` belongs to vector `j % width / parts`.
 pub(super) type Line = [f64; 8];
-pub(super) const CHUNK: usize = 4096; // numbers per vector and task: 32 KiB in f64
+pub(crate) const CHUNK: usize = 4096; // numbers per vector and task: 32 KiB in f64
 
 /// `k` interleaved vectors of `n` numbers with `parts` f64 each (2 for complex). Vectors are padded to whole lines.
 /// `T` is f64, or f32 for steps whose result is checked and corrected in f64; sums are always f64.

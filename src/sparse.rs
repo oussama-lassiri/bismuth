@@ -1,7 +1,8 @@
 //! Sparse matrices in compressed row storage, for real (`f64`) and complex (`[re, im]`) numbers.
-use crate::iterative::each;
+use crate::iterative::{each, CHUNK};
 use core::ops::Range;
 mod product;
+mod slices;
 mod solve;
 pub use self::solve::Method;
 
@@ -81,3 +82,24 @@ macro_rules! numbers {
 numbers!(f64, from_entries, 1, |a, b| a + b, |x| x, |x| x);
 numbers!([f64; 2], from_complex_entries, 2, |a: [f64; 2], b: [f64; 2]| [a[0] + b[0], a[1] + b[1]],
     <[[f64; 2]]>::as_flattened, <[[f64; 2]]>::as_flattened_mut);
+
+/// A matrix with a second, compact copy that makes products with a single vector faster. See [`Csr::prepare`].
+pub struct Prepared<'a> { matrix: &'a Csr<f64>, slices: slices::Slices<f64> }
+
+impl Csr<f64> {
+    /// Rearranges the matrix for many products. It pays off after about ten; the results are bit-identical.
+    pub fn prepare(&self) -> Prepared<'_> { Prepared { matrix: self, slices: slices::Slices::new(self, &self.val) } }
+}
+impl Prepared<'_> {
+    /// Same as [`Csr::mul`].
+    pub fn mul(&self, k: usize, x: &[f64], y: &mut [f64]) {
+        if k != 1 { return self.matrix.mul(k, x, y) }
+        assert_eq!(y.len(), self.matrix.rows, "bismuth::sparse: y must hold rows * k numbers");
+        each(y.chunks_mut(CHUNK).enumerate(), |(c, y)| self.mul_rows(c * CHUNK..c * CHUNK + y.len(), 1, x, y));
+    }
+    /// Same as [`Csr::mul_rows`].
+    pub fn mul_rows(&self, rows: Range<usize>, k: usize, x: &[f64], y: &mut [f64]) {
+        let a = self.matrix;
+        if k != 1 || !self.slices.mul(a, &a.val, |v| v, rows.clone(), x, y) { a.mul_rows(rows, k, x, y) }
+    }
+}

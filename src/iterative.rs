@@ -29,9 +29,9 @@ mod factor;
 mod loops;
 mod mixed;
 mod system;
-use self::system::{Line, System, CHUNK};
+use self::system::{Line, System};
 pub(crate) use self::mixed::{mixed_bicgstab, mixed_cg};
-pub(crate) use self::system::each;
+pub(crate) use self::system::{each, CHUNK};
 pub use self::bicgstab::{bicgstab, zbicgstab};
 pub use self::cg::{cg, zcg, Precond};
 
