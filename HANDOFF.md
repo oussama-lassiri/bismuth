@@ -5,6 +5,12 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-22 · bismuth-pli works with the group's current files — see BENCHLOG row 272
+
+`pli-package` is merged and pushed. The branch `pli-files` adds the first step of the plan below: `pli.read`, `pli.write` and the program use the layout that the Fibre Architecture group writes now, and four of its public readers open the results. The owner decides on the merge.
+
+Still open: a real file from the microscopes to confirm the layout, and the program's time now that it compresses its results (needs the owner's approval for a race). Next, if the owner agrees: accept masks from outside and compute any region on demand.
+
 ## 2026-12-22 · bismuth-pli is a package of its own — see BENCHLOG row 271
 
 The owner asked for it, so that the matrix library stays one. All code for 3D polarized light imaging, including the part merged with row 269, is now in [`pli`](pli/README.md) with its tests, Python module and comparisons. It depends on `bismuth-core` for its threads only (`parallel_team`). The branch `pli-package` contains `pli-section`; the owner sees it before it is merged.

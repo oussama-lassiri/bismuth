@@ -5389,6 +5389,42 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 502.61 | 577.35 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1182.57 | 1172.50 |
 
+### Row 272 — 2026-12-22 · bismuth-pli reads and writes the group's current files
+
+- Branch `pli-files` (`b330222`). The owner asked for it. `read` in `pli/python/bismuth_pli.py` now takes HDF5 files with Blosc compression and a JSON file beside them, divides by `normalization_value` and puts several filter angles first. The new `write` stores 2048 × 2048 chunks, smaller levels and the JSON file, and the program uses it. Only Python changed. The layout comes from the group's public code; no file from the microscopes was at hand.
+- Fixed: a published transmittance file that still had to be divided gave the right mask, but no gray level and so a wrong inclination. No published comparison used such a file.
+- Verification: a human section stored as the group's own test stores files gives the same six images, bit for bit, as the older files. The group's napari viewer class, landmark tool, image server reader and h5rawpy open all results and return the same pixels at every level they were asked for. The smaller levels are those of a published transmittance (to rounding) and retardation (same bits). `pli/tests/python.py` passes with and without `hdf5plugin`, without `h5py`, and with Python 3.10, NumPy 1.26 and h5py 3.8; package tests pass in release. The program's time with compression was not measured.
+- `scripts/gate.sh`: GATE PASS, 224 changed lines, load 2.26 to 5.34. No GEMM code changed:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 43.16 | 56.36 |
+| Small (1T) | 16x16x16 | f32 | 1 | 70.43 | 101.62 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.35 | 77.60 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.95 | 142.45 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.38 | 73.92 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.28 | 153.55 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.22 | 58.84 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.80 | 126.91 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 35.25 | 44.17 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.23 | 146.62 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 54.03 | 58.41 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 107.77 | 117.56 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.49 | 81.64 |
+| Large (1T) | 512x512x512 | f32 | 1 | 163.83 | 166.49 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.29 | 84.69 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 158.52 | 169.10 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 75.57 | 83.10 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 165.07 | 173.89 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 531.67 | 809.79 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1112.08 | 1631.78 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 565.09 | 845.10 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1149.04 | 1779.02 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 547.30 | 552.38 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1132.25 | 1133.62 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 577.77 | 567.70 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1176.13 | 1016.53 |
+
 ## Killed hypotheses
 
 - Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.
