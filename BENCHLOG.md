@@ -5425,6 +5425,42 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 577.77 | 567.70 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1176.13 | 1016.53 |
 
+### Row 273 — 2026-12-22 · bismuth-pli takes outside masks and computes any part on demand
+
+- Branch `pli-region` (`1cb1651`). The owner asked for it. `section::analyse`, `section()` and the program accept a mask from another program (0 leave out, 100 gray, 200 white, else tissue). The new `section::region` and `pli.region` compute a part of a section from 15 levels and the radius, and read only that part of the files. The program stores these numbers with its results.
+- Verification: 32 earlier results on two measured sections and simulated views keep their bits. On the two sections 384 of 384 regions, at the border and inside, with and without masks, have the bits of the whole; so has every region in the tests. Anything outside a mask, even NaN, leaves the levels and the tissue unchanged. With a drawn label and rim on 11.3 and 12.8% of the image, 4.0 and 24.5% of the tissue got the wrong kind without a mask, none with one. A mask of the tissue on the clean sections changes the kind of 0.11 and 0.02% of the tissue, because the brightest tissue then ends the search for the threshold. A region of 512 × 512 pixels read 14 and 23 MB of 131 MB. Package tests in debug and release, `pli/tests/python.py` in four setups, `scripts/check_rust_core.sh`, `scripts/check_abi.sh`.
+- The whole program with compressed results, medians of 5 runs, versions taking turns, 1.0 cores used by others: 0.534 and 0.573 s (human, vervet), against 0.422 and 0.435 s for the version that wrote plain files. One thread: 2.090 and 2.463 s against 1.814 and 2.188 s. With one thread compressing it would be 0.663 and 0.694 s, so the program now lets up to 8 do it. PLImig was not run again.
+- `scripts/gate.sh`: GATE PASS, 406 changed lines, load 6.06 to 6.03. No GEMM code changed:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 42.87 | 56.01 |
+| Small (1T) | 16x16x16 | f32 | 1 | 70.40 | 100.80 |
+| Small (1T) | 32x32x32 | f64 | 1 | 57.83 | 77.88 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.80 | 142.31 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.23 | 73.93 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.51 | 153.60 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.58 | 58.95 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.61 | 124.25 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 35.71 | 44.74 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.38 | 147.17 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 53.93 | 58.50 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 107.90 | 117.69 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.51 | 81.81 |
+| Large (1T) | 512x512x512 | f32 | 1 | 164.77 | 167.48 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.22 | 85.48 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 157.81 | 171.47 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.21 | 85.25 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 166.09 | 173.98 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 534.81 | 818.23 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1111.99 | 1613.74 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 568.51 | 843.66 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1143.56 | 1334.33 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 488.04 | 552.90 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1129.00 | 1133.01 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 571.71 | 566.22 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1182.81 | 1169.28 |
+
 ## Killed hypotheses
 
 - Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.

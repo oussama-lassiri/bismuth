@@ -5,6 +5,12 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-22 · bismuth-pli takes outside masks and computes any part on demand — see BENCHLOG row 273
+
+`pli-files` is merged and pushed. The branch `pli-region` adds the second step of the plan: masks from other programs, and `region`, which gives any part of a section from 16 saved numbers with the bits of the whole. The program was timed again with compressed results. The owner decides on the merge.
+
+Known limits: the levels need the whole section in memory once, about 27 bytes per pixel, so a full LMP-3D section (10 billion pixels) does not fit yet. Regions exist at full resolution only. Next, if the owner agrees: find the levels block by block. The neighbour fit waits for real tilted images.
+
 ## 2026-12-22 · bismuth-pli works with the group's current files — see BENCHLOG row 272
 
 `pli-package` is merged and pushed. The branch `pli-files` adds the first step of the plan below: `pli.read`, `pli.write` and the program use the layout that the Fibre Architecture group writes now, and four of its public readers open the results. The owner decides on the merge.
