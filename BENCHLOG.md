@@ -5255,6 +5255,54 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 548.01 | 535.85 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 983.66 | 949.33 |
 
+### Row 269 — 2026-12-22 · 3D polarized light imaging: tilting fit, joint fit, distributions and myelin map
+
+- `a097cbd` (branch `pli`), merged on top of row 268 with two follow-up commits. New module `pli`, C functions behind the feature `pli-capi`, and `python/bismuth_pli.py`. A new operation, so no earlier row exists and the +3% rule has nothing to compare with; the owner approved the merge.
+- Corrected before the merge:
+  - `bismuth_pli.fit` with a `radius` treated the last rows of a section as neighbours of the first rows of the next one. Sections are now fitted on their own.
+  - Error bars of single pixels were 4 to 10% too small, because the mean of each tilt was not counted as estimated. They are now within 3% of the scatter.
+  - An index overflowed in debug builds, and the code needed the 2021 edition, which `scripts/check_rust_core.sh` does not set. Release results were not affected.
+- Simulated measurements, one core, Bismuth against fastPLI `39cb21a` (`comparisons/pli/compare.py`):
+
+| Work | fastPLI | Bismuth | Agreement |
+|---|---:|---:|---|
+| Tilting fit, 18 angles, per pixel | 266 µs | 0.79 µs | weighted error never more than 0.01% higher in 5000 pixels |
+| Tilting fit, 9 angles, per pixel | 252 µs | 0.80 µs | higher in 3 of 5000 pixels, lower in 6 |
+| Distributions up to band 6, blocks of 5×5×5, per pixel | 298 ns | 11 ns | both within 1e-8 of SciPy; at band 12 fastPLI is off by 6e-3, Bismuth by 9e-10 |
+
+- Myelin map with 200 draws: 0.51 / 0.79 / 2.32 s for 1 / 10 / 100 million pixels on one core. It differs from a NumPy version of PLImig's rules about as much as two runs of that version differ from each other. PLImig itself needs CUDA and was only compared by reading its source.
+- Open: no real measurements yet. The error bars of `fit_together` are 5 to 8% too small for equal neighbouring fibres and up to 35% where they differ by about a degree. The transmittance threshold keeps PLImig's rule, which depends on the darkest pixel: one pixel of 0 moved it from 0.44 to 0.27 in one simulated image.
+- Verification: `tests/pli_correctness.rs` (debug and release), `tests/pli_python.py`, all core tests in debug, `scripts/check_rust_core.sh`, `scripts/check_abi.sh`. Same bits with 1, 2, 5 and 8 threads. `scripts/gate.sh`: GATE PASS, 1,601 changed lines, load 8.35 to 6.26:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 43.10 | 56.31 |
+| Small (1T) | 16x16x16 | f32 | 1 | 70.45 | 101.35 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.24 | 76.63 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.94 | 156.53 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.59 | 73.97 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.42 | 153.33 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.39 | 58.82 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.90 | 125.92 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 34.92 | 43.59 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.37 | 147.50 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 53.97 | 58.04 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 104.71 | 114.34 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.04 | 81.05 |
+| Large (1T) | 512x512x512 | f32 | 1 | 160.56 | 163.89 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 74.74 | 83.28 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 157.37 | 167.60 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.16 | 82.50 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 164.42 | 167.89 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 520.43 | 798.67 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1087.52 | 1199.19 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 437.51 | 812.76 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1146.40 | 1607.37 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 425.45 | 445.52 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1092.13 | 878.20 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 270.99 | 477.36 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 912.77 | 1070.31 |
+
 ## Killed hypotheses
 
 - Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.

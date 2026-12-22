@@ -5,6 +5,12 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-22 · 3D polarized light imaging and a sparse crash fix — see BENCHLOG rows 268 and 269
+
+Prepared sparse products no longer crash beyond 2^31 columns (row 268). The branch `pli` is merged with its section handling and error bars corrected (row 269): `pli::tilt`, `pli::odf` and `pli::threshold`, with `python/bismuth_pli.py` for NumPy.
+
+Next: try it on real measurements, and ask the Fibre Architecture group whether PLImig's transmittance threshold is meant to depend on the darkest pixel. Until then the rule stays as in PLImig.
+
 ## 2026-12-22 · Sparse matrices, iterative solvers and multigrid — see BENCHLOG row 267
 
 The owner asked for a more general library and removed the cap of 120 changed lines per ticket (`e03e93c`). `sparse::Csr` now multiplies and solves real and complex systems in one call, `iterative` solves for operators given as a function, and C and Fortran callers have `bismuth_dsparse_solve` and `bismuth_zsparse_solve`. Existing results keep their bits and speed.
