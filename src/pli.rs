@@ -1,5 +1,6 @@
-//! Image analysis for 3D polarized light imaging (3D-PLI): nerve fibre orientations from tilted measurements, fibre
-//! orientation distributions, and the bootstrapped thresholds that separate strongly from weakly myelinated tissue.
+//! Image analysis for 3D polarized light imaging (3D-PLI): masks, myelin map and inclination of whole brain sections,
+//! nerve fibre orientations from tilted measurements, fibre orientation distributions, colour images and image
+//! transformations.
 //!
 //! The methods are those published by the Fibre Architecture group at Forschungszentrum Jülich; every module names its
 //! source. What is new is how they are computed. Results are bit-identical for every thread count.

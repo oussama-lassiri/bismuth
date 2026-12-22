@@ -130,7 +130,7 @@ fn span [] [] (image: &[f32]) -> (f32, f32) {
             high[l] = if v > high[l] { v } else { high[l] };
         }
     }
-    (low.into_iter().fold(f32::INFINITY, f32::min), high.into_iter().fold(f32::NEG_INFINITY, f32::max))
+    (low.iter().copied().fold(f32::INFINITY, f32::min), high.iter().copied().fold(f32::NEG_INFINITY, f32::max))
 } }
 
 /// Small, fast generator (xoshiro256++, D. Blackman and S. Vigna) with a seed per draw, so results can be repeated.
@@ -252,7 +252,9 @@ pub fn retardation_threshold(counts: &Counts) -> f64 {
     let hist = normalized(hist);
     let first = peaks(&hist, 0, MOST as i64 / 2).last().copied().unwrap_or(0);
     let from = first as f64 * (high - low) / MOST as f64 + low;
-    let width = peak_width(&hist[first..], 0);
+    // Without a peak the first bin is often the lowest and has no width. Then the whole histogram is searched. PLImig
+    // searches all of it or nothing, depending on how its scaling rounds.
+    let width = if hist[first] > 0.0 { peak_width(&hist[first..], 0) } else { MOST };
     let (mut start, mut stop) = (0i64, (LEAST as f64 * 20.0 * width as f64 / MOST as f64).ceil() as i64);
     let (mut bins, mut threshold) = (LEAST, from);
     while bins <= MOST {
@@ -365,6 +367,16 @@ fn map [] [] (transmittance: &[f32], retardation: &[f32], t: &Threshold, r: &Thr
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn retardation_without_a_peak_is_searched_everywhere() {
+        // Even counts that start to rise at 0.4, and many saturated pixels.
+        let mut image = vec![1.0f32; 400_000];
+        for b in 0..256 { for k in 0..400 + 40 * i32::max(b - 102, 0) { image.push((b as f32 + (k as f32 + 0.5) / 7000.0) / 256.0) } }
+        image.push(0.0);
+        let found = retardation_threshold(&Counts::of(&image));
+        assert!((found - 0.4).abs() < 0.03, "{found}");
+    }
+
     #[test]
     fn drawn_counts_are_binomial_and_agree() {
         let image: Vec<f32> = (0..100_000u64).map(|i| ((i * i * 7919 % 100_003) as f32 / 100_003.0).powi(3)).collect();

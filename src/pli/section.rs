@@ -2,9 +2,10 @@
 //!
 //! Steps and rules: PLImig by J. A. Reuter and M. Menzel et al., Sci. Rep. 12:4328 (2022), doi:10.1038/s41598-022-08140-0.
 //! They follow its source code, Copyright (c) 2021 Forschungszentrum Jülich / Jan André Reuter, under the MIT License in
-//! LICENSE-PLImig.txt. Three things differ. The medians are exact; PLImig's sorting stops before its last pass. Regions are
-//! connected across all eight neighbours everywhere; PLImig misses some diagonal ones between its blocks. And random draws
-//! have a seed, so the same section gives the same result.
+//! LICENSE-PLImig.txt. Four things differ. The medians are exact; PLImig's sorting stops before its last pass. Regions are
+//! connected across all eight neighbours everywhere; PLImig misses some diagonal ones between its blocks. Random draws
+//! have a seed, so the same section gives the same result. And a retardation histogram without a distinct peak is always
+//! searched as a whole; in PLImig a rounding error decides that.
 use super::{filter, lane, load, math::{asin, ln}, threshold::{self, Counts, Threshold}, settle, L};
 use crate::iterative::each;
 use core::f64::consts::FRAC_PI_2;
@@ -228,10 +229,11 @@ pub fn analyse(transmittance: &[f32], retardation: &[f32], columns: usize, set: 
     let ((t_low, t_high), (r_low, r_high)) = (threshold::ends(maps.transmittance), threshold::ends(retardation));
     let background = set.background.unwrap_or_else(|| threshold::background_level(&Counts::between(maps.transmittance, t_low, t_high)));
     let glass = background as f32;
+    let median = &*maps.transmittance;
     let all = maps.inclination.chunks_mut(PART).zip(maps.retardation.chunks_mut(PART)).zip(maps.mask.chunks_mut(PART)).enumerate();
     each(all, |(i, ((t, r), tissue))| {
         let at = i * PART..i * PART + t.len();
-        for ((((t, r), tissue), &t0), &r0) in t.iter_mut().zip(r).zip(tissue).zip(&maps.transmittance[at.clone()]).zip(&retardation[at]) {
+        for ((((t, r), tissue), &t0), &r0) in t.iter_mut().zip(r).zip(tissue).zip(&median[at.clone()]).zip(&retardation[at]) {
             let slide = t0 > glass;
             *t = if slide { t_high } else { t0 };
             *r = if slide { r_low } else { r0 };

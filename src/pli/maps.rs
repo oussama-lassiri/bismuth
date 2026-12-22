@@ -98,7 +98,7 @@ pub fn unit_vectors(direction: &[f32], inclination: &[f32], out: [&mut [f32]; 3]
 wide! {
 fn vectors [] [] (direction: &[f32], inclination: &[f32], x: &mut [f32], y: &mut [f32], z: &mut [f32]) {
     for ((((x, y), z), d), i) in x.chunks_mut(2 * L).zip(y.chunks_mut(2 * L)).zip(z.chunks_mut(2 * L)).zip(direction.chunks(2 * L)).zip(inclination.chunks(2 * L)) {
-        for (out, v) in [x, y, z].into_iter().zip(axis(d, i)) { match out.first_chunk_mut() { Some(out) => *out = v, None => out.copy_from_slice(&v[..out.len()]) } }
+        for (out, v) in [x, y, z].iter_mut().zip(&axis(d, i)) { match out.first_chunk_mut() { Some(out) => *out = *v, None => out.copy_from_slice(&v[..out.len()]) } }
     }
 } }
 
