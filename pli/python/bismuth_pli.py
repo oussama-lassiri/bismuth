@@ -20,6 +20,8 @@ from pathlib import Path
 
 if __name__ == "__main__":  # Huge pages would first have to be put together, which can take longer than the analysis.
     os.environ.setdefault("NUMPY_MADVISE_HUGEPAGE", "0")
+    _threads = os.environ.get("BISMUTH_NUM_THREADS", "")
+    os.environ.setdefault("BLOSC_NTHREADS", str(min(8, int(_threads) if _threads.isdigit() and int(_threads) else os.cpu_count() or 1)))
 import numpy as np
 
 _here = Path(__file__).resolve().parent
@@ -30,7 +32,8 @@ _lib.bismuth_pli_fit.argtypes = [_size, _pointer, _size, _real, _real, _size, _p
 _lib.bismuth_pli_odf.argtypes = [_pointer] * 5 + [_size, _pointer]
 _lib.bismuth_pli_probability.argtypes = [_size, _pointer, _pointer, _real, _real, _real, _size, ctypes.c_uint64, _pointer, _pointer]
 _lib.bismuth_pli_median.argtypes = [_size, _pointer, _pointer, _size, _size, _pointer]
-_lib.bismuth_pli_section.argtypes = [_size, _size, _pointer, _pointer, _size, _real, _real, _size, ctypes.c_uint64, _pointer, _pointer, _pointer]
+_lib.bismuth_pli_section.argtypes = [_size, _size, _pointer, _pointer, _pointer, _size, _real, _real, _size, ctypes.c_uint64, _pointer, _pointer, _pointer]
+_lib.bismuth_pli_region.argtypes = [_size, _size, _pointer, _pointer, _pointer, _size, _pointer, _pointer, _pointer]
 _lib.bismuth_pli_modalities.argtypes = [_size, _real, _size] + [_pointer] * 4
 _lib.bismuth_pli_orientation.argtypes = [_size, _pointer, _pointer, _pointer, ctypes.c_int, _pointer]
 _lib.bismuth_pli_histogram.argtypes = [_size, _pointer, _pointer, _pointer, _size, _size, _pointer]
@@ -131,30 +134,65 @@ def median(image, radius=5, mask=None):
 
 
 LEVELS = ("background", "reference", "transmittance", "transmittance_above", "transmittance_below",
-          "retardation", "retardation_above", "retardation_below", "gray", "dark", "strong", "weak")
+          "retardation", "retardation_above", "retardation_below", "gray", "dark", "strong", "weak", "clear", "least", "usual")
 
 
-def section(transmittance, retardation, background=None, reference=None, transmittance_threshold=None, retardation_threshold=None,
-            radius=5, region=1e-4, part=0.25, draws=200, seed=1):
-    """Masks, myelin map and inclination of a section, with the steps and rules of PLImig.
-
-    transmittance: relative to the light without tissue. The levels are found in the images unless they are given.
-    region: size of the region with the strongest retardation, as a part of the tissue.
-    Returns a dictionary with the images transmittance (after a median filter that keeps gray and white matter apart),
-    retardation (without background), probability (of strong myelination), inclination (in degrees), mask (0 background, 100
-    gray, 200 white matter), saturation and fibreless, and with the levels, named as in LEVELS.
-    """
-    (transmittance, retardation), _, _ = _images(transmittance, retardation)
+def _analyse(transmittance, retardation, mask, run):
+    """Calls run with the inputs and with memory for the results, and returns these."""
+    if mask is not None and np.asarray(mask).dtype != np.uint8:  # keeps the known kinds of tissue
+        mask = np.asarray(mask)
+        mask = np.where((mask == 100) | (mask == 200), mask, mask != 0).astype(np.uint8)
+    (transmittance, retardation), mask, address = _images(transmittance, retardation, mask=mask)
     if transmittance.ndim != 2:
         raise ValueError("transmittance and retardation must be [rows, columns]")
     out = {name: np.empty(transmittance.shape, np.float32) for name in ("transmittance", "retardation", "probability", "inclination")}
     out.update({name: np.empty(transmittance.shape, np.uint8) for name in ("mask", "saturation", "fibreless")})
     images, marks = (_pointer * 4)(*(a.ctypes.data for a in list(out.values())[:4])), (_pointer * 3)(*(a.ctypes.data for a in list(out.values())[4:]))
-    levels = np.full(12, np.nan)
+    _check(run((transmittance.size, transmittance.shape[1], transmittance.ctypes.data, retardation.ctypes.data, address), (images, marks)))
+    return out
+
+
+def section(transmittance, retardation, background=None, reference=None, transmittance_threshold=None, retardation_threshold=None,
+            radius=5, region=1e-4, part=0.25, draws=200, seed=1, mask=None):
+    """Masks, myelin map and inclination of a section, with the steps and rules of PLImig.
+
+    transmittance: relative to the light without tissue. The levels are found in the images unless they are given.
+    region: size of the region with the strongest retardation, as a part of the tissue.
+    mask: from another program. 0 leaves a pixel out, 100 is gray and 200 white matter, and any other value is tissue whose
+    kind is looked for. What the images show where it is 0, such as labels, has no influence on the tissue in the results.
+    Returns a dictionary with the images transmittance (after a median filter that keeps gray and white matter apart),
+    retardation (without background), probability (of strong myelination; 0 or 1 where the mask gives the kind), inclination
+    (in degrees), mask (0 background, 100 gray, 200 white matter), saturation and fibreless, and with the levels, named as in
+    LEVELS, and the radius. From these numbers `region` computes any part again.
+    """
+    levels = np.full(len(LEVELS), np.nan)
     levels[:4] = [np.nan if v is None else v for v in (background, reference, transmittance_threshold, retardation_threshold)]
-    _check(_lib.bismuth_pli_section(transmittance.size, transmittance.shape[1], transmittance.ctypes.data, retardation.ctypes.data,
-                                    radius, region, part, draws, seed, levels.ctypes.data, images, marks))
-    out["levels"] = dict(zip(LEVELS, levels.tolist()))
+    out = _analyse(transmittance, retardation, mask, lambda images, results: _lib.bismuth_pli_section(*images, radius, region, part, draws, seed, levels.ctypes.data, *results))
+    out["levels"] = {**dict(zip(LEVELS, levels.tolist())), "radius": radius}
+    return out
+
+
+def region(transmittance, retardation, levels, rows, columns, mask=None):
+    """The images that `section` gives for a part of a section, with the same bits, from this part of the measurement alone.
+
+    transmittance, retardation, mask: images or names of files; of HDF5 files only the part is read. The mask must be the one
+    that the whole section was analysed with, if there was one.
+    levels: of the whole section, from `section`, or the name of a result file of this program. rows, columns: first and end.
+    """
+    if isinstance(levels, (str, Path)):
+        levels = dict(zip((*LEVELS, "radius"), read(levels, part=np.s_[:1, :1])[1]["bismuth_levels"]))
+    radius, numbers = int(levels["radius"]), np.array([levels[name] for name in LEVELS], np.float64)
+    (top, bottom), (left, right) = rows, columns
+    if not (0 <= top < bottom and 0 <= left < right):
+        raise ValueError("rows and columns must be (first, end) with first < end")
+    # The median filters look at 2 * radius pixels around the part. At the border of the section slices end by themselves.
+    up, before = min(top, 2 * radius), min(left, 2 * radius)
+    around = np.s_[top - up:bottom + 2 * radius, left - before:right + 2 * radius]
+    parts = [None if image is None else read(image, part=around)[0] if isinstance(image, (str, Path)) else image[around] for image in (transmittance, retardation, mask)]
+    out = _analyse(*parts, lambda images, results: _lib.bismuth_pli_region(*images, radius, numbers.ctypes.data, *results))
+    out = {name: image[up:up + bottom - top, before:before + right - left].copy() for name, image in out.items()}
+    if out["mask"].shape != (bottom - top, right - left):
+        raise ValueError("the part reaches beyond the section")
     return out
 
 
@@ -269,14 +307,14 @@ def _encode(value):
     return value.tolist(), {"b": "bool", "i": "int", "u": "int", "f": "float"}.get(value.dtype.kind, "str")
 
 
-def _read_hdf5(path, dataset):
+def _read_hdf5(path, dataset, part):
     h5py, hdf5plugin = _hdf5()
     with h5py.File(path, "r") as file:
         name = dataset.strip("/")
         if name == "Image" and name not in file:
             name = "pyramid/00"
         try:
-            image = file[name][()]
+            image = file[name][() if part is None else part]
         except OSError as error:
             if hdf5plugin is None:
                 raise OSError(f"{path} cannot be read. If it is compressed with Blosc, install hdf5plugin.") from error
@@ -286,7 +324,7 @@ def _read_hdf5(path, dataset):
             return image, attributes
         full = file["Image" if "Image" in file else "pyramid/00"]
         attributes = {**{key: _plain(value) for key, value in full.attrs.items()}, **attributes}
-        step = round(full.shape[0] / image.shape[0])
+        step = round(full.shape[0] / file[name].shape[0])
     beside = Path(path).with_suffix(".json")
     if beside.exists():
         described = json.loads(beside.read_text(encoding="utf-8"))
@@ -310,15 +348,20 @@ def _read_hdf5(path, dataset):
     return np.moveaxis(image, 2, 0) if angles_last else image, attributes
 
 
-def read(path, dataset="/Image"):
+def read(path, dataset="/Image", part=None):
     """An image from an HDF5, NIfTI, TIFF or NumPy file, and its attributes. HDF5 needs h5py, TIFF tifffile.
+
+    part: rows and columns to read, such as np.s_[1000:1512, 0:512]. Of an HDF5 file no more than needed is read then.
 
     HDF5 files can be those that the Fibre Architecture group in Jülich writes now, with the attributes in a JSON file beside them
     and compressed, which needs hdf5plugin, or older ones. The image is divided by its normalization_value. Several filter
     angles come first: [filter angle, rows, columns]. pixel_height and pixel_width are in micrometres."""
     name = str(path).lower()
     if name.endswith((".h5", ".hdf5")):
-        return _read_hdf5(path, dataset)
+        return _read_hdf5(path, dataset, part)
+    if part is not None:
+        image, attributes = read(path)
+        return image[part], attributes
     if name.endswith((".tif", ".tiff")):
         import tifffile
         return tifffile.imread(path), {}
@@ -390,6 +433,7 @@ def _main():
     parser = argparse.ArgumentParser(description="Masks, myelin map and inclination of brain sections from 3D-PLI.")
     parser.add_argument("--itra", nargs="+", required=True, metavar="FILE", help="transmittance files, relative to the light without tissue or with its normalization_value")
     parser.add_argument("--iret", nargs="+", required=True, metavar="FILE", help="retardation files, in the same order")
+    parser.add_argument("--mask", nargs="+", metavar="FILE", help="masks from another program, in the same order: 0 leave out, 100 gray matter, 200 white matter, else tissue")
     parser.add_argument("-o", "--output", required=True, type=Path, help="folder for the results")
     parser.add_argument("-d", "--dataset", default="/Image", help="HDF5 dataset to read")
     parser.add_argument("--detailed", action="store_true", help="also write where the inclination saturates and where no fibres are seen")
@@ -400,18 +444,21 @@ def _main():
     args = parser.parse_args()
     if len(args.itra) != len(args.iret):
         parser.error("as many retardation as transmittance files needed")
+    if args.mask and len(args.mask) != len(args.itra):
+        parser.error("as many masks as transmittance files needed")
     args.output.mkdir(parents=True, exist_ok=True)
-    for transmittance, retardation in zip(args.itra, args.iret):
+    for transmittance, retardation, mask in zip(args.itra, args.iret, args.mask or [None] * len(args.itra)):
         (t, attributes), (r, _) = read(transmittance, args.dataset), read(retardation, args.dataset)
         # As in PLImig, a negative level is looked for in the images.
         given = [None if v is None or v < 0 else v for v in (args.tback, args.tref, args.tthres, args.rthres)]
-        found = section(t, r, *given, seed=args.seed)
+        found = section(t, r, *given, seed=args.seed, mask=None if mask is None else read(mask)[0])
         name = Path(transmittance).name
         for end in (".gz", ".nii", ".h5", ".hdf5", ".tiff", ".tif", ".npy"):
             name = name.removesuffix(end)
         name = re.sub("NTransmittance|Transmittance|(?<![a-z])n?transmittance", "Mask", name)
         name = name if "Mask" in name else name + "_Mask"
         level = found["levels"]
+        attributes["bismuth_levels"] = list(level.values())  # for region
         limits = {"i_lower": level["transmittance"], "r_thres": level["retardation"], "i_rmax": level["reference"], "i_upper": level["background"]}
         fibres = {"im": level["dark"], "ic": level["gray"], "rmax_white": level["strong"], "rmax_gray": level["weak"]}
         files = {"median5NTransmittance": ({"Image": median(t)}, {"median_kernel_size": 5}),

@@ -17,7 +17,7 @@ pub const WHITE: u8 = 200;
 
 /// How to analyse a section. Levels given here are used as they are instead of being searched for.
 #[derive(Clone, Copy, Debug)]
-pub struct Settings {
+pub struct Settings<'a> {
     /// Radius of the median filters, in pixels.
     pub radius: usize,
     /// Size of the region with the strongest retardation, as a part of the tissue.
@@ -30,12 +30,15 @@ pub struct Settings {
     pub reference: Option<f64>,
     pub transmittance: Option<f64>,
     pub retardation: Option<f64>,
+    /// A mask from elsewhere: 0 for pixels to leave out, `GRAY` or `WHITE` where the kind of tissue is known, and any other
+    /// value where it is to be found out. What the images show outside has no influence on the tissue in the results.
+    pub mask: Option<&'a [u8]>,
 }
-impl Default for Settings {
-    fn default() -> Self { Self { radius: 5, region: 1e-4, draws: 200, part: 0.25, seed: 1, background: None, reference: None, transmittance: None, retardation: None } }
+impl Default for Settings<'_> {
+    fn default() -> Self { Self { radius: 5, region: 1e-4, draws: 200, part: 0.25, seed: 1, background: None, reference: None, transmittance: None, retardation: None, mask: None } }
 }
 
-/// What was found out about a section. Names in brackets are those of PLImig.
+/// What was found out about a section, and all that `region` needs of it. Names in brackets are those of PLImig.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Levels {
     /// Transmittance above which a pixel shows the glass slide (`T_back`).
@@ -52,6 +55,11 @@ pub struct Levels {
     /// Retardation of fibres lying in the section, for strongly and weakly myelinated tissue (`R_refHM`, `R_refLM`).
     pub strong: f64,
     pub weak: f64,
+    /// Largest transmittance and smallest retardation, which the glass slide is set to.
+    pub clear: f64,
+    pub least: f64,
+    /// Mean of the retardation and twice its standard deviation. Weakly myelinated tissue below shows no fibres.
+    pub usual: f64,
 }
 
 /// The resulting images, all of the size of the section.
@@ -214,85 +222,136 @@ fn brightest(image: &[f32], ranks: &Limits, regions: &mut Regions, part: f64, in
     Some(out)
 }
 
-/// Analyses a section with rows of `columns` pixels. `transmittance` must be relative to the light without tissue.
-pub fn analyse(transmittance: &[f32], retardation: &[f32], columns: usize, set: &Settings, maps: &mut Maps) -> Levels {
+/// Checks the sizes and filters the transmittance; with a mask, tissue and the rest apart.
+fn start(transmittance: &[f32], retardation: &[f32], columns: usize, radius: usize, known: Option<&[u8]>, maps: &mut Maps) {
     let n = transmittance.len();
-    let sizes = [retardation.len(), maps.transmittance.len(), maps.retardation.len(), maps.mask.len(), maps.probability.len(), maps.inclination.len(), maps.saturation.len(), maps.fibreless.len()];
+    let sizes = [retardation.len(), known.map_or(n, <[u8]>::len), maps.transmittance.len(), maps.retardation.len(), maps.mask.len(), maps.probability.len(), maps.inclination.len(), maps.saturation.len(), maps.fibreless.len()];
     assert!(n > 0 && columns > 0 && n % columns == 0 && sizes.iter().all(|&s| s == n), "bismuth::pli: images of equal size with full rows needed");
-
     for out in [&mut *maps.transmittance, maps.retardation, maps.probability, maps.inclination] { settle(out) }
     for out in [&mut *maps.mask, maps.saturation, maps.fibreless] { settle(out) }
-
-    // Glass slide: set to the largest transmittance and the smallest retardation. Until the inclination is known, its image
-    // holds this transmittance, and the mask marks the tissue in which the reference is looked for.
-    filter::median(transmittance, None, columns, set.radius, maps.transmittance);
-    let ((t_low, t_high), (r_low, r_high)) = (threshold::ends(maps.transmittance), threshold::ends(retardation));
-    let background = set.background.unwrap_or_else(|| threshold::background_level(&Counts::between(maps.transmittance, t_low, t_high)));
-    let glass = background as f32;
+    if let Some(known) = known {
+        each(maps.mask.chunks_mut(PART).zip(known.chunks(PART)), |(tissue, known)| for (t, &k) in tissue.iter_mut().zip(known) { *t = u8::from(k > 0) });
+    }
+    filter::median(transmittance, known.map(|_| &*maps.mask), columns, radius, maps.transmittance);
+}
+/// Smallest and largest value of the tissue. `spare` is overwritten.
+fn ends(image: &[f32], known: Option<&[u8]>, spare: &mut [f32]) -> (f64, f64) {
+    let (low, high) = match known {
+        None => threshold::ends(image),
+        Some(known) => {
+            each(spare.chunks_mut(PART).zip(image.chunks(PART)).zip(known.chunks(PART)), |((out, v), k)| for ((out, &v), &k) in out.iter_mut().zip(v).zip(k) { *out = if k > 0 { v } else { f32::NAN } });
+            threshold::ends(spare)
+        }
+    };
+    (low.into(), high.into())
+}
+/// Sets the glass slide to the largest transmittance and the smallest retardation. Until the inclination is known, its image
+/// holds this transmittance, and the mask marks the tissue in which the reference is looked for.
+fn cover(levels: &Levels, retardation: &[f32], known: Option<&[u8]>, maps: &mut Maps) {
+    let (glass, clear, least) = (levels.background as f32, levels.clear as f32, levels.least as f32);
     let median = &*maps.transmittance;
-    let all = maps.inclination.chunks_mut(PART).zip(maps.retardation.chunks_mut(PART)).zip(maps.mask.chunks_mut(PART)).enumerate();
-    each(all, |(i, ((t, r), tissue))| {
+    each(maps.inclination.chunks_mut(PART).zip(maps.retardation.chunks_mut(PART)).zip(maps.mask.chunks_mut(PART)).enumerate(), |(i, ((t, r), tissue))| {
         let at = i * PART..i * PART + t.len();
-        for ((((t, r), tissue), &t0), &r0) in t.iter_mut().zip(r).zip(tissue).zip(&median[at.clone()]).zip(&retardation[at]) {
-            let slide = t0 > glass;
-            *t = if slide { t_high } else { t0 };
-            *r = if slide { r_low } else { r0 };
-            *tissue = u8::from((*r > 0.0) & (t0 > 0.0) & (t0 < glass));
+        let all = t.iter_mut().zip(r).zip(tissue).zip(median[at.clone()].iter().zip(&retardation[at.clone()]));
+        match known {
+            None => for (((t, r), tissue), (&t0, &r0)) in all {
+                let slide = t0 > glass;
+                *t = if slide { clear } else { t0 };
+                *r = if slide { least } else { r0 };
+                *tissue = u8::from((*r > 0.0) & (t0 > 0.0) & (t0 < glass));
+            },
+            Some(known) => for ((((t, r), tissue), (&t0, &r0)), &k) in all.zip(&known[at]) {
+                (*t, *r, *tissue) = if k == 0 { (clear, least, 0) } else { (t0, r0, u8::from((r0 > 0.0) & (t0 > 0.0))) };
+            },
         }
     });
+}
+/// Gray and white matter, and the probability of strong myelination.
+fn sort(levels: &Levels, known: Option<&[u8]>, maps: &mut Maps) {
     let (t, r) = (&*maps.inclination, &*maps.retardation);
-
-    // Gray and white matter.
-    let (ranks, mut regions) = (Limits::of(r), Regions::new(n, columns));
-    let reference = set.reference.unwrap_or_else(|| mean(t, brightest(r, &ranks, &mut regions, set.region, maps.mask).as_deref()));
-    let level = |given: Option<f64>, image, low, high, seed, rule: &(dyn Fn(&Counts) -> f64 + Sync)| {
-        let mut found = threshold::bootstrap(&Counts::between(image, low, high), set.part, set.draws, seed, rule);
-        if let Some(value) = given { found = Threshold { value, above: value, below: value } }
-        found
-    };
-    let white_r = level(set.retardation, r, r_low, r_high, set.seed, &threshold::retardation_threshold);
-    let white_t = level(set.transmittance, t, t_low, t_high, !set.seed, &|c| threshold::transmittance_threshold(c, reference, background));
-    let (dark, bright) = (white_t.value as f32, white_r.value as f32);
-    each(maps.mask.chunks_mut(PART).zip(t.chunks(PART)).zip(r.chunks(PART)), |((mask, t), r)| {
-        for ((mask, &t), &r) in mask.iter_mut().zip(t).zip(r) {
+    let (dark, bright, glass) = (levels.transmittance.value as f32, levels.retardation.value as f32, if known.is_some() { f32::INFINITY } else { levels.background as f32 });
+    threshold::probability(t, r, &levels.transmittance, &levels.retardation, maps.probability);
+    each(maps.mask.chunks_mut(PART).zip(maps.probability.chunks_mut(PART)).enumerate(), |(i, (mask, p))| {
+        let at = i * PART..i * PART + mask.len();
+        for ((mask, &t), &r) in mask.iter_mut().zip(&t[at.clone()]).zip(&r[at.clone()]) {
             let (white, gray) = ((t < dark && t > 0.0) || r > bright, t >= dark && t <= glass && r <= bright);
             *mask = if gray { GRAY } else if white { WHITE } else { 0 };
         }
+        let Some(known) = known else { return };
+        for ((mask, p), &k) in mask.iter_mut().zip(p).zip(&known[at]) {
+            if matches!(k, 0 | GRAY | WHITE) { *mask = k }
+            if k == GRAY { *p = 0.0 } else if k == WHITE { *p = 1.0 }
+        }
     });
-    threshold::probability(t, r, &white_t, &white_r, maps.probability);
-    let sums = pieces(n, |i| r[i].iter().fold([0.0; 2], |[a, b], &v| { let v = f64::from(v); [a + v, b + v * v] })).iter().fold([0.0; 2], |s, p| [s[0] + p[0], s[1] + p[1]]);
-    let average = sums[0] / n as f64;
-    let usual = (average + 2.0 * (sums[1] / n as f64 - average * average).max(0.0).sqrt()) as f32;
-
-    // Reference values for the inclination, from the original transmittance filtered within each kind of tissue.
-    let (mask, p) = (&*maps.mask, &*maps.probability);
-    filter::refine(transmittance, mask, columns, set.radius, maps.transmittance);
-    let t = &*maps.transmittance;
-    let peak = tally(n, 1000, |i| if mask[i] == GRAY && p[i] < 0.05 && t[i] >= 0.0 { (f64::from(t[i]) * 1000.0) as usize } else { 1000 });
-    let gray = threshold::highest(&peak, 0, 1000) as f64 / 1000.0;
-    let region = brightest(r, &ranks, &mut regions, set.region, mask);
-    let sure = |i: &usize| p[*i] > 0.9;
-    let core: Vec<usize> = match &region { Some(at) => at.iter().copied().filter(sure).collect(), None => pieces(n, |i| i.filter(sure).collect::<Vec<_>>()).concat() };
-    let dark = if core.is_empty() { mean(t, region.as_deref()) } else { mean(t, Some(&core)) };
-    // PLImig takes the mean of the highest tenth, but caps its size at one pixel. That leaves the highest bin.
-    let strong = if core.len() < 10 { 1.0 } else {
-        core.iter().map(|&i| (f64::from(r[i]) * 256.0) as usize).filter(|&b| b < 256).max().filter(|&b| b > 0).map_or(1.0, |b| b as f64 / 256.0)
-    };
-    let weak = threshold::weak_retardation(&tally(n, 256, |i| if p[i] < 0.05 && r[i] >= 1e-10 { (f64::from(r[i]) * 256.0) as usize } else { 256 }));
-
-    let levels = Levels { background, reference, transmittance: white_t, retardation: white_r, gray, dark, strong, weak };
-    let all = maps.inclination.chunks_mut(PART).zip(maps.saturation.chunks_mut(PART)).zip(maps.fibreless.chunks_mut(PART)).enumerate();
-    each(all, |(i, ((inclination, saturation), fibreless))| {
+}
+/// The inclination and the maps of pixels where it means little.
+fn finish(levels: &Levels, maps: &mut Maps) {
+    let (t, r, p, mask) = (&*maps.transmittance, &*maps.retardation, &*maps.probability, &*maps.mask);
+    let (peak, usual) = (levels.strong as f32, levels.usual as f32);
+    each(maps.inclination.chunks_mut(PART).zip(maps.saturation.chunks_mut(PART)).zip(maps.fibreless.chunks_mut(PART)).enumerate(), |(i, ((inclination, saturation), fibreless))| {
         let at = i * PART..i * PART + inclination.len();
-        incline(&levels, &t[at.clone()], &r[at.clone()], &p[at.clone()], &mask[at.clone()], inclination);
-        let peak = strong as f32;
+        incline(levels, &t[at.clone()], &r[at.clone()], &p[at.clone()], &mask[at.clone()], inclination);
         for ((s, &a), &r) in saturation.iter_mut().zip(&*inclination).zip(&r[at.clone()]) {
             let limit = u8::from(a <= 0.0) + 2 * u8::from(a >= 90.0);
             *s = limit + 2 * u8::from((limit > 0) & (r <= peak));
         }
         for ((f, &r), &m) in fibreless.iter_mut().zip(&r[at.clone()]).zip(&mask[at]) { *f = u8::from((r < usual) & (m == GRAY)) }
     });
+}
+
+/// Analyses a section with rows of `columns` pixels. `transmittance` must be relative to the light without tissue.
+pub fn analyse(transmittance: &[f32], retardation: &[f32], columns: usize, set: &Settings, maps: &mut Maps) -> Levels {
+    let (n, known) = (transmittance.len(), set.mask);
+    start(transmittance, retardation, columns, set.radius, known, maps);
+    let ((low, clear), (least, most)) = (ends(maps.transmittance, known, maps.inclination), ends(retardation, known, maps.retardation));
+    // A mask leaves no glass slide to look for. Then the brightest tissue ends the search for the threshold.
+    let background = set.background.unwrap_or_else(|| if known.is_some() { clear } else { threshold::background_level(&Counts::between(maps.transmittance, low as f32, clear as f32)) });
+    let none = Threshold { value: 0.0, above: 0.0, below: 0.0 };
+    let mut levels = Levels { background, reference: 0.0, transmittance: none, retardation: none, gray: 0.0, dark: 0.0, strong: 0.0, weak: 0.0, clear, least, usual: 0.0 };
+    cover(&levels, retardation, known, maps);
+    let (t, r) = (&*maps.inclination, &*maps.retardation);
+
+    // Gray and white matter.
+    let (ranks, mut regions) = (Limits::of(r), Regions::new(n, columns));
+    levels.reference = set.reference.unwrap_or_else(|| mean(t, brightest(r, &ranks, &mut regions, set.region, maps.mask).as_deref()));
+    let level = |given: Option<f64>, image, low: f64, high: f64, seed, rule: &(dyn Fn(&Counts) -> f64 + Sync)| {
+        let mut found = threshold::bootstrap(&Counts::between(image, low as f32, high as f32), set.part, set.draws, seed, rule);
+        if let Some(value) = given { found = Threshold { value, above: value, below: value } }
+        found
+    };
+    levels.retardation = level(set.retardation, r, least, most, set.seed, &threshold::retardation_threshold);
+    levels.transmittance = level(set.transmittance, t, low, clear, !set.seed, &|c| threshold::transmittance_threshold(c, levels.reference, background));
+    let sums = pieces(n, |i| r[i].iter().fold([0.0; 2], |[a, b], &v| { let v = f64::from(v); [a + v, b + v * v] })).iter().fold([0.0; 2], |s, p| [s[0] + p[0], s[1] + p[1]]);
+    let average = sums[0] / n as f64;
+    levels.usual = average + 2.0 * (sums[1] / n as f64 - average * average).max(0.0).sqrt();
+    sort(&levels, known, maps);
+
+    // Reference values for the inclination, from the original transmittance filtered within each kind of tissue.
+    filter::refine(transmittance, maps.mask, columns, set.radius, maps.transmittance);
+    let (t, r, p, mask) = (&*maps.transmittance, &*maps.retardation, &*maps.probability, &*maps.mask);
+    let peak = tally(n, 1000, |i| if mask[i] == GRAY && p[i] < 0.05 && t[i] >= 0.0 { (f64::from(t[i]) * 1000.0) as usize } else { 1000 });
+    levels.gray = threshold::highest(&peak, 0, 1000) as f64 / 1000.0;
+    let region = brightest(r, &ranks, &mut regions, set.region, mask);
+    let sure = |i: &usize| p[*i] > 0.9;
+    let core: Vec<usize> = match &region { Some(at) => at.iter().copied().filter(sure).collect(), None => pieces(n, |i| i.filter(sure).collect::<Vec<_>>()).concat() };
+    levels.dark = if core.is_empty() { mean(t, region.as_deref()) } else { mean(t, Some(&core)) };
+    // PLImig takes the mean of the highest tenth, but caps its size at one pixel. That leaves the highest bin.
+    levels.strong = if core.len() < 10 { 1.0 } else {
+        core.iter().map(|&i| (f64::from(r[i]) * 256.0) as usize).filter(|&b| b < 256).max().filter(|&b| b > 0).map_or(1.0, |b| b as f64 / 256.0)
+    };
+    levels.weak = threshold::weak_retardation(&tally(n, 256, |i| if p[i] < 0.05 && r[i] >= 1e-10 { (f64::from(r[i]) * 256.0) as usize } else { 256 }));
+    finish(&levels, maps);
     levels
+}
+
+/// Computes a part of a section from the `levels` of the whole. The results have the same bits as those of `analyse`, except
+/// in the `2 * radius` rows and columns next to a side at which the section goes on.
+pub fn region(transmittance: &[f32], retardation: &[f32], columns: usize, radius: usize, mask: Option<&[u8]>, levels: &Levels, maps: &mut Maps) {
+    start(transmittance, retardation, columns, radius, mask, maps);
+    cover(levels, retardation, mask, maps);
+    sort(levels, mask, maps);
+    filter::refine(transmittance, maps.mask, columns, radius, maps.transmittance);
+    finish(levels, maps);
 }
 
 wide! {

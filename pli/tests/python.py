@@ -77,6 +77,20 @@ assert [kept[k] for k in ("background", "reference", "transmittance", "retardati
 assert np.array_equal(pli.median(light, mask=found["mask"]), found["transmittance"]) and not np.array_equal(pli.median(light), found["transmittance"])
 
 
+# A part has the bits of the whole. Masks of any type work, and what lies outside of them does not count.
+maps = [name for name in found if name != "levels"]
+kinds = np.where(away > 0.45, 0, np.where(x < 0, 7, np.where(away > 0.25, 100, 200)))
+masked = pli.section(light, delay, mask=kinds)
+assert np.array_equal(masked["mask"][kinds >= 100], kinds[kinds >= 100]) and not masked["mask"][kinds == 0].any()
+label = kinds == 0
+junk = pli.section(np.where(label, 0.2, light), np.where(label, 0.9, delay), mask=kinds.astype(np.uint8))
+assert junk["levels"] == masked["levels"] and all(np.array_equal(junk[name][~label], masked[name][~label]) for name in maps)
+for whole, mask in ((found, None), (masked, kinds)):
+    for rows, columns in (((0, 300), (0, 260)), ((0, 40), (200, 260)), ((120, 121), (77, 160)), ((290, 300), (0, 1))):
+        part = pli.region(light, delay, whole["levels"], rows, columns, mask)
+        assert all(np.array_equal(part[name], whole[name][slice(*rows), slice(*columns)]) for name in maps), (rows, columns)
+
+
 def nifti(path, image, order):
     head = bytearray(352)
     np.array([348], order + "i4").tofile(path)
@@ -147,6 +161,17 @@ with tempfile.TemporaryDirectory() as folder:
                       "stitched": False, "origin": [1, 2], "minintensity": image.min(), "maxintensity": image.max()}
             assert {key: described[key] for key in wanted} == wanted and "normalization_value" not in described
 
+        # A part of the files, with the levels that the program left in its results, and a mask from a file.
+        files = folder / "0007_transmittance.h5", folder / "0007_retardation.h5"
+        part = pli.region(*files, folder / "new" / "0007_Mask.h5", (100, 180), (30, 260))
+        assert all(np.array_equal(part[name], found[name][100:180, 30:260]) for name in maps)
+        assert np.array_equal(pli.read(files[0], "/pyramid/01", np.s_[5:9, 3:4])[0], light[10:18:2, 6:8:2])
+        pli.write(folder / "tissue.h5", kinds.astype(np.uint8), {"image_modality": "mask"})
+        subprocess.run([sys.executable, pli.__file__, "--itra", files[0], "--iret", files[1], "--mask", folder / "tissue.h5", "-o", folder / "masked"], check=True, stdout=subprocess.DEVNULL)
+        assert np.array_equal(pli.read(folder / "masked" / "0007_Mask.h5")[0], masked["mask"])
+        part = pli.region(*files, folder / "masked" / "0007_Inclination.h5", (0, 50), (0, 60), folder / "tissue.h5")
+        assert np.array_equal(part["inclination"], masked["inclination"][:50, :60])
+
         # Older files: only a transmittance is still to be divided, a mask has merely copied the value.
         for kind, factor in ((b"Transmittance", 2), (b"NTransmittance", 1), (b"Mask", 1)):
             with h5py.File(folder / "old.h5", "w") as file:
@@ -201,7 +226,8 @@ matrix = pli.affine_matrix([(0, 0), (0, 9), (9, 0)], [(3, 1), (3.5, 9.8), (11.9,
 smooth = np.sin(np.mgrid[:80, :90][0] / 15) * np.cos(np.mgrid[:80, :90][1] / 12)
 back = pli.transform(pli.transform(smooth, matrix, "cubic"), np.linalg.inv(matrix), "cubic")[20:-20, 20:-20]
 assert np.abs(back - smooth[20:-20, 20:-20]).max() < 1e-3
-for wrong in (lambda: pli.section(light, delay[:-1]), lambda: pli.colours(direction, inclination, kind="cmyk"), lambda: pli.median(light, 0), lambda: pli.read("image.png")):
+for wrong in (lambda: pli.section(light, delay[:-1]), lambda: pli.colours(direction, inclination, kind="cmyk"), lambda: pli.median(light, 0), lambda: pli.read("image.png"),
+              lambda: pli.section(light, delay, mask=kinds[1:]), lambda: pli.region(light, delay, found["levels"], (5, 5), (0, 9)), lambda: pli.region(light, delay, found["levels"], (290, 301), (0, 9))):
     try:
         wrong()
     except ValueError:

@@ -18,10 +18,10 @@ The complete programs, from the input files to the written results:
 
 | Section | PLImigPipeline | without its sleeps | `bismuth_pli.py` | 1 thread |
 |---|---:|---:|---:|---:|
-| human | 12.31 | 9.22 | 0.37 (25 times faster than without sleeps) | 1.86 (5 times) |
-| vervet | 12.59 | 9.63 | 0.43 (22 times) | 2.15 (4 times) |
+| human | 12.31 | 9.22 | 0.53 (17 times faster than without sleeps) | 2.09 (4 times) |
+| vervet | 12.59 | 9.63 | 0.57 (17 times) | 2.46 (4 times) |
 
-PLImigPipeline sleeps for a second whenever it opens a file to write. The second column leaves these sleeps out. `bismuth_pli.py` wrote plain files here, as PLImigPipeline does. It now compresses them and adds smaller levels for viewers, which takes longer and was not timed.
+PLImigPipeline sleeps for a second whenever it opens a file to write. The second column leaves these sleeps out. `bismuth_pli.py` compresses its results and adds smaller levels for viewers, which PLImigPipeline does not. Its two columns were measured again with that, a few hours later and with 1.0 cores in use by other programs (medians of 5 runs). With plain files it took 0.37 and 0.43 seconds in the race itself.
 
 ## Are the results the same?
 

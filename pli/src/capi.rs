@@ -1,5 +1,5 @@
 //! C interface of the 3D-PLI tools, used by `python/bismuth_pli.py`. Every function returns 0, or 1 for arguments it rejects.
-use super::{filter, maps::{self, Between, Colours}, odf, section::{self, Maps, Settings}, threshold::{self, Counts, Threshold}, tilt::{self, Fibre, Setup}};
+use super::{filter, maps::{self, Between, Colours}, odf, section::{self, Levels, Maps, Settings}, threshold::{self, Counts, Threshold}, tilt::{self, Fibre, Setup}};
 use core::slice::{from_raw_parts, from_raw_parts_mut};
 use std::ffi::c_int;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -75,24 +75,48 @@ unsafe fn given<'a>(mask: *const u8, n: usize) -> Option<&'a [u8]> {
     (!mask.is_null()).then(|| unsafe { from_raw_parts(mask, n) })
 }
 
-/// `levels`: background, reference, transmittance and retardation thresholds; NaN lets the program find them. On return the
-/// 12 numbers of `Levels` in order. `images`: transmittance, retardation, probability, inclination. `marks`: mask,
-/// saturation, fibreless.
+/// The 15 numbers of `Levels` in order.
+const LEVELS: usize = 15;
+fn list(l: &Levels) -> [f64; LEVELS] {
+    let (t, r) = (l.transmittance, l.retardation);
+    [l.background, l.reference, t.value, t.above, t.below, r.value, r.above, r.below, l.gray, l.dark, l.strong, l.weak, l.clear, l.least, l.usual]
+}
+fn levels([background, reference, a, b, c, d, e, f, gray, dark, strong, weak, clear, least, usual]: [f64; LEVELS]) -> Levels {
+    let limit = |value, above, below| Threshold { value, above, below };
+    Levels { background, reference, transmittance: limit(a, b, c), retardation: limit(d, e, f), gray, dark, strong, weak, clear, least, usual }
+}
 /// # Safety
-/// All pointers must be valid for `pixels` values, `levels` for 12.
+/// All pointers must be valid for `n` values while the result is used, and no two may overlap.
+unsafe fn results<'a>(n: usize, [t, r, p, i]: [*mut f32; 4], [m, s, f]: [*mut u8; 3]) -> Maps<'a> {
+    // SAFETY: the caller vouches for the sizes and that nothing overlaps.
+    let ([t, r, p, i], [m, s, f]) = unsafe { ([t, r, p, i].map(|p| from_raw_parts_mut(p, n)), [m, s, f].map(|p| from_raw_parts_mut(p, n))) };
+    Maps { transmittance: t, retardation: r, probability: p, inclination: i, mask: m, saturation: s, fibreless: f }
+}
+
+/// `known`: a mask from elsewhere, or null. `found`: background, reference, transmittance and retardation thresholds; NaN
+/// lets the program find them. On return the numbers of `Levels` in order. `images`: transmittance, retardation,
+/// probability, inclination. `marks`: mask, saturation, fibreless.
+/// # Safety
+/// All pointers must be valid for `pixels` values, `found` for 15.
 #[no_mangle]
-pub unsafe extern "C" fn bismuth_pli_section(pixels: usize, columns: usize, transmittance: *const f32, retardation: *const f32, radius: usize, region: f64, part: f64, draws: usize, seed: u64, levels: *mut f64, images: *const [*mut f32; 4], marks: *const [*mut u8; 3]) -> c_int {
+pub unsafe extern "C" fn bismuth_pli_section(pixels: usize, columns: usize, transmittance: *const f32, retardation: *const f32, known: *const u8, radius: usize, region: f64, part: f64, draws: usize, seed: u64, found: *mut f64, images: *const [*mut f32; 4], marks: *const [*mut u8; 3]) -> c_int {
     guard(|| {
         // SAFETY: the caller vouches for the sizes, and that no two results overlap.
-        let (t, r, levels, [a, b, p, i], [m, s, f]) = unsafe { (
-            from_raw_parts(transmittance, pixels), from_raw_parts(retardation, pixels), &mut *levels.cast::<[f64; 12]>(),
-            (*images).map(|p| from_raw_parts_mut(p, pixels)), (*marks).map(|p| from_raw_parts_mut(p, pixels)),
-        ) };
+        let (t, r, mask, found, mut maps) = unsafe { (from_raw_parts(transmittance, pixels), from_raw_parts(retardation, pixels), given(known, pixels), &mut *found.cast::<[f64; LEVELS]>(), results(pixels, *images, *marks)) };
         let known = |v: f64| Some(v).filter(|v| !v.is_nan());
-        let set = Settings { radius, region, draws, part, seed, background: known(levels[0]), reference: known(levels[1]), transmittance: known(levels[2]), retardation: known(levels[3]) };
-        let l = section::analyse(t, r, columns, &set, &mut Maps { transmittance: a, retardation: b, mask: m, probability: p, inclination: i, saturation: s, fibreless: f });
-        let limit = |t: Threshold| [t.value, t.above, t.below];
-        levels.copy_from_slice(&[&[l.background, l.reference][..], &limit(l.transmittance), &limit(l.retardation), &[l.gray, l.dark, l.strong, l.weak]].concat());
+        let set = Settings { radius, region, draws, part, seed, background: known(found[0]), reference: known(found[1]), transmittance: known(found[2]), retardation: known(found[3]), mask };
+        *found = list(&section::analyse(t, r, columns, &set, &mut maps));
+    })
+}
+/// A part of a section, from the 15 numbers that `bismuth_pli_section` returned in `found`.
+/// # Safety
+/// As for `bismuth_pli_section`.
+#[no_mangle]
+pub unsafe extern "C" fn bismuth_pli_region(pixels: usize, columns: usize, transmittance: *const f32, retardation: *const f32, known: *const u8, radius: usize, found: *const f64, images: *const [*mut f32; 4], marks: *const [*mut u8; 3]) -> c_int {
+    guard(|| {
+        // SAFETY: the caller vouches for the sizes, and that no two results overlap.
+        let (t, r, mask, found, mut maps) = unsafe { (from_raw_parts(transmittance, pixels), from_raw_parts(retardation, pixels), given(known, pixels), *found.cast::<[f64; LEVELS]>(), results(pixels, *images, *marks)) };
+        section::region(t, r, columns, radius, mask, &levels(found), &mut maps);
     })
 }
 
