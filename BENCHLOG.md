@@ -5319,37 +5319,38 @@ No historical +3% Complexity Tax approval, merge or default change.
 - Results: PLImig's median filter leaves out the last pass of its sort and is not exact. Given PLImig's medians and background level, Bismuth finds the same masks on 13 sections, to within 0.0002% of the pixels. With its own exact medians the masks differ in 0.15 to 7.1% of the pixels, mostly at the border between glass and tissue, in one section between gray and white matter.
 - Corrected on the way: a retardation histogram without a distinct peak was searched in an empty range. In PLImig a rounding error decides whether it searches all or nothing. Now all of it is always searched.
 - `myelin_probability` now draws exactly a quarter of the pixels, as PLImig does. For the same seed its values differ from row 269 within the noise of the draws.
+- Checked afterwards against `comparisons/pli/compare.py`: error bars and joint fit give the same output as row 269, the tilted fit and the distributions the same accuracy. Thresholds from drawn counts agree with those from drawn pixels over 12 seeds and 8 images (root mean square 0.96 standard errors). That check also led to three corrections: `plimig.py` failed on histograms without a peak, the program took PLImig's `-1` for a level, and its files lacked the link `/pyramid/00`.
 - Open: no public measurements with tilts were found, so the tilted fit is still tested on simulated ones only. The question about PLImig's transmittance threshold is still open.
-- Verification: `tests/pli_section.rs` and `tests/pli_correctness.rs` (debug and release), `tests/pli_python.py`, all core library tests, `scripts/check_rust_core.sh`, `scripts/check_abi.sh`. Same bits for every number of threads. `scripts/gate.sh`: GATE PASS, 2,460 changed lines, load 11.54 to 10.31. Five earlier passes ran under other or heavier load and are left out:
+- Verification: `tests/pli_section.rs` and `tests/pli_correctness.rs` (debug and release), `tests/pli_python.py`, all core library tests, `scripts/check_rust_core.sh`, `scripts/check_abi.sh`. Same bits for every number of threads. `scripts/gate.sh`: GATE PASS, 2,477 changed lines, load 6.15 to 6.55. Six earlier passes are left out. The branch changes no GEMM code; 1024³ f64 on 24 cores dropped to 473 in this run and reached 817 and 758 in the two before:
 
 | Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
 |---|---|---|--:|--:|--:|
-| Small (1T) | 16x16x16 | f64 | 1 | 42.56 | 56.29 |
-| Small (1T) | 16x16x16 | f32 | 1 | 68.32 | 101.12 |
-| Small (1T) | 32x32x32 | f64 | 1 | 59.29 | 77.97 |
-| Small (1T) | 32x32x32 | f32 | 1 | 113.36 | 142.40 |
-| Small (1T) | 64x64x64 | f64 | 1 | 62.31 | 74.06 |
-| Small (1T) | 64x64x64 | f32 | 1 | 134.53 | 152.60 |
-| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.32 | 59.11 |
-| Skinny (1T) | 4096x16x64 | f32 | 1 | 116.91 | 126.13 |
-| Skinny (1T) | 16x4096x64 | f64 | 1 | 34.54 | 45.12 |
-| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.76 | 147.02 |
-| Skinny (1T) | 1024x32x1024 | f64 | 1 | 53.43 | 56.78 |
-| Skinny (1T) | 1024x32x1024 | f32 | 1 | 110.04 | 117.97 |
-| Large (1T) | 512x512x512 | f64 | 1 | 73.36 | 81.65 |
-| Large (1T) | 512x512x512 | f32 | 1 | 148.18 | 166.72 |
-| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.21 | 85.18 |
-| Large (1T) | 1024x1024x1024 | f32 | 1 | 156.41 | 170.04 |
-| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.32 | 85.96 |
-| Large (1T) | 2048x2048x2048 | f32 | 1 | 165.53 | 173.95 |
-| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 555.38 | 816.87 |
-| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 881.93 | 1659.63 |
-| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 577.79 | 844.42 |
-| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1140.83 | 1767.74 |
-| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 531.70 | 544.52 |
-| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1095.07 | 988.76 |
-| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 568.15 | 565.21 |
-| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1182.13 | 1162.80 |
+| Small (1T) | 16x16x16 | f64 | 1 | 42.93 | 56.26 |
+| Small (1T) | 16x16x16 | f32 | 1 | 69.95 | 101.12 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.23 | 77.56 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.92 | 142.46 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.30 | 73.93 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.43 | 152.82 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 42.41 | 58.81 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.83 | 126.75 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 35.84 | 44.01 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.28 | 146.49 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 53.98 | 58.22 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 108.01 | 117.49 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.66 | 81.97 |
+| Large (1T) | 512x512x512 | f32 | 1 | 165.36 | 167.10 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.37 | 85.07 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 162.11 | 171.67 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.19 | 85.63 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 166.16 | 174.48 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 531.63 | 473.21 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1107.69 | 1662.75 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 570.96 | 844.54 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1148.64 | 1780.07 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 539.57 | 549.75 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 993.79 | 969.42 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 581.58 | 569.39 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1187.82 | 1171.95 |
 
 ## Killed hypotheses
 
