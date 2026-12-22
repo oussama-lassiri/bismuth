@@ -5540,6 +5540,46 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 517.17 | 549.28 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 587.23 | 1155.26 |
 
+### Row 276 — 2026-12-22 · A front page, a one-command install and an example for bismuth-pli
+
+- Branch `pli-welcome` (`6c856f1`). The owner asked that a visitor from the Fibre Architecture group finds a page that is easy to understand and a package that is easy to use. No Rust code changed. `pli/README.md` is new and short; the old text is now `pli/DETAILS.md`.
+- `pip install ".[examples]"` in `pli` builds the library and installs the module (`pyproject.toml`, `setup.py`). In a new environment it takes 20 seconds. The module now also looks for the library's names on Windows and macOS; the code compiles for both and for Arm, but was not run there.
+- The oldest Rust that builds the package is 1.88: 1.82, 1.86 and 1.87 fail, 1.88 and 1.89 work. `Cargo.toml` says so now, and pip shows the reason.
+- `examples/tilted_views.py` analyses five files, or simulated tissue if none are given. It measures the camera gain in the flat view (1.60 for a simulated 1.6) and warns if the images fit another order of the views or another direction of the rows. On the simulated tissue the error is 3.0 degrees, against 15.2 for each pixel alone.
+- `slant.py` was split into functions that the example shares; its output is the same, character by character.
+- Verification: the commands of the page, one by one, in fresh copies with Python 3.12 and 3.9; the new `tests/example.py`; package tests in debug and release, `tests/python.py`, `scripts/check_rust_core.sh`, `scripts/check_abi.sh`.
+- The page's picture is a commit of its own, because the gate accepts no binary files. The gate ran without it.
+- `scripts/gate.sh`: GATE PASS, 321 changed lines. The server was busy with other work, load 16.10 to 17.12, so these numbers are lower than those of row 275. No GEMM code changed:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 43.00 | 56.24 |
+| Small (1T) | 16x16x16 | f32 | 1 | 70.41 | 101.18 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.18 | 73.34 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.64 | 134.48 |
+| Small (1T) | 64x64x64 | f64 | 1 | 61.37 | 73.68 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.25 | 153.47 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 38.47 | 49.88 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 103.24 | 123.37 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 31.39 | 38.83 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 101.09 | 143.46 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 52.41 | 55.32 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 102.60 | 113.05 |
+| Large (1T) | 512x512x512 | f64 | 1 | 71.97 | 75.70 |
+| Large (1T) | 512x512x512 | f32 | 1 | 145.41 | 118.78 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 65.35 | 77.17 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 155.74 | 158.06 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 74.96 | 79.11 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 139.37 | 147.16 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 79.55 | 553.83 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 67.11 | 997.37 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 202.12 | 459.23 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 336.86 | 1255.98 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 478.06 | 501.49 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 851.05 | 1039.88 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 507.57 | 521.28 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 922.39 | 884.03 |
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.

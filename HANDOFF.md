@@ -5,11 +5,15 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-22 · bismuth-pli has a front page, an installer and an example — see BENCHLOG row 276
+
+`pli-slant` is merged and pushed. The branch `pli-welcome` makes the package easy to understand and to try: a short `pli/README.md` with a picture, `pip install`, and `examples/tilted_views.py` for simulated tissue or five files of one's own. The older text is in `pli/DETAILS.md`. The owner decides on the merge, and on the picture, which the gate cannot check.
+
 ## 2026-12-22 · bismuth-pli aligns tilted views and corrects slanted light — see BENCHLOG row 275
 
-`pli-blocks` is merged and pushed. The branch `pli-slant` adds `align` and `upright` and lets more neighbours take part in the fit. On simulated tissue the mean error of the fibre axis falls from 17.5 degrees (published way, rebuilt) to 3.1, and it beats plain averages in every kind of tissue. The owner decides on the merge.
+`pli-blocks` is merged and pushed. The branch `pli-slant` adds `align` and `upright` and lets more neighbours take part in the fit. On simulated tissue the mean error of the fibre axis falls from 17.5 degrees (published way, rebuilt) to 3.1, and it beats plain averages in every kind of tissue.
 
-The branch also repairs two defects that are in `main`: pixels with NaN gave their neighbours an error of zero, and three Python functions read outside their arrays when given wrong shapes.
+The branch also repaired two defects that were in `main`: pixels with NaN gave their neighbours an error of zero, and three Python functions read outside their arrays when given wrong shapes.
 
 Known limits: only simulated tilted views so far. Sheets thinner than about five pixels that differ in slope only are often lost, and error bars are too small in the cases that `pli/DETAILS.md` names. Next: real tilted images from the group, then error bars that include how much neighbours differ, and thin sheets.
 
