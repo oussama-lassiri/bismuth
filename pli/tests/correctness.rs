@@ -1,5 +1,7 @@
 //! 3D-PLI tools against the light model written out in full, closed formulas and simple statistics.
+use bismuth_pli::align::{align, Map, STAY};
 use bismuth_pli::odf::{coefficients, distributions};
+use bismuth_pli::slant::upright;
 use bismuth_pli::threshold::{bootstrap, probability, retardation_threshold, transmittance_threshold, Counts, Threshold};
 use bismuth_pli::tilt::{fit, fit_together, Fibre, Setup};
 use std::f64::consts::{FRAC_PI_2, PI};
@@ -135,6 +137,119 @@ fn neighbours_sharpen_the_fit_but_not_across_a_border() {
 }
 
 #[test]
+fn thin_stripes_survive_their_neighbours() {
+    // Every 16 columns a stripe of 3 slopes the other way. One pixel alone hardly tells the two apart.
+    let setup = Setup::five(3.9f64.to_radians(), 9, 1.6);
+    let (columns, mut random) = (96, Random(23));
+    let truth = |i: usize| (0.6, if i % columns % 16 < 3 { -0.35 } else { 0.35 }, 0.25);
+    let images: Vec<Vec<f32>> = (0..64 * columns).map(|i| noisy(&setup, 1500.0, truth(i), &mut random)).collect();
+    let found = fit_together(&setup, &turned(&images), columns, 3, 7.8);
+    let stripe: Vec<_> = found.iter().enumerate().filter(|(i, _)| i % columns % 16 < 3).map(|(_, f)| f).collect();
+    let wrong = stripe.iter().filter(|f| f.inclination > 0.0).count() as f64 / stripe.len() as f64;
+    let off = stripe.iter().map(|f| between(f, axis(0.6, -0.35))).sum::<f64>() / stripe.len() as f64;
+    assert!(wrong < 0.05 && off < 0.1, "{wrong} of the stripe slopes the wrong way, {off} radians off");
+}
+
+/// A smooth random pattern between about -1 and 1, at any place.
+struct Pattern(Vec<[f64; 4]>);
+impl Pattern {
+    fn new(random: &mut Random, finest: f64) -> Self { Self((0..14).map(|_| [finest * random.normal(), finest * random.normal(), 2.0 * PI * random.unit(), 0.35]).collect()) }
+    fn at(&self, y: f64, x: f64) -> f64 { self.0.iter().map(|w| w[3] * (w[0] * y + w[1] * x + w[2]).sin()).sum() }
+}
+/// Five views of two thin layers above each other, without noise. Slanted light meets them `way` pixels apart. `maps`
+/// say where in the tissue a pixel of a view lies.
+fn layers(setup: &Setup, n: usize, way: f64, maps: &[Map; 5], down: bool) -> (Vec<f32>, impl Fn(usize) -> [(f64, f64, f64); 2]) {
+    let mut random = Random(41);
+    let parts: Vec<[Pattern; 3]> = (0..2).map(|_| [0.12, 0.05, 0.05].map(|finest| Pattern::new(&mut random, finest))).collect();
+    let layer = move |k: usize, y: f64, x: f64| (0.8 + 0.15 * parts[k][1].at(y, x), 0.3 + 0.1 * parts[k][2].at(y, x), 0.2 + 0.08 * parts[k][0].at(y, x));
+    let mut images = vec![0.0; 5 * setup.angles * n * n];
+    for (q, &(_, to)) in setup.tilts.iter().enumerate() { for i in 0..n * n {
+        let [y, x] = maps[q].map(|m| m[0] * (i / n) as f64 + m[1] * (i % n) as f64 + m[2]);
+        let mut sum = vec![0.0; setup.angles];
+        let mut thick = 0.0;
+        for (k, side) in [-0.5, 0.5].into_iter().enumerate() {
+            let far = if q == 0 { 0.0 } else { side * way };
+            let f = layer(k, y + far * to.sin() * if down { -1.0 } else { 1.0 }, x + far * to.cos());
+            thick += f.2;
+            // Weak layers: their signals add up.
+            for (s, v) in sum.iter_mut().zip(&signal(setup, f.0, f.1, f.2)[q * setup.angles..]) { *s += v }
+        }
+        for (a, s) in sum.iter().enumerate() { images[(q * setup.angles + a) * n * n + i] = (4000.0 * (-1.5 * thick).exp() * (1.0 + s)) as f32 }
+    } }
+    (images, move |i| [0, 1].map(|k| layer(k, (i / n) as f64, (i % n) as f64)))
+}
+
+#[test]
+fn slanted_light_goes_upright() {
+    let setup = Setup::five(3.9f64.to_radians(), 9, 1.6);
+    let n = 72;
+    let error = |images: &[f32], truth: &dyn Fn(usize) -> [(f64, f64, f64); 2]| {
+        let found = fit(&setup, images);
+        let inner: Vec<usize> = (0..n * n).filter(|i| (8..n - 8).contains(&(i / n)) && (8..n - 8).contains(&(i % n))).collect();
+        inner.iter().map(|&i| {
+            // The main axis of both layers, nearly parallel: the mean weighted with their thickness.
+            let (a, b) = (truth(i)[0], truth(i)[1]);
+            let (p, q) = (axis(a.0, a.1), axis(b.0, b.1));
+            let v = [0, 1, 2].map(|k: usize| a.2 * p[k] + b.2 * q[k]);
+            let size = v.iter().map(|v| v * v).sum::<f64>().sqrt();
+            between(&found[i], v.map(|v| v / size))
+        }).sum::<f64>() / inner.len() as f64
+    };
+    let (straight, truth) = layers(&setup, n, 0.0, &[STAY; 5], false);
+    let (slanted, _) = layers(&setup, n, 2.2, &[STAY; 5], false);
+    let (before, after, best) = (error(&slanted, &truth), error(&upright(&setup, &slanted, n, false, 1, 7.8), &truth), error(&straight, &truth));
+    assert!(before > 3.0 * best && after < best + 0.3 * (before - best), "error {before} before, {after} after, {best} without the way");
+    let calm = error(&upright(&setup, &straight, n, false, 1, 7.8), &truth);
+    assert!(calm < best + 0.05 * (before - best), "error {calm} instead of {best} where there is nothing to do");
+    // Rows from bottom to top.
+    let (turned, truth) = layers(&setup, n, 2.2, &[STAY; 5], true);
+    let (right, wrong) = (error(&upright(&setup, &turned, n, true, 1, 7.8), &truth), error(&upright(&setup, &turned, n, false, 1, 7.8), &truth));
+    let before = error(&turned, &truth);
+    assert!(right < best + 0.4 * (before - best) && wrong > 1.5 * right, "error {before} before, {right} after, {wrong} the wrong way up");
+    // Damaged pixels stay as they are and do not reach far. The flat view never changes.
+    let mut damaged = slanted.clone();
+    for a in 0..9 { damaged[(9 + a) * n * n + 30 * n + 30] = 0.0 }
+    damaged[20 * n * n + 50 * n + 10] = f32::NAN;
+    let (clean, seen) = (upright(&setup, &slanted, n, false, 1, 7.8), upright(&setup, &damaged, n, false, 1, 7.8));
+    assert_eq!(seen[..9 * n * n], slanted[..9 * n * n]);
+    for (i, (a, b)) in clean.iter().zip(&seen).enumerate() {
+        let (y, x) = (i / n % n, i % n);
+        let near = |r: usize, c: usize| y.abs_diff(r).max(x.abs_diff(c)) < 20;
+        if (y, x) == (30, 30) || (y, x) == (50, 10) { assert!(b.to_bits() == damaged[i].to_bits()) } else { assert!(b.is_finite() && (near(30, 30) || near(50, 10) || (a / b - 1.0).abs() < 1e-3), "{y} {x}: {a} {b}") }
+    }
+    let mut missing = slanted.clone();
+    missing[9 * n * n..18 * n * n].fill(0.0);
+    assert_eq!(upright(&setup, &missing, n, false, 1, 7.8), missing);
+}
+
+#[test]
+fn views_align_in_spite_of_slanted_light() {
+    let setup = Setup::five(3.9f64.to_radians(), 3, 1.6);
+    let n = 200;
+    let maps: [Map; 5] = [STAY, [[1.0003, -2e-4, 1.3], [1e-4, 0.9998, -0.7]], [[0.9999, 3e-4, -2.1], [-3e-4, 1.0002, 0.4]], [[1.0, 1e-4, 0.2], [2e-4, 1.0001, 3.2]], [[1.0002, 0.0, -0.9], [0.0, 0.9999, -1.6]]];
+    for down in [false, true] {
+        let (images, _) = layers(&setup, n, 2.2, &maps, down);
+        let views: Vec<f32> = images.chunks(3 * n * n).flat_map(|v| (0..n * n).map(|i| (v[i] + v[n * n + i] + v[2 * n * n + i]) / 3.0)).collect();
+        let found = align(&views, n, [STAY; 5], down);
+        assert_eq!(found[0], STAY);
+        // `found` leads from the flat view to a tilted one and `maps` from there into the tissue: together they do nothing,
+        // but for a common way outwards.
+        let mut left = [[0.0; 2]; 5];
+        let (y, x) = (110.0, 80.0);
+        for q in 1..5 {
+            let at = found[q].map(|m| m[0] * y + m[1] * x + m[2]);
+            left[q] = [0, 1].map(|k: usize| maps[q][k][0] * at[0] + maps[q][k][1] * at[1] + maps[q][k][2] - [y, x][k]);
+        }
+        let side = if down { -1.0 } else { 1.0 };
+        let out = (left[1][1] - left[3][1] + side * (left[2][0] - left[4][0])) / 4.0;
+        assert!(out.abs() < 0.5, "{out} pixels outwards");
+        for (q, to) in [(1, [0.0, out]), (2, [side * out, 0.0]), (3, [0.0, -out]), (4, [-side * out, 0.0])] {
+            assert!((0..2).all(|k| (left[q][k] - to[k]).abs() < 0.03), "view {q} is {:?} off, of which {to:?} outwards", left[q]);
+        }
+    }
+}
+
+#[test]
 fn distributions_follow_the_harmonics() {
     // For a single axis the squares of a band's coefficients add up to (2 l + 1) / (4 pi).
     let mut random = Random(5);
@@ -217,6 +332,10 @@ fn wrong_input_is_refused() {
     refused(&|| { fit(&Setup { tilts: vec![(0.0, 0.0)], ..setup.clone() }, &[1.0f32; 9]); });
     refused(&|| { fit(&Setup { tilts: vec![(0.1, 0.0), (0.0, 0.0)], ..setup.clone() }, &[1.0f32; 18]); });
     refused(&|| { fit_together(&setup, &[1.0f32; 45 * 6], 4, 1, 7.8); });
+    assert!(upright::<f32>(&setup, &[], 4, false, 1, 7.8).is_empty());
+    refused(&|| { upright(&setup, &[1.0f32; 45 * 6], 4, false, 1, 7.8); });
+    refused(&|| { upright(&Setup { tilts: vec![(0.0, 0.0), (0.1, 0.0), (0.1, PI)], ..setup.clone() }, &[1.0f32; 27 * 4], 2, false, 1, 7.8); });
+    refused(&|| { align(&[1.0; 5 * 64 * 64], 64, [STAY; 5], false); });
     refused(&|| { distributions([1, 1, 2], [1; 3], &[0.0; 2], &[0.0; 3], None, 6); });
     refused(&|| { distributions([1, 1, 2], [1; 3], &[0.0; 2], &[0.0; 2], None, 5); });
     assert!(distributions([0, 4, 4], [1; 3], &[], &[], None, 6).is_empty());

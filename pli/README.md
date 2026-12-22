@@ -5,6 +5,8 @@ Computes nerve fibre orientations and tissue maps from 3D polarized light imagin
 - `section::analyse` does the work of the group's PLImig on a whole section: it separates background, gray and white matter, and computes the probability of strong myelination, the inclination, and maps of saturated and fibreless pixels. It takes masks from other programs. `section::strips` does the same for sections that are larger than the memory, and `section::region` computes any part of a section again.
 - `tilt::fit` finds direction, inclination, relative thickness and their errors for every pixel from a flat and several tilted measurements. It minimizes the same error as the group's ROFL method.
 - `tilt::fit_together` fits a pixel together with those neighbours that show the same fibre.
+- `align::align` brings the tilted views together with the flat one, to a few hundredths of a pixel.
+- `slant::upright` takes the sideways way of slanted light out of the views. Without that, a fit reads it as inclination.
 - `odf::distributions` describes how the fibres in a block of pixels are spread, in spherical harmonics.
 - `threshold` separates strongly from weakly myelinated tissue with bootstrapped thresholds, as PLImig does.
 - `maps` computes transmittance, direction and retardation from the rotating filter, orientation colours, unit vectors and histograms, and moves images with an affine matrix. The conventions are those of fastPLI.
@@ -20,7 +22,9 @@ cargo build --release --manifest-path pli/Cargo.toml
 import numpy as np, bismuth_pli as pli          # pli/python/bismuth_pli.py
 
 tilts = pli.five_tilts(np.radians(3.9))          # angle inside the tissue
-fibre = pli.fit(images, tilts, gain=3, radius=2) # images: [tilt, filter angle, rows, columns]
+images, moves = pli.align(images)                # images: [tilt, filter angle, rows, columns]
+images = pli.upright(images, tilts, gain=1.6)    # gain: variance of the camera signal divided by its mean
+fibre = pli.fit(images, tilts, gain=1.6, radius=5)
 fibre["inclination"], fibre["inclination_error"]
 
 section = pli.section(transmittance, retardation) # transmittance: relative to the light without tissue
@@ -63,7 +67,9 @@ pli.write("direction.h5", np.degrees(direction), {**about, "image_modality": "di
 
 On two measured brain sections of 17 million pixels, PLImig needs 8.8 and 9.1 seconds with a GeForce RTX 5080. Bismuth needs 0.12 and 0.16 seconds on the processor alone, or 1.1 and 1.4 on one thread. Against ten of fastPLI's analysis functions it is 2 to 2,000 times faster. fastPLI's tilted fit is the group's public code; its own sections run through a program for graphics cards that we could not race. [The comparison](comparisons/README.md) has all numbers and conditions, and says where results differ: PLImig's median filter is not exact, which moves the borders between glass, gray and white matter in some sections.
 
-`section`, `maps` and `filter` are tested on measured sections, the tilted fit on simulated measurements only. Its error bars are within 3% of the real scatter there. Those of `fit_together` (`radius` of 1 or more) are 5 to 8% too small where neighbouring pixels show equal fibres, and up to 35% too small where their fibres differ by about a degree. In simulated views of two measured sections, neighbours halve the error in weak tissue and leave the edges of fibre bundles sharp. The transmittance threshold follows PLImig's rule, which depends on the darkest pixel, so compare only images with the same smallest value.
+**Tilted views, pixel by pixel.** At 3.9 degrees, light moves sideways by two pixels of the LMP-3D while it crosses a section. The group names this as the reason why its tilted fit is reliable for whole bundles but not for single pixels. `align` and `upright` remove most of that error. In six simulated tissues, the mean error of the fibre axis falls from 15.8 degrees for perfectly aligned views, each pixel on its own, to 3.7 degrees. Where bundles change from pixel to pixel it falls from 7.5 to 2.4 degrees in strong tissue and from 28 to 10 in weak tissue. [The comparison](comparisons/README.md#slanted-light) has the conditions, simpler methods and the limits. No measured views with tilts were available, so this still has to be shown on real ones.
+
+`section`, `maps` and `filter` are tested on measured sections, the tilted fit, `align` and `upright` on simulated measurements only. The error bars of a single pixel are within 3% of the real scatter there. With neighbours (`radius` of 1 or more) they are 4 to 9% too small where neighbouring pixels show equal fibres, up to 35% where their fibres differ by about a degree, and after `upright` the real scatter can be 1.5 times the bar in strong, even tissue. Neighbours leave the edges of fibre bundles sharp. In weak tissue, though, structures thinner than about three pixels can vanish if only their slope differs. The transmittance threshold follows PLImig's rule, which depends on the darkest pixel, so compare only images with the same smallest value.
 
 ## Test it
 

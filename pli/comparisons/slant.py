@@ -1,0 +1,228 @@
+"""From five misplaced views to fibres: the published way against `align`, `upright` and `fit`, on simulated tissue.
+
+Bundles of fibres lie in a section of 60 micrometres at any angle and depth. Light goes through 24 layers, in every one the
+Stokes vector turns, and tilted light moves sideways on its way. Nothing of this uses the model of the fit. The views are
+those of the LMP-3D: pixels of 1.85 micrometres, 9 filter angles, tilted by 3.9 degrees, with its camera noise. Before the
+analysis every tilted view is moved by about a pixel, turned and stretched a little.
+
+python slant.py [seed] [plain | fine | steep | large]    needs numpy, scipy, and OpenCV for the published alignment
+python slant.py seed name_NTransmittance name_Retardation name_direction
+With `doubts` at the end, the analysis is repeated with wrong settings and damaged views, all aligned.
+
+With images (those of neighbours.py) the tissue is measured: direction and retardation of the window with the most borders,
+the inclination from PLImig's rules. Only the depth is made up: every fibre goes on straight along its own axis.
+"""
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import numpy as np
+from scipy.ndimage import affine_transform, gaussian_filter, map_coordinates, shift, uniform_filter
+here = Path(__file__).resolve().parent
+sys.path[:0] = [str(here.parent / "python"), str(here)]
+import bismuth_pli as pli  # noqa: E402
+from compare import angle, axis  # noqa: E402
+
+PIXEL, THICK, LAYERS, ANGLES, TILT, GAIN, LIGHT = 1.85, 60.0, 24, 9, np.radians(3.9), 1.6, 4000.0
+DEPTH = ((np.arange(LAYERS) + 0.5) / LAYERS - 0.5) * THICK / PIXEL
+KINDS = {"plain": {}, "fine": dict(thick=(3, 12), many=2.5), "steep": dict(steep=80), "large": dict(thick=(30, 90), many=0.5)}
+
+
+def smooth(rng, shape, s):
+    noise = gaussian_filter(rng.standard_normal(shape, np.float32), s, mode="wrap")
+    return noise / noise.std()
+
+
+def tissue(n, rng, thick=(5, 40), steep=60, many=1.0):
+    """Fibre axis [3, layers, n, n], birefringence (1: a quarter wave through the whole section) and absorption. Gray
+    matter turns slowly from place to place; bundles are cylinders with a texture that is constant along the fibres."""
+    y, x = np.mgrid[:n, :n].astype(np.float32)
+    d, a = 0.9 * smooth(rng, (n, n), 25), 0.4 * smooth(rng, (n, n), 25)
+    v, b = np.empty((3, LAYERS, n, n), np.float32), np.empty((LAYERS, n, n), np.float32)
+    v[:], b[:] = axis(d, a).transpose(2, 0, 1)[:, None], 0.08 * np.exp(0.3 * smooth(rng, (n, n), 6))
+    mu = np.full_like(b, 0.25)
+    for _ in range(int(many * 1.1e-4 * n * n)):
+        phi, alpha, r = rng.uniform(0, np.pi), np.radians(rng.uniform(-steep, steep)), rng.uniform(*thick) / PIXEL
+        along, e1 = axis(np.array(phi), np.array(alpha)), np.array([-np.sin(phi), np.cos(phi), 0])
+        e2, centre = np.cross(along, e1), np.append(rng.uniform(0, n, 2), rng.uniform(DEPTH[0], DEPTH[-1]))
+        strong, grain = rng.uniform(0.3, 0.7), smooth(rng, (128, 128), 1.5)
+        for k in range(LAYERS):
+            p = [x - centre[0], y - centre[1], DEPTH[k] - centre[2]]
+            s1, s2 = (sum(q * e for q, e in zip(p, w)) for w in (e1, e2))
+            i = np.nonzero(s1 * s1 + s2 * s2 < r * r)
+            t1, t2 = s1[i], s2[i]
+            bend = np.radians(4) * map_coordinates(grain, [(t1 / 3 + 50) % 128, (t2 / 3) % 128], order=1, mode="wrap")
+            w = along[:, None] + bend * e1[:, None]
+            v[:, k][(slice(None), *i)] = w / np.linalg.norm(w, axis=0)
+            b[k][i] = strong * np.clip(1 + 0.25 * map_coordinates(grain, [t1 % 128, t2 % 128], order=1, mode="wrap"), 0.2, 2)
+            mu[k][i] = 1.0
+    return v, b, mu
+
+
+def measured(n, *names):
+    """Tissue whose middle layer is a measured section."""
+    from neighbours import chosen
+    v0, strength, _ = chosen(*names, n)
+    v0 = v0 * np.where(v0[..., 2:] < 0, -1, 1)
+    y, x = np.mgrid[:n, :n].astype(np.float32)
+    # Fibres that lie flatter than about 25 degrees go less far to the side than they should.
+    way = v0[..., :2] * (v0[..., 2] / (v0[..., 2] ** 2 + 0.1))[..., None]
+    v, b = np.empty((3, LAYERS, n, n), np.float32), np.empty((LAYERS, n, n), np.float32)
+    for k in range(LAYERS):
+        at = [np.rint(np.clip(q - DEPTH[k] * way[..., i], 0, n - 1)).astype(int) for q, i in ((y, 1), (x, 0))]
+        v[:, k], b[k] = v0[tuple(at)].transpose(2, 0, 1), strength[tuple(at)]
+    return v, b, np.minimum(0.25 + 1.5 * b, 1)
+
+
+def look(v, b, mu, tilt, psi):
+    """Transmittance and sin(retardation) exp(2i direction) of one view."""
+    c, s, k = np.cos(psi), np.sin(psi), np.cos(tilt)
+    S, way = np.zeros((3, *b.shape[1:]), np.float32), 0
+    S[2] = 1
+    for j in range(LAYERS):
+        far = -DEPTH[j] * np.tan(tilt)
+        X, Y, Z, B, M = (shift(f, (-far * s, -far * c), order=1, mode="nearest") if tilt else f for f in (*v[:, j], b[j], mu[j]))
+        px = (k * c * c + s * s) * X + (k - 1) * s * c * Y + c * np.sin(tilt) * Z
+        py = (k - 1) * s * c * X + (k * s * s + c * c) * Y + s * np.sin(tilt) * Z
+        h = px * px + py * py
+        n1, n2, d = (px * px - py * py) / np.maximum(h, 1e-12), 2 * px * py / np.maximum(h, 1e-12), np.pi / 2 * B / LAYERS / k * h
+        cross, dot = np.stack([n2 * S[2], -n1 * S[2], n1 * S[1] - n2 * S[0]]), (n1 * S[0] + n2 * S[1]) * (1 - np.cos(d))
+        S = S * np.cos(d) + cross * np.sin(d)
+        S[0] += n1 * dot
+        S[1] += n2 * dot
+        way = way + M / LAYERS / k
+    T = np.exp(-way)
+    blurred = [gaussian_filter(f, 0.6) for f in (T, -S[1] * T, S[0] * T)]
+    return blurred[0], (blurred[1] + 1j * blurred[2]) / blurred[0]
+
+
+def camera(T, U, rng):
+    """Images [filter angle, rows, columns]."""
+    rho = np.pi * np.arange(ANGLES)[:, None, None] / ANGLES
+    mean = LIGHT / 2 * T * (1 + np.sin(2 * rho) * U.real - np.cos(2 * rho) * U.imag)
+    return rng.negative_binomial(np.maximum(mean, 1e-9) / (GAIN - 1), 1 / GAIN).astype(np.float32)
+
+
+def moved(images, back, order):
+    """Images moved with SciPy. back: from (row, column) of the result to the place it comes from."""
+    return np.stack([affine_transform(i, back[:2, :2], back[:2, 2], order=order, mode="nearest") for i in images])
+
+
+def key_points(flat, view):
+    """The published alignment: OpenCV's ORB on images with equalized histograms, matched, then RANSAC."""
+    import cv2
+    cv2.setRNGSeed(1)
+    cv2.setNumThreads(2)
+    orb = cv2.ORB_create(nfeatures=20000)
+    level = [cv2.equalizeHist(np.uint8(np.clip(255 * (t - t.min()) / (t.max() - t.min()), 0, 255))) for t in (flat, view)]
+    (k0, d0), (k1, d1) = (orb.detectAndCompute(t, None) for t in level)
+    pairs = cv2.BFMatcher(cv2.NORM_HAMMING, crossCheck=True).match(d0, d1)
+    a, _ = cv2.estimateAffine2D(np.float32([k0[p.queryIdx].pt for p in pairs]), np.float32([k1[p.trainIdx].pt for p in pairs]), method=cv2.RANSAC)
+    return np.array([[a[1, 1], a[1, 0], a[1, 2]], [a[0, 1], a[0, 0], a[0, 2]], [0, 0, 1]])
+
+
+def doubts(views, seed, truth, use):
+    """Errors as measured and after `upright`, with neighbours up to 3 pixels away, when the assumptions do not hold."""
+    def show(name, images, tilt=TILT):
+        tilts, row = pli.five_tilts(tilt), []
+        for seen in (images, pli.upright(images, tilts, GAIN)):
+            f = pli.fit(seen, tilts, GAIN, radius=3)
+            row.append(np.nanmean(angle(axis(f["direction"], f["inclination"]), truth)[use]))
+        print(f"{name:50s}{row[0]:8.2f}{row[1]:8.2f}", flush=True)
+
+    def out(images, ways):
+        return np.stack([images[0]] + [moved(i, np.array([[1, 0, y], [0, 1, x]]), 3) for i, (y, x) in zip(images[1:], ways)])
+
+    rng = np.random.default_rng(seed)
+    seen = np.stack([camera(T, U, rng) for T, U in views])
+    print(f"\nwith neighbours, strong and uneven tissue:{'':9s}as seen upright")
+    show("as assumed", seen)
+    for degrees in (3.4, 4.4):
+        show(f"analysed with {degrees} degrees", seen, np.radians(degrees))
+    for far in (0.1, 0.25):
+        show(f"views {far} pixels too far out", out(seen, far * np.array([[0, 1], [1, 0], [0, -1], [-1, 0]])))
+        show(f"views {far} pixels off at random", out(seen, far * rng.standard_normal((4, 2))))
+    show("light differs by 5%", seen * np.float32([1, 1.05, 0.97, 1.02, 0.95])[:, None, None, None])
+    ramp = np.linspace(0.9, 1.1, seen.shape[-1], dtype=np.float32)
+    show("light differs by 20% across two views", np.stack([seen[0], seen[1] * ramp, seen[2] * ramp[:, None], *seen[3:]]))
+    show("a quarter of the light", np.stack([camera(T / 4, U, rng) for T, U in views]))
+    show("one view with 4% of the light", np.stack([camera(T / (25 if q == 1 else 1), U, rng) for q, (T, U) in enumerate(views)]))
+    soft = [[gaussian_filter(f, 1.0) for f in (T, (T * U).real, (T * U).imag)] for T, U in views]
+    show("blurred by another pixel", np.stack([camera(T, (x + 1j * y) / T, rng) for T, x, y in soft]))
+
+
+def main(seed=1, *kind, n=640):
+    kind, doubtful = [k for k in kind if k != "doubts"], "doubts" in kind
+    rng, tilts = np.random.default_rng(int(seed)), pli.five_tilts(TILT)
+    v, b, mu = measured(n, *kind) if len(kind) == 3 else tissue(n, rng, **KINDS[kind[0] if kind else "plain"])
+    kind = Path(kind[0] if kind else "plain").stem
+    # The fibre to find is the main axis of all layers. `pure` is 1 where they all agree.
+    spread, main_axis = np.linalg.eigh(np.einsum("aknm,bknm,knm->nmab", v, v, b, optimize=True) / b.sum(0)[..., None, None])
+    truth, pure, strength = main_axis[..., 2], spread[..., 2], b.mean(0)
+    moment = (DEPTH[:, None, None] * b * (v[0] + 1j * v[1]) ** 2).mean(0)
+    rough = np.hypot(*map(np.abs, np.gradient(moment))) / np.maximum((b * (v[0] ** 2 + v[1] ** 2)).mean(0), 0.02)
+    with ThreadPoolExecutor(2) as pool:
+        views = list(pool.map(lambda t: look(v, b, mu, *t), tilts))
+    back, images = [np.eye(3)], [camera(*views[0], rng)]
+    for T, U in views[1:]:
+        m = np.eye(3)
+        m[:2, :2] += 2e-4 * rng.standard_normal((2, 2))
+        m[:2, 2] = rng.standard_normal(2) - (m[:2, :2] - np.eye(2)) @ [n / 2, n / 2]
+        T1, re, im = moved(np.float32([T, (T * U).real, (T * U).imag]), m, 5)
+        images.append(camera(T1, (re + 1j * im) / T1, rng))
+        back.append(np.linalg.inv(m))
+    images = np.stack(images)
+
+    inner = np.zeros((n, n), bool)
+    inner[16:-16, 16:-16] = pure[16:-16, 16:-16] > 0.9
+    groups = {"all": strength > 0, "strong, uneven": (strength > 0.2) & (rough > 0.3), "weak, even": (strength < 0.1) & (rough < 0.15), "weak, uneven": (strength < 0.1) & (rough > 0.3)}
+    groups = {k: g & inner for k, g in groups.items()}
+    print(f"seed {seed}, {kind}: mean angle to the true fibre in degrees, by tissue\n{'':50s}" + "".join(f"{k + ' %.0f%%' % (100 * g.sum() / n / n):>20s}" for k, g in groups.items()) + "   off by > 20   in 2 bars")
+
+    def line(name, views, radius=0):
+        f = pli.fit(views, tilts, GAIN, radius=radius)
+        off, out = angle(axis(f["direction"], f["inclination"]), truth), f"{name:50s}"
+        for g in groups.values():
+            out += f"{np.nanmean(off[g]):20.2f}"
+        slope = np.degrees(np.arcsin(np.clip(np.sum(truth * axis(f["direction"], 0 * f["inclination"]), -1), -1, 1)))
+        side = np.where(np.cos(f["direction"]) * truth[..., 0] + np.sin(f["direction"]) * truth[..., 1] < 0, -1, 1)
+        true = np.arcsin(np.clip(side * truth[..., 2], -1, 1))
+        hit = np.abs(f["inclination"] - true) < 1.96 * f["inclination_error"]
+        print(out + f"{100 * np.mean(off[groups['all']] > 20):12.1f} %{100 * np.mean(hit[groups['all']]):10.0f} %", flush=True)
+        return slope
+
+    y, x = np.mgrid[:n:16, :n:16]
+    p = np.stack([y, x, np.ones_like(x)]).reshape(3, -1)
+    out = np.zeros((4, 2, p.shape[1], 3))
+    out[0, 1], out[1, 0], out[2, 1], out[3, 0] = p.T, p.T, -p.T, -p.T
+    out = out.reshape(-1, 3)
+
+    def apart(name, maps):
+        """How far the views are still apart. A common way outwards that changes slowly does no harm to `upright`."""
+        left = np.stack([(m @ p - t @ p)[:2] for m, t in zip(maps, back[1:])])
+        rest = left - (out @ np.linalg.lstsq(out, left.ravel(), rcond=None)[0]).reshape(left.shape)
+        print(f"{name}: %.3f pixels left, %.3f without the common way outwards" % tuple(np.sqrt((q ** 2).sum(1).mean()) for q in (left, rest)))
+
+    ideal = np.stack([images[0]] + [moved(i, m, 5) for i, m in zip(images[1:], back[1:])])
+    try:
+        orb = [key_points(images[0].mean(0), i.mean(0)) for i in images[1:]]
+        apart("ORB", orb)
+        line("published: ORB, nearest pixel, each pixel alone", np.stack([images[0]] + [moved(i, m, 0) for i, m in zip(images[1:], orb)]))
+    except ImportError:
+        print("no OpenCV: the published alignment is left out")
+    line("the same, but perfectly aligned with splines", ideal)
+    for size in (3, 5):
+        line(f"perfectly aligned, averaged over {size} x {size} pixels", uniform_filter(ideal, (1, 1, size, size)))
+    line("perfectly aligned, neighbours, radius 3", ideal, 3)
+    found, matrices = pli.align(images)
+    apart("align", [np.linalg.inv(m) for m in matrices[1:]])
+    line("align, each pixel alone", found)
+    still = pli.upright(found, tilts, GAIN)
+    line("align, upright, each pixel alone", still)
+    for radius in (3, 5):
+        line(f"align, upright, neighbours, radius {radius}", still, radius)
+    if doubtful:
+        doubts(views, int(seed), truth, groups["strong, uneven"])
+
+
+if __name__ == "__main__":
+    main(*sys.argv[1:])

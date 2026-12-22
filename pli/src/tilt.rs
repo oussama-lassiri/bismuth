@@ -103,25 +103,29 @@ fn prepare<T>(setup: &Setup, images: &[T]) -> (Vec<Frame>, Vec<[f64; 2]>, usize)
 /// A neighbour takes part if the pixel's fibre explains the neighbour's own measurements nearly as well as the
 /// neighbour's own best fit does: if its error rises by less than `limit` (times 1 + 1 / pixels behind the fibre so far).
 /// For equal fibres that rise follows a chi-squared distribution with 3 degrees of freedom, so 7.8 keeps 95% of them.
-/// The radius grows from 1 to `radius`, and every round tests all neighbours again. Because the quadratic forms of the
-/// tilts simply add up, the result is the exact fit to all measurements of the pixels that take part, not an average of
-/// images or angles: borders between fibre bundles stay sharp. The error bars come out 5 to 8% too small where neighbours
-/// show equal fibres, because the same data choose the neighbours, and up to 35% too small where their fibres differ by
-/// about a degree, too little for the test to notice. The idea of growing neighbourhoods with a test is known as
-/// propagation-separation (J. Polzehl and V. Spokoiny, Probab. Theory Relat. Fields 135, 2006).
+/// The radius grows from 1 to `radius`, and every round tests all neighbours again. From fibres 20 degrees apart on, the
+/// fits found so far must agree as well: they rest on more pixels and show differences that hide in the noise of one.
+///
+/// Because the quadratic forms of the tilts simply add up, the result is the exact fit to all measurements of the pixels
+/// that take part, not an average of images or angles. Borders between fibre bundles stay sharp. A structure thinner than
+/// about three pixels can still vanish in weak tissue, with small error bars, if it differs from its surroundings only in
+/// slope: with a retardation of 0.24 one pixel is too thin, with 0.08 three. The error bars come out 4 to 9% too small
+/// where neighbours show equal fibres, because the same data choose the neighbours, and up to 35% too small where their
+/// fibres differ by about a degree, too little for the test to notice. The idea of growing neighbourhoods with a test is
+/// known as propagation-separation (J. Polzehl and V. Spokoiny, Probab. Theory Relat. Fields 135, 2006).
 pub fn fit_together<T: Copy + Into<f64> + Sync>(setup: &Setup, images: &[T], columns: usize, radius: usize, limit: f64) -> Vec<Fibre> {
     let (frames, waves, pixels) = prepare(setup, images);
     assert!(columns > 0 && pixels % columns == 0, "bismuth::pli: the images must consist of full rows");
     let tilts = frames.len();
-    let mut now = vec![Known { v: [0.0; 3], error: f32::NAN, pixels: 0.0 }; pixels];
+    let mut now = vec![Known { v: [0.0; 3], sure: [0.0; 6], error: f32::NAN, pixels: 0.0 }; pixels];
     // The forms of all pixels of a row, one number after the other: 6 for every tilt.
     let mut stored = vec![0.0f32; pixels * tilts * 6];
     each(stored.chunks_mut(columns * tilts * 6).zip(now.chunks_mut(columns)).enumerate(), |(row, (stored, now))| {
         let mut forms = vec![Form::default(); tilts];
         for (g, now) in now.chunks_mut(L).enumerate() {
             let lit = reduce(images, pixels, row * columns + g * L, now.len(), &waves, setup.gain, &mut forms);
-            let (v, e, _) = solve(&frames, &forms);
-            for (l, now) in now.iter_mut().enumerate().filter(|&(l, _)| lit[l]) { *now = Known { v: v.map(|v| v[l] as f32), error: e[l] as f32, pixels: 1.0 } }
+            let (v, e, m) = solve(&frames, &forms);
+            for (l, now) in now.iter_mut().enumerate().filter(|&(l, _)| lit[l]) { *now = Known { v: v.map(|v| v[l] as f32), sure: m.map(|m| m[l] as f32), error: e[l] as f32, pixels: 1.0 } }
             for (t, f) in forms.iter().enumerate() {
                 for (k, part) in [&f.a[0], &f.a[1], &f.a[2], &f.b[0], &f.b[1], &f.c].iter().enumerate() {
                     for l in 0..now.len() { stored[(t * 6 + k) * columns + g * L + l] = part[l] as f32 }
@@ -141,7 +145,7 @@ pub fn fit_together<T: Copy + Into<f64> + Sync>(setup: &Setup, images: &[T], col
                 let count = gather(&frames, &stored, &alone, &now, columns, [row, g * L], &near, limit, &mut sums);
                 let (v, e, m) = solve(&frames, &sums);
                 for (l, (next, out)) in next.iter_mut().zip(out).enumerate().filter(|&(l, _)| count[l] > 0.0) {
-                    *next = Known { v: v.map(|v| v[l] as f32), error: 0.0, pixels: count[l] as f32 };
+                    *next = Known { v: v.map(|v| v[l] as f32), sure: m.map(|m| (m[l] / count[l]) as f32), error: 0.0, pixels: count[l] as f32 };
                     *out = report(v.map(|v| v[l]), e[l], m.map(|m| m[l]), tilts * (setup.angles - 1), count[l]);
                 }
             }
@@ -150,9 +154,25 @@ pub fn fit_together<T: Copy + Into<f64> + Sync>(setup: &Setup, images: &[T], col
     }
     out
 }
-/// What is known about a pixel so far: its fibre, the error of its own best fit and how many pixels took part.
+/// What is known about a pixel so far: its fibre, how firmly one of the pixels behind it holds it (their mean Gauss-Newton
+/// matrix), the error of its own best fit and how many pixels took part.
 #[derive(Clone, Copy)]
-struct Known { v: [f32; 3], error: f32, pixels: f32 }
+struct Known { v: [f32; 3], sure: [f32; 6], error: f32, pixels: f32 }
+/// Fibres closer than this may be one, for the test that compares two fits: cos² of 20 degrees.
+const CLOSE: f32 = 0.883_022_2;
+/// How far the fits of two pixels are apart, on the scale of `limit`. Both rest on more pixels every round, so this finds
+/// differences that the noise of a single pixel hides.
+#[inline(always)]
+fn apart(a: &Known, b: &Known) -> f32 {
+    let dot = |a: &[f32; 3], b: &[f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    if dot(&a.v, &b.v).powi(2) > CLOSE * dot(&a.v, &a.v) * dot(&b.v, &b.v) { return 0.0 }
+    let worse = |m: &[f32; 6], sign: f32| {
+        let [x, y, z] = [0, 1, 2].map(|i: usize| a.v[i] - sign * b.v[i]); // v and -v are the same fibre
+        m[0] * x * x + m[3] * y * y + m[5] * z * z + 2.0 * (m[1] * x * y + m[2] * x * z + m[4] * y * z)
+    };
+    let least = worse(&a.sure, 1.0).min(worse(&a.sure, -1.0)).min(worse(&b.sure, 1.0)).min(worse(&b.sure, -1.0));
+    least * a.pixels * b.pixels / (a.pixels + b.pixels) / (1.0 + 1.0 / a.pixels.min(b.pixels))
+}
 
 wide! {
 /// Adds up the forms of all neighbours that agree with the fibres of eight pixels. Returns how many did.
@@ -182,7 +202,9 @@ fn gather [] [] (frames: &[Frame], stored: &[f32], alone: &[f32], now: &[Known],
         let e = error(frames, forms, &v);
         // A pixel always takes part in its own fit. Dark neighbours have no error (NaN) and never do.
         let most = if (y, x) == (0, 0) { lane(|l| if most[l] > f64::NEG_INFINITY { f64::INFINITY } else { most[l] }) } else { most };
-        let on = lane(|l| if e[l] - best[l] < most[l] { 1.0 } else { 0.0 });
+        let other = |l: usize| usize::try_from(from + l as isize).ok().filter(|&c| c < columns).map(|c| &now[line * columns + c]);
+        let far = lane(|l| match (own(l), other(l)) { (Some(a), Some(b)) => apart(a, b).into(), _ => 0.0 });
+        let on = lane(|l| if e[l] - best[l] < most[l] && !(far[l] > limit.max(0.0)) { 1.0 } else { 0.0 });
         for (s, f) in sums.iter_mut().zip(&*forms) {
             for (s, f) in s.a.iter_mut().zip(&f.a) { for l in 0..L { s[l] += on[l] * f[l] } }
             for (s, f) in s.b.iter_mut().zip(&f.b) { for l in 0..L { s[l] += on[l] * f[l] } }

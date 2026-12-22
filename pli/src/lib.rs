@@ -23,11 +23,13 @@ macro_rules! wide {
         }
     };
 }
+pub mod align;
 pub mod filter;
 pub mod maps;
 mod math;
 pub mod odf;
 pub mod section;
+pub mod slant;
 pub mod threshold;
 pub mod tilt;
 mod capi;

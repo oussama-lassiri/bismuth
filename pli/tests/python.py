@@ -55,7 +55,28 @@ fibre = pli.fit(measure(direction, 0.3, 0.6, rng), tilts, GAIN, radius=2)
 assert np.abs(fibre["direction"] - direction).max() < 0.1
 assert pli.fit(images[:, :, 0, 0, 0], tilts, GAIN, radius=2).shape == (15,)
 
-for wrong in (lambda: pli.fit(images[:4], tilts, GAIN), lambda: pli.fit(images[:, 0], tilts[:1], GAIN), lambda: pli.fit(images, tilts, -1.0)):
+# Views that lie apart come together, rows from bottom to top included. Moving them back must not change the result.
+shape = (150, 140)
+texture = [np.kron(rng.standard_normal((shape[0] // 5 + 2, shape[1] // 5 + 2)), np.ones((5, 5)))[:shape[0] + 4, :shape[1] + 4] for _ in range(2)]
+views = measure(0.7 + 0.1 * texture[0], 0.3, 0.4, rng) * np.exp(-0.2 * texture[1]).astype(np.float32)
+views = np.stack([views[q, :, 2 + r:2 + r + shape[0], 2 + c:2 + c + shape[1]] for q, (r, c) in enumerate(((0, 0), (1, 0), (-2, 1), (0, 2), (1, -1)))])
+for down in (False, True):
+    found, matrices = pli.align(views, down=down)
+    assert np.abs(matrices[1:, :2, 2] - [[1, 0], [-2, 1], [0, 2], [1, -1]]).max() < 0.3 and np.array_equal(found[0], views[0])
+    again, same_matrices = pli.align(views, start=matrices, down=down)
+    assert np.abs(same_matrices - matrices).max() < 0.05
+still = pli.upright(found, tilts, GAIN)
+assert still.shape == found.shape and np.array_equal(still[0], found[0]) and np.isfinite(still[:, :, 5:-5, 5:-5]).all()
+results = "import sys, numpy as np, bismuth_pli as pli; v = np.load(sys.argv[1]); a, m = pli.align(v); u = pli.upright(a, pli.five_tilts(%r), %r); np.savez(sys.argv[2], a, m, u, pli.fit(u, pli.five_tilts(%r), %r, radius=2))" % (TILT, GAIN, TILT, GAIN)
+with tempfile.TemporaryDirectory() as folder:
+    np.save(f"{folder}/views.npy", views)
+    for threads in ("1", "7"):
+        subprocess.run([sys.executable, "-c", results, f"{folder}/views.npy", f"{folder}/{threads}.npz"], check=True, env={**os.environ, "BISMUTH_NUM_THREADS": threads, "PYTHONPATH": str(Path(pli.__file__).parent)})
+    one, seven = (np.load(f"{folder}/{threads}.npz") for threads in ("1", "7"))
+    assert all(one[k].tobytes() == seven[k].tobytes() for k in one.files), "the number of threads changes the result"
+
+for wrong in (lambda: pli.fit(images[:4], tilts, GAIN), lambda: pli.fit(images[:, 0], tilts[:1], GAIN), lambda: pli.fit(images, tilts, -1.0),
+              lambda: pli.upright(images[:, :, 0, 0], tilts[:4] + [(TILT, 0.0)], GAIN), lambda: pli.upright(images, tilts, GAIN), lambda: pli.align(images[:, :, 0, 0])):
     try:
         wrong()
     except ValueError:

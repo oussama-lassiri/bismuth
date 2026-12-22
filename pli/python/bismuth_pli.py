@@ -35,6 +35,8 @@ _places = [os.environ.get("BISMUTH_LIB"), _here / "libbismuth_pli.so", _here.par
 _lib = ctypes.CDLL(str(next((p for p in _places if p and Path(p).exists()), "libbismuth_pli.so")))
 _size, _real, _pointer = ctypes.c_size_t, ctypes.c_double, ctypes.c_void_p
 _lib.bismuth_pli_fit.argtypes = [_size, _pointer, _size, _real, _real, _size, _pointer, _size, _size, _real, _pointer]
+_lib.bismuth_pli_upright.argtypes = [_size, _pointer, _size, _real, _real, _size, _pointer, _size, ctypes.c_int, _size, _real, _pointer]
+_lib.bismuth_pli_align.argtypes = [_size, _size, _pointer, ctypes.c_int, _pointer]
 _lib.bismuth_pli_odf.argtypes = [_pointer] * 5 + [_size, _pointer]
 _lib.bismuth_pli_probability.argtypes = [_size, _pointer, _pointer, _real, _real, _real, _size, ctypes.c_uint64, _pointer, _pointer]
 _lib.bismuth_pli_median.argtypes = [_size, _pointer, _pointer, _size, _size, _pointer]
@@ -78,6 +80,7 @@ def fit(images, tilts, gain, offset=0.0, radius=0, limit=7.8):
     gain: variance of the camera signal divided by its mean. Returns a structured array of type FIBRE.
     radius: with 1 or more, a pixel is fitted together with the neighbours up to this many pixels away that show the same
     fibre. A neighbour is left out if the pixel's fibre raises the neighbour's error by more than about `limit`.
+    In weak tissue, structures thinner than about three pixels can vanish if they differ in slope alone. Compare radius 0.
     Neighbours always lie in the same section.
     """
     images, tilts = _array(images), _array(tilts, np.float64).reshape(-1, 2)
@@ -90,6 +93,45 @@ def fit(images, tilts, gain, offset=0.0, radius=0, limit=7.8):
         return out
     _check(_lib.bismuth_pli_fit(len(tilts), tilts.ctypes.data, images.shape[1], offset, gain, out.size, images.ctypes.data,
                                 images.shape[-1], radius, limit, out.ctypes.data))
+    return out
+
+
+def align(images, start=None, down=False):
+    """Aligns four tilted views with the flat one. Returns the moved images and the five matrices for `transform`.
+
+    images: [tilt, filter angle, rows, columns], tilts as from `five_tilts`, at least 128 rows and columns.
+    start: five 3 by 3 matrices to begin with, for views that are more than about ten pixels off.
+    down: as for `upright`. Slanted light shifts the depths of the tissue against each other. That does not mislead this
+    method, except for a common way outwards of up to a few tenths of a pixel, which `upright` removes. Moved images are NaN
+    outside of what the camera saw.
+    """
+    images = _array(images)
+    if images.ndim != 4 or len(images) != 5:
+        raise ValueError("images must be [tilt, filter angle, rows, columns] of five tilts")
+    back = _array(np.tile(np.eye(3), (5, 1, 1)) if start is None else np.linalg.inv(start), np.float64)[:, :2].copy()
+    views = _array(images.mean(1))
+    _check(_lib.bismuth_pli_align(*images.shape[2:], views.ctypes.data, down, back.ctypes.data))
+    moves = np.linalg.inv(np.concatenate([back, np.tile([[[0.0, 0.0, 1.0]]], (5, 1, 1))], 1))
+    return np.stack([images[0]] + [transform(i, m, "cubic") for i, m in zip(images[1:], moves[1:])]), moves
+
+
+def upright(images, tilts, gain, offset=0.0, radius=3, limit=7.8, down=False):
+    """The images without the sideways way that slanted light takes through the tissue, for `fit`.
+
+    Tilted by 3.9 degrees, light moves sideways by two pixels of the LMP-3D on its way through 60 micrometres. `fit` reads
+    that as inclination wherever the tissue changes from pixel to pixel. Views from opposite sides tell the two apart.
+    images: aligned views of one section, [tilt, filter angle, rows, columns], with tilts from `five_tilts`. Columns must
+    run towards 0 degrees and rows towards 90, or towards 270 with `down`. The wrong choice does harm, and so do views
+    that lie a quarter of a pixel apart: use `align`. Pixels without light or close to saturation stay as they are. Parts
+    of an image that are computed on their own should overlap by 24 pixels.
+    radius, limit: as for `fit`, which finds the inclination between the rounds.
+    """
+    images, tilts = _array(images), _array(tilts, np.float64).reshape(-1, 2)
+    if images.ndim != 4 or images.shape[0] != len(tilts):
+        raise ValueError("images must be [tilt, filter angle, rows, columns] with one entry in tilts per tilt")
+    out = np.empty_like(images)
+    _check(_lib.bismuth_pli_upright(len(tilts), tilts.ctypes.data, images.shape[1], offset, gain, images[0, 0].size, images.ctypes.data,
+                                    images.shape[-1], down, radius, limit, out.ctypes.data))
     return out
 
 

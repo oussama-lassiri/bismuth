@@ -1,5 +1,5 @@
 //! C interface of the 3D-PLI tools, used by `python/bismuth_pli.py`. Every function returns 0, or 1 for arguments it rejects.
-use super::{filter, maps::{self, Between, Colours}, odf, section::{self, Levels, Maps, Settings}, threshold::{self, Counts, Threshold}, tilt::{self, Fibre, Setup}};
+use super::{align, filter, maps::{self, Between, Colours}, odf, section::{self, Levels, Maps, Settings}, slant, threshold::{self, Counts, Threshold}, tilt::{self, Fibre, Setup}};
 use core::slice::{from_raw_parts, from_raw_parts_mut};
 use std::ffi::c_int;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -18,6 +18,31 @@ pub unsafe extern "C" fn bismuth_pli_fit(tilts: usize, tilt: *const f64, angles:
         let (tilt, images, out) = unsafe { (from_raw_parts(tilt, 2 * tilts), from_raw_parts(images, tilts * angles * pixels), from_raw_parts_mut(out.cast::<Fibre>(), pixels)) };
         let setup = Setup { tilts: tilt.chunks(2).map(|t| (t[0], t[1])).collect(), angles, offset, gain };
         out.copy_from_slice(&if radius == 0 { tilt::fit(&setup, images) } else { tilt::fit_together(&setup, images, columns, radius, limit) });
+    })
+}
+
+/// Arguments as for [`bismuth_pli_fit`]; `down`: whether rows follow each other towards 270 degrees; `out`: like `images`.
+/// # Safety
+/// All pointers must be valid for the given sizes.
+#[no_mangle]
+pub unsafe extern "C" fn bismuth_pli_upright(tilts: usize, tilt: *const f64, angles: usize, offset: f64, gain: f64, pixels: usize, images: *const f32, columns: usize, down: c_int, radius: usize, limit: f64, out: *mut f32) -> c_int {
+    guard(|| {
+        // SAFETY: the caller vouches for the sizes.
+        let (tilt, images, out) = unsafe { (from_raw_parts(tilt, 2 * tilts), from_raw_parts(images, tilts * angles * pixels), from_raw_parts_mut(out, tilts * angles * pixels)) };
+        let setup = Setup { tilts: tilt.chunks(2).map(|t| (t[0], t[1])).collect(), angles, offset, gain };
+        out.copy_from_slice(&slant::upright(&setup, images, columns, down != 0, radius, limit));
+    })
+}
+
+/// `views`: five images of `rows` by `columns`; `maps`: five maps of six numbers to begin with, replaced by the result.
+/// # Safety
+/// All pointers must be valid for the given sizes.
+#[no_mangle]
+pub unsafe extern "C" fn bismuth_pli_align(rows: usize, columns: usize, views: *const f32, down: c_int, maps: *mut f64) -> c_int {
+    guard(|| {
+        // SAFETY: the caller vouches for the sizes.
+        let (views, maps) = unsafe { (from_raw_parts(views, 5 * rows * columns), &mut *maps.cast::<[align::Map; 5]>()) };
+        *maps = align::align(views, columns, *maps, down != 0);
     })
 }
 
