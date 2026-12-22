@@ -5,6 +5,14 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-22 · bismuth-pli aligns tilted views and corrects slanted light — see BENCHLOG row 275
+
+`pli-blocks` is merged and pushed. The branch `pli-slant` adds `align` and `upright` and lets more neighbours take part in the fit. On simulated tissue the mean error of the fibre axis falls from 17.5 degrees (published way, rebuilt) to 3.1, and it beats plain averages in every kind of tissue. The owner decides on the merge.
+
+The branch also repairs two defects that are in `main`: pixels with NaN gave their neighbours an error of zero, and three Python functions read outside their arrays when given wrong shapes.
+
+Known limits: only simulated tilted views so far. Sheets thinner than about five pixels that differ in slope only are often lost, and error bars are too small in the cases that `pli/README.md` names. Next: real tilted images from the group, then error bars that include how much neighbours differ, and thin sheets.
+
 ## 2026-12-22 · bismuth-pli analyses sections that are larger than the memory — see BENCHLOG row 274
 
 `pli-region` is merged and pushed. The branch `pli-blocks` removes the known limit of row 273: the levels are found strip by strip, with the same bits, so a full LMP-3D section (10 billion pixels) needs about 7 GB instead of about 280. The program does this by itself when a section does not fit; `--memory` sets the limit. The owner decides on the merge.

@@ -5499,7 +5499,57 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 502.76 | 502.93 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1193.00 | 1183.65 |
 
+### Row 275 — 2026-12-22 · bismuth-pli aligns tilted views and takes the sideways way of slanted light out of them
+
+- Branch `pli-slant` (`249a4b3`). The owner asked for methods that go beyond what the Fibre Architecture group uses. New operations: `align::align`, which also states the error to expect in pixels, and `slant::upright`, with their C and Python functions and `comparisons/slant.py`. Changed: `fit_together` compares the fits found so far where fibres are more than 20 degrees apart, and `fit` in Python takes neighbours up to a limit of 20 instead of 7.8 by default.
+- Accuracy on six simulated tissues of 640 × 640 pixels, light followed through 24 layers, mean error of the axis in degrees (all / strong uneven / weak even / weak uneven / share off by more than 20): published way as rebuilt from the theses and helped 17.5 / 8.9 / 21.7 / 31.9 / 34%; perfectly aligned and averaged over 9 × 9 pixels 4.1 / 3.5 / 4.1 / 22.7 / 3.0%; the same average after `align` and `upright` 3.6 / 2.5 / 3.8 / 18.9 / 1.7%; `align`, `upright` and neighbours 3.1 / 2.0 / 3.6 / 9.5 / 0.5%.
+- The limit was chosen on tissues 1, 4 and 6 and on two measured maps. On three other tissues (seeds 11 to 13, 384 × 384 pixels) the error went from 4.37 / 5.02 / 4.52 to 3.34 / 3.88 / 3.46 degrees; the 9 × 9 average gives 3.68 / 4.20 / 3.57.
+- Measured maps with an invented depth: 7.0 to 2.9 degrees (human) and 12.2 to 6.0 (vervet). Neighbours without `upright` give 2.9 and 6.5. With the old limit it was 2.8 and 5.9.
+- Known weaknesses: sheets of fibres thinner than five pixels that differ in slope only are often lost (retardation 0.24, 3 pixels: 65% slope the wrong way with a radius of 5, 22% with 3, 9% with a 3 × 3 average). Error bars are up to a third too small after `upright`, and up to 70% where neighbours differ by a degree at random. `align` cannot see a repeating pattern that fits one period off.
+- Two hostile reviews by GPT (Astra). The first found nine defects, the second one more short read, false certainty of the alignment error and a missing comparison. All are fixed, each defect with a test, except that a finite intensity of 1e38 still darkens its neighbours. Two of them are in the merged version `f67f806` as well: a pixel with NaN gives up to 36 healthy neighbours an error of zero, and `transform`, `distributions` and `region` of the Python wrapper read outside their arrays if a matrix, a block or the levels have the wrong shape.
+- Verification: package tests in debug and release, `pli/tests/python.py` in four setups including 1 against 7 threads, `scripts/check_rust_core.sh`, `scripts/check_abi.sh`. Of 32 earlier results 30 keep their bits; the two fits with neighbours change on purpose, and with a limit of 7.8 one of them does. Speed was not measured again.
+- No measured views with tilts were at hand. Everything about them is simulated.
+- `scripts/gate.sh`: GATE PASS, 1203 changed lines, load 3.38 to 3.55. No GEMM code changed:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 42.97 | 56.32 |
+| Small (1T) | 16x16x16 | f32 | 1 | 69.47 | 101.62 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.28 | 77.65 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.93 | 142.51 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.29 | 73.84 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.23 | 153.24 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 42.99 | 58.02 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 105.11 | 126.99 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 35.18 | 43.72 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.25 | 147.62 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 54.04 | 57.33 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 107.48 | 117.05 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.56 | 81.48 |
+| Large (1T) | 512x512x512 | f32 | 1 | 160.46 | 166.57 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.27 | 84.96 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 158.17 | 171.03 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 75.79 | 84.69 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 165.43 | 173.36 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 533.10 | 815.47 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1110.08 | 1609.45 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 569.05 | 839.56 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1141.07 | 1770.02 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 506.40 | 536.86 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1123.97 | 1110.45 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 517.17 | 549.28 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 587.23 | 1155.26 |
+
 ## Killed hypotheses
+
+- (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
+  - Testing a pixel against groups of raw measurements instead of single neighbours was worse in all tissues.
+  - Bilateral smoothing after `upright` had a better mean, but the error in 3-pixel stripes rose from 1.4 to 12.4 and their error bars held for 2%.
+  - Fitting weak pixels with few neighbours again at a limit of 31.2: weak uneven tissue 8.8 to 6.3, but the share of 3-pixel stripes off by more than 20 degrees rose from 33 to 60% (retardation 0.15).
+  - A limit of 40 for all neighbours: best on drawn tissue, worse than 20 on the human map (strong 1.41 to 1.62).
+  - Neighbourhoods stretched along the fibre by 2 in the first rounds: no gain in tissue (4.07 to 4.09), 3-pixel sheets 56 to 28% wrong if fibres follow the sheet, 67 to 83% if they cross it at 45 degrees. It would also need to know which way rows run.
+  - A slope from long lines along the fibre (Astra): 3-pixel sheets 52 to 0% wrong, but 39% wrong with fibres 10 degrees off the sheet, and ordinary tissue up to 1.9% worse.
+  - Aligning by the curl at single pixels left 0.2 to 1 pixel. Sums around blocks replaced it.
 
 - Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.
 
