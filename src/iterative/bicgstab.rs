@@ -2,8 +2,8 @@
 //! For a right preconditioner `M`, pass the operator `A M` and multiply the returned vectors by `M`.
 use super::factor::{only, over, ready, times, Factor};
 use super::loops::{finish, half, measure, turn};
-use super::{drive, each, Line, More, Refresh, Report, Rows, Settings, System, CHUNK};
-use core::array::from_fn;
+use super::{drive, each, on_course, Line, More, Refresh, Report, Rows, Settings, System, CHUNK};
+use core::{array::from_fn, cell::Cell};
 type Z = [f64; 2];
 
 /// Solves `A X = B` for `nrhs` columns of length `n`, stored one after the other in `b`.
@@ -15,9 +15,22 @@ pub fn bicgstab(n: usize, nrhs: usize, a: &Rows<f64>, b: &[f64], set: &Settings)
 
 /// [`bicgstab`] for complex operators; numbers are `[re, im]`.
 pub fn zbicgstab(n: usize, nrhs: usize, a: &Rows<Z>, b: &[Z], set: &Settings) -> (Vec<Z>, Report) {
+    promising(n, nrhs, a, b, set, (usize::MAX, 0))
+}
+
+/// The same, but from step `limit.0` on every vector must be on course to finish within `limit.1` steps, or it gives up.
+pub(crate) fn promising(n: usize, nrhs: usize, a: &Rows<Z>, b: &[Z], set: &Settings, limit: (usize, usize)) -> (Vec<Z>, Report) {
     let _timer = crate::monitor::enter("iterative.zbicgstab");
     let real = |rows, k, x: &[f64], y: &mut [f64]| a(rows, k, x.as_chunks().0, y.as_chunks_mut().0);
-    let (x, report) = drive(n, nrhs, 2, &real, b.as_flattened(), set, &|sys, _, r, x, goal, steps| run::<f64, true>(sys, |v| v, None, r, x, goal, &|s, _| s < steps));
+    let (start, slow) = (Cell::new([0.0; 8]), Cell::new(false));
+    let (x, report) = drive(n, nrhs, 2, &real, b.as_flattened(), set, &|sys, _, r, x, goal, budget| {
+        let more = |steps: usize, now: &Line| {
+            if steps == 0 { start.set(*now) }
+            if steps >= limit.0 && !on_course(limit.1, steps, &start.get(), now, &goal) { slow.set(true) }
+            steps < budget && !slow.get()
+        };
+        run::<f64, true>(sys, |v| v, None, r, x, goal, &more)
+    });
     (x.as_chunks().0.to_vec(), report)
 }
 

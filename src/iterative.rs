@@ -31,6 +31,7 @@ mod mixed;
 mod system;
 pub(crate) use self::mixed::Phase;
 pub(crate) use self::system::{each, Line, System, CHUNK};
+pub(crate) use self::bicgstab::promising;
 pub use self::bicgstab::{bicgstab, zbicgstab};
 pub use self::cg::{cg, zcg, Precond};
 
@@ -66,7 +67,7 @@ pub fn residuals(n: usize, nrhs: usize, a: &Rows<f64>, b: &[f64], x: &[f64]) -> 
     measure(n, nrhs, 1, a, false, b, x)
 }
 
-fn measure(n: usize, nrhs: usize, parts: usize, a: &Rows<f64>, whole: bool, b: &[f64], x: &[f64]) -> Vec<f64> {
+pub(crate) fn measure(n: usize, nrhs: usize, parts: usize, a: &Rows<f64>, whole: bool, b: &[f64], x: &[f64]) -> Vec<f64> {
     if n == 0 { return vec![0.0; nrhs] }
     b.chunks(n * 8).zip(x.chunks(n * 8)).flat_map(|(b, x)| {
         let sys = System { n, k: (b.len() / (n * parts)).next_power_of_two(), parts, a, whole };
@@ -84,6 +85,10 @@ fn measure(n: usize, nrhs: usize, parts: usize, a: &Rows<f64>, whole: bool, b: &
 pub(crate) type Inner<'a> = dyn Fn(&System<f64>, &[f64], &mut [f64], &mut [f64], Line, usize) -> usize + 'a;
 /// Whether to take another step after so many steps, given the current `|r|^2`.
 type More<'a> = dyn Fn(usize, &Line) -> bool + 'a;
+/// Whether every `|r|^2` that began at `start` would reach `goal` within `most` steps at the rate of the first `steps`.
+fn on_course(most: usize, steps: usize, start: &Line, now: &Line, goal: &Line) -> bool {
+    (0..8).all(|j| now[j] <= goal[j] || (start[j] / now[j]).ln() * most as f64 >= (start[j] / goal[j]).ln() * steps as f64)
+}
 /// Folds the correction in the first vector into the solution and replaces the second, whose `|r|^2` is said to be the
 /// given one, by the true residual.
 type Refresh<'a, T> = Option<&'a dyn Fn(&mut [T], &mut [T], &Line)>;

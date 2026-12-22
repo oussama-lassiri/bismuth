@@ -89,6 +89,12 @@ BismuthDirac *bismuth_dirac_setup(int lt, int lx, int ly, int lz, double m0, dou
 int bismuth_dirac_solve_mrhs(const BismuthDirac *op, int nrhs, const double *rhs_lex, double *sol_lex, double tol, int max_iters, int *out_iters, double *out_max_res);
 void bismuth_dirac_destroy(BismuthDirac *op);
 size_t bismuth_trim_scratch(void);
+/* Solves A X = B for a sparse n x n matrix without tuning. Row i owns the entries start[i]..start[i+1]-1 of col and val.
+   start and col count from 0 or from 1, whichever start[0] is; repeated entries add up. B and X are stored by columns.
+   Returns 0 if every column has |b - A x| <= tol |b|, 1 if not (X is then the best found; out_max_res says how good it is),
+   and -i if argument i is wrong. out_steps and out_max_res may be NULL. Complex numbers are pairs of doubles. */
+int bismuth_dsparse_solve(bismuth_int n, bismuth_int nrhs, const bismuth_int *start, const bismuth_int *col, const double *val, const double *b, bismuth_int ldb, double *x, bismuth_int ldx, double tol, bismuth_int max_steps, bismuth_int *out_steps, double *out_max_res);
+int bismuth_zsparse_solve(bismuth_int n, bismuth_int nrhs, const bismuth_int *start, const bismuth_int *col, const void *val, const void *b, bismuth_int ldb, void *x, bismuth_int ldx, double tol, bismuth_int max_steps, bismuth_int *out_steps, double *out_max_res);
 int meson_gpu_release(void);
 void dirac_gpu_release_workspace(void *ctx);
 #ifdef __cplusplus

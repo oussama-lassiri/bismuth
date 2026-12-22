@@ -233,3 +233,50 @@ fn graphs_that_fill_in_are_still_solved() {
     let (x, report, _) = a.solve(1, &b, &SET);
     assert!(report.converged && report.steps < 130 && check(&a, &b, &x) <= 1.01e-10, "{report:?}");
 }
+
+/// Hermitian, damped wave and arbitrary complex systems, against a plain loop.
+#[test]
+fn complex_systems_are_solved_in_one_call() {
+    let (m, n) = (90usize, 8100);
+    let build = |entry: &dyn Fn(usize, usize) -> Z| {
+        let mut e = Vec::new();
+        for i in 0..n { for (there, j) in [(true, i), (i % m > 0, i.wrapping_sub(1)), (i % m + 1 < m, i + 1), (i >= m, i.wrapping_sub(m)), (i + m < n, i + m)] {
+            if there { e.push((i, j, entry(i, j))) }
+        } }
+        Csr::from_complex_entries(n, n, &e).unwrap()
+    };
+    // Hopping in a magnetic field: the phase belongs to the link and changes sign with its direction.
+    let field = |i: usize, j: usize| if i == j { [4.05, 0.0] } else {
+        let angle = if i.abs_diff(j) == 1 { 0.0 } else { 0.3 * (i % m) as f64 };
+        [-angle.cos(), if j > i { -angle.sin() } else { angle.sin() }]
+    };
+    let hermitian = build(&field);
+    let damped = build(&|i, j| if i == j { [3.6, 0.5] } else { [-1.0, 0.0] });
+    let turned = build(&|i, j| { let v = field(i, j); if i == j { [0.0, -4.5] } else { [v[1], -v[0]] } }); // -i times it
+    let slow_wave = build(&|i, j| if i == j { [3.0, 0.1] } else { [-1.0, 0.0] });
+    let slow_diffusion = build(&|i, j| if i == j { [4.0, 1e-4] } else { [-1.0, 0.0] });
+    assert!(hermitian.is_hermitian() && !turned.is_hermitian() && !damped.is_hermitian());
+    use Method::{BiCgStab, ConjugateGradients};
+    let cases = [("hermitian", &hermitian, ConjugateGradients, 90), ("turned", &turned, ConjugateGradients, 90), ("damped", &damped, BiCgStab, 120),
+        ("slow wave", &slow_wave, BiCgStab, 900), ("slow diffusion", &slow_diffusion, BiCgStab, 90)];
+    for (name, a, want, most) in cases {
+        for nrhs in [1, 3] {
+            let b: Vec<Z> = numbers(2 * n * nrhs, 12).chunks(2).map(|v| [v[0], v[1]]).collect();
+            let (x, report, method) = a.solve(nrhs, &b, &SET);
+            println!("{name}: {} steps for {nrhs}, {:?}", report.steps, report.residuals);
+            assert!(report.converged && method == want && report.steps <= most, "{name}: {method:?} {report:?}");
+            for (l, (b, x)) in b.chunks(n).zip(x.chunks(n)).enumerate() {
+                let (mut r2, mut b2) = (0.0, 0.0);
+                for i in 0..n {
+                    let ax = a.row(i).fold([0.0, 0.0], |s, (j, v)| [s[0] + v[0] * x[j][0] - v[1] * x[j][1], s[1] + v[0] * x[j][1] + v[1] * x[j][0]]);
+                    r2 += (b[i][0] - ax[0]).powi(2) + (b[i][1] - ax[1]).powi(2);
+                    b2 += b[i][0].powi(2) + b[i][1].powi(2);
+                }
+                let r = f64::sqrt(r2 / b2);
+                assert!(r <= 1.01e-10 && (r - report.residuals[l]).abs() < 1e-14, "{name}: {r:e}");
+            }
+        }
+    }
+    let empty = Csr::from_complex_entries(0, 0, &[]).unwrap();
+    assert!(empty.solve(2, &[], &SET).1.converged);
+}

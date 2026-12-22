@@ -1,6 +1,6 @@
 //! Steps in f32 or f64 on a system whose solution and residual are kept in f64. In f32 they move half the data for the
 //! same checked accuracy, and a phase that makes too little progress can hand over to another method.
-use super::{bicgstab, cg, each, Line, More, Precond, Refresh, Rows, System, CHUNK};
+use super::{bicgstab, cg, each, on_course, Line, More, Precond, Refresh, Rows, System, CHUNK};
 use core::array::from_fn;
 use std::cell::{Cell, RefCell};
 
@@ -30,9 +30,7 @@ impl<T: Copy + Default + Into<f64> + Send + Sync> Phase<'_, T> {
         let (first, start) = (x.to_vec(), sys.residual(x, b, r, &sums));
         convert(r, &mut small, |v, _| cast(*v));
         let lost = Cell::new(false);
-        let more = |steps: usize, now: &Line| steps < budget && !lost.get() && (steps < self.limit.0 || (0..8).all(|j| {
-            now[j] <= goal[j] || (start[j] / now[j]).ln() * self.limit.1 as f64 >= (start[j] / goal[j]).ln() * steps as f64
-        }));
+        let more = |steps: usize, now: &Line| steps < budget && !lost.get() && (steps < self.limit.0 || on_course(self.limit.1, steps, &start, now, &goal));
         let state = RefCell::new((x, r, start));
         let refresh = |dx: &mut [T], small: &mut [T], claim: &Line| {
             let (x, r, now) = &mut *state.borrow_mut();

@@ -838,3 +838,4 @@ mod condition;
 mod generalized_eigen;
 mod diagnostic;
 mod band_lu;
+mod sparse;

@@ -1,6 +1,6 @@
 //! One call to solve a sparse system: picks the method, checks the answer, and falls back when it is not good enough.
 use super::{multigrid::{Fast, Multigrid, Stages}, Csr, Prepared};
-use crate::iterative::{drive, each, residuals, Phase, Precond, Report, Settings, CHUNK};
+use crate::iterative::{drive, each, measure, promising, residuals, Phase, Precond, Report, Settings, CHUNK};
 use core::{cell::{Cell, OnceCell}, ops::{Add, Mul, Range, Sub}};
 use std::sync::{atomic::{AtomicBool, Ordering::Relaxed}, Mutex};
 
@@ -10,20 +10,25 @@ pub enum Method { ConjugateGradients, BiCgStab, DenseLu }
 /// Up to this order a dense factorization (at most 128 MiB) steps in when the iterations fail.
 const DENSE: usize = 4096;
 
+impl<T: Copy + Sync> Csr<T> {
+    /// Whether `same(a_ij, a_ji)` holds for all stored entries.
+    fn mirrored(&self, same: impl Fn(T, T) -> bool + Sync) -> bool {
+        let all = AtomicBool::new(self.rows == self.cols);
+        each((0..self.rows).step_by(CHUNK), |lo| {
+            let mirrored = |i: usize, j: usize, v: T| {
+                let row = self.start[j]..self.start[j + 1];
+                self.col[row.clone()].binary_search(&(i as u32)).is_ok_and(|at| same(v, self.val[row.start + at]))
+            };
+            let ok = all.load(Relaxed) && (lo..(lo + CHUNK).min(self.rows)).all(|i| self.row(i).all(|(j, v)| mirrored(i, j, v)));
+            if !ok { all.store(false, Relaxed) }
+        });
+        all.into_inner()
+    }
+}
+
 impl Csr<f64> {
     /// Whether the matrix equals its transpose exactly.
-    pub fn is_symmetric(&self) -> bool {
-        let same = AtomicBool::new(self.rows == self.cols);
-        each((0..self.rows).step_by(CHUNK), |lo| {
-            let mirrored = |i: usize, j: usize, v: f64| {
-                let row = self.start[j]..self.start[j + 1];
-                self.col[row.clone()].binary_search(&(i as u32)).is_ok_and(|at| self.val[row.start + at] == v)
-            };
-            let ok = same.load(Relaxed) && (lo..(lo + CHUNK).min(self.rows)).all(|i| self.row(i).all(|(j, v)| i == j || mirrored(i, j, v)));
-            if !ok { same.store(false, Relaxed) }
-        });
-        same.into_inner()
-    }
+    pub fn is_symmetric(&self) -> bool { self.mirrored(|a, b| a == b) }
 
     fn diagonal(&self) -> Vec<f64> {
         let mut d = vec![0.0; self.rows];
@@ -132,6 +137,66 @@ impl Csr<f64> {
             }
             steps
         })
+    }
+}
+
+impl Csr<[f64; 2]> {
+    /// Whether the matrix equals its conjugate transpose exactly.
+    pub fn is_hermitian(&self) -> bool { self.mirrored(|a, b| a == [b[0], -b[1]]) }
+
+    /// Solves `A X = B` for complex numbers, like [`Csr::<f64>::solve`]. If `A` or a multiple of it is Hermitian, or if complex
+    /// BiCGStab is too slow, the system is solved as a real one with twice as many unknowns, where multigrid is available.
+    pub fn solve(&self, nrhs: usize, b: &[[f64; 2]], set: &Settings) -> (Vec<[f64; 2]>, Report, Method) {
+        let n = self.rows;
+        assert_eq!(n, self.cols, "bismuth::sparse: solve needs a square matrix");
+        assert_eq!(Some(b.len()), n.checked_mul(nrhs), "bismuth::sparse: b must hold n * nrhs numbers");
+        assert!(n <= u32::MAX as usize / 2, "bismuth::sparse: complex solve is limited to 2^31 - 1 unknowns");
+        let set = Settings { whole: false, ..*set };
+        let times = |a: [f64; 2], b: [f64; 2]| [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]];
+        // Rows are multiplied by numbers of absolute value 1 that make the diagonal positive. All residuals stay as they are.
+        let (mut turn, mut size) = (vec![[1.0, 0.0]; n], vec![1.0; n]);
+        for i in 0..n {
+            let d = self.row(i).find(|e| e.0 == i).map_or([1.0, 0.0], |e| e.1);
+            let s = d[0].hypot(d[1]);
+            if s.is_normal() { (turn[i], size[i]) = ([d[0] / s, -d[1] / s], s) }
+        }
+        let mut a = self.clone();
+        for i in 0..n { for v in &mut a.val[self.start[i]..self.start[i + 1]] { if turn[i] != [1.0, 0.0] { *v = times(turn[i], *v) } } }
+        let rhs: Vec<_> = b.chunks(n.max(1)).flat_map(|b| b.iter().zip(&turn)).map(|(b, t)| if *t == [1.0, 0.0] { *b } else { times(*t, *b) }).collect();
+
+        let wave = |limit| {
+            let mut a = a.clone(); // A |D|^-1, as for real numbers
+            for (v, &c) in a.val.iter_mut().zip(self.col.iter()) { *v = v.map(|v| v / size[c as usize]) }
+            let op = |rows: Range<usize>, k: usize, x: &[[f64; 2]], y: &mut [[f64; 2]]| a.mul_rows(rows, k, x, y);
+            let (mut x, report) = promising(n, nrhs, &op, &rhs, &set, limit);
+            for x in x.chunks_mut(n.max(1)) { for (x, s) in x.iter_mut().zip(&size) { *x = x.map(|x| x / s) } }
+            (x, report, Method::BiCgStab)
+        };
+        let real = |set: &Settings| {
+            let (mut start, mut col, mut val) = (vec![0], Vec::with_capacity(4 * a.stored()), Vec::with_capacity(4 * a.stored()));
+            for i in 0..n { for part in 0..2 {
+                for (j, v) in a.row(i) { for (c, v) in [[v[0], -v[1]], [v[1], v[0]]][part].iter().enumerate() {
+                    if *v != 0.0 { col.push((2 * j + c) as u32); val.push(*v) }
+                } }
+                start.push(col.len());
+            } }
+            let (x, report, method) = Csr { rows: 2 * n, cols: 2 * n, start: start.into(), col: col.into(), val }.solve(nrhs, rhs.as_flattened(), set);
+            (x.as_chunks().0.to_vec(), report, method)
+        };
+        let mut best = if a.is_hermitian() { real(&set) } else {
+            let mut best = wave(QUICK);
+            if !best.1.converged { best = real(&Settings { max_steps: set.max_steps.min(200), ..set }) }
+            best
+        };
+        if !best.1.converged {
+            let last = wave((usize::MAX, 0));
+            if last.1.converged { best = last }
+        }
+        // Measured once more on the system that was given.
+        let full = |rows: Range<usize>, k: usize, x: &[f64], y: &mut [f64]| self.mul_rows(rows, k, x.as_chunks().0, y.as_chunks_mut().0);
+        best.1.residuals = measure(n, nrhs, 2, &full, false, b.as_flattened(), best.0.as_flattened());
+        best.1.converged = best.1.residuals.iter().all(|&r| r <= set.tol);
+        best
     }
 }
 

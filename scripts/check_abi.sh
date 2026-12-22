@@ -41,7 +41,7 @@ build=(cargo build --release --locked --offline --manifest-path core/Cargo.toml)
 "${build[@]}" --features ilp64 --target-dir "$ilp64_dir"
 
 compiler=("${CC:-cc}" -std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror -Iinclude)
-for test in tests/capi_test.c tests/abi_errors.c; do
+for test in tests/capi_test.c tests/abi_errors.c tests/abi_sparse.c; do
     binary="$output/$(basename -- "$test" .c)"
     "${compiler[@]}" "$test" -L"$lp64_dir/release" -lbismuth \
         -Wl,-rpath,"$lp64_dir/release" -lm -pthread -o "$binary"
@@ -53,9 +53,9 @@ for test in tests/capi_vectors.c tests/capi_banded.c; do
     "${compiler[@]}" "$test" -ldl -lm -o "$binary"
     "$binary" "$lp64_lib" "$reference"
 done
-for test in tests/*_ilp64.c tests/abi_errors.c; do
+for test in tests/*_ilp64.c tests/abi_errors.c tests/abi_sparse.c; do
     binary="$output/$(basename -- "$test" .c)"
-    if [[ "$test" == tests/abi_errors.c ]]; then
+    if [[ "$test" == tests/abi_errors.c || "$test" == tests/abi_sparse.c ]]; then
         binary="${binary}_ilp64"
     fi
     "${compiler[@]}" -DBISMUTH_ILP64 "$test" -L"$ilp64_dir/release" -lbismuth \
