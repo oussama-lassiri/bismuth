@@ -9,7 +9,7 @@ step. Newest entry first.
 
 The branch `pli-section` does the work of PLImig and of fastPLI's analysis functions, on the processor alone. On two measured sections it is 57 and 75 times faster than PLImig on an RTX 5080, and 2 to 1,980 times faster than fastPLI ([comparison](comparisons/pli/README.md)). It waits for the owner's approval to merge.
 
-PLImig's median filter is not exact. That moves the border between gray and white matter in some sections, so results differ there from earlier PLImig analyses. Passing PLImig's thresholds restores the borders.
+PLImig's median filter is not exact. That moves the borders between glass, gray and white matter, so masks differ from PLImig's in 0.15 to 7.1% of the pixels. Passing PLImig's thresholds removes only a part of that.
 
 Next: tell the Fibre Architecture group about the median filter together with the question on the threshold, and test the tilted fit on real measurements with tilts.
 
@@ -23,7 +23,7 @@ The medians of the gate runs in BENCHLOG rows 267 to 269 meet all of them, but o
 
 Prepared sparse products no longer crash beyond 2^31 columns (row 268). The branch `pli` is merged with its section handling and error bars corrected (row 269): `pli::tilt`, `pli::odf` and `pli::threshold`, with `python/bismuth_pli.py` for NumPy.
 
-Next: ask the Fibre Architecture group whether PLImig's transmittance threshold is meant to depend on the darkest pixel. Until then the rule stays as in PLImig.
+Next: try it on real measurements, and ask the Fibre Architecture group whether PLImig's transmittance threshold is meant to depend on the darkest pixel. Until then the rule stays as in PLImig.
 
 ## 2026-12-22 · Sparse matrices, iterative solvers and multigrid — see BENCHLOG row 267
 

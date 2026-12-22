@@ -120,3 +120,14 @@ large vervet section, 8532 x 11095: mask 0 pixels differ; with its own median 5.
 # The large section, seconds. PLImig: 59.728 59.105 (14.2 GB). Bismuth, five calls in each of three processes (2.6 GB):
 1.098 0.903 0.925 0.745 0.759 | 1.012 0.680 0.677 0.668 0.741 | 0.868 0.707 0.813 0.790 0.681
 17063 x 22190 pixels: Bismuth 4.107 3.226 2.795 (10.2 GB); PLImig stopped at its limit of 30 GB after 107 s
+
+# Where the masks differ from PLImig's, with Bismuth's own levels and with PLImig's four levels given (big2: 8532 x 11095)
+section    own levels: all  glass/tissue  gray/white   | PLImig's levels: all, glass/tissue, gray/white
+big2              5.404%        1.476%        3.928%        1.934%        1.476%        0.458%
+roi0030           7.129%        5.051%        2.078%        5.989%        3.957%        2.032%
+roi0012           5.523%        5.132%        0.392%        3.745%        3.358%        0.387%
+roi0024           4.093%        3.890%        0.203%        3.458%        3.265%        0.193%
+human-I           3.029%        2.881%        0.148%        0.320%        0.253%        0.068%
+human             0.390%        0.230%        0.160%        0.205%        0.188%        0.017%
+vervet            0.151%        0.148%        0.004%        0.115%        0.112%        0.004%
+roi0000           0.311%        0.250%        0.061%        0.205%        0.148%        0.057%
