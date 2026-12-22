@@ -1,9 +1,15 @@
 # HANDOFF.md: live coordination ledger
 
-The coordinator (Astra now, Neon on resume) updates this file at every stop: state, evidence, next
+The coordinator (`AGENTS.md` section 1) updates this file at every stop: state, evidence, next
 step. Newest entry first.
 
 ---
+
+## 2026-12-22 · No standing coordinator, and new GEMM targets
+
+The owner decided both. The agent the owner gives a piece of work to coordinates that work; the one-file limit applies only to tickets it hands to another agent (`AGENTS.md` section 1). `SPEC.md` section 5 has new targets, and `scripts/targets.py` scores them. They replace the Phase 0 targets and every fixed GFLOP/s target in the entries of 11 December, such as 950 / 1900 on 24 cores.
+
+The medians of the gate runs in BENCHLOG rows 267 to 269 meet all of them, but on a busy host that slowed OpenBLAS too. Against its quiet results of 11 December, 512³ f32 on one core is at 98.8% and misses its 100%; seven other rows are close to their limits (`SPEC.md` section 5). Next: run `scripts/gate_mt.sh` and `scripts/targets.py` when the host is quiet.
 
 ## 2026-12-22 · 3D polarized light imaging and a sparse crash fix — see BENCHLOG rows 268 and 269
 
@@ -1244,7 +1250,7 @@ the full scoreboard, the three hardware walls with evidence, and every spent hyp
 (medians of 3): 16³ 61.9 / 109.8 (OB 43.1 / 69.9; targets 65 / 125), 32³ 81.2 / 139.8, 64³ 76.3 / 149.9 (target f32
 152.5: 1.7% short), 4096x16x64 f64 50.3.
 
-**Operative targets met:** 2048³ f64 1T (84.8), 1024³ and 512³ f64 1T beat OpenBLAS, 2048³ f32 1T (172.2 median),
+**Operative targets met (retired 2026-12-22, see `SPEC.md` section 5):** 2048³ f64 1T (84.8), 1024³ and 512³ f64 1T beat OpenBLAS, 2048³ f32 1T (172.2 median),
 32³ f64 and f32, 64³ f64. **Rows ahead of OpenBLAS:** every 1T row except 512³ f32 (97.2%) and 1024x32x1024 (96.3% /
 99.6%); both 24-core rows by 46-55%.
 
@@ -1268,7 +1274,7 @@ edge kernel (n = 512 = 85x6 + 2).
 `64db8cd` 48x48 tiles + column-sweep A packing, `6939efb` pipelined packing + streaming direct path (+ fixes F1-F4),
 `14500ff` direct 8x6/16x6 kernels. Every commit gated (`gate_mt.sh`: medians of 3 for every row) and audited by Sol.
 
-### Scoreboard (medians of 3, gate P2B)
+### Scoreboard (medians of 3, gate P2B; its GFLOP/s targets were retired on 2026-12-22)
 
 | Row | OpenBLAS | bismuth | % | target | status |
 |---|--:|--:|--:|---|---|
@@ -1329,7 +1335,7 @@ edge kernel (n = 512 = 85x6 + 2).
 tickets in `bismuth-coordinator/tickets/`; `bismuth-coordinator/gate_mt.sh <tag>` gates with the cumulative cap and
 prints medians of 3 for MT rows plus every 1T row with a "behind" flag.
 
-**Scoreboard (medians of 3 for MT, S4B2 gate):** 24-core 2048³ 845 f64 / 1734 f32 (targets 950 / 1900); 24-core
+**Scoreboard (medians of 3 for MT, S4B2 gate):** 24-core 2048³ 845 f64 / 1734 f32 (targets 950 / 1900, since retired); 24-core
 1024³ 756 / 1524 (OB 531 / 1114); 8 P-core 2048³ 567.5 / 1172 (OB 585 / 1197: 97-98%). 1T behind OpenBLAS:
 512³ f64/f32 (97.7% / 95.1%), 1024x32x1024 f64/f32 (80% / 78%), 4096x16x64 f64 (90%, roofline ~65 vs OB 43).
 Open 1T targets: 16³ (59.5 / 110.5 vs 65 / 125), 64³ f64 (66.9 vs 72.3; f32 152.0 vs 152.5), 1024x32x1024 f64.
@@ -1356,7 +1362,7 @@ Progress page: https://claude.ai/artifact/UYjL7JkvWKy1vBRjvRRuVa (one store doc 
 Durable toolkit in the coordinator archive
 (`tickets/` every brief incl. AUDIT-TEMPLATE and S4A-T1; `exp/exp.sh` + patches; `dash/`; `gate-negative.sh`).
 
-### Targets vs gate numbers (I5 gate run, GFLOP/s)
+### Targets vs gate numbers (I5 gate run, GFLOP/s; these targets were retired on 2026-12-22)
 
 | Target | OpenBLAS | bismuth | status |
 |---|--:|--:|---|
@@ -1478,7 +1484,7 @@ scripts/gate.sh
   - a kernel inlined out of the binary;
   - a `cblas_dgemm` stand-in that calls bismuth.
 
-**Blocked on the owner:** the target decisions in SPEC.md section 8. As written, T2 (Small/Skinny
+**Blocked on the owner (settled 2026-12-22):** the target decisions in SPEC.md section 8. As written then, T2 (Small/Skinny
 2x-5x OpenBLAS) is above theoretical peak on 9 of 12 rows.
 
 ### Baseline (GFLOP/s, 1T on CPU 4; full table in BENCHLOG.md)
