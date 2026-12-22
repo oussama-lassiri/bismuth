@@ -5354,6 +5354,41 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 581.58 | 569.39 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1187.82 | 1171.95 |
 
+### Row 271 — 2026-12-22 · 3D polarized light imaging in a package of its own, bismuth-pli
+
+- Branch `pli-package` (`73113bb`), on top of `pli-section` (row 270). The owner asked for it. `src/pli`, its tests, `python/bismuth_pli.py` and `comparisons/pli` moved to `pli/`; older rows name the old places. The library loses 889 lines against `main` and the feature `pli-capi`. The package depends on `bismuth-core` for `parallel_team` only and has its own copy of the short macro that compiles a function for AVX2 and for any CPU.
+- The program now creates a missing output folder. Before, it failed after the analysis.
+- Verification: 32 results of all functions on two measured sections and simulated views have the same bits as before the move, with 1 and 4 threads, and so have all six images the program writes. Package tests in debug and release, `pli/tests/python.py`, `scripts/check_rust_core.sh`, `scripts/check_abi.sh`. `scripts/gate.sh`: GATE PASS, 3,524 changed lines (moved files count twice), load 7.65 to 7.34. No GEMM code changed:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 42.47 | 55.99 |
+| Small (1T) | 16x16x16 | f32 | 1 | 68.28 | 101.09 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.36 | 77.89 |
+| Small (1T) | 32x32x32 | f32 | 1 | 109.75 | 142.40 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.62 | 73.95 |
+| Small (1T) | 64x64x64 | f32 | 1 | 134.15 | 153.59 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 42.24 | 59.14 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 116.96 | 124.75 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 35.17 | 44.65 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.68 | 147.11 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 53.55 | 58.09 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 110.18 | 118.11 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.75 | 81.09 |
+| Large (1T) | 512x512x512 | f32 | 1 | 148.55 | 166.57 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.31 | 85.32 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 156.84 | 171.58 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 75.99 | 84.53 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 166.02 | 173.57 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 557.53 | 817.82 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1113.20 | 1231.20 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 584.98 | 843.88 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1144.23 | 1770.93 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 533.90 | 547.21 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1134.51 | 984.63 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 502.61 | 577.35 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1182.57 | 1172.50 |
+
 ## Killed hypotheses
 
 - Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.
