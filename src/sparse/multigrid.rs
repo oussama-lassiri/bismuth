@@ -116,7 +116,8 @@ where T: Copy + Default + PartialEq + Into<f64> + Send + Sync + 'static + Add<Ou
         level.down.mul(k, &here.r, &mut here.b, |_, _| {});
         self.cycle(k, l + 1, &here.b, &mut here.x, below);
         if let Some(next) = self.levels.get(l + 1).filter(|_| level.twice) {
-            next.a.mul(k, &here.x, &mut here.b2, |at, y| minus(&here.b, at, y));
+            let given = &here.b;
+            next.a.mul(k, &here.x, &mut here.b2, |at, y| minus(given, at, y));
             self.cycle(k, l + 1, &here.b2, &mut here.x2, below);
             for (x, more) in here.x.iter_mut().zip(&here.x2) { *x = *x + *more }
         }

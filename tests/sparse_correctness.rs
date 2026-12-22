@@ -173,6 +173,8 @@ fn slow_systems_are_solved_in_few_steps() {
         let (a, b) = (conducts(i), conducts(i + [1, 40, 1600][d]));
         2.0 * a * b / (a + b)
     });
+    // Layers that conduct very differently in the third direction: rows beside a stiff layer have only weak couplings.
+    let layers = flow([40, 40, 30], 1e-3, |i, d| if d == 2 { if i / 1600 % 5 < 2 { 15_000.0 } else { 50.0 } } else { 400.0 });
     let flat = flow([200, 200, 1], 1e-5, |_, d| if d == 0 { 1.0 } else { 1e-3 });
     // So close to singular that f32 loses the constant part of the solution.
     let nearly_singular = flow([200, 200, 1], 1e-7, |_, _| 1.0);
@@ -193,7 +195,7 @@ fn slow_systems_are_solved_in_few_steps() {
     };
     use Method::{BiCgStab, ConjugateGradients};
     let cases = [("smooth", &smooth, ConjugateGradients, 80), ("turned", &turned(&smooth), ConjugateGradients, 80), ("jumps", &jumps, ConjugateGradients, 90),
-        ("cubes", &cubes, ConjugateGradients, 80), ("flat", &flat, ConjugateGradients, 90), ("nearly singular", &nearly_singular, ConjugateGradients, 100), ("chain", &chain, ConjugateGradients, 100),
+        ("cubes", &cubes, ConjugateGradients, 80), ("flat", &flat, ConjugateGradients, 90), ("layers", &layers, ConjugateGradients, 80), ("nearly singular", &nearly_singular, ConjugateGradients, 100), ("chain", &chain, ConjugateGradients, 100),
         ("box", &box27, ConjugateGradients, 80), ("wind", &grid(200, 0.02), BiCgStab, 110)];
     for (name, a, want, most) in cases {
         let n = a.shape().0;

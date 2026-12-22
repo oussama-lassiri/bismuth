@@ -91,14 +91,21 @@ pub(super) fn interpolation(a: &Csr<f64>, weak: f64) -> Option<Csr<f64>> {
         (part, rest) = rest.split_at_mut(a.start[(lo + CHUNK).min(a.rows)] - a.start[lo]);
         parts.push((lo, part));
     }
-    each(parts.into_iter(), |(lo, part)| for i in lo..(lo + CHUNK).min(a.rows) { for e in range(i) {
-        let j = a.col[e] as usize;
-        part[e - a.start[lo]] = j != i && a.val[e] * a.val[e] > weak * weak * most[i] * most[j];
-    } });
+    each(parts.into_iter(), |(lo, part)| for i in lo..(lo + CHUNK).min(a.rows) {
+        let part = &mut part[a.start[i] - a.start[lo]..a.start[i + 1] - a.start[lo]];
+        let (mut any, mut diagonal, mut others) = (false, 0.0, 0.0);
+        for ((j, v), strong) in a.row(i).zip(part.iter_mut()) {
+            *strong = j != i && v * v > weak * weak * most[i] * most[j];
+            any |= *strong;
+            if j == i { diagonal = v.abs() } else { others += v.abs() }
+        }
+        // Next to much larger couplings, a row may have only weak ones. It follows the largest of them, unless the diagonal
+        // outweighs them all: then it stays out, because smoothing alone solves it.
+        if !any && others > 0.2 * diagonal { for ((j, v), strong) in a.row(i).zip(part) { *strong = j != i && v.abs() == most[i] } }
+    });
     let mut group = vec![NONE; a.rows];
     let mut groups = 0;
     for i in 0..a.rows {
-        // A row without strong couplings stays out: smoothing alone solves it.
         if group[i] != NONE || !strong[range(i)].contains(&true) { continue }
         group[i] = groups;
         for e in range(i).filter(|&e| strong[e]) { group[a.col[e] as usize] = groups }

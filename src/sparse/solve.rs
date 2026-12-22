@@ -110,7 +110,7 @@ impl Csr<f64> {
                             let m = grid.get_or_init(|| Multigrid::new(self, stages, single));
                             if cg {
                                 let m = |_: Range<usize>, k: usize, r: &[f32], z: &mut [f32]| m.apply(k, r, z);
-                                Phase { cg: Some(Precond::Whole(&m)), limit: (15, 150), ..quick }.run(sys, single, b, r, x, goal, left, &rough)
+                                Phase { cg: Some(Precond::Whole(&m)), limit: FAST_GRID, ..quick }.run(sys, single, b, r, x, goal, left, &rough)
                             } else { right(plain, m, single, |p| p.run(sys, double, b, r, x, goal, left, &rough)) }
                         } else {
                             let m = fine_grid.get_or_init(|| Multigrid::new(self, stages, double));
@@ -158,5 +158,6 @@ where T: Copy + Default + PartialEq + Into<f64> + Send + Sync + 'static + Add<Ou
 /// Cheap steps go on after the 30th only while they promise to be done by the 110th. Such early estimates are optimistic:
 /// in practice this separates systems of about 200 steps, where building multigrid begins to pay.
 const QUICK: (usize, usize) = (30, 110);
-/// The same for steps with multigrid.
+/// The same for steps with multigrid. They usually take 15 to 30, so more in f32 is a sign of rounding.
+const FAST_GRID: (usize, usize) = (15, 80);
 const GRID: (usize, usize) = (30, 150);
