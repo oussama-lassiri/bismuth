@@ -81,7 +81,7 @@ pub fn fit<T: Copy + Into<f64> + Sync>(setup: &Setup, images: &[T]) -> Vec<Fibre
             let lit = reduce(images, pixels, c * (CHUNK / 8) + g * L, out.len(), &waves, setup.gain, &mut forms);
             let (v, e, m) = solve(&frames, &forms);
             for (l, out) in out.iter_mut().enumerate().filter(|&(l, _)| lit[l]) {
-                *out = report(v.map(|v| v[l]), e[l], m.map(|m| m[l]), frames.len() * waves.len(), 1.0);
+                *out = report(v.map(|v| v[l]), e[l], m.map(|m| m[l]), frames.len() * (waves.len() - 1), 1.0);
             }
         }
     });
@@ -98,14 +98,16 @@ fn prepare<T>(setup: &Setup, images: &[T]) -> (Vec<Frame>, Vec<[f64; 2]>, usize)
 }
 
 /// Fits every pixel together with those neighbours up to `radius` pixels away that show the same fibre.
+/// `images` must show a single section with rows of `columns` pixels: all rows count as neighbours of the next.
 ///
 /// A neighbour takes part if the pixel's fibre explains the neighbour's own measurements nearly as well as the
 /// neighbour's own best fit does: if its error rises by less than `limit` (times 1 + 1 / pixels behind the fibre so far).
 /// For equal fibres that rise follows a chi-squared distribution with 3 degrees of freedom, so 7.8 keeps 95% of them.
 /// The radius grows from 1 to `radius`, and every round tests all neighbours again. Because the quadratic forms of the
 /// tilts simply add up, the result is the exact fit to all measurements of the pixels that take part, not an average of
-/// images or angles: borders between fibre bundles stay sharp. The error bars come out about 10% too small, because the
-/// same data choose the neighbours. The idea of growing neighbourhoods with a test is known as
+/// images or angles: borders between fibre bundles stay sharp. The error bars come out 5 to 8% too small where neighbours
+/// show equal fibres, because the same data choose the neighbours, and up to 35% too small where their fibres differ by
+/// about a degree, too little for the test to notice. The idea of growing neighbourhoods with a test is known as
 /// propagation-separation (J. Polzehl and V. Spokoiny, Probab. Theory Relat. Fields 135, 2006).
 pub fn fit_together<T: Copy + Into<f64> + Sync>(setup: &Setup, images: &[T], columns: usize, radius: usize, limit: f64) -> Vec<Fibre> {
     let (frames, waves, pixels) = prepare(setup, images);
@@ -140,7 +142,7 @@ pub fn fit_together<T: Copy + Into<f64> + Sync>(setup: &Setup, images: &[T], col
                 let (v, e, m) = solve(&frames, &sums);
                 for (l, (next, out)) in next.iter_mut().zip(out).enumerate().filter(|&(l, _)| count[l] > 0.0) {
                     *next = Known { v: v.map(|v| v[l] as f32), error: 0.0, pixels: count[l] as f32 };
-                    *out = report(v.map(|v| v[l]), e[l], m.map(|m| m[l]), tilts * setup.angles, count[l]);
+                    *out = report(v.map(|v| v[l]), e[l], m.map(|m| m[l]), tilts * (setup.angles - 1), count[l]);
                 }
             }
         });
@@ -376,8 +378,9 @@ fn descend(frames: &[Frame], forms: &[Form], mut v: [Lane; 3]) -> ([Lane; 3], La
     (v, e, m)
 }
 
-/// Turns `v` into angles and the inverse of the Gauss-Newton matrix into their errors.
-fn report(v: [f64; 3], deviation: f64, m: [f64; 6], images: usize, pixels: f64) -> Fibre {
+/// Turns `v` into angles and the inverse of the Gauss-Newton matrix into their errors. `free` is the number of images per
+/// pixel less one for every tilt, because the mean of each tilt is taken from its own images.
+fn report(v: [f64; 3], deviation: f64, m: [f64; 6], free: usize, pixels: f64) -> Fibre {
     let deviation = deviation.max(0.0);
     let flip = if v[1] < 0.0 || (v[1] == 0.0 && v[0] < 0.0) { -1.0 } else { 1.0 };
     let [x, y, z] = v.map(|v| v * flip);
@@ -385,7 +388,7 @@ fn report(v: [f64; 3], deviation: f64, m: [f64; 6], images: usize, pixels: f64) 
     let across = h.sqrt();
     let [a, b, c, d, f, g] = m;
     let cof = [d * g - f * f, c * f - b * g, b * f - c * d, a * g - c * c, b * c - a * f, a * d - b * b];
-    let scale = deviation / (images as f64 * pixels - 3.0) / (a * cof[0] + b * cof[1] + c * cof[2]);
+    let scale = deviation / (free as f64 * pixels - 3.0) / (a * cof[0] + b * cof[1] + c * cof[2]);
     let product = |p: [f64; 3], q: [f64; 3]| scale * (p[0] * (cof[0] * q[0] + cof[1] * q[1] + cof[2] * q[2])
         + p[1] * (cof[1] * q[0] + cof[3] * q[1] + cof[4] * q[2]) + p[2] * (cof[2] * q[0] + cof[4] * q[1] + cof[5] * q[2]));
     // Derivatives of direction = atan2(y, x), inclination = atan2(z, across) and thickness = n.

@@ -158,7 +158,7 @@ fibre = pli.fit(images, tilts, gain=3, radius=2) # images: [tilt, filter angle, 
 fibre["inclination"], fibre["inclination_error"]
 ```
 
-So far this has been tested on simulated measurements only. [compare.py](comparisons/pli/compare.py) repeats the comparison with the group's public code. The error bars of `fit_together` are about 10% too small, because it chooses the neighbours with the same data.
+So far this has been tested on simulated measurements only. [compare.py](comparisons/pli/compare.py) repeats the comparison with the group's public code. In simulations the error bars of `fit` are within 3% of the real scatter. Those of `fit_together` (`radius` of 1 or more) are 5 to 8% too small where neighbouring pixels show equal fibres, and up to 35% too small where their fibres differ by about a degree. The transmittance threshold follows PLImig's rule, which depends on the darkest pixel, so compare only images with the same smallest value.
 
 ## Check an inverse
 

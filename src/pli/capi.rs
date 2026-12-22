@@ -7,7 +7,8 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 fn guard(f: impl FnOnce()) -> c_int { c_int::from(catch_unwind(AssertUnwindSafe(f)).is_err()) }
 
 /// `images`: `tilts * angles * pixels` numbers; `tilt`: angle and direction of every tilt; `out`: 9 numbers per pixel.
-/// With a `radius`, agreeing neighbours are fitted together; `columns` is only used then.
+/// With a `radius`, agreeing neighbours
+/// are fitted together; the images must then show a single section with rows of `columns` pixels.
 /// # Safety
 /// All pointers must be valid for the given sizes.
 #[no_mangle]

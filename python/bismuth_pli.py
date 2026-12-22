@@ -36,15 +36,21 @@ def _array(a, kind=np.float32):
 def fit(images, tilts, gain, offset=0.0, radius=0, limit=7.8):
     """Fibre orientation, thickness and their errors for every pixel.
 
-    images: array [tilt, filter angle, ...pixels]. tilts: (angle inside the tissue, direction) of every tilt.
+    images: array [tilt, filter angle, ...pixels]; the last two dimensions are rows and columns.
+    tilts: (angle inside the tissue, direction) of every tilt.
     gain: variance of the camera signal divided by its mean. Returns a structured array of type FIBRE.
     radius: with 1 or more, a pixel is fitted together with the neighbours up to this many pixels away that show the same
     fibre. A neighbour is left out if the pixel's fibre raises the neighbour's error by more than about `limit`.
+    Neighbours always lie in the same section.
     """
     images, tilts = _array(images), _array(tilts, np.float64).reshape(-1, 2)
     if images.ndim < 3 or images.shape[0] != len(tilts):
         raise ValueError("images must be [tilt, filter angle, ...pixels] with one entry in tilts per tilt")
     out = np.empty(images.shape[2:], FIBRE)
+    if radius and images.ndim > 4:
+        for section in np.ndindex(images.shape[2:-2]):
+            out[section] = fit(images[(slice(None), slice(None), *section)], tilts, gain, offset, radius, limit)
+        return out
     _check(_lib.bismuth_pli_fit(len(tilts), tilts.ctypes.data, images.shape[1], offset, gain, out.size, images.ctypes.data,
                                 images.shape[-1], radius, limit, out.ctypes.data))
     return out
@@ -78,6 +84,8 @@ def myelin_probability(transmittance, retardation, reference, background, part=0
     """Probability that a pixel is strongly myelinated, with bootstrapped thresholds as in PLImig.
 
     reference: mean transmittance of the most strongly myelinated region. background: transmittance of the glass slide.
+    As in PLImig, the transmittance threshold depends on the darkest pixel. Compare only images with the same smallest
+    value, for example with the background set to 0 in all of them.
     Returns the map and the thresholds as (value, mean above, mean below) for retardation and transmittance.
     """
     transmittance, retardation = _array(transmittance), _array(retardation)

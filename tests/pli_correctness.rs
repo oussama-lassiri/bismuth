@@ -94,18 +94,18 @@ fn noisy_signals_give_the_least_error() {
 
 #[test]
 fn error_bars_match_the_scatter() {
-    let setup = Setup::five(5.5f64.to_radians(), 18, 3.0);
     let mut random = Random(3);
-    for direction in [0.6, 2.3] { for inclination in [0.35, -0.9] {
-        let images: Vec<Vec<f32>> = (0..4000).map(|_| noisy(&setup, 1250.0, (direction, inclination, 0.6), &mut random)).collect();
+    for (angles, tilt) in [(18, 5.5f64), (9, 5.0)] { for (direction, inclination) in [(0.6, 0.35), (2.3, -0.9)] {
+        let setup = Setup::five(tilt.to_radians(), angles, 3.0);
+        let images: Vec<Vec<f32>> = (0..20_000).map(|_| noisy(&setup, 1250.0, (direction, inclination, 0.6), &mut random)).collect();
         let found = fit(&setup, &turned(&images));
-        let part = |value: &dyn Fn(&Fibre) -> f64| { let mut v: Vec<f64> = found.iter().map(value).collect(); v.sort_by(f64::total_cmp); (v[634], v[2000], v[3365]) };
+        let part = |value: &dyn Fn(&Fibre) -> f64| { let mut v: Vec<f64> = found.iter().map(value).collect(); v.sort_by(f64::total_cmp); (v[3173], v[10_000], v[16_827]) };
         for (name, value, bar) in [
             ("direction", (|f| f.direction) as fn(&Fibre) -> f32, (|f| f.direction_error) as fn(&Fibre) -> f32),
             ("inclination", |f| f.inclination, |f| f.inclination_error), ("thickness", |f| f.thickness, |f| f.thickness_error),
         ] {
             let ((low, _, high), (_, bar, _)) = (part(&|f| value(f).into()), part(&|f| bar(f).into()));
-            assert!((bar / ((high - low) / 2.0) - 1.0).abs() < 0.12, "{name} at {direction} {inclination}: bar {bar}, scatter {}", (high - low) / 2.0);
+            assert!((bar / ((high - low) / 2.0) - 1.0).abs() < 0.05, "{name} at {direction} {inclination}, {angles} angles: bar {bar}, scatter {}", (high - low) / 2.0);
         }
     } }
 }

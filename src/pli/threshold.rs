@@ -210,6 +210,10 @@ pub fn retardation_threshold(counts: &Counts) -> f64 {
 
 /// Transmittance below which tissue counts as strongly myelinated. `reference` is the mean transmittance of the most
 /// strongly myelinated region and `background` that of the glass slide.
+///
+/// As in PLImig, `reference` and `background` are turned into bins as if the histogram started at 0, although it starts at
+/// the smallest value. The threshold therefore depends on the darkest pixel, and a single one can move it a lot. Compare
+/// only images with the same smallest value, for example with the background set to 0 in all of them.
 pub fn transmittance_threshold(counts: &Counts, reference: f64, background: f64) -> f64 {
     let (low, high) = (counts.low, counts.high);
     let hist = counts.histogram(low, high, MOST);
