@@ -1,5 +1,5 @@
 //! C interface of the 3D-PLI tools, used by `python/bismuth_pli.py`. Every function returns 0, or 1 for arguments it rejects.
-use super::{odf, threshold::{self, Counts, Threshold}, tilt::{self, Fibre, Setup}};
+use super::{filter, maps::{self, Between, Colours}, odf, section::{self, Maps, Settings}, threshold::{self, Counts, Threshold}, tilt::{self, Fibre, Setup}};
 use core::slice::{from_raw_parts, from_raw_parts_mut};
 use std::ffi::c_int;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -53,5 +53,96 @@ pub unsafe extern "C" fn bismuth_pli_probability(pixels: usize, transmittance: *
         // SAFETY: as above.
         unsafe { from_raw_parts_mut(found, 6) }.copy_from_slice(&limits.map(|t| [t.value, t.above, t.below]).concat());
         threshold::probability(t, r, &limits[1], &limits[0], out);
+    })
+}
+
+/// `mask` may be null.
+/// # Safety
+/// All pointers must be valid for `pixels` values.
+#[no_mangle]
+pub unsafe extern "C" fn bismuth_pli_median(pixels: usize, image: *const f32, mask: *const u8, columns: usize, radius: usize, out: *mut f32) -> c_int {
+    guard(|| {
+        // SAFETY: the caller vouches for the sizes.
+        let (image, mask, out) = unsafe { (from_raw_parts(image, pixels), given(mask, pixels), from_raw_parts_mut(out, pixels)) };
+        filter::median(image, mask, columns, radius, out);
+    })
+}
+/// `n` values, or nothing for a null pointer.
+/// # Safety
+/// `mask` must be null or valid for `n` values.
+unsafe fn given<'a>(mask: *const u8, n: usize) -> Option<&'a [u8]> {
+    // SAFETY: the caller vouches for the size.
+    (!mask.is_null()).then(|| unsafe { from_raw_parts(mask, n) })
+}
+
+/// `levels`: background, reference, transmittance and retardation thresholds; NaN lets the program find them. On return the
+/// 12 numbers of `Levels` in order. `images`: transmittance, retardation, probability, inclination. `marks`: mask,
+/// saturation, fibreless.
+/// # Safety
+/// All pointers must be valid for `pixels` values, `levels` for 12.
+#[no_mangle]
+pub unsafe extern "C" fn bismuth_pli_section(pixels: usize, columns: usize, transmittance: *const f32, retardation: *const f32, radius: usize, region: f64, part: f64, draws: usize, seed: u64, levels: *mut f64, images: *const [*mut f32; 4], marks: *const [*mut u8; 3]) -> c_int {
+    guard(|| {
+        // SAFETY: the caller vouches for the sizes, and that no two results overlap.
+        let (t, r, levels, [a, b, p, i], [m, s, f]) = unsafe { (
+            from_raw_parts(transmittance, pixels), from_raw_parts(retardation, pixels), &mut *levels.cast::<[f64; 12]>(),
+            (*images).map(|p| from_raw_parts_mut(p, pixels)), (*marks).map(|p| from_raw_parts_mut(p, pixels)),
+        ) };
+        let known = |v: f64| Some(v).filter(|v| !v.is_nan());
+        let set = Settings { radius, region, draws, part, seed, background: known(levels[0]), reference: known(levels[1]), transmittance: known(levels[2]), retardation: known(levels[3]) };
+        let l = section::analyse(t, r, columns, &set, &mut Maps { transmittance: a, retardation: b, mask: m, probability: p, inclination: i, saturation: s, fibreless: f });
+        let limit = |t: Threshold| [t.value, t.above, t.below];
+        levels.copy_from_slice(&[&[l.background, l.reference][..], &limit(l.transmittance), &limit(l.retardation), &[l.gray, l.dark, l.strong, l.weak]].concat());
+    })
+}
+
+/// `images`: `angles * pixels` values.
+/// # Safety
+/// All pointers must be valid for the given sizes.
+#[no_mangle]
+pub unsafe extern "C" fn bismuth_pli_modalities(angles: usize, offset: f64, pixels: usize, images: *const f32, transmittance: *mut f32, direction: *mut f32, retardation: *mut f32) -> c_int {
+    guard(|| {
+        // SAFETY: the caller vouches for the sizes.
+        let (images, [t, d, r]) = unsafe { (from_raw_parts(images, angles * pixels), [transmittance, direction, retardation].map(|p| from_raw_parts_mut(p, pixels))) };
+        maps::modalities(images, angles, offset, t, d, r);
+    })
+}
+
+/// `kind`: 0 hue and black, 1 axes, each 3 bytes per pixel in `out`; 2 unit vectors, 3 images of f32 in `out`.
+/// # Safety
+/// All pointers must be valid for the given sizes; `mask` may be null.
+#[no_mangle]
+pub unsafe extern "C" fn bismuth_pli_orientation(pixels: usize, direction: *const f32, inclination: *const f32, mask: *const u8, kind: c_int, out: *mut u8) -> c_int {
+    guard(|| {
+        // SAFETY: the caller vouches for the sizes, and for the alignment of `out` for f32 with `kind` 2.
+        unsafe {
+            let (d, i) = (from_raw_parts(direction, pixels), from_raw_parts(inclination, pixels));
+            if kind == 2 { return maps::unit_vectors(d, i, core::array::from_fn(|k| from_raw_parts_mut(out.cast::<f32>().add(k * pixels), pixels))) }
+            maps::colours(d, i, given(mask, pixels), if kind == 0 { Colours::HueBlack } else { Colours::Axes }, from_raw_parts_mut(out, 3 * pixels));
+        }
+    })
+}
+
+/// `out`: `around * steep` counts.
+/// # Safety
+/// All pointers must be valid for the given sizes; `mask` may be null.
+#[no_mangle]
+pub unsafe extern "C" fn bismuth_pli_histogram(pixels: usize, direction: *const f32, inclination: *const f32, mask: *const u8, around: usize, steep: usize, out: *mut u64) -> c_int {
+    guard(|| {
+        // SAFETY: the caller vouches for the sizes.
+        unsafe { from_raw_parts_mut(out, around * steep).copy_from_slice(&maps::histogram(from_raw_parts(direction, pixels), from_raw_parts(inclination, pixels), given(mask, pixels), around, steep)) }
+    })
+}
+
+/// `back`: two rows of three numbers; `between`: 0 nearest, 1 linear, 2 cubic.
+/// # Safety
+/// All pointers must be valid for the given sizes.
+#[no_mangle]
+pub unsafe extern "C" fn bismuth_pli_transform(count: usize, rows: usize, columns: usize, images: *const f32, back: *const f64, between: c_int, out: *mut f32) -> c_int {
+    guard(|| {
+        let n = count * rows * columns;
+        // SAFETY: the caller vouches for the sizes.
+        let (images, back, out) = unsafe { (from_raw_parts(images, n), *back.cast::<[[f64; 3]; 2]>(), from_raw_parts_mut(out, n)) };
+        maps::transform(images, rows, columns, back, [Between::Nearest, Between::Linear, Between::Cubic][between as usize], out);
     })
 }

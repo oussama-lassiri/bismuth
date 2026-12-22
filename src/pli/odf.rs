@@ -3,9 +3,9 @@
 //! The coefficients of the spherical harmonics are plain averages over the pixels (A. Alimi et al., Med. Image Anal. 65,
 //! 101760, 2020, doi:10.1016/j.media.2020.101760). Order and signs are those of fastPLI: even bands 0, 2, 4 ... and in each
 //! band the orders from -l to l. The harmonics are built by recurrence for eight pixels at a time; no table is stored.
-use super::{lane, Lane, L};
+use super::{lane, math::sin_cos, Lane, L};
 use crate::iterative::each;
-use core::f64::consts::{FRAC_2_PI, PI};
+use core::f64::consts::PI;
 
 /// Number of coefficients up to an even band.
 pub fn coefficients(bands: usize) -> usize { (bands / 2 + 1) * (bands + 1) }
@@ -92,23 +92,3 @@ fn add [] [] (steps: &Steps, direction: &Lane, inclination: &Lane, count: usize,
         }
     }
 } }
-
-/// Sine and cosine to about 1e-15 for angles of a few turns.
-#[inline(always)]
-fn sin_cos(a: &Lane) -> (Lane, Lane) {
-    let (mut s, mut c) = ([0.0; L], [0.0; L]);
-    for l in 0..L {
-        const ROUND: f64 = 6_755_399_441_055_744.0; // 1.5 * 2^52: adding it rounds to the nearest integer
-        let q = (a[l] * FRAC_2_PI + ROUND) - ROUND;
-        let r = (a[l] - q * 1.570_796_326_734_125_6) - q * 6.077_100_506_506_192e-11;
-        let z = r * r;
-        let sin = r + r * z * (-1.0 / 6.0 + z * (1.0 / 120.0 + z * (-1.0 / 5040.0 + z * (1.0 / 362_880.0 + z * (-1.0 / 39_916_800.0 + z / 6_227_020_800.0)))));
-        let cos = 1.0 + z * (-0.5 + z * (1.0 / 24.0 + z * (-1.0 / 720.0 + z * (1.0 / 40320.0 + z * (-1.0 / 3_628_800.0 + z * (1.0 / 479_001_600.0 - z / 87_178_291_200.0))))));
-        let quarter = q - 4.0 * ((q * 0.25 - 0.375 + ROUND) - ROUND); // 0, 1, 2 or 3
-        let odd = quarter == 1.0 || quarter == 3.0;
-        let (big, small) = if odd { (cos, sin) } else { (sin, cos) };
-        s[l] = if quarter >= 2.0 { -big } else { big };
-        c[l] = if quarter == 1.0 || quarter == 2.0 { -small } else { small };
-    }
-    (s, c)
-}

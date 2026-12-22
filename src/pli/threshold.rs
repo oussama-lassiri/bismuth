@@ -6,79 +6,135 @@
 //! License in LICENSE-PLImig.txt.
 //!
 //! PLImig draws a quarter of all pixels at random, 200 times, and makes histograms of every draw. A threshold depends on
-//! a draw only through these histograms. Drawing pixels and counting them is the same as drawing the counts themselves,
-//! so here the image is read once, into a histogram of 65536 fine bins, and the counts are drawn from it. The work no
-//! longer grows with the number of pixels. Bin edges move by at most 1/256 of a bin.
+//! a draw only through these histograms. Here the image is read once, into a histogram of 65536 fine bins. How many of the
+//! drawn pixels lie below a bin edge follows a binomial distribution, given the numbers at the nearest edges already
+//! known. So a draw takes one random number per edge the rule asks for, however many pixels there are, and has exactly the
+//! distribution of PLImig's draws. Bin edges move by at most 1/256 of a bin.
+use super::{lane, load, math::erfc, L};
 use crate::iterative::each;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 const FINE: usize = 1 << 16;
 const LEAST: usize = 64;
 const MOST: usize = 256;
 
-/// Counts of an image in 65536 bins between its smallest (at least 0) and largest value. `zeros` of the values in the
-/// first bin are exactly 0, which marks masked background.
-#[derive(Clone, Debug)]
-pub struct Counts { pub low: f64, pub high: f64, bins: Vec<u64>, zeros: u64 }
+/// Counts of an image in 65536 bins between its smallest (at least 0) and largest value, or of pixels drawn from it.
+#[derive(Debug)]
+pub struct Counts {
+    pub low: f64,
+    pub high: f64,
+    /// Pixels that are exactly 0, which marks masked background.
+    zeros: u64,
+    /// Where the first fine bin starts, and the width of all.
+    grid: [f64; 2],
+    /// Number of the image's pixels before every fine bin, and in all.
+    before: Arc<Vec<u64>>,
+    /// For drawn pixels: the edges looked at so far and the number of drawn pixels before them.
+    drawn: Option<Mutex<(Vec<(usize, u64)>, Random)>>,
+}
 impl Counts {
     /// Reads an image. Values that are not finite are left out.
     pub fn of(image: &[f32]) -> Self {
-        let ends = Mutex::new((f32::INFINITY, f32::NEG_INFINITY));
-        each(image.chunks(1 << 18), |part| {
-            let (mut low, mut high) = (f32::INFINITY, f32::NEG_INFINITY);
-            for &v in part { if v.is_finite() { low = low.min(v); high = high.max(v) } }
-            let mut e = ends.lock().unwrap();
-            *e = (e.0.min(low), e.1.max(high));
-        });
-        let (low, high) = ends.into_inner().unwrap();
-        let (low, high) = (f64::from(low.max(0.0)), f64::from(high));
-        let mut bins = vec![0; FINE];
-        if !(low < high && high < f64::INFINITY) { return Self { low, high: low, bins, zeros: 0 } }
-        let scale = (FINE as f64 / (high - low)) as f32;
-        let (base, total) = (low as f32, Mutex::new((&mut bins, 0u64)));
+        let (low, high) = ends(image);
+        Self::between(image, low, high)
+    }
+    /// Reads the values from `low` to `high`, which are at least 0.
+    pub(super) fn between(image: &[f32], low: f32, high: f32) -> Self {
+        let (from, to) = (f64::from(low), f64::from(high));
+        if !(low < high && high < f32::INFINITY) { return Self { low: from, high: from, zeros: 0, grid: [from, 1.0], before: Arc::new(vec![0; FINE + 1]), drawn: None } }
+        let scale = (FINE as f64 / (to - from)) as f32;
+        let total = Mutex::new((vec![0u64; FINE + 1], 0));
         each(image.chunks(image.len().div_ceil(64).max(1 << 18)), |part| {
             let mut own = vec![0u32; FINE];
             for part in part.chunks(1 << 30) {
                 let mut zeros = 0;
                 for &v in part {
-                    if v >= base && v < f32::INFINITY { own[(((v - base) * scale) as usize).min(FINE - 1)] += 1; zeros += u64::from(v == 0.0) }
+                    if v >= low && v <= high { own[(((v - low) * scale) as usize).min(FINE - 1)] += 1; zeros += u64::from(v == 0.0) }
                 }
                 let mut total = total.lock().unwrap();
-                for (t, o) in total.0.iter_mut().zip(&mut own) { *t += u64::from(core::mem::take(o)) }
+                for (t, o) in total.0[1..].iter_mut().zip(&mut own) { *t += u64::from(core::mem::take(o)) }
                 total.1 += zeros;
             }
         });
-        let zeros = total.into_inner().unwrap().1;
-        Self { low, high, bins, zeros }
+        let (mut before, zeros) = total.into_inner().unwrap();
+        for i in 0..FINE { before[i + 1] += before[i] }
+        Self { low: from, high: to, zeros, grid: [from, (to - from) / FINE as f64], before: Arc::new(before), drawn: None }
     }
-    pub fn total(&self) -> u64 { self.bins.iter().sum() }
+    pub fn total(&self) -> u64 { self.up_to(&[FINE])[0] }
 
-    /// The counts of `part` times as many pixels drawn at random, each pixel any number of times. Every count is drawn on
-    /// its own, so the number of pixels varies by its square root; the thresholds only see relative heights.
-    fn draw(&self, part: f64, random: &mut Random) -> Self {
-        let zeros = random.poisson(self.zeros as f64 * part);
-        let mut bins: Vec<u64> = self.bins.iter().enumerate().map(|(i, &n)| random.poisson((n - if i == 0 { self.zeros } else { 0 }) as f64 * part)).collect();
-        bins[0] += zeros;
-        let (first, last) = (bins.iter().position(|&n| n > 0), bins.iter().rposition(|&n| n > 0));
-        let (Some(first), Some(last)) = (first, last) else { return Self { low: self.low, high: self.low, bins, zeros } };
+    /// Number of pixels before the given fine bins, which are in rising order.
+    fn up_to(&self, edges: &[usize]) -> Vec<u64> {
+        let Some(drawn) = &self.drawn else { return edges.iter().map(|&e| self.before[e]).collect() };
+        let (known, random) = &mut *drawn.lock().unwrap();
+        let (mut next, mut all, mut out) = (0, Vec::with_capacity(known.len() + edges.len()), Vec::with_capacity(edges.len()));
+        for &edge in edges {
+            while known[next].0 < edge { all.push(known[next]); next += 1 }
+            let (b, up) = known[next];
+            if b == edge { out.push(up); continue }
+            // The pixels between two known edges fall on either side of a new one like coins with this chance.
+            let (a, low) = all[all.len() - 1];
+            let chance = (self.before[edge] - self.before[a]) as f64 / ((self.before[b] - self.before[a]) as f64).max(1.0);
+            let count = low + random.binomial(up - low, chance);
+            all.push((edge, count));
+            out.push(count);
+        }
+        all.extend_from_slice(&known[next..]);
+        *known = all;
+        out
+    }
+
+    /// `part` times as many pixels drawn at random, each pixel any number of times.
+    fn draw(&self, part: f64, seed: u64) -> Self {
+        let total = (self.total() as f64 * part).round() as u64;
+        let mut out = Self { before: self.before.clone(), drawn: Some(Mutex::new((vec![(0, 0), (FINE, total)], Random::new(seed)))), ..*self };
+        if total == 0 { out.high = out.low; return out }
         // The draw has its own smallest and largest value.
-        let width = (self.high - self.low) / FINE as f64;
-        Self { low: self.low + first as f64 * width, high: self.low + (last + 1) as f64 * width, bins: bins[first..=last].to_vec(), zeros }
+        let find = |count: u64| {
+            let (mut low, mut high) = (0, FINE);
+            while high - low > 1 { let mid = (low + high) / 2; if out.up_to(&[mid])[0] > count { high = mid } else { low = mid } }
+            low
+        };
+        let (first, last) = (find(0), find(total - 1));
+        let at_zero = if first == 0 && self.zeros > 0 { out.up_to(&[1])[0] } else { 0 };
+        out.zeros = Random::new(!seed).binomial(at_zero, self.zeros as f64 / self.before[1].max(1) as f64);
+        out.low = self.grid[0] + first as f64 * self.grid[1];
+        out.high = self.grid[0] + (last + 1) as f64 * self.grid[1];
+        out
     }
 
     /// Histogram of `count` equal bins from `from` to `to`.
-    fn histogram(&self, from: f64, to: f64, count: usize) -> Vec<f32> {
-        let mut out = vec![0u64; count];
-        let (width, scale) = ((self.high - self.low) / self.bins.len() as f64, count as f64 / (to - from));
-        for (i, &n) in self.bins.iter().enumerate() {
-            let at = (self.low + (i as f64 + 0.5) * width - from) * scale;
-            if at >= 0.0 && at <= count as f64 { out[(at as usize).min(count - 1)] += n }
-        }
-        out.into_iter().map(|n| n as f32).collect()
+    pub(super) fn histogram(&self, from: f64, to: f64, count: usize) -> Vec<f32> {
+        let edge = |i: usize| ((from + (to - from) * i as f64 / count as f64 - self.grid[0]) / self.grid[1] - 0.5).ceil().max(0.0).min(FINE as f64) as usize;
+        self.up_to(&(0..=count).map(edge).collect::<Vec<_>>()).windows(2).map(|w| (w[1] - w[0]) as f32).collect()
     }
 }
+/// Smallest and largest finite value, both at least 0.
+pub(super) fn ends(image: &[f32]) -> (f32, f32) {
+    let ends = Mutex::new((f32::INFINITY, f32::NEG_INFINITY));
+    each(image.chunks(1 << 18), |part| {
+        let (low, high) = span(part);
+        let mut e = ends.lock().unwrap();
+        *e = (e.0.min(low), e.1.max(high));
+    });
+    let (low, high) = ends.into_inner().unwrap();
+    (low.max(0.0), high)
+}
+wide! {
+fn span [] [] (image: &[f32]) -> (f32, f32) {
+    let (mut low, mut high) = ([f32::INFINITY; 16], [f32::NEG_INFINITY; 16]);
+    for part in image.chunks(16) {
+        let part: [f32; 16] = part.first_chunk().copied().unwrap_or_else(|| core::array::from_fn(|l| part[l % part.len()]));
+        for l in 0..16 {
+            let v = if part[l].abs() < f32::INFINITY { part[l] } else { f32::NAN }; // compares as false below
+            low[l] = if v < low[l] { v } else { low[l] };
+            high[l] = if v > high[l] { v } else { high[l] };
+        }
+    }
+    (low.into_iter().fold(f32::INFINITY, f32::min), high.into_iter().fold(f32::NEG_INFINITY, f32::max))
+} }
 
 /// Small, fast generator (xoshiro256++, D. Blackman and S. Vigna) with a seed per draw, so results can be repeated.
+#[derive(Debug)]
 struct Random([u64; 4]);
 impl Random {
     fn new(seed: u64) -> Self {
@@ -99,26 +155,29 @@ impl Random {
         s[3] = s[3].rotate_left(45);
         ((out >> 12) as f64 + 0.5) / (1u64 << 52) as f64
     }
-    /// Number of events with the given mean: products of uniform numbers for small means, else the exact rejection
-    /// method PTRS (W. Hörmann, Insurance: Math. Econ. 12, 1993).
-    fn poisson(&mut self, mean: f64) -> u64 {
+    /// How many of `n` coins with chance `p` show heads: adding up the probabilities if few are expected, else the exact
+    /// rejection method BTRS (W. Hörmann, J. Stat. Comput. Simul. 46, 1993).
+    fn binomial(&mut self, n: u64, p: f64) -> u64 {
+        if p > 0.5 { return n - self.binomial(n, 1.0 - p) }
+        if n == 0 || p <= 0.0 { return 0 }
+        let (all, mean, odds) = (n as f64, n as f64 * p, p / (1.0 - p));
         if mean < 10.0 {
-            let (limit, mut p, mut k) = ((-mean).exp(), self.unit(), 0);
-            while p > limit { p *= self.unit(); k += 1 }
+            let (mut left, mut chance, mut k) = (self.unit(), (all * (-p).ln_1p()).exp(), 0u64);
+            while left > chance && k < n && chance > 0.0 { left -= chance; k += 1; chance *= odds * (n - k + 1) as f64 / k as f64 }
             return k;
         }
-        let (root, log) = (mean.sqrt(), mean.ln());
-        let b = 0.931 + 2.53 * root;
-        let a = -0.059 + 0.02483 * b;
-        let inverse = 1.1239 + 1.1328 / (b - 3.4);
-        let edge = 0.9277 - 3.6224 / (b - 2.0);
+        let root = (mean * (1.0 - p)).sqrt();
+        let b = 1.15 + 2.53 * root;
+        let a = -0.0873 + 0.0248 * b + 0.01 * p;
+        let (edge, alpha, top) = (0.92 - 4.2 / b, (2.83 + 5.1 / b) * root, ((all + 1.0) * p).floor());
         loop {
             let (u, v) = (self.unit() - 0.5, self.unit());
             let us = 0.5 - u.abs();
-            let k = ((2.0 * a / us + b) * u + mean + 0.43).floor();
+            let k = ((2.0 * a / us + b) * u + mean + 0.5).floor();
             if us >= 0.07 && v <= edge { return k as u64 }
-            if k < 0.0 || (us < 0.013 && v > us) { continue }
-            if (v * inverse / (a / (us * us) + b)).ln() <= k * log - mean - ln_factorial(k) { return k as u64 }
+            if k < 0.0 || k > all { continue }
+            let limit = ln_factorial(top) + ln_factorial(all - top) - ln_factorial(k) - ln_factorial(all - k) + (k - top) * odds.ln();
+            if (v * alpha / (a / (us * us) + b)).ln() <= limit { return k as u64 }
         }
     }
 }
@@ -135,7 +194,7 @@ fn normalized(mut h: Vec<f32>) -> Vec<f32> {
     for v in &mut h { *v = (*v - low) * scale }
     h
 }
-fn highest(h: &[f32], from: usize, to: usize) -> usize {
+pub(super) fn highest(h: &[f32], from: usize, to: usize) -> usize {
     let (from, to) = (from.min(h.len() - 1), to.min(h.len()));
     (from..to).fold(from, |m, i| if h[i] > h[m] { i } else { m })
 }
@@ -178,6 +237,7 @@ fn peaks(h: &[f32], start: i64, stop: i64) -> Vec<usize> {
     });
     found
 }
+/// Bins after the peak until the count falls to half.
 fn peak_width(h: &[f32], at: usize) -> usize {
     let half = h[at] * 0.5;
     h[at..].iter().take_while(|&&v| v > half).count()
@@ -208,6 +268,29 @@ pub fn retardation_threshold(counts: &Counts) -> f64 {
     threshold
 }
 
+/// Transmittance above which a pixel shows the glass slide and no tissue: the bend before the last and highest peak.
+pub fn background_level(counts: &Counts) -> f64 {
+    let low = counts.low;
+    let hist = counts.histogram(low, counts.high, MOST);
+    let high = low + highest(&hist, MOST / 3, MOST) as f64 * (counts.high - low) / MOST as f64;
+    let (hist, end) = (counts.histogram(low, high, MOST), MOST - 1);
+    let start = match peaks(&hist, MOST as i64 / 2, end as i64 - 1).last() {
+        Some(&last) => lowest(&hist, last, end),
+        None => end.saturating_sub(10 * hist[..=end].iter().rev().take_while(|&&v| v > hist[end] * 0.5).count().min(end)),
+    };
+    if end - start < 2 { return low + start as f64 * (high - low) / MOST as f64 }
+    let (mut bins, mut start, mut stop, mut level) = (LEAST, (start * LEAST / MOST).min(LEAST - 1), LEAST, low);
+    while bins <= MOST {
+        let bent = curvature(&normalized(counts.histogram(low, high, bins)), low as f32, high as f32);
+        let bin = peaks(&bent, start as i64 + 1, stop as i64 - 1).last().copied().unwrap_or_else(|| highest(&bent, start, stop));
+        level = low + bin as f64 * (high - low) / bins as f64;
+        start = (2 * bin).saturating_sub(1);
+        bins *= 2;
+        stop = bins;
+    }
+    level
+}
+
 /// Transmittance below which tissue counts as strongly myelinated. `reference` is the mean transmittance of the most
 /// strongly myelinated region and `background` that of the glass slide.
 ///
@@ -227,6 +310,22 @@ pub fn transmittance_threshold(counts: &Counts, reference: f64, background: f64)
     low + at as f64 * (high - low) / MOST as f64
 }
 
+/// Retardation of weakly myelinated fibres lying in the section: the first bend after the peak of the histogram, which
+/// has 256 bins from 0 to 1 and is read with 64, 128 and 256.
+pub(super) fn weak_retardation(counts: &[f32]) -> f64 {
+    let (mut bins, mut start, mut stop, mut bin) = (LEAST, 0i64, LEAST as i64 / 2, 0);
+    while bins <= MOST {
+        let hist = normalized(counts.chunks(MOST / bins).map(|c| c.iter().sum()).collect());
+        if let Some(&last) = peaks(&hist, start, stop).last() { start = last as i64 }
+        let bent = normalized(curvature(&hist, 0.0, 1.0));
+        bin = peaks(&bent, start, stop).first().copied().unwrap_or_else(|| highest(&bent, start as usize, stop as usize));
+        start = (2 * bin as i64 - 5).max(0);
+        stop = (2 * bin as i64 + 5).min(2 * bins as i64);
+        bins *= 2;
+    }
+    bin as f64 / MOST as f64
+}
+
 /// A threshold and the mean of the bootstrapped thresholds on either side of it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Threshold { pub value: f64, pub above: f64, pub below: f64 }
@@ -236,7 +335,7 @@ pub fn bootstrap(counts: &Counts, part: f64, draws: usize, seed: u64, rule: impl
     assert!(part > 0.0, "bismuth::pli: draw a positive part of the pixels");
     let value = rule(counts);
     let mut drawn = vec![0.0; draws];
-    each(drawn.iter_mut().enumerate(), |(i, out)| *out = rule(&counts.draw(part, &mut Random::new(seed ^ (i as u64) << 32))));
+    each(drawn.iter_mut().enumerate(), |(i, out)| *out = rule(&counts.draw(part, seed ^ (i as u64) << 32)));
     let mean = |keep: &dyn Fn(f64) -> bool| {
         let kept: Vec<f64> = drawn.iter().copied().filter(|&t| keep(t)).collect();
         if kept.is_empty() { value } else { kept.iter().sum::<f64>() / kept.len() as f64 }
@@ -248,18 +347,54 @@ pub fn bootstrap(counts: &Counts, part: f64, draws: usize, seed: u64, rule: impl
 /// PLImig computes this through an angle and a distance; the two cancel to `erfc(sqrt(2) (t - r)) / 2`.
 pub fn probability(transmittance: &[f32], retardation: &[f32], t: &Threshold, r: &Threshold, out: &mut [f32]) {
     assert!(transmittance.len() == retardation.len() && out.len() == retardation.len(), "bismuth::pli: images of equal size needed");
-    let side = |v: f64, t: &Threshold| (v - t.value) / if v < t.value { t.below } else { t.above };
     let part = 1 << 16;
-    each(out.chunks_mut(part).zip(transmittance.chunks(part)).zip(retardation.chunks(part)), |((out, a), b)| {
-        for ((out, &a), &b) in out.iter_mut().zip(a).zip(b) {
-            *out = (0.5 * erfc(core::f64::consts::SQRT_2 * (side(a.into(), t) - side(b.into(), r)))) as f32;
-        }
-    });
+    each(out.chunks_mut(part).zip(transmittance.chunks(part)).zip(retardation.chunks(part)), |((out, a), b)| map(a, b, t, r, out));
 }
-/// Complementary error function with a relative error below 1.2e-7 (W. H. Press et al., Numerical Recipes, 6.2).
-fn erfc(x: f64) -> f64 {
-    let t = 1.0 / (1.0 + 0.5 * x.abs());
-    const C: [f64; 10] = [-1.265_512_23, 1.000_023_68, 0.374_091_96, 0.096_784_18, -0.186_288_06, 0.278_868_07, -1.135_203_98, 1.488_515_87, -0.822_152_23, 0.170_872_77];
-    let e = t * (-x * x + C.iter().rev().fold(0.0, |s, c| s * t + c)).exp();
-    if x >= 0.0 { e } else { 2.0 - e }
+wide! {
+fn map [] [] (transmittance: &[f32], retardation: &[f32], t: &Threshold, r: &Threshold, out: &mut [f32]) {
+    let scale = |t: &Threshold| [t.below, t.above].map(|v| core::f64::consts::SQRT_2 / v);
+    let ([t_below, t_above], [r_below, r_above]) = (scale(t), scale(r));
+    for ((out, a), b) in out.chunks_mut(L).zip(transmittance.chunks(L)).zip(retardation.chunks(L)) {
+        let (a, b) = (load(a), load(b));
+        let (a, b) = (lane(|l| a[l] - t.value), lane(|l| b[l] - r.value));
+        let e = erfc(&lane(|l| a[l] * if a[l] < 0.0 { t_below } else { t_above } - b[l] * if b[l] < 0.0 { r_below } else { r_above }));
+        for (out, e) in out.iter_mut().zip(e) { *out = (0.5 * e) as f32 }
+    }
+} }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn drawn_counts_are_binomial_and_agree() {
+        let image: Vec<f32> = (0..100_000u64).map(|i| ((i * i * 7919 % 100_003) as f32 / 100_003.0).powi(3)).collect();
+        let counts = Counts::of(&image);
+        let whole = counts.histogram(0.0, 1.0, 16);
+        let (mut sum, mut square) = ([0.0; 16], [0.0; 16]);
+        for seed in 0..2000 {
+            let draw = counts.draw(0.25, seed);
+            // Asked in any order, all histograms show the same pixels.
+            let some = draw.histogram(0.2, 0.7, 40);
+            let (fine, coarse) = (draw.histogram(0.0, 1.0, 64), draw.histogram(0.0, 1.0, 16));
+            assert!(fine.chunks(4).zip(&coarse).all(|(f, &c)| f.iter().sum::<f32>() == c) && coarse.iter().sum::<f32>() == 25_000.0);
+            assert_eq!(some, draw.histogram(0.2, 0.7, 40));
+            for (i, &c) in coarse.iter().enumerate() { sum[i] += f64::from(c); square[i] += f64::from(c * c) }
+        }
+        for i in 0..16 {
+            let (p, mean) = (f64::from(whole[i]) / 1e5, sum[i] / 2000.0);
+            let (right, spread) = (25_000.0 * p, 25_000.0 * p * (1.0 - p));
+            assert!((mean - right).abs() < 4.0 * (spread / 2000.0).sqrt(), "bin {i}: mean {mean}, not {right}");
+            assert!(((square[i] / 2000.0 - mean * mean) / spread - 1.0).abs() < 0.13, "bin {i}: spread");
+        }
+        // Few and many coins, rare and common heads.
+        let mut random = Random::new(3);
+        for (n, p) in [(1, 0.3), (12, 0.5), (1000, 0.002), (1000, 0.4), (5_000_000, 0.7), (5_000_000, 1e-7)] {
+            let v: Vec<f64> = (0..40_000).map(|_| random.binomial(n, p) as f64).collect();
+            let mean = v.iter().sum::<f64>() / 4e4;
+            let (right, spread) = (n as f64 * p, n as f64 * p * (1.0 - p));
+            assert!((mean - right).abs() < 4.5 * (spread / 4e4).sqrt(), "{n} {p}: {mean}");
+            assert!((v.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / 4e4 / spread - 1.0).abs() < 0.06, "{n} {p}: spread");
+        }
+        assert_eq!((random.binomial(9, 0.0), random.binomial(9, 1.0), random.binomial(0, 0.5)), (0, 9, 0));
+    }
 }

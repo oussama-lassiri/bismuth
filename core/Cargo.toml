@@ -58,3 +58,7 @@ path = "../tests/iterative_correctness.rs"
 [[test]]
 name = "pli_correctness"
 path = "../tests/pli_correctness.rs"
+
+[[test]]
+name = "pli_section"
+path = "../tests/pli_section.rs"

@@ -183,13 +183,14 @@ fn counts_are_drawn_like_pixels() {
     assert_eq!((counts.total(), counts.low), (300_000, 0.0));
     let threshold = retardation_threshold(&counts);
     assert!(threshold > 0.05 && threshold < 0.15, "{threshold}");
-    // Mean and spread of the number of drawn pixels: a Poisson distribution.
-    let sizes = std::sync::Mutex::new(Vec::new());
-    let first = bootstrap(&counts, 0.25, 400, 1, |c| { sizes.lock().unwrap().push(c.total() as f64); retardation_threshold(c) });
-    let sizes: Vec<f64> = sizes.into_inner().unwrap()[1..].to_vec();
-    let mean = sizes.iter().sum::<f64>() / 400.0;
-    let spread = (sizes.iter().map(|s| (s - mean).powi(2)).sum::<f64>() / 400.0).sqrt();
-    assert!((mean - 75_000.0).abs() < 60.0 && (spread / 75_000f64.sqrt() - 1.0).abs() < 0.15, "{mean} {spread}");
+    let first = bootstrap(&counts, 0.25, 400, 1, |c| { assert!(c.total() == 75_000 || c.total() == 300_000); retardation_threshold(c) });
+    // Drawing pixels one by one, as PLImig does, gives thresholds of the same mean and spread.
+    let drawn = std::sync::Mutex::new(Vec::new());
+    bootstrap(&counts, 0.25, 400, 1, |c| { let t = retardation_threshold(c); drawn.lock().unwrap().push((t, c.low, c.high)); t });
+    let pixels: Vec<_> = (0..400).map(|_| { let c = Counts::of(&(0..75_000).map(|_| image[(random.unit() * 3e5) as usize]).collect::<Vec<_>>()); (retardation_threshold(&c), c.low, c.high) }).collect();
+    let spread = |v: &[(f64, f64, f64)]| { let n = v.len() as f64; let mean = v.iter().map(|t| t.0).sum::<f64>() / n; (mean, (v.iter().map(|t| (t.0 - mean).powi(2)).sum::<f64>() / n).sqrt()) };
+    let (a, b) = (spread(&drawn.into_inner().unwrap()[1..]), spread(&pixels));
+    assert!((a.0 - b.0).abs() < 4.0 * b.1 / 200f64.sqrt() && (a.1 / b.1 - 1.0).abs() < 0.25, "{a:?} {b:?}");
     assert_eq!(first, bootstrap(&counts, 0.25, 400, 1, retardation_threshold));
     assert!(first.value == threshold && first.above >= threshold && first.below <= threshold && first.below > 0.5 * threshold);
     // Transmittance: dark fibres at 0.3, tissue at 0.6, glass at 0.93.
