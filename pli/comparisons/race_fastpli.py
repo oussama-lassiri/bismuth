@@ -1,6 +1,6 @@
 """Races Bismuth's 3D-PLI tools against fastPLI's analysis functions on a measured brain section.
 
-    python comparisons/pli/race_fastpli.py path/to/fastpli name_NTransmittance name_Retardation name_direction
+    python pli/comparisons/race_fastpli.py path/to/fastpli name_NTransmittance name_Retardation name_direction
 
 The three images are files that bismuth_pli.read understands; the direction is in radians. fastPLI is
 https://github.com/3d-pli/fastpli (tested: 39cb21a). Needs numpy, scipy and numba.
@@ -25,7 +25,7 @@ from pathlib import Path
 import numpy as np
 
 here = Path(__file__).resolve().parent
-sys.path[:0] = [str(here.parents[1] / "python"), str(here)]
+sys.path[:0] = [str(here.parent / "python"), str(here)]
 import bismuth_pli as bismuth  # noqa: E402
 import compare  # noqa: E402
 

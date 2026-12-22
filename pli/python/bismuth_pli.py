@@ -2,9 +2,9 @@
 
 Build the library once, then import this file:
 
-    cargo build --release --manifest-path core/Cargo.toml --features pli-capi
+    cargo build --release --manifest-path pli/Cargo.toml
 
-It is looked for in $BISMUTH_LIB, next to this file and in core/target/release. Angles are in radians unless noted.
+It is looked for in $BISMUTH_LIB, next to this file and in target/release of the package. Angles are in radians unless noted.
 
 As a program it takes the place of PLImig's PLImigPipeline, with the same options, file names, datasets and attributes:
 
@@ -19,8 +19,8 @@ if __name__ == "__main__":  # Huge pages would first have to be put together, wh
 import numpy as np
 
 _here = Path(__file__).resolve().parent
-_places = [os.environ.get("BISMUTH_LIB"), _here / "libbismuth.so", _here.parent / "core/target/release/libbismuth.so"]
-_lib = ctypes.CDLL(str(next((p for p in _places if p and Path(p).exists()), "libbismuth.so")))
+_places = [os.environ.get("BISMUTH_LIB"), _here / "libbismuth_pli.so", _here.parent / "target/release/libbismuth_pli.so"]
+_lib = ctypes.CDLL(str(next((p for p in _places if p and Path(p).exists()), "libbismuth_pli.so")))
 _size, _real, _pointer = ctypes.c_size_t, ctypes.c_double, ctypes.c_void_p
 _lib.bismuth_pli_fit.argtypes = [_size, _pointer, _size, _real, _real, _size, _pointer, _size, _size, _real, _pointer]
 _lib.bismuth_pli_odf.argtypes = [_pointer] * 5 + [_size, _pointer]

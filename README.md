@@ -137,42 +137,7 @@ Results are bit-identical for every thread count if the operator's are. To need 
 
 ## Analyse polarized light images of the brain
 
-`pli` computes nerve fibre orientations from 3D polarized light imaging (3D-PLI), with the published methods of the Fibre Architecture group at Forschungszentrum Jülich:
-
-- `section::analyse` does the work of the group's PLImig on a whole section: it separates background, gray and white matter, and computes the probability of strong myelination, the inclination, and maps of saturated and fibreless pixels.
-- `tilt::fit` finds direction, inclination, relative thickness and their errors for every pixel from a flat and several tilted measurements. It minimizes the same error as the group's ROFL method.
-- `tilt::fit_together` fits a pixel together with those neighbours that show the same fibre.
-- `odf::distributions` describes how the fibres in a block of pixels are spread, in spherical harmonics.
-- `threshold` separates strongly from weakly myelinated tissue with bootstrapped thresholds, as PLImig does.
-- `maps` computes transmittance, direction and retardation from the rotating filter, orientation colours, unit vectors and histograms, and moves images with an affine matrix. The conventions are those of fastPLI.
-- `filter::median` is the exact median in a circle, for the whole image or within each tissue class.
-
-Use them from Python:
-
-```sh
-cargo build --release --manifest-path core/Cargo.toml --features pli-capi
-```
-
-```python
-import numpy as np, bismuth_pli as pli          # python/bismuth_pli.py
-
-tilts = pli.five_tilts(np.radians(3.9))          # angle inside the tissue
-fibre = pli.fit(images, tilts, gain=3, radius=2) # images: [tilt, filter angle, rows, columns]
-fibre["inclination"], fibre["inclination_error"]
-
-section = pli.section(transmittance, retardation) # transmittance: relative to the light without tissue
-section["mask"], section["probability"], section["inclination"]
-```
-
-`python/bismuth_pli.py` also runs as a program with the options and output files of PLImigPipeline:
-
-```sh
-python python/bismuth_pli.py --itra NTransmittance.h5 --iret Retardation.h5 -o results
-```
-
-On two measured brain sections of 17 million pixels, PLImig needs 8.8 and 9.1 seconds with a GeForce RTX 5080. Bismuth needs 0.12 and 0.16 seconds on the processor alone, or 1.1 and 1.4 on one thread. Against ten of fastPLI's analysis functions it is 2 to 2,000 times faster. fastPLI's tilted fit is the group's public code; its own sections run through a program for graphics cards that we could not race. [The comparison](comparisons/pli/README.md) has all numbers and conditions, and says where results differ: PLImig's median filter is not exact, which moves the borders between glass, gray and white matter in some sections.
-
-`section`, `maps` and `filter` are tested on measured sections, the tilted fit on simulated measurements only. Its error bars are within 3% of the real scatter there. Those of `fit_together` (`radius` of 1 or more) are 5 to 8% too small where neighbouring pixels show equal fibres, and up to 35% too small where their fibres differ by about a degree. In simulated views of two measured sections, neighbours halve the error in weak tissue and leave the edges of fibre bundles sharp. The transmittance threshold follows PLImig's rule, which depends on the darkest pixel, so compare only images with the same smallest value.
+That is a package of its own in this repository: [bismuth-pli](pli/README.md). It uses Bismuth only for its threads.
 
 ## Check an inverse
 
@@ -211,7 +176,6 @@ The function uses f64 throughout. It computes the full residual `R = I − AX` a
 | Adaptive single-RHS solve | `solve_f64_auto` |
 | Real and complex sparse matrices: product and solve | [`sparse::Csr`](src/sparse.rs) |
 | Iterative solves for any operator | [`iterative`](src/iterative.rs): `cg`, `zcg`, `bicgstab`, `zbicgstab` |
-| 3D polarized light imaging | [`pli`](src/pli.rs): `section`, `tilt`, `odf`, `threshold`, `maps`, `filter` |
 | Mixed precision with f64 verification | `solve_f64_ir`, `invert_f64_ir` |
 
 Rust pivot and failure indices are zero-based unless documented otherwise. The indefinite

@@ -1,4 +1,4 @@
-src/pli/threshold.rs and comparisons/pli/plimig.py follow src/maskgeneration.cpp and src/toolbox.cpp of PLImig
+pli/src/threshold.rs and pli/comparisons/plimig.py follow src/maskgeneration.cpp and src/toolbox.cpp of PLImig
 (https://github.com/3d-pli/PLImig), which are under this license:
 
 MIT License

@@ -1,7 +1,7 @@
 //! The section analysis and the image tools of 3D-PLI against plain versions and closed formulas.
-use bismuth::pli::filter::median;
-use bismuth::pli::maps::{colours, histogram, modalities, transform, unit_vectors, Between, Colours};
-use bismuth::pli::section::{analyse, Levels, Maps, Settings, GRAY, WHITE};
+use bismuth_pli::filter::median;
+use bismuth_pli::maps::{colours, histogram, modalities, transform, unit_vectors, Between, Colours};
+use bismuth_pli::section::{analyse, Levels, Maps, Settings, GRAY, WHITE};
 use std::f64::consts::PI;
 
 struct Random(u64);

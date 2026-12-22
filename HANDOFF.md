@@ -5,9 +5,15 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-22 · bismuth-pli is a package of its own — see BENCHLOG row 271
+
+The owner asked for it, so that the matrix library stays one. All code for 3D polarized light imaging, including the part merged with row 269, is now in [`pli`](pli/README.md) with its tests, Python module and comparisons. It depends on `bismuth-core` for its threads only (`parallel_team`). The branch `pli-package` contains `pli-section`; the owner sees it before it is merged.
+
+A study of what the Fibre Architecture group uses today changed the plan. Most published microscope data are flat, and the public programs raced so far are from 2019 to 2024. Next, if the owner agrees: read and write the group's current files (full pyramid, Blosc, JSON file), accept masks from outside, compute any region on demand. No more code for tilted views until real tilted data arrive.
+
 ## 2026-12-22 · 3D-PLI: whole sections and races against PLImig and fastPLI — see BENCHLOG row 270
 
-The branch `pli-section` does the work of PLImigPipeline and of ten of fastPLI's analysis functions, on the processor alone. On two measured sections it is 57 and 75 times faster than PLImig on an RTX 5080, and 2 to 1,980 times faster than fastPLI ([comparison](comparisons/pli/README.md)). It waits for the owner's approval to merge.
+The branch `pli-section` does the work of PLImigPipeline and of ten of fastPLI's analysis functions, on the processor alone. On two measured sections it is 57 and 75 times faster than PLImig on an RTX 5080, and 2 to 1,980 times faster than fastPLI ([comparison](pli/comparisons/README.md)).
 
 PLImig's median filter is not exact. That moves the borders between glass, gray and white matter, so masks differ from PLImig's in 0.15 to 7.1% of the pixels. Passing PLImig's thresholds removes only a part of that.
 

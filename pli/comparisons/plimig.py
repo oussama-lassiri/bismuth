@@ -1,7 +1,7 @@
 """PLImig's thresholds and myelin map (https://github.com/3d-pli/PLImig, commit db4075d) written in NumPy, on real pixels.
 
 The reference for `pli::threshold`. Follows src/maskgeneration.cpp and src/toolbox.cpp, Copyright (c) 2021
-Forschungszentrum Juelich / Jan Andre Reuter, under the MIT License in src/pli/LICENSE-PLImig.txt.
+Forschungszentrum Juelich / Jan Andre Reuter, under the MIT License in pli/LICENSE-PLImig.txt.
 """
 import numpy as np
 from scipy.special import erfc

@@ -5306,7 +5306,7 @@ No historical +3% Complexity Tax approval, merge or default change.
 ### Row 270 — 2026-12-22 · 3D polarized light imaging: whole sections, image tools, and races against PLImig and fastPLI
 
 - Branch `pli-section`. New: `pli::section` (masks, myelin map and inclination of a whole section, the work of PLImig), `pli::maps` (modalities, colours, unit vectors, histograms, affine transformations, as ten of fastPLI's analysis functions do) and `pli::filter` (exact median, also within classes). `python/bismuth_pli.py` has them all and runs as a program with PLImigPipeline's options and files. New operations, so the +3% rule has nothing to compare with; merging needs the owner's approval.
-- The owner asked for fair races. The programs ran as published, built natively, on measured sections, taking turns. A run in which other programs used more than two cores was repeated. Medians of five rounds, in seconds ([all numbers and conditions](comparisons/pli/README.md)):
+- The owner asked for fair races. The programs ran as published, built natively, on measured sections, taking turns. A run in which other programs used more than two cores was repeated. Medians of five rounds, in seconds ([all numbers and conditions](pli/comparisons/README.md)):
 
 | Work | PLImig `db4075d`, RTX 5080 and 32 threads | Bismuth, 32 threads | Bismuth, 1 thread |
 |---|---:|---:|---:|

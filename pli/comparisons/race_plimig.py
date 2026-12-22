@@ -1,6 +1,6 @@
 """Races Bismuth's section analysis against PLImig itself, on measured brain sections.
 
-    python comparisons/pli/race_plimig.py --stages plimig_race --program PLImigPipeline --files folder [--rounds 5] name...
+    python pli/comparisons/race_plimig.py --stages plimig_race --program PLImigPipeline --files folder [--rounds 5] name...
 
 folder holds name_NTransmittance.h5 and name_Retardation.h5 (dataset /Image, float32) for every name. PLImig is
 https://github.com/3d-pli/PLImig (tested: db4075d), built with its own release flags. plimig_race is plimig_race.cpp from
@@ -26,7 +26,7 @@ from pathlib import Path
 import numpy as np
 
 here = Path(__file__).resolve().parent
-sys.path.insert(0, str(here.parents[1] / "python"))
+sys.path.insert(0, str(here.parent / "python"))
 import bismuth_pli as bismuth  # noqa: E402
 
 parser = argparse.ArgumentParser()

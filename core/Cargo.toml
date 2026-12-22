@@ -15,8 +15,6 @@ crate-type = ["rlib", "cdylib"]
 avx512 = []
 supervisor = []
 capi = []
-# C functions of `pli`, for python/bismuth_pli.py. Needs no nightly compiler.
-pli-capi = []
 # Exports an ILP64 artifact instead of the default LP64 ABI.
 ilp64 = ["capi"]
 
@@ -54,11 +52,3 @@ path = "../tests/sparse_correctness.rs"
 [[test]]
 name = "iterative_correctness"
 path = "../tests/iterative_correctness.rs"
-
-[[test]]
-name = "pli_correctness"
-path = "../tests/pli_correctness.rs"
-
-[[test]]
-name = "pli_section"
-path = "../tests/pli_section.rs"

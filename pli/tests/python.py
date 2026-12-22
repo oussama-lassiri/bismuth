@@ -1,7 +1,7 @@
-"""Tests python/bismuth_pli.py with simulated measurements. Needs numpy and the library:
+"""Tests pli/python/bismuth_pli.py with simulated measurements. Needs numpy and the library:
 
-    cargo build --release --manifest-path core/Cargo.toml --features pli-capi
-    python3 tests/pli_python.py
+    cargo build --release --manifest-path pli/Cargo.toml
+    python3 pli/tests/python.py
 """
 import os
 import subprocess

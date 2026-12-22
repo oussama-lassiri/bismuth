@@ -10,7 +10,7 @@
 //!    `u = s(X² + Y²) (X² - Y², 2XY)` with a smooth function `s`. Nothing is singular for steep fibres, and there are no
 //!    bounds: `v` and `-v` are the same fibre.
 use super::{lane, Lane, L};
-use crate::iterative::{each, CHUNK};
+use super::{each, CHUNK};
 use core::f64::consts::{FRAC_PI_2, PI};
 
 /// How the measurement was made. The first tilt must be the flat one.

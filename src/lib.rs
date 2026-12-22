@@ -10,7 +10,7 @@
 //! [`invert_f64_ir`] report a measured residual and whether f64 fallback ran.
 //!
 //! [`sparse`] holds sparse matrices and solves with them in one call. [`iterative`]
-//! solves for any linear operator given as a function, stored or not. [`pli`] analyses 3D polarized light images.
+//! solves for any linear operator given as a function, stored or not.
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
@@ -45,7 +45,6 @@ pub mod dirac;
 #[macro_use]
 pub mod iterative;
 pub mod sparse;
-pub mod pli;
 pub mod orthogonal;
 pub mod tridiagonal;
 pub mod band_lu;

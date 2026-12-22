@@ -1,7 +1,7 @@
 //! 3D-PLI tools against the light model written out in full, closed formulas and simple statistics.
-use bismuth::pli::odf::{coefficients, distributions};
-use bismuth::pli::threshold::{bootstrap, probability, retardation_threshold, transmittance_threshold, Counts, Threshold};
-use bismuth::pli::tilt::{fit, fit_together, Fibre, Setup};
+use bismuth_pli::odf::{coefficients, distributions};
+use bismuth_pli::threshold::{bootstrap, probability, retardation_threshold, transmittance_threshold, Counts, Threshold};
+use bismuth_pli::tilt::{fit, fit_together, Fibre, Setup};
 use std::f64::consts::{FRAC_PI_2, PI};
 
 struct Random(u64);

@@ -1,6 +1,6 @@
 """Does fitting neighbours together blur the borders of fibre bundles, and what do badly aligned views cost?
 
-    python comparisons/pli/neighbours.py [name_NTransmittance name_Retardation name_direction]
+    python pli/comparisons/neighbours.py [name_NTransmittance name_Retardation name_direction]
 
 The images are the same as for race_fastpli.py. No public measurements with tilts were found, so the five views are
 simulated, as the LMP-3D takes them: 9 filter angles, 3.9 degrees inside the tissue, and the camera noise measured by
@@ -19,7 +19,7 @@ import numpy as np
 from scipy.ndimage import binary_dilation, shift, uniform_filter
 
 here = Path(__file__).resolve().parent
-sys.path[:0] = [str(here.parents[1] / "python"), str(here)]
+sys.path[:0] = [str(here.parent / "python"), str(here)]
 import bismuth_pli as bismuth  # noqa: E402
 from compare import angle, axis  # noqa: E402
 

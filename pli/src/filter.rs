@@ -7,7 +7,7 @@
 //! windows of many pixels, so each is sorted once. Merging networks (K. E. Batcher, AFIPS 32, 1968) then join the strips
 //! into two sorted lists `a` and `b`. The value of rank `k` in both together is the smallest of `max(a[i], b[k - i])`.
 //! Comparisons that cannot change this value are left out. No step depends on the data, so 64 pixels go side by side.
-use crate::iterative::each;
+use super::each;
 
 /// Pixels computed side by side.
 const W: usize = 64;

@@ -1,8 +1,8 @@
 """Compares Bismuth's 3D-PLI tools with the public code of the Fibre Architecture group on simulated measurements.
 
     git clone https://github.com/3d-pli/fastpli            (tested with commit 39cb21a)
-    cargo build --release --manifest-path core/Cargo.toml --features pli-capi
-    python comparisons/pli/compare.py path/to/fastpli [fit bars joint odf thresholds]
+    cargo build --release --manifest-path pli/Cargo.toml
+    python pli/comparisons/compare.py path/to/fastpli [fit bars joint odf thresholds]
 
 Needs numpy, scipy and numba. The simulation uses the group's own light model and camera noise (Schmitz et al. 2018).
 Both programs get the same numbers. fastPLI's fit runs on one core; set BISMUTH_NUM_THREADS=1 for a fair time per core.
@@ -17,7 +17,7 @@ from pathlib import Path
 import numpy as np
 
 here = Path(__file__).resolve().parent
-sys.path[:0] = [str(here.parents[1] / "python"), str(here)]
+sys.path[:0] = [str(here.parent / "python"), str(here)]
 import bismuth_pli as bismuth  # noqa: E402
 
 GAIN, LIGHT = 3.0, 2500.0

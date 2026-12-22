@@ -1,0 +1,13 @@
+[package]
+name = "bismuth-pli"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Fibre orientations and tissue maps from 3D polarized light imaging"
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+# Only Bismuth itself, for its threads.
+[dependencies]
+bismuth = { package = "bismuth-core", path = "../core" }

@@ -2,7 +2,7 @@
 //! vectors, orientation histograms and affine transformations. Conventions are those of fastPLI (F. Matuschke et al.,
 //! J. Open Source Softw. 6:3042, 2021, doi:10.21105/joss.03042), so results can be compared.
 use super::{lane, load, math::{atan2, sin_cos_f32}, settle, Lane, L};
-use crate::iterative::each;
+use super::each;
 use core::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::sync::Mutex;
 

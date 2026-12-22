@@ -11,7 +11,7 @@
 //! known. So a draw takes one random number per edge the rule asks for, however many pixels there are, and has exactly the
 //! distribution of PLImig's draws. Bin edges move by at most 1/256 of a bin.
 use super::{lane, load, math::erfc, L};
-use crate::iterative::each;
+use super::each;
 use std::sync::{Arc, Mutex};
 
 const FINE: usize = 1 << 16;

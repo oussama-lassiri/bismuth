@@ -4,7 +4,7 @@
 //! 101760, 2020, doi:10.1016/j.media.2020.101760). Order and signs are those of fastPLI: even bands 0, 2, 4 ... and in each
 //! band the orders from -l to l. The harmonics are built by recurrence for eight pixels at a time; no table is stored.
 use super::{lane, math::sin_cos, Lane, L};
-use crate::iterative::each;
+use super::each;
 use core::f64::consts::PI;
 
 /// Number of coefficients up to an even band.

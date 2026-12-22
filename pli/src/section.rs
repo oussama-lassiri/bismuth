@@ -7,7 +7,7 @@
 //! have a seed, so the same section gives the same result. And a retardation histogram without a distinct peak is always
 //! searched as a whole; in PLImig a rounding error decides that.
 use super::{filter, lane, load, math::{asin, ln}, threshold::{self, Counts, Threshold}, settle, L};
-use crate::iterative::each;
+use super::each;
 use core::f64::consts::FRAC_PI_2;
 use core::ops::Range;
 
