@@ -1,7 +1,7 @@
 """From five misplaced views to fibres: the published way against `align`, `upright` and `fit`, on simulated tissue.
 
 Bundles of fibres lie in a section of 60 micrometres at any angle and depth. Light goes through 24 layers, in every one the
-Stokes vector turns, and tilted light moves sideways on its way. Nothing of this uses the model of the fit. The views are
+Stokes vector turns, and tilted light moves sideways on its way. The fit does not know of layers. The views are
 those of the LMP-3D: pixels of 1.85 micrometres, 9 filter angles, tilted by 3.9 degrees, with its camera noise. Before the
 analysis every tilted view is moved by about a pixel, turned and stretched a little.
 
@@ -230,16 +230,17 @@ def main(seed=1, *kind, n=640):
         rest = left - (out @ np.linalg.lstsq(out, left.ravel(), rcond=None)[0]).reshape(left.shape)
         print(f"{name}: %.3f pixels left, %.3f without the common way outwards" % tuple(np.sqrt((q ** 2).sum(1).mean()) for q in (left, rest)))
 
-    ideal = np.stack([images[0]] + [moved(i, m, 5) for i, m in zip(images[1:], back[1:])])
+    # The same interpolation as in `align`: splines keep more of the noise.
+    ideal = np.stack([images[0]] + [pli.transform(i, np.linalg.inv(m), "cubic") for i, m in zip(images[1:], back[1:])])
     try:
         orb = [key_points(images[0].mean(0), i.mean(0)) for i in images[1:]]
         apart("ORB", orb)
-        line("published: ORB, nearest pixel, each pixel alone", np.stack([images[0]] + [moved(i, m, 0) for i, m in zip(images[1:], orb)]))
+        line("published (rebuilt): ORB, nearest, each alone", np.stack([images[0]] + [moved(i, m, 0) for i, m in zip(images[1:], orb)]))
     except ImportError:
         print("no OpenCV: the published alignment is left out")
-    line("the same, but perfectly aligned with splines", ideal)
-    for size in (3, 5, 9):
-        line(f"perfectly aligned, averaged over {size} x {size} pixels", uniform_filter(ideal, (1, 1, size, size)))
+    line("perfectly aligned, each pixel alone", ideal)
+    for size in (3, 9):
+        line(f"perfectly aligned, averaged over {size} x {size} pixels", uniform_filter(np.nan_to_num(ideal), (1, 1, size, size)))
     line("perfectly aligned, neighbours, radius 5", ideal, 5)
     found, matrices, error = pli.align(images)
     apart("align (expects an error of %.3f)" % error, [np.linalg.inv(m) for m in matrices[1:]])
@@ -247,6 +248,7 @@ def main(seed=1, *kind, n=640):
     line("align, neighbours, radius 5", found, 5)
     still = pli.upright(found, tilts, GAIN)
     line("align, upright, each pixel alone", still)
+    line("align, upright, averaged over 9 x 9 pixels", uniform_filter(np.nan_to_num(still), (1, 1, 9, 9)))
     for radius in (3, 5):
         line(f"align, upright, neighbours, radius {radius}", still, radius)
     if doubtful:

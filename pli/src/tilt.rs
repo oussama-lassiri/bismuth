@@ -90,7 +90,7 @@ pub fn fit<T: Copy + Into<f64> + Sync>(setup: &Setup, images: &[T]) -> Vec<Fibre
 /// Frames of the tilts, sine and cosine factors of the filter angles, and number of pixels.
 fn prepare<T>(setup: &Setup, images: &[T]) -> (Vec<Frame>, Vec<[f64; 2]>, usize) {
     let (tilts, angles) = (setup.tilts.len(), setup.angles);
-    assert!((2..=16).contains(&tilts) && setup.tilts[0].0 == 0.0 && setup.tilts.iter().all(|t| t.0.abs() < 1.0), "bismuth::pli: a flat measurement first, then 1 to 15 tilted by less than 1 radian needed");
+    assert!((2..=16).contains(&tilts) && setup.tilts[0].0 == 0.0 && setup.tilts.iter().all(|t| t.0.abs() < 1.0 && t.1.is_finite()), "bismuth::pli: a flat measurement first, then 1 to 15 tilted by less than 1 radian needed");
     assert!(angles >= 3 && setup.gain > 0.0 && setup.gain < f64::INFINITY && setup.offset.is_finite(), "bismuth::pli: at least three angles and a positive gain needed");
     assert_eq!(images.len() % (tilts * angles), 0, "bismuth::pli: images must hold tilts * angles images of equal size");
     let waves = (0..angles).map(|i| 2.0 * (PI * i as f64 / angles as f64 + setup.offset)).map(|a| [a.sin(), -a.cos()]).collect();
@@ -103,21 +103,22 @@ fn prepare<T>(setup: &Setup, images: &[T]) -> (Vec<Frame>, Vec<[f64; 2]>, usize)
 /// A neighbour takes part if the pixel's fibre explains the neighbour's own measurements nearly as well as the
 /// neighbour's own best fit does: if its error rises by less than `limit` (times 1 + 1 / pixels behind the fibre so far).
 /// For equal fibres with independent noise that rise follows a chi-squared distribution with 3 degrees of freedom, and 7.8
-/// keeps 95% of them.
+/// would keep 95% of them. In tissue hardly any two fibres are equal. With 20, neighbours whose fibres differ a little
+/// take part as well, and in our tests that error is smaller than the noise they remove.
 /// The radius grows from 1 to `radius`, and every round tests all neighbours again. From fibres 20 degrees apart on, the
-/// fits found so far must agree as well: they rest on more pixels and show differences that hide in the noise of one.
+/// fits found so far must agree as well, with a limit of 7.8 at most: they rest on more pixels and show differences that
+/// hide in the noise of one.
 ///
 /// Because the quadratic forms of the tilts simply add up, the result is the exact fit to all measurements of the pixels
-/// that take part, not an average of images or angles. Borders between fibre bundles stay sharp. A structure thinner than
-/// about three pixels can still vanish in weak tissue, with small error bars, if it differs from its surroundings only in
-/// slope: with a retardation of 0.24 one pixel is too thin, with 0.08 three. The error bars come out 4 to 9% too small
-/// where neighbours show equal fibres, because the same data choose the neighbours, and up to 35% too small where their
-/// fibres differ by about a degree, too little for the test to notice. The idea of growing neighbourhoods with a test is
+/// that take part, not an average of images or angles. Borders between wide fibre bundles stay sharp. A structure thinner
+/// than about five pixels can still vanish, with small error bars, if it differs from its surroundings only in slope. A
+/// small `radius` is safer for these. The error bars are too small where the fibres of neighbours differ by less than the
+/// test notices. The idea of growing neighbourhoods with a test is
 /// known as propagation-separation (J. Polzehl and V. Spokoiny, Probab. Theory Relat. Fields 135, 2006).
 pub fn fit_together<T: Copy + Into<f64> + Sync>(setup: &Setup, images: &[T], columns: usize, radius: usize, limit: f64) -> Vec<Fibre> {
     let (frames, waves, pixels) = prepare(setup, images);
     assert!(columns > 0 && pixels % columns == 0, "bismuth::pli: the images must consist of full rows");
-    assert!(radius <= 50, "bismuth::pli: a radius of up to 50 needed");
+    assert!(radius <= 50 && !limit.is_nan(), "bismuth::pli: a radius of up to 50 and a limit needed");
     let tilts = frames.len();
     let mut now = vec![Known { v: [0.0; 3], sure: [0.0; 6], error: f32::NAN, pixels: 0.0 }; pixels];
     // The forms of all pixels of a row, one number after the other: 6 for every tilt.
@@ -162,6 +163,8 @@ pub fn fit_together<T: Copy + Into<f64> + Sync>(setup: &Setup, images: &[T], col
 struct Known { v: [f32; 3], sure: [f32; 6], error: f32, pixels: f32 }
 /// Fibres closer than this may be one, for the test that compares two fits: cos² of 20 degrees.
 const CLOSE: f32 = 0.883_022_2;
+/// The largest limit of that test. Equal fibres pass 95 times in 100.
+const STRICT: f64 = 7.8;
 /// How far the fits of two pixels are apart, on the scale of `limit`. Both rest on more pixels every round, so this finds
 /// differences that the noise of a single pixel hides.
 #[inline(always)]
@@ -206,7 +209,7 @@ fn gather [] [] (frames: &[Frame], stored: &[f32], alone: &[f32], now: &[Known],
         let most = if (y, x) == (0, 0) { lane(|l| if most[l] > f64::NEG_INFINITY { f64::INFINITY } else { most[l] }) } else { most };
         let other = |l: usize| usize::try_from(from + l as isize).ok().filter(|&c| c < columns).map(|c| &now[line * columns + c]);
         let far = lane(|l| match (own(l), other(l)) { (Some(a), Some(b)) => apart(a, b).into(), _ => 0.0 });
-        let on = lane(|l| if e[l] - best[l] < most[l] && !(far[l] > limit.max(0.0)) { 1.0 } else { 0.0 });
+        let on = lane(|l| if e[l] - best[l] < most[l] && !(far[l] > limit.clamp(0.0, STRICT)) { 1.0 } else { 0.0 });
         for (s, f) in sums.iter_mut().zip(&*forms) {
             for (s, f) in s.a.iter_mut().zip(&f.a) { for l in 0..L { s[l] += on[l] * f[l] } }
             for (s, f) in s.b.iter_mut().zip(&f.b) { for l in 0..L { s[l] += on[l] * f[l] } }

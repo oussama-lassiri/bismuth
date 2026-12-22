@@ -82,58 +82,61 @@ The five views are simulated for the LMP-3D: 9 filter angles, 3.9 degrees, and i
 | | human: strong | weak | borders | vervet: strong | weak | borders |
 |---|---:|---:|---:|---:|---:|---:|
 | Each pixel alone | 2.6 | 12.2 | 3.3 | 3.2 | 24.7 | 5.2 |
-| With neighbours, radius 3 | 1.6 | 5.4 | 2.7 | 2.6 | 14.1 | 4.5 |
+| With neighbours, radius 3 | 1.4 | 5.1 | 2.5 | 2.1 | 13.0 | 4.2 |
 | Images averaged over 3 × 3 pixels | 2.2 | 9.4 | 7.9 | 2.8 | 16.5 | 9.9 |
 
 Strong tissue has a retardation above 0.3, weak tissue 0.02 to 0.1. At borders the fibres are more than 20 degrees apart.
 
-- **Edges stay sharp.** At these borders the result leans towards the fibre on the other side by 0.1% of the angle between them. Averaging the images leans by about 20%, which is the smoothing Schmitz warns of.
-- **The limit is weak tissue with nearly equal fibres.** For two drawn bundles with a retardation of 0.11, 3 degrees apart, the lean is 27% (0.8 degrees), and 6 degrees apart 5%. From 10 degrees on there is none. Even there the result is closer to the true fibre than each pixel alone: 3.6 instead of 17 degrees.
-- **Thin sheets of fibres can vanish.** The table shows upright sheets in even tissue that differ from it only in slope, 20 degrees down instead of up, with slanted light going through them. The numbers are the mean error in degrees within the sheet, and the share of its pixels that get the slope of the surroundings. Views are perfectly aligned. Below about five pixels, neighbours lose to a plain average over 3 × 3 pixels unless the tissue is strong, and the error bars do not warn. `upright` makes this a little worse; with `radius=0` it does the least harm.
+- **Edges stay sharp.** At these borders the result leans towards the fibre on the other side by 0.4 to 0.6% of the angle between them (median). Averaging the images leans by about 20%, which is the smoothing Schmitz warns of.
+- **Nearly equal fibres blend.** For two drawn bundles with a retardation of 0.11 whose directions are 3 or 6 degrees apart, the lean is 31 and 27%, about one and one and a half degrees. At 10 degrees it is 2%, and beyond that none. With a retardation of 0.27 it is 21% at 3 degrees and none at 6. Even there the result is closer to the true fibre than each pixel alone: 3.4 instead of 17 degrees, and 1.5 instead of 7.
+- **How different a neighbour may be.** A neighbour takes part if the pixel's fibre raises its error by less than `limit`. A limit of 7.8 would keep 95% of equal fibres, but in tissue it left out about half of the neighbours, and most of those would have helped. The default of 20 lowered the error by 18% in the tissues of the next section, by 23 to 24% on three others that did not serve to choose it, and by 4 to 18% in this table. Fibres that are more than 20 degrees apart still have to pass the stricter test.
+- **Thin sheets of fibres can vanish.** The table shows upright sheets in even tissue that differ from it only in slope, 20 degrees down instead of up, with slanted light going through them. The numbers are the mean error in degrees within the sheet, and the share of its pixels that slope the wrong way, from one simulation with perfectly aligned views. Below five pixels, a plain average over 3 × 3 pixels mostly does better than neighbours, and the error bars do not warn. `upright` makes most cases a little worse; `upright(radius=0)` does the least harm. In strong tissue a limit of 7.8 protects sheets of three pixels: with `upright` and a radius of 5, 6% slope the wrong way instead of 55%.
 
 | Retardation, width | Alone | 3 × 3 average | Radius 3 | Radius 5 | `upright`, radius 3 | `upright`, radius 5 | `upright(radius=0)`, radius 3 |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| 0.15, 3 pixels | 19.6, 30% | 12.1, 17% | 15.7, 28% | 20.6, 60% | 16.7, 35% | 21.8, 66% | 14.5, 27% |
-| 0.15, 5 pixels | 18.7, 27% | 9.7, 11% | 9.3, 8% | 8.8, 8% | 9.8, 8% | 9.7, 9% | 9.5, 10% |
-| 0.24, 2 pixels | 15.1, 28% | 17.1, 29% | 22.5, 71% | 30.0, 96% | 23.4, 75% | 30.6, 98% | 19.0, 49% |
-| 0.24, 3 pixels | 13.5, 22% | 11.8, 9% | 13.3, 15% | 17.2, 43% | 14.5, 20% | 19.3, 53% | 11.2, 13% |
-| 0.24, 5 pixels | 12.6, 17% | 8.1, 5% | 6.8, 3% | 6.1, 3% | 7.3, 4% | 6.9, 4% | 6.7, 5% |
-| 0.50, 2 pixels | 10.8, 10% | 17.0, 13% | 19.1, 46% | 25.9, 78% | 18.8, 45% | 25.2, 71% | 14.5, 21% |
-| 0.50, 3 pixels | 8.7, 6% | 11.5, 1% | 9.7, 2% | 9.6, 6% | 9.4, 3% | 9.1, 6% | 7.8, 3% |
-| 0.50, 7 pixels | 6.9, 3% | 5.7, 0% | 3.4, 1% | 2.7, 1% | 3.4, 1% | 2.7, 1% | 3.2, 1% |
+| 0.08, 5 pixels | 30.2, 37% | 14.0, 23% | 12.7, 19% | 16.3, 32% | 13.2, 21% | 16.3, 33% | 13.1, 22% |
+| 0.15, 3 pixels | 19.6, 30% | 12.1, 17% | 16.7, 31% | 22.7, 72% | 17.5, 37% | 23.3, 75% | 15.4, 29% |
+| 0.15, 5 pixels | 18.7, 27% | 9.7, 11% | 9.4, 6% | 9.1, 8% | 9.9, 7% | 10.0, 9% | 9.3, 8% |
+| 0.24, 2 pixels | 15.1, 28% | 17.1, 29% | 24.0, 83% | 31.2, 100% | 24.5, 85% | 31.2, 100% | 21.8, 65% |
+| 0.24, 3 pixels | 13.5, 22% | 11.8, 9% | 14.5, 18% | 20.2, 57% | 15.5, 22% | 21.6, 65% | 12.4, 13% |
+| 0.24, 5 pixels | 12.6, 17% | 8.1, 5% | 7.0, 2% | 6.2, 2% | 7.5, 3% | 7.2, 4% | 6.5, 4% |
+| 0.50, 2 pixels | 10.8, 10% | 17.0, 13% | 24.6, 94% | 31.4, 100% | 25.3, 98% | 31.3, 100% | 21.8, 68% |
+| 0.50, 3 pixels | 8.7, 6% | 11.5, 1% | 13.7, 4% | 18.1, 31% | 15.2, 10% | 21.3, 55% | 10.3, 2% |
+| 0.50, 5 pixels | 7.4, 4% | 7.3, 0% | 5.8, 0% | 4.2, 0% | 6.6, 0% | 5.1, 0% | 4.5, 0% |
 
-- **Views must be aligned to about a quarter of a pixel.** If every tilted view lies a quarter of a pixel too far out, the error at borders rises from 3.3 to 6.2 degrees (human) and from 5.2 to 11.8 (vervet). With a whole pixel, strong tissue goes from 2.6 to 7.6 and from 3.2 to 15.6. Neighbours do not repair that, `align` does.
+- **Views must be aligned to about a quarter of a pixel.** If every tilted view lies a quarter of a pixel too far out, the error at borders rises from 3.3 to 6.2 degrees (human) and from 5.2 to 11.8 (vervet). With a whole pixel, strong tissue goes from 2.6 to 7.6 and from 3.2 to 15.6. Neighbours do not repair that. `align` is for it (next section).
 - **Perfect alignment does not remove everything.** At 3.9 degrees light crosses 2.2 pixels sideways on its way through 60 µm of tissue. In a simple model of that the borders are off by 5.5 degrees (human) and 7.9 (vervet). The next section deals with it.
 
 The measured maps contain noise of their own, which counts as real differences between neighbours here. The inclination is an estimate from flat images. Only real tilted measurements can settle the question.
 
 ## Slanted light
 
-Because light moves sideways on its way through the section, fibres at its bottom and top shift against each other from view to view. Schmitz (thesis 2020, chapter 5) finds that the tilted fit is therefore plausible for whole bundles but not sufficient for single pixels, and calls the interpretation of such measurements the most pressing question. The published fit treats all views as images of the same column of tissue.
+Because light moves sideways on its way through the section, fibres at its bottom and top shift against each other from view to view. Schmitz (thesis 2020, chapter 8) finds that the tilted fit gives plausible orientations for many bundles but is not validated for single pixels, and names these shifts as the most likely reason for the larger errors. The published fit treats all views as images of the same column of tissue.
 
-`upright` separates the shift from the tilt. To first order, one combination of the four tilted views contains the shift alone, whatever its size, and the rest follows from that. `align` uses the same idea to bring the views together without taking the shift for a movement. We found no earlier use of this in 3D-PLI. The mathematics behind it is known from gravitational lensing, where one derivative of a field is found from another.
+`upright` separates the shift from the tilt. For small shifts and weak tissue, one combination of the four tilted views is free of the inclination and holds the shift alone. The rest needs an assumption, that the shift changes smoothly within a few pixels, and the fit itself. `align` uses a related idea to bring the views together without taking the shift for a movement. We found no earlier use of this in 3D-PLI. Gravitational lensing knows similar mathematics, where one derivative of a field is found from another.
 
-`slant.py` goes from raw views to fibres. It draws bundles in a section of 24 layers and follows the light through them; nothing of that uses the model of the fit. Every tilted view is then moved by about a pixel, turned and stretched a little. The table shows the mean angle to the true fibre in degrees, averaged over six tissues of 640 × 640 pixels: three of the plain kind, one each with fine, steep and large bundles. "Uneven" is where the shift changes strongly from pixel to pixel.
+`slant.py` goes from raw views to fibres. It draws bundles in a section of 24 layers and follows the light through them, layer by layer, which the fit does not know. Every tilted view is then moved by about a pixel, turned and stretched a little. The table shows the mean angle to the true fibre in degrees, averaged over six tissues of 640 × 640 pixels: three of the plain kind, one each with fine, steep and large bundles. "Uneven" is where the shift changes strongly from pixel to pixel. Moved images are interpolated in the same way in all rows but the first.
 
-The first row is our reconstruction from the theses, not the group's program. Key points and nearest pixels are documented for its older microscope, for the LMP-3D only that the maps are affine. With OpenCV's defaults the key points failed on two images, so we smoothed the images, dropped matches further apart than 30 pixels and let the search run 25 times longer.
+The first row is our reconstruction from the theses, not the group's program. Key points and nearest pixels are documented for its older microscope, for the LMP-3D only that the maps are affine. With OpenCV's defaults the key points failed on two images, so we smoothed the images, dropped matches further apart than 30 pixels and let the search run up to 25 times longer.
 
 | | all | strong, uneven | weak, even | weak, uneven | off by more than 20 degrees |
 |---|---:|---:|---:|---:|---:|
-| Published: key points (ORB), nearest pixel, each pixel alone | 17.5 | 8.9 | 21.7 | 31.9 | 34% |
-| The same fit, views aligned perfectly | 15.9 | 7.4 | 20.0 | 29.6 | 29% |
-| Aligned perfectly, averaged over 3 × 3 pixels | 6.8 | 4.1 | 7.9 | 24.5 | 4.6% |
-| Aligned perfectly, averaged over 9 × 9 pixels | 4.1 | 3.5 | **4.1** | 22.7 | 3.0% |
-| Aligned perfectly, neighbours, radius 5 | 4.4 | 3.5 | 4.5 | 20.3 | 1.8% |
-| `align`, neighbours, radius 5 | 4.2 | 3.4 | 4.3 | 19.7 | 1.6% |
-| `align`, `upright`, each pixel alone | 12.0 | 5.3 | 15.4 | 20.2 | 18% |
-| `align`, `upright`, neighbours, radius 3 | 4.6 | 2.7 | 5.4 | 12.7 | 1.3% |
-| `align`, `upright`, neighbours, radius 5 | **3.8** | **2.3** | 4.3 | **11.4** | **0.8%** |
+| Published way, rebuilt and helped: key points, nearest pixel, each pixel alone | 17.5 | 8.9 | 21.7 | 31.9 | 34% |
+| Aligned perfectly, each pixel alone | 14.5 | 6.8 | 18.2 | 28.8 | 26% |
+| Aligned perfectly, averaged over 3 × 3 pixels | 6.7 | 4.1 | 7.8 | 24.5 | 4.4% |
+| Aligned perfectly, averaged over 9 × 9 pixels | 4.1 | 3.5 | 4.1 | 22.7 | 3.0% |
+| Aligned perfectly, neighbours, radius 5 | 3.5 | 3.0 | **3.3** | 19.2 | 1.3% |
+| `align`, neighbours, radius 5 | 3.5 | 3.0 | 3.4 | 19.0 | 1.3% |
+| `align`, `upright`, each pixel alone | 11.9 | 5.1 | 15.3 | 19.8 | 18% |
+| `align`, `upright`, averaged over 9 × 9 pixels | 3.6 | 2.5 | 3.8 | 18.9 | 1.7% |
+| `align`, `upright`, neighbours, radius 3 | 4.0 | 2.3 | 4.8 | 11.1 | 0.9% |
+| `align`, `upright`, neighbours, radius 5 | **3.1** | **2.0** | 3.6 | **9.5** | **0.5%** |
 
-- **Most of the mean gain comes from using neighbours.** In even tissue, averaging 9 × 9 pixels is as good, since these tissues change slowly. `upright` has its effect where they do not: it lowers the error by a third in strong and by two fifths in weak uneven tissue, and halves the number of pixels that are far off.
-- **Alignment matters.** Views that lie 0.1 pixels apart at random cost a seventh of the accuracy in strong, uneven tissue. With a quarter of a pixel `upright` no longer helps. `align` leaves 0.004 to 0.013 pixels here, and 0.02 to 0.03 with measured maps, after taking out a common way outwards of below 0.1 pixels, which does no harm. The error that it states itself was between 0.007 and 0.029 on these images. The key points leave 0.3 to 0.9 pixels on images of this size. On whole sections they may do better, and we do not know how well the views of the LMP-3D are aligned today.
-- **Wrong settings cost something.** In strong, uneven tissue with a radius of 3 the error was 2.9 degrees with `upright` and 3.8 without. Analysed with 3.4 degrees instead of 3.9 it was 3.8 and 4.2, with 4.4 degrees 3.3 and 4.3, with a quarter of the light 4.0 and 4.6, and with one view at 4% of the light 3.7 and 4.4. Light that differs by 5% between the views or by 20% across them, and more blur, changed it by 0.1 degrees or less.
-- **Where there is nothing to correct, it costs a little.** In even tissue without any shift the error rises by about a tenth of a degree in strong and by 0.3 in weak tissue (retardation 0.08, 3.9 to 4.2 degrees). The noise of neighbouring pixels is then related, so error bars with neighbours are too small: the real scatter was 1.14 to 1.28 times as large, in strong tissue 1.5 times.
-- **With measured maps, neighbours bring most of the gain.** `slant.py` also takes a measured section and lets every fibre go on straight into the depth; fibres flatter than about 25 degrees go less far to the side than they should. In the window with the most borders the error is 7.0 degrees for the published way, 2.9 for `align` with neighbours and 2.8 with `upright` as well (human), and 12.2, 6.6 and 5.9 (vervet). Averages of 3 × 3 pixels reach 3.5 and 7.6. The error bars of our results hold for only 51 to 64% of the pixels there.
+- **Most of the mean gain comes from using neighbours.** `upright` has its effect where tissue changes from pixel to pixel: with it the error is a third lower in strong and half as large in weak uneven tissue. In even tissue it costs a little.
+- **Alignment matters.** Views that lie 0.1 pixels apart at random raise the error by about a fifth in strong, uneven tissue. With a quarter of a pixel `upright` no longer helps. `align` leaves 0.004 to 0.013 pixels here, and 0.02 to 0.03 with measured maps, after taking out a common way outwards of below 0.1 pixels. The error that it states itself was between 0.007 and 0.055 on these images. On smooth patterns the real error was 0.7 to 1.6 times as large as stated, and a few hundredths of a pixel from the interpolation come on top. If a quarter of the image moved on its own by a pixel, it stated 0.32 instead of 0.41. It cannot see a repeating pattern that fits one period off. The key points leave 0.3 to 0.9 pixels on images of this size. On whole sections they may do better, and we do not know how well the views of the LMP-3D are aligned today.
+- **Wrong settings cost something.** In strong, uneven tissue with a radius of 3 the error was 2.3 degrees with `upright` and 3.3 without. Analysed with 3.4 degrees instead of 3.9 it was 3.2 and 3.7, with 4.4 degrees 2.8 and 3.9, with a quarter of the light 3.2 and 3.9, and with one view at 4% of the light 3.0 and 3.8. Light that differs by 5% between the views or by 20% across them, and more blur, changed it by less than 0.1 degrees.
+- **Where there is nothing to correct, it costs a little.** In even tissue without any shift and a radius of 3 the error rises by 0.1 degrees in strong tissue and from 3.6 to 4.1 in weak tissue (retardation 0.10). The noise of neighbouring pixels is then related, so error bars with neighbours are too small: the real scatter was 1.1 to 1.2 times as large, in strong tissue 1.4 to 1.5 times.
+- **With measured maps, neighbours bring most of the gain.** `slant.py` also takes a measured section and lets every fibre go on along its axis into the depth; fibres flatter than about 25 degrees go less far to the side than they should. In the window with the most borders the error is 7.0 degrees for the published way, 5.3 for `align` alone and 2.9 with neighbours, with or without `upright` (human), and 12.2, 9.2, 6.5 without and 6.0 with `upright` (vervet). Averages of 3 × 3 pixels reach 3.4 and 7.6, of 9 × 9 pixels 3.2 and 9.2. The error bars of our results hold for only 46 to 60% of the pixels there.
 - **The correction is one of first order.** It holds for shifts that are small against the structures, and for fibres that turn little from layer to layer.
 - **Columns with crossing fibres are not counted.** The tables show columns of tissue whose fibres mostly agree (main axis above 0.9), without a rim of 16 pixels: 76 to 80% of the drawn ones and 38 to 88% of the measured ones. The model of the fit has one fibre per pixel, and nothing here changes that.
 - **All of this is simulated.** Only real tilted measurements can settle the question.

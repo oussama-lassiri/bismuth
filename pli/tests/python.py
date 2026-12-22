@@ -87,17 +87,22 @@ assert same(pli.fit(odd, tilts, GAIN), pli.fit(images[:, :, 0, 0], tilts, GAIN))
 
 buffer = np.zeros((3, 4, 4), np.float32)
 for wrong in (lambda: pli.align(views, start=np.tile(np.eye(3), (4, 1, 1))), lambda: pli.transform(buffer, np.eye(2)), lambda: pli.distributions(buffer, buffer, (1, 1)),
-              lambda: pli.modalities(buffer, out=buffer), lambda: pli.unit_vectors(buffer[0], buffer[1], out=buffer), lambda: pli.transform(buffer, np.full((3, 3), np.nan))):
+              lambda: pli.modalities(buffer, out=buffer), lambda: pli.unit_vectors(buffer[0], buffer[1], out=buffer), lambda: pli.transform(buffer, np.full((3, 3), np.nan)),
+              lambda: pli.transform(buffer, [[1, 0, 0], [0, 1, 0], [0.01, 0, 1]]), lambda: pli.region(buffer[0], buffer[0], {**dict.fromkeys(pli.LEVELS, []), "radius": 5}, (0, 4), (0, 4))):
     try:
         wrong()
-    except (ValueError, np.linalg.LinAlgError):
+    except (ValueError, TypeError, np.linalg.LinAlgError):
         continue
     raise AssertionError("input that does not fit the library's memory was accepted")
-try:
-    pli.fit(images[:, :, 0, 0], tilts, GAIN, radius=-1)
-    raise AssertionError("a negative radius was accepted")
-except pli.ctypes.ArgumentError:
-    pass
+for radius in (-1, 2.5):
+    try:
+        pli.fit(images[:, :, 0, 0], tilts, GAIN, radius=radius)
+        raise AssertionError(f"a radius of {radius} was accepted")
+    except pli.ctypes.ArgumentError:
+        pass
+hole = np.arange(16, dtype=np.float32).reshape(4, 4)
+hole[1, 2] = np.nan
+assert all(np.array_equal(pli.transform(hole, np.eye(3), mode), hole, equal_nan=True) for mode in ("nearest", "linear", "cubic")), "NaN spreads"
 for wrong in (lambda: pli.fit(images[:4], tilts, GAIN), lambda: pli.fit(images[:, 0], tilts[:1], GAIN), lambda: pli.fit(images, tilts, -1.0),
               lambda: pli.upright(images[:, :, 0, 0], tilts[:4] + [(TILT, 0.0)], GAIN), lambda: pli.upright(images, tilts, GAIN), lambda: pli.align(images[:, :, 0, 0])):
     try:

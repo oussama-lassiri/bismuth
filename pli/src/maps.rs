@@ -154,8 +154,9 @@ pub fn transform(images: &[f32], rows: usize, columns: usize, back: [[f64; 3]; 2
             }
             let (Some((ys, wy)), Some((xs, wx))) = (weights(y, rows, between), weights(x, columns, between)) else { *out = f32::NAN; continue };
             let count = if between == Between::Linear { 2 } else { 4 };
-            let line = |y: usize| (0..count).map(|j| wx[j] * f64::from(image[y * columns + xs[j]])).sum::<f64>();
-            *out = (0..count).map(|i| wy[i] * line(ys[i])).sum::<f64>() as f32;
+            // A pixel without a part in the result must not spoil it if it is NaN.
+            let line = |y: usize| (0..count).filter(|&j| wx[j] != 0.0).map(|j| wx[j] * f64::from(image[y * columns + xs[j]])).sum::<f64>();
+            *out = (0..count).filter(|&i| wy[i] != 0.0).map(|i| wy[i] * line(ys[i])).sum::<f64>() as f32;
         }
     });
 }

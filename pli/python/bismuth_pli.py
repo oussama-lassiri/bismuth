@@ -38,10 +38,10 @@ _real, _pointer = ctypes.c_double, ctypes.c_void_p
 
 
 class _size(ctypes.c_size_t):
-    """A size that rejects negative numbers, which ctypes would turn into huge ones."""
+    """A size that rejects negative numbers, which ctypes would turn into huge ones, and fractions."""
     @classmethod
     def from_param(cls, value):
-        if not 0 <= value < 2**48:
+        if not (0 <= value < 2**48 and value == int(value)):
             raise ValueError(f"{value} is not a possible size")
         return ctypes.c_size_t(int(value))
 
@@ -78,8 +78,8 @@ def _array(a, kind=np.float32):
 def _matrices(a, *shape):
     """Affine matrices, checked: the library reads as many numbers as it expects."""
     a = np.asarray(a, np.float64)
-    if a.shape != shape or not np.isfinite(a).all():
-        raise ValueError(f"finite matrices of the shape {shape} needed")
+    if a.shape != shape or not np.isfinite(a).all() or not (a[..., 2, :] == [0, 0, 1]).all():
+        raise ValueError(f"finite affine matrices of the shape {shape} with a last row of 0, 0, 1 needed")
     return a
 
 
@@ -92,16 +92,18 @@ def _images(*images, mask=None):
     return images, mask, None if mask is None else mask.ctypes.data
 
 
-def fit(images, tilts, gain, offset=0.0, radius=0, limit=7.8):
+def fit(images, tilts, gain, offset=0.0, radius=0, limit=20.0):
     """Fibre orientation, thickness and their errors for every pixel.
 
     images: array [tilt, filter angle, ...pixels]; the last two dimensions are rows and columns.
     tilts: (angle inside the tissue, direction) of every tilt.
     gain: variance of the camera signal divided by its mean. Returns a structured array of type FIBRE.
     radius: with 1 or more, a pixel is fitted together with the neighbours up to this many pixels away that show the same
-    fibre. A neighbour is left out if the pixel's fibre raises the neighbour's error by more than about `limit`.
-    In weak tissue, structures thinner than about three pixels can vanish if they differ in slope alone. Compare radius 0.
-    Neighbours always lie in the same section.
+    fibre. 5 gives the least noise. Sheets of fibres thinner than about five pixels can vanish if they differ in slope
+    alone: 3 is safer for them, and 0 fits every pixel alone. Neighbours always lie in the same section.
+    limit: a neighbour is left out if the pixel's fibre raises the neighbour's error by more than about this. Equal fibres
+    stay below 7.8 in 95 of 100 cases. The larger limit also lets fibres in that differ a little, which lowers the error of
+    the result; with 7.8, thin sheets in strong tissue are safer.
     """
     images, tilts = _array(images), _array(tilts, np.float64).reshape(-1, 2)
     if images.ndim < 3 or images.shape[0] != len(tilts):
@@ -127,7 +129,7 @@ def align(images, start=None, down=False):
     with a warning, if a view does not resemble the flat one.
     """
     images = _array(images)
-    if images.ndim != 4 or len(images) != 5:
+    if images.ndim != 4 or len(images) != 5 or not images.shape[1]:
         raise ValueError("images must be [tilt, filter angle, rows, columns] of five tilts")
     back = np.linalg.inv(_matrices(np.tile(np.eye(3), (5, 1, 1)) if start is None else start, 5, 3, 3))[:, :2].copy()
     views, error = _array(images.mean(1)), np.zeros(1)
@@ -138,7 +140,7 @@ def align(images, start=None, down=False):
     return np.stack([images[0]] + [transform(i, m, "cubic") for i, m in zip(images[1:], moves[1:])]), moves, float(error[0])
 
 
-def upright(images, tilts, gain, offset=0.0, radius=1, limit=7.8, down=False):
+def upright(images, tilts, gain, offset=0.0, radius=1, limit=20.0, down=False):
     """The images without the sideways way that slanted light takes through the tissue, for `fit`.
 
     Tilted by 3.9 degrees, light moves sideways by two pixels of the LMP-3D on its way through 60 micrometres. `fit` reads
@@ -320,7 +322,7 @@ def region(transmittance, retardation, levels, rows, columns, mask=None):
     """
     if isinstance(levels, (str, Path)):
         levels = dict(zip((*LEVELS, "radius"), read(levels, part=np.s_[:1, :1])[1]["bismuth_levels"]))
-    radius, numbers = int(levels["radius"]), np.array([levels[name] for name in LEVELS], np.float64)
+    radius, numbers = int(levels["radius"]), np.array([float(levels[name]) for name in LEVELS])
     (top, bottom), (left, right) = rows, columns
     if not (0 <= top < bottom and 0 <= left < right):
         raise ValueError("rows and columns must be (first, end) with first < end")

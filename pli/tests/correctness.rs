@@ -143,11 +143,25 @@ fn thin_stripes_survive_their_neighbours() {
     let (columns, mut random) = (96, Random(23));
     let truth = |i: usize| (0.6, if i % columns % 16 < 3 { -0.35 } else { 0.35 }, 0.25);
     let images: Vec<Vec<f32>> = (0..64 * columns).map(|i| noisy(&setup, 1500.0, truth(i), &mut random)).collect();
-    let found = fit_together(&setup, &turned(&images), columns, 3, 7.8);
-    let stripe: Vec<_> = found.iter().enumerate().filter(|(i, _)| i % columns % 16 < 3).map(|(_, f)| f).collect();
-    let wrong = stripe.iter().filter(|f| f.inclination > 0.0).count() as f64 / stripe.len() as f64;
-    let off = stripe.iter().map(|f| between(f, axis(0.6, -0.35))).sum::<f64>() / stripe.len() as f64;
-    assert!(wrong < 0.05 && off < 0.1, "{wrong} of the stripe slopes the wrong way, {off} radians off");
+    for limit in [7.8, 20.0] {
+        let found = fit_together(&setup, &turned(&images), columns, 3, limit);
+        let stripe: Vec<_> = found.iter().enumerate().filter(|(i, _)| i % columns % 16 < 3).map(|(_, f)| f).collect();
+        let wrong = stripe.iter().filter(|f| f.inclination > 0.0).count() as f64 / stripe.len() as f64;
+        let off = stripe.iter().map(|f| between(f, axis(0.6, -0.35))).sum::<f64>() / stripe.len() as f64;
+        assert!(wrong < 0.05 && off < 0.1, "{wrong} of the stripe slopes the wrong way, {off} radians off, limit {limit}");
+    }
+}
+
+#[test]
+fn fibres_that_turn_slowly_are_better_together() {
+    // One turn in 60 pixels. The larger limit takes more of the neighbours and comes closer to the truth.
+    let setup = Setup::five(3.9f64.to_radians(), 9, 1.6);
+    let (columns, mut random) = (90, Random(37));
+    let truth = |i: usize| (1.5 + 0.8 * ((i % columns) as f64 / 9.5).sin(), 0.5 * ((i / columns) as f64 / 9.5).cos(), 0.3);
+    let images = turned(&(0..60 * columns).map(|i| noisy(&setup, 1500.0, truth(i), &mut random)).collect::<Vec<_>>());
+    let off = |limit: f64| fit_together(&setup, &images, columns, 4, limit).iter().enumerate().map(|(i, f)| between(f, axis(truth(i).0, truth(i).1))).sum::<f64>() / images.len() as f64 * 45.0;
+    let (strict, wide) = (off(7.8), off(20.0));
+    assert!(wide < 0.9 * strict, "{wide} instead of {strict} radians off");
 }
 
 #[test]
@@ -181,6 +195,18 @@ fn even_images_stay_even_and_still() {
     let (maps, error) = align(&views, n, [STAY; 5], false);
     for map in maps { let at = map.map(|m| m[0] * 70.0 + m[1] * 70.0 + m[2] - 70.0); assert!(at.iter().all(|v| v.abs() < 0.03), "{at:?} away") }
     assert!(error < 0.03, "{error}");
+    // Without structure along the rows, in a narrow band only, or with a part that moved on its own, the error says so.
+    let (n, mut random) = (192, Random(47));
+    let pattern = Pattern::new(&mut random, 0.2);
+    let mut expect = |light: &dyn Fn(usize, f64, f64) -> f64| {
+        let views: Vec<f32> = (0..5 * n * n).map(|i| (light(i / (n * n), (i / n % n) as f64, (i % n) as f64) * 1500.0 + 13.0 * random.normal()) as f32).collect();
+        align(&views, n, [STAY; 5], false).1
+    };
+    assert_eq!(expect(&|_, y, _| 1.0 + 0.1 * pattern.at(y, 0.0)), f64::INFINITY);
+    assert_eq!(expect(&|_, y, x| if (x - 96.0).abs() < 22.0 { 1.0 + 0.1 * pattern.at(y, x) } else { 0.0 }), f64::INFINITY);
+    let torn = expect(&|q, y, x| 1.0 + 0.1 * if q > 0 && x > 144.0 { pattern.at(y + 1.0, x + 1.0) } else { pattern.at(y, x) });
+    let whole = expect(&|_, y, x| 1.0 + 0.1 * pattern.at(y, x));
+    assert!(whole < 0.06 && torn > 0.2, "{whole} whole, {torn} torn");
     // Nothing to see: nothing is moved, and the result says so.
     assert_eq!(align(&vec![1.0; 5 * n * n], n, [STAY; 5], false), ([STAY; 5], f64::INFINITY));
 }
@@ -373,6 +399,8 @@ fn wrong_input_is_refused() {
     refused(&|| { align(&[1.0; 5 * 64 * 64], 64, [STAY; 5], false); });
     refused(&|| { align(&[1.0; 5 * 128 * 128], 128, [[[f64::NAN; 3]; 2]; 5], false); });
     refused(&|| { fit_together(&setup, &[1.0f32; 45], 1, 51, 7.8); });
+    refused(&|| { fit_together(&setup, &[1.0f32; 45], 1, 1, f64::NAN); });
+    refused(&|| { fit(&Setup { tilts: vec![(0.0, 0.0), (0.1, f64::NAN)], ..setup.clone() }, &[1.0f32; 18]); });
     refused(&|| { fit(&Setup { gain: f64::INFINITY, ..setup.clone() }, &[1.0f32; 45]); });
     refused(&|| { distributions([1, 1, 2], [1; 3], &[0.0; 2], &[0.0; 3], None, 6); });
     refused(&|| { distributions([1, 1, 2], [1; 3], &[0.0; 2], &[0.0; 2], None, 5); });

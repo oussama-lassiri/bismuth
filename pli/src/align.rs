@@ -23,8 +23,10 @@ const BLOCK: usize = 16;
 const NEXT: usize = 4;
 /// The least correlation between the changes from pixel to pixel of a view and those of the flat one.
 const ALIKE: f64 = 0.3;
-/// Strips of rows that are left out in turn to find the error.
+/// Strips of rows, and of columns, that are left out in turn to find the error.
 const STRIPS: usize = 6;
+/// The least part of an unknown's weight that the others must leave to it.
+const FREE: f64 = 1e-4;
 /// Unknowns. Every movement has three: a constant, and what grows along the rows and along the columns. From the sums
 /// around blocks: rows in the first pair, columns in the second, how the pairs differ in the way outwards, and light. From
 /// the means: rows, columns and light, and two for the blur by the depth.
@@ -36,8 +38,10 @@ const EVEN: usize = 11;
 /// they may be about ten pixels off. `down` as for [`slant::upright`](super::slant::upright).
 ///
 /// Also tells the error to expect, in pixels: the root of the mean square over the image and the views, without the common
-/// way outwards. It comes from how much the result changes when a sixth of the image is left out. It is infinite if a view
-/// does not resemble the flat one, because there is no structure or because the search ended at a wrong place.
+/// way outwards. It comes from how much the last step changes when a sixth of the rows or of the columns is left out. It
+/// is infinite if a view does not resemble the flat one or if the structure is not enough to find all movements. It does
+/// not see what is wrong everywhere alike: a repeating pattern that matches one period off, or a few hundredths of a pixel
+/// from moving the images.
 pub fn align(views: &[f32], columns: usize, start: [Map; 5], down: bool) -> ([Map; 5], f64) {
     let rows = views.len() / 5 / columns.max(1);
     assert!(rows >= 128 && columns >= 128 && views.len() == 5 * rows * columns, "bismuth::pli: five views of at least 128 by 128 pixels needed");
@@ -68,16 +72,19 @@ pub fn align(views: &[f32], columns: usize, start: [Map; 5], down: bool) -> ([Ma
     }
     (maps, error)
 }
-/// Correlation of the changes from pixel to pixel in two images.
+/// Correlation of the changes from pixel to pixel in two images: from row to row or along the rows, whichever is less.
 fn likeness(slopes: &[[f32; 2]], log: &[f32], n: usize, k: usize) -> f64 {
-    let mut sums = vec![[0.0f64; 3]; n];
+    let mut sums = vec![[[0.0f64; 3]; 2]; n];
     each(sums.iter_mut().enumerate(), |(r, s)| for c in 0..k {
-        let (a, b) = (slopes[r * k + c].map(f64::from), slope(log, n, k, r, c).map(f64::from));
-        let new = [a[0] * b[0] + a[1] * b[1], a[0] * a[0] + a[1] * a[1], b[0] * b[0] + b[1] * b[1]];
-        if new.iter().all(|v| v.is_finite()) { for (s, v) in s.iter_mut().zip(new) { *s += v } }
+        for ((s, a), b) in s.iter_mut().zip(slopes[r * k + c]).zip(slope(log, n, k, r, c)) {
+            let (a, b) = (f64::from(a), f64::from(b));
+            if (a + b).is_finite() { for (s, v) in s.iter_mut().zip([a * b, a * a, b * b]) { *s += v } }
+        }
     });
-    let [both, a, b] = sums.iter().fold([0.0; 3], |t, s| [0, 1, 2].map(|i: usize| t[i] + s[i]));
-    if a > 0.0 && b > 0.0 { both / (a * b).sqrt() } else { 0.0 }
+    [0, 1].map(|way: usize| {
+        let [both, a, b] = sums.iter().fold([0.0; 3], |t, s| [0, 1, 2].map(|i: usize| t[i] + s[way][i]));
+        if a > 0.0 && b > 0.0 { both / (a * b).sqrt() } else { 0.0 }
+    }).into_iter().fold(1.0, f64::min)
 }
 /// The same map between images whose pixels are `by` times smaller. Pixel centres lie half a pixel inside.
 fn resized(m: Map, by: f64) -> Map {
@@ -127,16 +134,16 @@ fn movements(flat: &[f32], slopes: &[[f32; 2]], logs: &[Vec<f32>], n: usize, k: 
     let shift = |at: usize| { let (p, [y, x]) = (place(at / k, at % k), slopes[at].map(f64::from)); [y * p[0], y * p[1], y * p[2], x * p[0], x * p[1], x * p[2]] };
     let half = |pair: usize, at: usize, sign: f64| (f64::from(logs[pair][at]) + sign * f64::from(logs[pair + 2][at])) / 2.0;
     // The mean of a pair, less the flat view: movement, blur by the depth in both directions, light.
-    let mut even = vec![Sums::<EVEN, 2>::new(); (n - 8) / 2];
+    let mut even = vec![[const { Sums::<EVEN, 2>::new() }; STRIPS]; (n - 8) / 2];
     each(even.iter_mut().enumerate(), |(i, s)| for c in (4..k - 4).step_by(2) {
         let (r, at) = (4 + 2 * i, (4 + 2 * i) * k + c);
         let (m, p) = (shift(at), place(r, c));
         let bend = [f64::from(slopes[at + k][0] - slopes[at - k][0]) / 2.0, f64::from(slopes[at + 1][1] - slopes[at - 1][1]) / 2.0];
-        s.add([m[0], m[1], m[2], m[3], m[4], m[5], bend[0], bend[1], p[0], p[1], p[2]], [0, 1].map(|q| half(q, at, 1.0) - f64::from(flat[at])));
+        s[c * STRIPS / k].add([m[0], m[1], m[2], m[3], m[4], m[5], bend[0], bend[1], p[0], p[1], p[2]], [0, 1].map(|q| half(q, at, 1.0) - f64::from(flat[at])));
     });
-    let mean = Sums::solve(&even, 1e-9);
+    let (mean, means) = Sums::solve_and_test(&even, 1e-9);
     // Sums around blocks: along the columns' direction the first pair, along the rows' direction the second.
-    let mut odd = vec![Sums::<ODD, 1>::new(); (n - BLOCK - 8) / NEXT];
+    let mut odd = vec![[const { Sums::<ODD, 1>::new() }; STRIPS]; (n - BLOCK - 8) / NEXT];
     each(odd.iter_mut().enumerate(), |(i, s)| for left in (4..k - BLOCK - 4).step_by(NEXT) {
         let top = 4 + i * NEXT;
         let (mut row, mut value) = ([0.0; ODD], 0.0);
@@ -153,12 +160,11 @@ fn movements(flat: &[f32], slopes: &[[f32; 2]], logs: &[Vec<f32>], n: usize, k: 
             for (c, w) in [(left - 1, 0.5), (left, 0.5), (left + BLOCK - 1, -0.5), (left + BLOCK, -0.5)] { edge(1, (top + j) * k + c, w) }
         }
         for (o, p) in row[9..].iter_mut().zip(place(top + BLOCK / 2, left + BLOCK / 2)) { *o = 0.01 * BLOCK as f64 * p }
-        s.add(row, [value]);
+        s[(left + BLOCK / 2) * STRIPS / k].add(row, [value]);
     });
-    let [t] = Sums::solve(&odd, 1e-5);
+    let ([t], [turns]) = Sums::solve_and_test(&odd, 1e-5);
     // Over the image, the parts that grow from -1/2 to 1/2 count by a twelfth. Each pair has six unknowns from the means
     // and six from the blocks, of which the last three serve both pairs.
-    let (means, [turns]) = (Sums::unsure(&even, 1e-9), Sums::unsure(&odd, 1e-5));
     let square = |v: &[f64]| v.chunks(3).map(|v| v[0] + (v[1] + v[2]) / 12.0).sum::<f64>();
     let unsure = (square(&means[0][..6]) + square(&means[1][..6]) + square(&turns[..6]) + 2.0 * square(&turns[6..9])) / 2.0;
     let mut turn = [[t[0], t[1], t[2], t[6], t[7], t[8]], [-t[6], -t[7], -t[8], t[3], t[4], t[5]]];
@@ -174,7 +180,7 @@ fn movements(flat: &[f32], slopes: &[[f32; 2]], logs: &[Vec<f32>], n: usize, k: 
             s.add(row, [rest]);
         }
     });
-    let [far] = Sums::solve(&out, 1e-9);
+    let ([far], _) = Sums::solve(&out, 1e-9);
     for j in 0..3 { turn[0][3 + j] += far[j]; turn[1][j] += far[j] }
     for t in &mut turn[1] { *t *= sign }
     ([(0, 1.0), (1, 1.0), (0, -1.0), (1, -1.0)].map(|(q, side)| [0, 1, 2, 3, 4, 5].map(|i: usize| mean[q][i] + side * turn[q][i])), unsure)
@@ -184,7 +190,7 @@ fn movements(flat: &[f32], slopes: &[[f32; 2]], logs: &[Vec<f32>], n: usize, k: 
 #[derive(Clone)]
 struct Sums<const N: usize, const K: usize> { a: [[f64; N]; N], b: [[f64; N]; K] }
 impl<const N: usize, const K: usize> Sums<N, K> {
-    fn new() -> Self { Self { a: [[0.0; N]; N], b: [[0.0; N]; K] } }
+    const fn new() -> Self { Self { a: [[0.0; N]; N], b: [[0.0; N]; K] } }
     fn add(&mut self, row: [f64; N], values: [f64; K]) {
         if !(row.iter().sum::<f64>() + values.iter().sum::<f64>()).is_finite() { return }
         for i in 0..N {
@@ -192,36 +198,47 @@ impl<const N: usize, const K: usize> Sums<N, K> {
             for (b, v) in self.b.iter_mut().zip(values) { b[i] += row[i] * v }
         }
     }
-    /// The unknowns, each held towards 0 with `hold` times the mean weight. By Cholesky's method.
-    fn solve(parts: &[Self], hold: f64) -> [[f64; N]; K] {
+    fn sum<'a>(parts: impl IntoIterator<Item = &'a Self>) -> Self {
         let mut all = Self::new();
         for p in parts {
             for i in 0..N { for j in 0..=i { all.a[i][j] += p.a[i][j] } }
             for (b, p) in all.b.iter_mut().zip(&p.b) { for i in 0..N { b[i] += p[i] } }
         }
+        all
+    }
+    /// The unknowns, each held towards 0 with `hold` times the mean weight, by Cholesky's method. Also whether the
+    /// equations settle every one of them.
+    fn solve(parts: &[Self], hold: f64) -> ([[f64; N]; K], bool) {
+        let all = Self::sum(parts);
         let floor = hold * (0..N).map(|i| all.a[i][i]).sum::<f64>() / N as f64;
-        if !(floor > 0.0) { return [[0.0; N]; K] }
-        let mut l = all.a;
+        if !(floor > 0.0) { return ([[0.0; N]; K], false) }
+        let (mut l, mut settled) = (all.a, true);
         for i in 0..N { for j in 0..=i {
             let v = l[i][j] - (0..j).map(|k| l[i][k] * l[j][k]).sum::<f64>();
+            settled &= i != j || v > FREE * all.a[i][i];
             l[i][j] = if i == j { (v + floor).sqrt() } else { v / l[j][j] };
         } }
-        all.b.map(|mut b| {
+        (all.b.map(|mut b| {
             for i in 0..N { b[i] = (b[i] - (0..i).map(|k| l[i][k] * b[k]).sum::<f64>()) / l[i][i] }
             for i in (0..N).rev() { b[i] = (b[i] - (i + 1..N).map(|k| l[k][i] * b[k]).sum::<f64>()) / l[i][i] }
             b
-        })
+        }), settled)
     }
-    /// Variances of the unknowns, from what changes when one strip of rows after the other is left out.
-    fn unsure(parts: &[Self], hold: f64) -> [[f64; N]; K] {
+    /// The unknowns and their variances, from what changes when one strip of rows or columns after the other is left out.
+    fn solve_and_test(parts: &[[Self; STRIPS]], hold: f64) -> ([[f64; N]; K], [[f64; N]; K]) {
         let strip = parts.len().div_ceil(STRIPS);
-        let found: Vec<_> = (0..parts.len()).step_by(strip).map(|i| Self::solve(&[&parts[..i], &parts[(i + strip).min(parts.len())..]].concat(), hold)).collect();
-        let m = found.len() as f64;
-        let mut out = [[0.0; N]; K];
-        for (k, out) in out.iter_mut().enumerate() { for (i, o) in out.iter_mut().enumerate() {
-            let mean = found.iter().map(|f| f[k][i]).sum::<f64>() / m;
-            *o = (m - 1.0) / m * found.iter().map(|f| (f[k][i] - mean).powi(2)).sum::<f64>();
-        } }
-        out
+        let tiles: Vec<Self> = parts.chunks(strip).flat_map(|p| (0..STRIPS).map(|c| Self::sum(p.iter().map(|p| &p[c])))).collect();
+        let (all, settled) = Self::solve(&tiles, hold);
+        let mut worst = [[if settled { 0.0 } else { f64::INFINITY }; N]; K];
+        for (count, place) in [(tiles.len() / STRIPS, STRIPS), (STRIPS, 1)] {
+            let found: Vec<_> = (0..count).map(|out| Self::solve(&tiles.iter().enumerate().filter(|(i, _)| i / place % count != out).map(|(_, t)| t.clone()).collect::<Vec<_>>(), hold)).collect();
+            let m = count as f64;
+            for (k, worst) in worst.iter_mut().enumerate() { for (i, w) in worst.iter_mut().enumerate() {
+                let mean = found.iter().map(|(f, _)| f[k][i]).sum::<f64>() / m;
+                let spread = (m - 1.0) / m * found.iter().map(|(f, settled)| if *settled { (f[k][i] - mean).powi(2) } else { f64::INFINITY }).sum::<f64>();
+                *w = w.max(spread);
+            } }
+        }
+        (all, worst)
     }
 }
