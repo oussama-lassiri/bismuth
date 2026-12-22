@@ -21,6 +21,8 @@ supervisor = []
 bench = []
 avx512 = []
 capi = []
+# C functions of `pli`, for python/bismuth_pli.py. Needs no nightly compiler.
+pli-capi = []
 # Exports the same symbols with 64-bit BLAS integers; not binary compatible with LP64.
 ilp64 = ["capi"]
 

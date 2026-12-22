@@ -1,0 +1,239 @@
+//! 3D-PLI tools against the light model written out in full, closed formulas and simple statistics.
+use bismuth::pli::odf::{coefficients, distributions};
+use bismuth::pli::threshold::{bootstrap, probability, retardation_threshold, transmittance_threshold, Counts, Threshold};
+use bismuth::pli::tilt::{fit, fit_together, Fibre, Setup};
+use std::f64::consts::{FRAC_PI_2, PI};
+
+struct Random(u64);
+impl Random {
+    fn unit(&mut self) -> f64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let z = (self.0 ^ (self.0 >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        let z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        ((z ^ (z >> 31)) >> 11) as f64 / (1u64 << 53) as f64
+    }
+    fn normal(&mut self) -> f64 { (-2.0 * (1.0 - self.unit()).ln()).sqrt() * (2.0 * PI * self.unit()).cos() }
+}
+
+fn axis(direction: f64, inclination: f64) -> [f64; 3] {
+    [inclination.cos() * direction.cos(), inclination.cos() * direction.sin(), inclination.sin()]
+}
+/// Relative signal of every image: a rotation about the vertical, a tilt, and the rotation back, then the light model.
+fn signal(setup: &Setup, direction: f64, inclination: f64, thickness: f64) -> Vec<f64> {
+    let [x, y, z] = axis(direction, inclination);
+    setup.tilts.iter().flat_map(|&(tilt, to)| {
+        let (a, b) = (x * to.cos() + y * to.sin(), y * to.cos() - x * to.sin());
+        let a = a * tilt.cos() + z * tilt.sin();
+        let (p, q) = (a * to.cos() - b * to.sin(), a * to.sin() + b * to.cos());
+        let delay = (FRAC_PI_2 * thickness / tilt.cos() * (p * p + q * q)).sin();
+        (0..setup.angles).map(move |i| delay * (2.0 * (PI * i as f64 / setup.angles as f64 + setup.offset - q.atan2(p))).sin())
+    }).collect()
+}
+/// The weighted error in the words of the paper: one residual per image.
+fn error(setup: &Setup, images: &[f32], fibre: (f64, f64, f64)) -> f64 {
+    let (n, model) = (setup.angles, signal(setup, fibre.0, fibre.1, fibre.2));
+    images.chunks(n).zip(model.chunks(n)).map(|(images, model)| {
+        let mean = images.iter().map(|&v| f64::from(v)).sum::<f64>() / n as f64;
+        images.iter().zip(model).map(|(&v, m)| {
+            let v = f64::from(v);
+            (v / mean - 1.0 - m).powi(2) / (setup.gain * (v / (mean * mean) + v * v / (mean.powi(3) * n as f64)))
+        }).sum::<f64>()
+    }).sum()
+}
+fn between(a: &Fibre, b: [f64; 3]) -> f64 {
+    let a = axis(a.direction.into(), a.inclination.into());
+    let cross = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    cross.iter().map(|v| v * v).sum::<f64>().sqrt().asin()
+}
+/// Images one after the other from one row of images per pixel.
+fn turned(pixels: &[Vec<f32>]) -> Vec<f32> { (0..pixels[0].len()).flat_map(|i| pixels.iter().map(move |p| p[i])).collect() }
+fn noisy(setup: &Setup, light: f64, fibre: (f64, f64, f64), random: &mut Random) -> Vec<f32> {
+    signal(setup, fibre.0, fibre.1, fibre.2).iter().map(|s| {
+        let v = light * (1.0 + s);
+        (v + (setup.gain * v).sqrt() * random.normal()).max(5.0) as f32
+    }).collect()
+}
+
+#[test]
+fn clean_signals_give_back_the_fibre() {
+    for (angles, offset, tilt) in [(18, 0.0, 5.5f64), (9, 0.3, 5.0)] {
+        let setup = Setup { offset, ..Setup::five(tilt.to_radians(), angles, 3.0) };
+        let mut fibres = Vec::new();
+        for d in 0..12 { for i in -8..=8 { for t in [0.05, 0.3, 0.7, 0.95] { fibres.push((d as f64 * PI / 12.0 + 0.01, f64::from(i) * 0.19, t)) } } }
+        let images: Vec<Vec<f32>> = fibres.iter().map(|f| signal(&setup, f.0, f.1, f.2).iter().map(|s| (1000.0 * (1.0 + s)) as f32).collect()).collect();
+        for (found, f) in fit(&setup, &turned(&images)).iter().zip(&fibres) {
+            assert!(between(found, axis(f.0, f.1)) < 2e-3 && (f64::from(found.thickness) - f.2).abs() < 3e-3, "{found:?} should be {f:?}");
+            assert!(found.deviation < 1e-4 && found.pixels == 1.0);
+        }
+    }
+}
+
+#[test]
+fn noisy_signals_give_the_least_error() {
+    let setup = Setup::five(5.5f64.to_radians(), 18, 3.0);
+    let mut random = Random(7);
+    let fibres: Vec<_> = (0..300).map(|_| (random.unit() * PI, (2.0 * random.unit() - 1.0).asin(), 0.05 + 0.85 * random.unit())).collect();
+    let images: Vec<Vec<f32>> = fibres.iter().map(|&f| noisy(&setup, 1250.0, f, &mut random)).collect();
+    let found = fit(&setup, &turned(&images));
+    for ((found, images), truth) in found.iter().zip(&images).zip(&fibres) {
+        let best = (f64::from(found.direction), f64::from(found.inclination), f64::from(found.thickness));
+        let least = error(&setup, images, best);
+        assert!((least / f64::from(found.deviation) - 1.0).abs() < 1e-5, "reduced error {} is not the full error {least}", found.deviation);
+        assert!(least <= error(&setup, images, *truth) * (1.0 + 1e-6));
+        for _ in 0..60 {
+            let step = 10f64.powf(-4.0 * random.unit());
+            let other = (best.0 + step * random.normal(), best.1 + step * random.normal(), (best.2 + step * random.normal()).clamp(0.0, 1.0));
+            assert!(least <= error(&setup, images, other) * (1.0 + 1e-5), "{other:?} is better than {found:?}");
+        }
+    }
+    // A pixel gets the same bits wherever it lies, so the split between threads cannot matter. Integers work too.
+    for i in [0, 7, 123, 299] { assert_eq!(fit(&setup, &images[i])[0], found[i]) }
+    let whole: Vec<u16> = turned(&images).iter().map(|&v| v as u16).collect();
+    assert_eq!(fit(&setup, &whole), fit(&setup, &whole.iter().map(|&v| f32::from(v)).collect::<Vec<_>>()));
+}
+
+#[test]
+fn error_bars_match_the_scatter() {
+    let setup = Setup::five(5.5f64.to_radians(), 18, 3.0);
+    let mut random = Random(3);
+    for direction in [0.6, 2.3] { for inclination in [0.35, -0.9] {
+        let images: Vec<Vec<f32>> = (0..4000).map(|_| noisy(&setup, 1250.0, (direction, inclination, 0.6), &mut random)).collect();
+        let found = fit(&setup, &turned(&images));
+        let part = |value: &dyn Fn(&Fibre) -> f64| { let mut v: Vec<f64> = found.iter().map(value).collect(); v.sort_by(f64::total_cmp); (v[634], v[2000], v[3365]) };
+        for (name, value, bar) in [
+            ("direction", (|f| f.direction) as fn(&Fibre) -> f32, (|f| f.direction_error) as fn(&Fibre) -> f32),
+            ("inclination", |f| f.inclination, |f| f.inclination_error), ("thickness", |f| f.thickness, |f| f.thickness_error),
+        ] {
+            let ((low, _, high), (_, bar, _)) = (part(&|f| value(f).into()), part(&|f| bar(f).into()));
+            assert!((bar / ((high - low) / 2.0) - 1.0).abs() < 0.12, "{name} at {direction} {inclination}: bar {bar}, scatter {}", (high - low) / 2.0);
+        }
+    } }
+}
+
+#[test]
+fn neighbours_sharpen_the_fit_but_not_across_a_border() {
+    let setup = Setup::five(5.5f64.to_radians(), 9, 3.0);
+    let (rows, columns, mut random) = (30, 45, Random(11));
+    let truth = |i: usize| if i % columns < 20 { (0.5, 0.3, 0.6) } else { (1.4, -0.4, 0.4) };
+    let mut images: Vec<Vec<f32>> = (0..rows * columns).map(|i| noisy(&setup, 1250.0, truth(i), &mut random)).collect();
+    images[5 * columns + 7] = vec![0.0; 45];
+    let images = turned(&images);
+    let mean = |f: &[Fibre], on: &dyn Fn(usize) -> bool| {
+        let e: Vec<f64> = f.iter().enumerate().filter(|&(i, f)| on(i) && !f.direction.is_nan()).map(|(i, f)| between(f, axis(truth(i).0, truth(i).1))).collect();
+        e.iter().sum::<f64>() / e.len() as f64
+    };
+    let (alone, together) = (fit(&setup, &images), fit_together(&setup, &images, columns, 2, 7.8));
+    assert!(mean(&together, &|_| true) < 0.35 * mean(&alone, &|_| true));
+    assert!(mean(&together, &|i| (19..21).contains(&(i % columns))) < 0.5 * mean(&alone, &|_| true));
+    assert!(together.iter().enumerate().all(|(i, f)| i % columns != 19 || f.pixels <= 13.0), "no pixel from the other side");
+    let dark = together[5 * columns + 7];
+    assert!(dark.direction.is_nan() && dark.pixels == 0.0 && alone[5 * columns + 7].direction.is_nan());
+    // With no neighbour allowed, it is the fit of every pixel on its own, up to the stored precision.
+    for (a, b) in fit_together(&setup, &images, columns, 1, -1.0).iter().zip(&alone).filter(|(_, b)| b.pixels > 0.0) {
+        assert!(a.pixels == 1.0 && (a.deviation / b.deviation - 1.0).abs() < 1e-4, "{a:?} {b:?}");
+    }
+}
+
+#[test]
+fn distributions_follow_the_harmonics() {
+    // For a single axis the squares of a band's coefficients add up to (2 l + 1) / (4 pi).
+    let mut random = Random(5);
+    for _ in 0..50 {
+        let (d, i) = ((random.unit() * 7.0) as f32, ((2.0 * random.unit() - 1.0).asin()) as f32);
+        let c = distributions([1; 3], [1; 3], &[d], &[i], None, 32);
+        let mut first = 0;
+        for band in (0..=32).step_by(2) {
+            let sum: f64 = c[first..][..2 * band + 1].iter().map(|&c| f64::from(c).powi(2)).sum();
+            assert!((sum * 4.0 * PI / (2 * band + 1) as f64 - 1.0).abs() < 1e-5, "band {band}: {sum}");
+            first += 2 * band + 1;
+        }
+        assert_eq!(first, coefficients(32));
+        // Band 2 written out, in fastPLI's order and signs.
+        let [x, y, z] = axis(d.into(), i.into());
+        let k = (15.0 / (4.0 * PI)).sqrt();
+        for (c, want) in c[1..6].iter().zip([k * x * y, -k * y * z, (5.0 / (16.0 * PI)).sqrt() * (3.0 * z * z - 1.0), -k * x * z, k / 2.0 * (x * x - y * y)]) {
+            assert!((f64::from(*c) - want).abs() < 1e-6, "{c} should be {want}");
+        }
+    }
+    // Blocks, masks and incomplete blocks: the same as averaging pixel by pixel.
+    let (shape, block) = ([3, 7, 11], [2, 3, 4]);
+    let n = shape.iter().product();
+    let d: Vec<f32> = (0..n).map(|_| (random.unit() * PI) as f32).collect();
+    let mut i: Vec<f32> = (0..n).map(|_| ((random.unit() - 0.5) * PI) as f32).collect();
+    let mask: Vec<bool> = (0..n).map(|p| random.unit() > 0.3 && p % 77 / 11 / 3 != 2).collect();
+    i[0] = f32::NAN;
+    let found = distributions(shape, block, &d, &i, Some(&mask), 6);
+    assert_eq!(found.len(), 2 * 3 * 3 * 28);
+    for (b, found) in found.chunks(28).enumerate() {
+        let (mut sum, mut count) = ([0.0; 28], 0);
+        for p in (0..n).filter(|&p| mask[p] && i[p].is_finite() && (p / 77 / 2 * 3 + p / 11 % 7 / 3) * 3 + p % 11 / 4 == b) {
+            for (s, c) in sum.iter_mut().zip(distributions([1; 3], [1; 3], &d[p..=p], &i[p..=p], None, 6)) { *s += f64::from(c) }
+            count += 1;
+        }
+        for (f, s) in found.iter().zip(sum) { assert!((f64::from(*f) - s / f64::max(count.into(), 1.0)).abs() < 1e-6) }
+    }
+}
+
+#[test]
+fn counts_are_drawn_like_pixels() {
+    let mut random = Random(9);
+    // Masked background (exactly 0), a strong peak of weak signals and a long tail.
+    let image: Vec<f32> = (0..300_000).map(|i| if i % 4 == 0 { 0.0 } else if i % 4 == 1 { (0.05 - 0.4 * random.unit().max(1e-9).ln()).min(1.0) as f32 } else { (0.04 + 0.012 * random.normal()).abs() as f32 }).collect();
+    let counts = Counts::of(&image);
+    assert_eq!((counts.total(), counts.low), (300_000, 0.0));
+    let threshold = retardation_threshold(&counts);
+    assert!(threshold > 0.05 && threshold < 0.15, "{threshold}");
+    // Mean and spread of the number of drawn pixels: a Poisson distribution.
+    let sizes = std::sync::Mutex::new(Vec::new());
+    let first = bootstrap(&counts, 0.25, 400, 1, |c| { sizes.lock().unwrap().push(c.total() as f64); retardation_threshold(c) });
+    let sizes: Vec<f64> = sizes.into_inner().unwrap()[1..].to_vec();
+    let mean = sizes.iter().sum::<f64>() / 400.0;
+    let spread = (sizes.iter().map(|s| (s - mean).powi(2)).sum::<f64>() / 400.0).sqrt();
+    assert!((mean - 75_000.0).abs() < 60.0 && (spread / 75_000f64.sqrt() - 1.0).abs() < 0.15, "{mean} {spread}");
+    assert_eq!(first, bootstrap(&counts, 0.25, 400, 1, retardation_threshold));
+    assert!(first.value == threshold && first.above >= threshold && first.below <= threshold && first.below > 0.5 * threshold);
+    // Transmittance: dark fibres at 0.3, tissue at 0.6, glass at 0.93.
+    let image: Vec<f32> = (0..300_000).map(|i| ([0.3, 0.6, 0.6, 0.93][i % 4] + [0.05, 0.05, 0.05, 0.005][i % 4] * random.normal()) as f32).collect();
+    let threshold = transmittance_threshold(&Counts::of(&image), 0.28, 0.9);
+    assert!(threshold > 0.28 && threshold < 0.6, "{threshold}");
+    // Images without contrast, with few pixels or with values that are not numbers must not crash.
+    assert_eq!(Counts::of(&[0.5; 10]).total(), 0);
+    for image in [vec![], vec![0.5; 10], vec![0.0, 1.0], vec![f32::NAN, 0.2, f32::INFINITY, 0.3, -1.0], (0..50).map(|i| (i * i % 17) as f32).collect()] {
+        let counts = Counts::of(&image);
+        for part in [0.01, 1.0] {
+            bootstrap(&counts, part, 50, 3, retardation_threshold);
+            bootstrap(&counts, part, 50, 3, |c| transmittance_threshold(c, 0.2, 0.8));
+        }
+    }
+}
+
+#[test]
+fn wrong_input_is_refused() {
+    let refused = |f: &dyn Fn()| assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).is_err());
+    let setup = Setup::five(0.1, 9, 3.0);
+    assert!(fit::<f32>(&setup, &[]).is_empty() && fit_together::<f32>(&setup, &[], 4, 2, 7.8).is_empty());
+    refused(&|| { fit(&setup, &[1.0f32; 46]); });
+    refused(&|| { fit(&Setup { tilts: vec![(0.0, 0.0)], ..setup.clone() }, &[1.0f32; 9]); });
+    refused(&|| { fit(&Setup { tilts: vec![(0.1, 0.0), (0.0, 0.0)], ..setup.clone() }, &[1.0f32; 18]); });
+    refused(&|| { fit_together(&setup, &[1.0f32; 45 * 6], 4, 1, 7.8); });
+    refused(&|| { distributions([1, 1, 2], [1; 3], &[0.0; 2], &[0.0; 3], None, 6); });
+    refused(&|| { distributions([1, 1, 2], [1; 3], &[0.0; 2], &[0.0; 2], None, 5); });
+    assert!(distributions([0, 4, 4], [1; 3], &[], &[], None, 6).is_empty());
+}
+
+#[test]
+fn probability_is_plimigs_formula() {
+    let (t, r) = (Threshold { value: 0.4, above: 0.45, below: 0.35 }, Threshold { value: 0.1, above: 0.12, below: 0.09 });
+    let (a, b): (Vec<f32>, Vec<f32>) = (0..400).map(|i| ((i % 20) as f32 * 0.05, (i / 20) as f32 * 0.03)).unzip();
+    let mut out = vec![0.0; 400];
+    probability(&a, &b, &t, &r, &mut out);
+    for ((&a, &b), &p) in a.iter().zip(&b).zip(&out) {
+        let side = |v: f64, t: &Threshold| (v - t.value) / if v < t.value { t.below } else { t.above };
+        let (x, y) = (side(a.into(), &t), side(b.into(), &r));
+        let at = (3.0 * PI / 4.0 - x.atan2(y)).cos() * x.hypot(y) * 2.0;
+        // erf by its integral
+        let erf = (0..2000).map(|i| (-((i as f64 + 0.5) / 2000.0 * at).powi(2)).exp()).sum::<f64>() * at / 2000.0 * 2.0 / PI.sqrt();
+        assert!((f64::from(p) - (1.0 - erf) / 2.0).abs() < 2e-6, "{p}");
+    }
+    assert!(out[19] < 1e-2 && out[19 * 20] > 0.99);
+}
