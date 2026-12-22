@@ -1,6 +1,6 @@
 """3D-PLI tools of Bismuth for NumPy arrays.
 
-Build the library once, then import this file:
+Install it with `pip install .` in the folder pli, or build the library alone and import this file:
 
     cargo build --release --manifest-path pli/Cargo.toml
 
@@ -8,7 +8,7 @@ It is looked for in $BISMUTH_LIB, next to this file and in target/release of the
 
 As a program it takes the place of PLImig's PLImigPipeline, with the same options, file names, datasets and attributes:
 
-    python bismuth_pli.py --itra NTransmittance.h5 --iret Retardation.h5 -o folder [--detailed]
+    python -m bismuth_pli --itra NTransmittance.h5 --iret Retardation.h5 -o folder [--detailed]
 
 It reads and writes HDF5 files as the group lays them out now (see read and write). Sections that are too large for the memory
 are computed strip by strip, with the same results.
@@ -26,14 +26,18 @@ if __name__ == "__main__":  # Huge pages would first have to be put together, wh
     os.environ.setdefault("NUMPY_MADVISE_HUGEPAGE", "0")
     _threads = os.environ.get("BISMUTH_NUM_THREADS", "")
     os.environ.setdefault("BLOSC_NTHREADS", str(min(8, int(_threads) if _threads.isdigit() and int(_threads) else os.cpu_count() or 1)))
-    with contextlib.suppress(AttributeError):  # HDF5 takes memory for every chunk. The C library shall keep it instead of clearing it anew.
+    with contextlib.suppress(AttributeError, TypeError):  # HDF5 takes memory for every chunk. The C library shall keep it instead of clearing it anew.
         for _what, _bytes in ((-1, 256 << 20), (-3, 32 << 20)):  # M_TRIM_THRESHOLD and M_MMAP_THRESHOLD
             ctypes.CDLL(None).mallopt(_what, _bytes)
 import numpy as np
 
 _here = Path(__file__).resolve().parent
-_places = [os.environ.get("BISMUTH_LIB"), _here / "libbismuth_pli.so", _here.parent / "target/release/libbismuth_pli.so"]
-_lib = ctypes.CDLL(str(next((p for p in _places if p and Path(p).exists()), "libbismuth_pli.so")))
+_name = {"win32": "bismuth_pli.dll", "darwin": "libbismuth_pli.dylib"}.get(sys.platform, "libbismuth_pli.so")
+_places = [os.environ.get("BISMUTH_LIB"), _here / _name, _here.parent / "target/release" / _name]
+try:
+    _lib = ctypes.CDLL(str(next((p for p in _places if p and Path(p).exists()), _name)))
+except OSError as error:
+    raise ImportError(f"{_name} not found or not usable; run `pip install .` in the folder pli of the repository") from error
 _real, _pointer = ctypes.c_double, ctypes.c_void_p
 
 
@@ -366,7 +370,8 @@ def colours(direction, inclination, mask=None, kind="hsv"):
 
 
 def colour_sphere(size=128, kind="hsv"):
-    """The colours of all orientations as an image, to serve as a legend."""
+    """The colours of all orientations as an image [x, y, 3], to serve as a legend. For matplotlib:
+    imshow(colour_sphere().swapaxes(0, 1), origin="lower")."""
     x, y = (np.mgrid[:size, :size] - size // 2) / (size // 2)
     flat = np.hypot(x, y)
     return colours(np.arctan2(y, x) % np.pi, np.arccos(np.minimum(flat, 1)), flat <= 1, kind)

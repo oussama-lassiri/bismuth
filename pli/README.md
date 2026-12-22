@@ -1,79 +1,104 @@
 # bismuth-pli
 
-Computes nerve fibre orientations and tissue maps from 3D polarized light imaging (3D-PLI) of brain sections, with the published methods of the Fibre Architecture group at Forschungszentrum Jülich. It runs on the processor alone and needs nothing but [Bismuth](../README.md), which gives it its threads. In Rust the package is `bismuth_pli`:
+bismuth-pli turns 3D polarized light images (3D-PLI) of brain sections into maps of nerve fibres: which way they run in every pixel, and how steeply. It builds on the published methods of the Fibre Architecture group at Forschungszentrum Jülich. It is free, runs on an ordinary computer and needs no graphics card.
 
-- `section::analyse` does the work of the group's PLImig on a whole section: it separates background, gray and white matter, and computes the probability of strong myelination, the inclination, and maps of saturated and fibreless pixels. It takes masks from other programs. `section::strips` does the same for sections that are larger than the memory, and `section::region` computes any part of a section again.
-- `tilt::fit` finds direction, inclination, relative thickness and their errors for every pixel from a flat and several tilted measurements. It minimizes the same error as the group's ROFL method.
-- `tilt::fit_together` fits a pixel together with those neighbours that show the same fibre.
-- `align::align` brings the tilted views together with the flat one, to a few hundredths of a pixel.
-- `slant::upright` takes the sideways way of slanted light out of the views. Without that, a fit reads it as inclination.
-- `odf::distributions` describes how the fibres in a block of pixels are spread, in spherical harmonics.
-- `threshold` separates strongly from weakly myelinated tissue with bootstrapped thresholds, as PLImig does.
-- `maps` computes transmittance, direction and retardation from the rotating filter, orientation colours, unit vectors and histograms, and moves images with an affine matrix. The conventions are those of fastPLI.
-- `filter::median` is the exact median in a circle, for the whole image or within each tissue class.
+![Three maps of the same tissue: the true fibres, a noisy map with each pixel analysed alone, and a clean map from bismuth-pli](images/tilted-views.jpg)
 
-Use them from Python:
+*Simulated tissue, where the true fibres are known. Middle: one flat and four tilted views, aligned, with each pixel analysed alone. Right: bismuth-pli with the same images. The numbers are the mean error.*
 
-```sh
-cargo build --release --manifest-path pli/Cargo.toml
-```
+## What it does
 
-```python
-import numpy as np, bismuth_pli as pli          # pli/python/bismuth_pli.py
+- **Tilted views:** finds the direction and slope of the fibres from one flat and four tilted views. It brings the views together, corrects the sideways shift of light that crosses the section at an angle, and lets each pixel learn from neighbours that show the same fibre.
+- **Whole sections:** separates gray matter, white matter and background, and maps myelin and slope from flat images, by the rules of the group's program PLImig. Sections that are larger than the memory work too.
+- **Tools:** colour maps, histograms, filters and orientation distributions, by the conventions of fastPLI.
 
-tilts = pli.five_tilts(np.radians(3.9))          # angle inside the tissue
-images, moves, error = pli.align(images)         # images: [tilt, filter angle, rows, columns]; error in pixels
-images = pli.upright(images, tilts, gain=1.6)    # gain: variance of the camera signal divided by its mean
-fibre = pli.fit(images, tilts, gain=1.6, radius=5) # with the neighbours that show nearly the same fibre
-fibre["inclination"], fibre["inclination_error"]
+## Install
 
-section = pli.section(transmittance, retardation) # transmittance: relative to the light without tissue
-section["mask"], section["probability"], section["inclination"]
-```
-
-`pli/python/bismuth_pli.py` also runs as a program with the options and output files of PLImigPipeline:
+You need Python 3.9 or newer and [Rust](https://rustup.rs) 1.88 or newer.
 
 ```sh
-python pli/python/bismuth_pli.py --itra NTransmittance.h5 --iret Retardation.h5 -o results
+git clone https://github.com/oussama-lassiri/bismuth
+cd bismuth/pli
+python3 -m venv .venv && source .venv/bin/activate    # an environment of its own
+pip install ".[examples]"
 ```
 
-It reads and writes the HDF5 files that the group uses today: Blosc compression in chunks of 2048 × 2048 pixels, smaller levels for display, and a JSON file with the attributes beside each image. Values are divided by their `normalization_value`. Older files with the attributes inside still work, and so do NIfTI, TIFF and NumPy images as input. Four of the group's own readers open the results: the napari viewer, the landmark tool, the image server and h5rawpy. No file from the microscopes was at hand; the layout comes from the group's public code. Install `h5py` and `hdf5plugin`. Without `hdf5plugin` the results are not compressed, and compressed files cannot be read, not even by h5py.
+This takes about a minute. We test it on Linux. It also compiles for macOS and Windows, but we have not run it there.
 
-**Sections larger than the memory.** The program computes a section that does not fit strip by strip, with the same bits in every file. `--memory GB` sets the limit; without it, it is three quarters of the memory that is free, so give it where a job may use only a part of the machine. A section of 17063 × 22190 pixels then takes 22 seconds and 2.5 GB instead of 12 seconds and 10.5 GB, from the compressed files to the results. A section of the full size of an LMP-3D scan, 118,697 × 85,055 or 10 billion pixels, would need about 280 GB at once. In strips it took 6.7 GB and 8 minutes on 8 threads, without files: we enlarged a measured section to this size, as we have none that large. In Python this is `pli.strips`, which takes names of files or anything that can be sliced, such as datasets of h5py:
-
-```python
-levels = pli.strips("Transmittance.h5", "Retardation.h5", save=lambda first, end, images: ...)
-```
-
-**Masks from another program.** PLImig's rules expect tissue on clean glass. Pass a mask with `--mask` or `section(..., mask=...)` where there are labels, nail polish or damage, or where a neural network has already told gray from white matter. In the mask, 0 leaves a pixel out, 100 is gray and 200 white matter as in PLImig, and any other value is tissue whose kind is still looked for. Check these codes: some programs swap 100 and 200. What lies outside has no influence on the tissue. With a drawn label and rim on 11 and 13% of two measured sections, 4 and 24% of the tissue got the wrong kind without a mask, and none changed with one. Where the mask gives the kind, the myelin map is 0 or 1, without the smooth transition between them.
-
-**Any part, when it is needed.** The levels need the whole section once, in memory or in strips. After that `region` computes any part from these 16 numbers, with the same bits as the whole, and reads only this part of the files. So the images need not be stored:
-
-```python
-whole = pli.section(transmittance, retardation)
-json.dump(whole["levels"], open("levels.json", "w"))
-part = pli.region("Transmittance.h5", "Retardation.h5", whole["levels"], rows=(1000, 1512), columns=(2000, 2512))
-```
-
-The program saves the levels with its results, so the name of a result file works in their place.
-
-In Python, `pli.read` and `pli.write` handle files for any image:
-
-```python
-images, about = pli.read("raw.h5")               # [filter angle, rows, columns] if there are several angles
-transmittance, direction, retardation = pli.modalities(images)
-pli.write("direction.h5", np.degrees(direction), {**about, "image_modality": "direction"})
-```
-
-On two measured brain sections of 17 million pixels, PLImig needs 8.8 and 9.1 seconds with a GeForce RTX 5080. Bismuth needs 0.12 and 0.16 seconds on the processor alone, or 1.1 and 1.4 on one thread. Against ten of fastPLI's analysis functions it is 2 to 2,000 times faster. fastPLI's tilted fit is the group's public code; its own sections run through a program for graphics cards that we could not race. [The comparison](comparisons/README.md) has all numbers and conditions, and says where results differ: PLImig's median filter is not exact, which moves the borders between glass, gray and white matter in some sections.
-
-**Tilted views, pixel by pixel.** At 3.9 degrees, light moves sideways by two pixels of the LMP-3D while it crosses a section. D. Schmitz names such shifts as the likely reason why the tilted fit gives plausible bundles but unreliable single pixels. In six simulated tissues, `align`, `upright` and neighbours together lower the mean error of the fibre axis from 17.5 degrees, for the published way as we rebuilt it, to 3.1. Most of that comes from using neighbours: a plain average over 9 × 9 pixels reaches 4.1, and 3.6 after `align` and `upright`. The difference is largest in weak tissue that changes from pixel to pixel: 9.5 degrees, against 19 for that average or without `upright`. [The comparison](comparisons/README.md#slanted-light) has the conditions and the limits. We found no measured views with tilts, so this still has to be shown on real ones.
-
-`section`, `maps` and `filter` are tested on measured sections, the tilted fit, `align` and `upright` on simulated measurements only. The error bars were within 3% of the real scatter in even tissue at 25 degrees, for single pixels and with neighbours. They are too small in these cases: by 40% for steep fibres in very weak tissue (thickness 0.08, 60 degrees), by up to a third after `upright`, and by a quarter to 70% with a radius of 5 where neighbours differ by about a degree at random. Neighbours leave the edges of wide fibre bundles sharp, but sheets of fibres thinner than about five pixels can vanish if only their slope differs, and the error bars do not warn. The comparison shows when. `radius=3` is safer for them than 5, and `radius=0` shows each pixel alone. The transmittance threshold follows PLImig's rule, which depends on the darkest pixel, so compare only images with the same smallest value.
-
-## Test it
+## Try it
 
 ```sh
-cargo test --manifest-path pli/Cargo.toml
-python3 pli/tests/python.py    # after the release build; needs numpy; with h5py and hdf5plugin it tests the files too
+python examples/tilted_views.py
 ```
+
+This simulates a small piece of tissue, analyses it in a few seconds and saves the picture above as `fibres/fibres.png`.
+
+## Use your own tilted views
+
+Give the same program five files, the flat view first:
+
+```sh
+python examples/tilted_views.py flat.h5 to0.h5 to90.h5 to180.h5 to270.h5 --tilt 3.9
+```
+
+| What | How it should be |
+|---|---|
+| Files | HDF5, NIfTI or `.npy`; TIFF after `pip install tifffile` |
+| Content | the images of all filter angles, evenly spread over 180°, at least 128 × 128 pixels |
+| Brightness | corrected for lamp and camera, not yet aligned |
+| Order | flat, then tilted towards 0°, 90°, 180° and 270° |
+| `--tilt` | the angle inside the tissue, 3.9° for the LMP-3D |
+| `--down` | add it if 90° points up in your images |
+
+The folder `fibres` then holds the direction, the slope (inclination), its error and the relative thickness as HDF5 files, and a picture. The program warns you if the images suggest another order of the views or the other setting of `--down`. It cannot tell whether 0° and 180° *and* 90° and 270° are both swapped: all slopes then have the wrong sign.
+
+In Python it is three steps:
+
+```python
+import numpy as np
+import bismuth_pli as pli
+
+# images: an array [view, filter angle, rows, columns]
+# gain: the variance of the camera signal divided by its mean
+tilts = pli.five_tilts(np.radians(3.9))
+images, moves, error = pli.align(images)
+images = pli.upright(images, tilts, gain=1.6)
+fibres = pli.fit(images, tilts, gain=1.6, radius=5)
+
+fibres["direction"], fibres["inclination"], fibres["inclination_error"]  # in radians
+```
+
+## Analyse a whole flat section
+
+```sh
+python -m bismuth_pli --itra NTransmittance.h5 --iret Retardation.h5 -o results
+```
+
+`NTransmittance.h5` is the transmittance divided by that of the empty slide. The program takes the options of PLImigPipeline and writes the same kinds of files: the mask, the myelin map and the inclination. `python -m bismuth_pli --help` lists the options.
+
+## How accurate is it?
+
+Mean error of the fibre direction in space, on six simulated tissues:
+
+| Method | Error |
+|---|---:|
+| Published method, each pixel alone, as we rebuilt it from the theses | 17.5° |
+| Average over 9 × 9 pixels, after our alignment and correction | 3.6° |
+| bismuth-pli | **3.1°** |
+
+Please keep in mind:
+
+- **Only simulated so far.** We found no public measurements with tilted views. If you have some, we would love to test it on them.
+- **We could not compare with the group's current program** for tilted views, because it is not public. It may do better than our copy of the published method.
+- **Thin sheets of fibres are a weak point.** Sheets under about 5 pixels that differ from their surroundings only in slope can get the wrong slope. `--radius 3` is safer for them.
+- **The error bars are often too small,** mostly where neighbouring fibres differ a little.
+
+## Read more
+
+- [Details](DETAILS.md): all functions, file formats, masks, large sections, speed and known limits
+- [Comparisons](comparisons/README.md): every test against PLImig, fastPLI and the published methods, with its conditions
+- [Example](examples/tilted_views.py): the program used above
+
+Questions and problems are welcome as a [GitHub issue](https://github.com/oussama-lassiri/bismuth/issues).
+
+MIT licence. Parts follow PLImig, whose licence is [here](LICENSE-PLImig.txt). bismuth-pli is an independent project and is not affiliated with Forschungszentrum Jülich.

@@ -11,7 +11,7 @@ step. Newest entry first.
 
 The branch also repairs two defects that are in `main`: pixels with NaN gave their neighbours an error of zero, and three Python functions read outside their arrays when given wrong shapes.
 
-Known limits: only simulated tilted views so far. Sheets thinner than about five pixels that differ in slope only are often lost, and error bars are too small in the cases that `pli/README.md` names. Next: real tilted images from the group, then error bars that include how much neighbours differ, and thin sheets.
+Known limits: only simulated tilted views so far. Sheets thinner than about five pixels that differ in slope only are often lost, and error bars are too small in the cases that `pli/DETAILS.md` names. Next: real tilted images from the group, then error bars that include how much neighbours differ, and thin sheets.
 
 ## 2026-12-22 · bismuth-pli analyses sections that are larger than the memory — see BENCHLOG row 274
 

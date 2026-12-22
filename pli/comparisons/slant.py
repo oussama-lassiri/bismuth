@@ -104,9 +104,41 @@ def camera(T, U, rng):
     return rng.negative_binomial(np.maximum(mean, 1e-9) / (GAIN - 1), 1 / GAIN).astype(np.float32)
 
 
+def main_fibre(v, b):
+    """The fibre to find, which is the main axis of all layers, and how much they agree: 1 if all have the same."""
+    spread, axes = np.linalg.eigh(np.einsum("aknm,bknm,knm->nmab", v, v, b, optimize=True) / b.sum(0)[..., None, None])
+    return axes[..., 2], spread[..., 2]
+
+
 def moved(images, back, order):
     """Images moved with SciPy. back: from (row, column) of the result to the place it comes from."""
     return np.stack([affine_transform(i, back[:2, :2], back[:2, 2], order=order, mode="nearest") for i in images])
+
+
+def photographed(v, b, mu, rng):
+    """The five views without noise, the camera's images of them, and how far each one was moved: about a pixel."""
+    n = b.shape[-1]
+    with ThreadPoolExecutor(2) as pool:
+        views = list(pool.map(lambda t: look(v, b, mu, *t), pli.five_tilts(TILT)))
+    back, images = [np.eye(3)], [camera(*views[0], rng)]
+    for T, U in views[1:]:
+        m = np.eye(3)
+        m[:2, :2] += 2e-4 * rng.standard_normal((2, 2))
+        m[:2, 2] = rng.standard_normal(2) - (m[:2, :2] - np.eye(2)) @ [n / 2, n / 2]
+        T1, re, im = moved(np.float32([T, (T * U).real, (T * U).imag]), m, 5)
+        images.append(camera(T1, (re + 1j * im) / T1, rng))
+        back.append(np.linalg.inv(m))
+    return views, np.stack(images), back
+
+
+def simulated(n, seed=1, kind="plain"):
+    """Five images of a piece of tissue, its true fibres, and where the layers agree on one, for examples."""
+    rng = np.random.default_rng(seed)
+    v, b, mu = tissue(n, rng, **KINDS[kind])
+    truth, pure = main_fibre(v, b)
+    inner = np.zeros((n, n), bool)
+    inner[16:-16, 16:-16] = pure[16:-16, 16:-16] > 0.9
+    return photographed(v, b, mu, rng)[1], truth, inner
 
 
 def key_points(flat, view):
@@ -183,22 +215,10 @@ def main(seed=1, *kind, n=640):
     rng, tilts = np.random.default_rng(int(seed)), pli.five_tilts(TILT)
     v, b, mu = measured(n, *kind) if len(kind) == 3 else tissue(n, rng, **KINDS[kind[0] if kind else "plain"])
     kind = Path(kind[0] if kind else "plain").stem
-    # The fibre to find is the main axis of all layers. `pure` is 1 where they all agree.
-    spread, main_axis = np.linalg.eigh(np.einsum("aknm,bknm,knm->nmab", v, v, b, optimize=True) / b.sum(0)[..., None, None])
-    truth, pure, strength = main_axis[..., 2], spread[..., 2], b.mean(0)
+    (truth, pure), strength = main_fibre(v, b), b.mean(0)
     moment = (DEPTH[:, None, None] * b * (v[0] + 1j * v[1]) ** 2).mean(0)
     rough = np.hypot(*map(np.abs, np.gradient(moment))) / np.maximum((b * (v[0] ** 2 + v[1] ** 2)).mean(0), 0.02)
-    with ThreadPoolExecutor(2) as pool:
-        views = list(pool.map(lambda t: look(v, b, mu, *t), tilts))
-    back, images = [np.eye(3)], [camera(*views[0], rng)]
-    for T, U in views[1:]:
-        m = np.eye(3)
-        m[:2, :2] += 2e-4 * rng.standard_normal((2, 2))
-        m[:2, 2] = rng.standard_normal(2) - (m[:2, :2] - np.eye(2)) @ [n / 2, n / 2]
-        T1, re, im = moved(np.float32([T, (T * U).real, (T * U).imag]), m, 5)
-        images.append(camera(T1, (re + 1j * im) / T1, rng))
-        back.append(np.linalg.inv(m))
-    images = np.stack(images)
+    views, images, back = photographed(v, b, mu, rng)
 
     inner = np.zeros((n, n), bool)
     inner[16:-16, 16:-16] = pure[16:-16, 16:-16] > 0.9

@@ -137,7 +137,7 @@ Results are bit-identical for every thread count if the operator's are. To need 
 
 ## Analyse polarized light images of the brain
 
-That is a package of its own in this repository: [bismuth-pli](pli/README.md). It uses Bismuth only for its threads.
+[bismuth-pli](pli/README.md) turns 3D polarized light images into maps of nerve fibres. It is a package of its own in this repository and uses Bismuth only for its threads.
 
 ## Check an inverse
 

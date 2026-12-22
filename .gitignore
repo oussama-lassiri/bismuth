@@ -3,3 +3,7 @@
 /campaign/target
 /pli/target
 __pycache__/
+/pli/build
+*.egg-info
+/pli/fibres
+/pli/.venv
