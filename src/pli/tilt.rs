@@ -123,7 +123,7 @@ pub fn fit_together<T: Copy + Into<f64> + Sync>(setup: &Setup, images: &[T], col
             let (v, e, _) = solve(&frames, &forms);
             for (l, now) in now.iter_mut().enumerate().filter(|&(l, _)| lit[l]) { *now = Known { v: v.map(|v| v[l] as f32), error: e[l] as f32, pixels: 1.0 } }
             for (t, f) in forms.iter().enumerate() {
-                for (k, part) in [&f.a[0], &f.a[1], &f.a[2], &f.b[0], &f.b[1], &f.c].into_iter().enumerate() {
+                for (k, part) in [&f.a[0], &f.a[1], &f.a[2], &f.b[0], &f.b[1], &f.c].iter().enumerate() {
                     for l in 0..now.len() { stored[(t * 6 + k) * columns + g * L + l] = part[l] as f32 }
                 }
             }
@@ -171,7 +171,7 @@ fn gather [] [] (frames: &[Frame], stored: &[f32], alone: &[f32], now: &[Known],
         let inside = from >= 0 && from as usize + L <= columns;
         let load = |values: &[f32], other: f32| -> Lane {
             if inside { values[from as usize..][..L].first_chunk::<L>().unwrap().map(f64::from) }
-            else { lane(|l| usize::try_from(from + l as isize).ok().and_then(|i| values.get(i)).map_or(other, |&v| v).into()) }
+            else { lane(|l| values.get((from + l as isize) as usize).map_or(other, |&v| v).into()) }
         };
         let base = &stored[line * columns * tilts * 6..][..columns * tilts * 6];
         for (t, f) in forms.iter_mut().enumerate() {
@@ -269,7 +269,7 @@ fn slope(frames: &[Frame], forms: &[Form], v: &[Lane; 3]) -> (Lane, [Lane; 3], [
             let miss = [au[0] - f.b[0][l], au[1] - f.b[1][l]];
             let aj = [0, 1, 2].map(|i: usize| [f.a[0][l] * j[i][0] + f.a[1][l] * j[i][1], f.a[1][l] * j[i][0] + f.a[2][l] * j[i][1]]);
             for i in 0..3 { g[i][l] += j[i][0] * miss[0] + j[i][1] * miss[1] }
-            for (k, (a, b)) in [(0, 0), (0, 1), (0, 2), (1, 1), (1, 2), (2, 2)].into_iter().enumerate() {
+            for (k, &(a, b)) in [(0, 0), (0, 1), (0, 2), (1, 1), (1, 2), (2, 2)].iter().enumerate() {
                 m[k][l] += j[a][0] * aj[b][0] + j[a][1] * aj[b][1];
             }
         }

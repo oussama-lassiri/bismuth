@@ -85,7 +85,7 @@ fn add [] [] (steps: &Steps, direction: &Lane, inclination: &Lane, count: usize,
             }
             if band % 2 == 0 {
                 // Bands below hold band (band - 1) / 2 numbers; order 0 is in the middle of its band.
-                let middle = band * (band - 1) / 2 + band;
+                let middle = band * (band + 1) / 2;
                 for l in 0..L { sums[middle + m][l] += p[l] * re[l] }
                 if m > 0 { for l in 0..L { sums[middle - m][l] += p[l] * im[l] } }
             }
