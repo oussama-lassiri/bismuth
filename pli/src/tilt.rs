@@ -91,7 +91,7 @@ pub fn fit<T: Copy + Into<f64> + Sync>(setup: &Setup, images: &[T]) -> Vec<Fibre
 fn prepare<T>(setup: &Setup, images: &[T]) -> (Vec<Frame>, Vec<[f64; 2]>, usize) {
     let (tilts, angles) = (setup.tilts.len(), setup.angles);
     assert!((2..=16).contains(&tilts) && setup.tilts[0].0 == 0.0 && setup.tilts.iter().all(|t| t.0.abs() < 1.0), "bismuth::pli: a flat measurement first, then 1 to 15 tilted by less than 1 radian needed");
-    assert!(angles >= 3 && setup.gain > 0.0, "bismuth::pli: at least three angles and a positive gain needed");
+    assert!(angles >= 3 && setup.gain > 0.0 && setup.gain < f64::INFINITY && setup.offset.is_finite(), "bismuth::pli: at least three angles and a positive gain needed");
     assert_eq!(images.len() % (tilts * angles), 0, "bismuth::pli: images must hold tilts * angles images of equal size");
     let waves = (0..angles).map(|i| 2.0 * (PI * i as f64 / angles as f64 + setup.offset)).map(|a| [a.sin(), -a.cos()]).collect();
     (setup.tilts.iter().map(frame).collect(), waves, images.len() / (tilts * angles))
@@ -102,7 +102,8 @@ fn prepare<T>(setup: &Setup, images: &[T]) -> (Vec<Frame>, Vec<[f64; 2]>, usize)
 ///
 /// A neighbour takes part if the pixel's fibre explains the neighbour's own measurements nearly as well as the
 /// neighbour's own best fit does: if its error rises by less than `limit` (times 1 + 1 / pixels behind the fibre so far).
-/// For equal fibres that rise follows a chi-squared distribution with 3 degrees of freedom, so 7.8 keeps 95% of them.
+/// For equal fibres with independent noise that rise follows a chi-squared distribution with 3 degrees of freedom, and 7.8
+/// keeps 95% of them.
 /// The radius grows from 1 to `radius`, and every round tests all neighbours again. From fibres 20 degrees apart on, the
 /// fits found so far must agree as well: they rest on more pixels and show differences that hide in the noise of one.
 ///
@@ -116,6 +117,7 @@ fn prepare<T>(setup: &Setup, images: &[T]) -> (Vec<Frame>, Vec<[f64; 2]>, usize)
 pub fn fit_together<T: Copy + Into<f64> + Sync>(setup: &Setup, images: &[T], columns: usize, radius: usize, limit: f64) -> Vec<Fibre> {
     let (frames, waves, pixels) = prepare(setup, images);
     assert!(columns > 0 && pixels % columns == 0, "bismuth::pli: the images must consist of full rows");
+    assert!(radius <= 50, "bismuth::pli: a radius of up to 50 needed");
     let tilts = frames.len();
     let mut now = vec![Known { v: [0.0; 3], sure: [0.0; 6], error: f32::NAN, pixels: 0.0 }; pixels];
     // The forms of all pixels of a row, one number after the other: 6 for every tilt.
@@ -231,6 +233,8 @@ fn reduce [T: Copy + Into<f64>] [T] (images: &[T], pixels: usize, first: usize, 
         for (i, w) in waves.iter().enumerate() {
             let v = read(t * n + i);
             for l in 0..L {
+                // A pixel without light must leave finite numbers too: its neighbours multiply them by zero.
+                let v = if lit[l] { v } else { [1.0; L] };
                 // Relative signal y = v / mean - 1 with variance gain (v / mean² + v² / (mean³ n)). Dark noise cannot make
                 // the weight infinite: signals below a thousandth of the mean count as that.
                 let q = v[l] / mean[l];
@@ -403,6 +407,7 @@ fn descend(frames: &[Frame], forms: &[Form], mut v: [Lane; 3]) -> ([Lane; 3], La
 /// Turns `v` into angles and the inverse of the Gauss-Newton matrix into their errors. `free` is the number of images per
 /// pixel less one for every tilt, because the mean of each tilt is taken from its own images.
 fn report(v: [f64; 3], deviation: f64, m: [f64; 6], free: usize, pixels: f64) -> Fibre {
+    if !deviation.is_finite() { return DARK }
     let deviation = deviation.max(0.0);
     let flip = if v[1] < 0.0 || (v[1] == 0.0 && v[0] < 0.0) { -1.0 } else { 1.0 };
     let [x, y, z] = v.map(|v| v * flip);

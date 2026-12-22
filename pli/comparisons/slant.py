@@ -7,6 +7,7 @@ analysis every tilted view is moved by about a pixel, turned and stretched a lit
 
 python slant.py [seed] [plain | fine | steep | large]    needs numpy, scipy, and OpenCV for the published alignment
 python slant.py seed name_NTransmittance name_Retardation name_direction
+python slant.py seed sheets
 With `doubts` at the end, the analysis is repeated with wrong settings and damaged views, all aligned.
 
 With images (those of neighbours.py) the tissue is measured: direction and retardation of the window with the most borders,
@@ -79,12 +80,13 @@ def look(v, b, mu, tilt, psi):
     S, way = np.zeros((3, *b.shape[1:]), np.float32), 0
     S[2] = 1
     for j in range(LAYERS):
-        far = -DEPTH[j] * np.tan(tilt)
-        X, Y, Z, B, M = (shift(f, (-far * s, -far * c), order=1, mode="nearest") if tilt else f for f in (*v[:, j], b[j], mu[j]))
-        px = (k * c * c + s * s) * X + (k - 1) * s * c * Y + c * np.sin(tilt) * Z
-        py = (k - 1) * s * c * X + (k * s * s + c * c) * Y + s * np.sin(tilt) * Z
-        h = px * px + py * py
-        n1, n2, d = (px * px - py * py) / np.maximum(h, 1e-12), 2 * px * py / np.maximum(h, 1e-12), np.pi / 2 * B / LAYERS / k * h
+        px = (k * c * c + s * s) * v[0, j] + (k - 1) * s * c * v[1, j] + c * np.sin(tilt) * v[2, j]
+        py = (k - 1) * s * c * v[0, j] + (k * s * s + c * c) * v[1, j] + s * np.sin(tilt) * v[2, j]
+        # Squares are moved, not the axis itself: v and -v are the same fibre.
+        far, size = -DEPTH[j] * np.tan(tilt), np.pi / 2 * b[j] / LAYERS / k
+        d1, d2, M = (shift(f, (-far * s, -far * c), order=1, mode="nearest") if tilt else f for f in (size * (px * px - py * py), size * 2 * px * py, mu[j]))
+        d = np.hypot(d1, d2)
+        n1, n2 = d1 / np.maximum(d, 1e-12), d2 / np.maximum(d, 1e-12)
         cross, dot = np.stack([n2 * S[2], -n1 * S[2], n1 * S[1] - n2 * S[0]]), (n1 * S[0] + n2 * S[1]) * (1 - np.cos(d))
         S = S * np.cos(d) + cross * np.sin(d)
         S[0] += n1 * dot
@@ -108,15 +110,18 @@ def moved(images, back, order):
 
 
 def key_points(flat, view):
-    """The published alignment: OpenCV's ORB on images with equalized histograms, matched, then RANSAC."""
+    """The published alignment: OpenCV's ORB on images with equalized histograms, matched, then RANSAC. The images are
+    smoothed, matches further apart than 30 pixels dropped and RANSAC runs long: with OpenCV's defaults it fails on some."""
     import cv2
     cv2.setRNGSeed(1)
     cv2.setNumThreads(2)
     orb = cv2.ORB_create(nfeatures=20000)
-    level = [cv2.equalizeHist(np.uint8(np.clip(255 * (t - t.min()) / (t.max() - t.min()), 0, 255))) for t in (flat, view)]
+    level = [cv2.GaussianBlur(cv2.equalizeHist(np.uint8(np.clip(255 * (t - t.min()) / (t.max() - t.min()), 0, 255))), (0, 0), 2) for t in (flat, view)]
     (k0, d0), (k1, d1) = (orb.detectAndCompute(t, None) for t in level)
     pairs = cv2.BFMatcher(cv2.NORM_HAMMING, crossCheck=True).match(d0, d1)
-    a, _ = cv2.estimateAffine2D(np.float32([k0[p.queryIdx].pt for p in pairs]), np.float32([k1[p.trainIdx].pt for p in pairs]), method=cv2.RANSAC)
+    a, b = (np.float32(q) for q in zip(*((k0[p.queryIdx].pt, k1[p.trainIdx].pt) for p in pairs)))
+    near = np.linalg.norm(a - b, axis=1) < 30
+    a, _ = cv2.estimateAffine2D(a[near], b[near], method=cv2.RANSAC, maxIters=50000, confidence=0.9999)
     return np.array([[a[1, 1], a[1, 0], a[1, 2]], [a[0, 1], a[0, 0], a[0, 2]], [0, 0, 1]])
 
 
@@ -150,7 +155,30 @@ def doubts(views, seed, truth, use):
     show("blurred by another pixel", np.stack([camera(T, (x + 1j * y) / T, rng) for T, x, y in soft]))
 
 
+def sheets(seed, n=256):
+    """Thin upright sheets of fibres that run along the sheet, 20 degrees down instead of up. Views are perfectly aligned."""
+    print("sheets in even tissue: mean error in degrees, share of the sheet with the wrong slope")
+    tilts, edge = pli.five_tilts(TILT), np.s_[8:-8, 8:-8]
+    for retardation in (0.08, 0.15, 0.24, 0.5):
+        for wide in (2, 3, 5, 7):
+            rng, inside = np.random.default_rng(seed), np.broadcast_to(np.arange(n) % 32 < wide, (n, n))
+            truth = axis(np.full((n, n), np.pi / 2), np.radians(np.where(inside, -20.0, 20.0)))
+            v = np.repeat(np.float32(truth.transpose(2, 0, 1))[:, None], LAYERS, 1)
+            b = np.full(v.shape[1:], np.arcsin(retardation) * 2 / np.pi / np.cos(np.radians(20)) ** 2, np.float32)
+            seen = np.stack([camera(*look(v, b, np.full_like(b, 0.7), *t), rng) for t in tilts])
+            still, kept, row = pli.upright(seen, tilts, GAIN), pli.upright(seen, tilts, GAIN, radius=0), []
+            for name, images, radius in (("alone", seen, 0), ("averaged 3x3", uniform_filter(seen, (0, 0, 3, 3)), 0), ("radius 3", seen, 3), ("radius 5", seen, 5),
+                                         ("upright, 3", still, 3), ("upright, 5", still, 5), ("upright with 0, 3", kept, 3), ("upright with 0, 5", kept, 5)):
+                f = pli.fit(images, tilts, GAIN, radius=radius)
+                found = axis(f["direction"], f["inclination"])
+                wrong = np.sign(found[..., 1] * found[..., 2]) != np.sign(truth[..., 1] * truth[..., 2])
+                row.append(f"{name} {angle(found, truth)[edge][inside[edge]].mean():4.1f} {wrong[edge][inside[edge]].mean():4.0%}")
+            print(f"retardation {retardation:.2f}, {wide} pixels:  " + "   ".join(row), flush=True)
+
+
 def main(seed=1, *kind, n=640):
+    if kind == ("sheets",):
+        return sheets(int(seed))
     kind, doubtful = [k for k in kind if k != "doubts"], "doubts" in kind
     rng, tilts = np.random.default_rng(int(seed)), pli.five_tilts(TILT)
     v, b, mu = measured(n, *kind) if len(kind) == 3 else tissue(n, rng, **KINDS[kind[0] if kind else "plain"])
@@ -210,12 +238,13 @@ def main(seed=1, *kind, n=640):
     except ImportError:
         print("no OpenCV: the published alignment is left out")
     line("the same, but perfectly aligned with splines", ideal)
-    for size in (3, 5):
+    for size in (3, 5, 9):
         line(f"perfectly aligned, averaged over {size} x {size} pixels", uniform_filter(ideal, (1, 1, size, size)))
-    line("perfectly aligned, neighbours, radius 3", ideal, 3)
-    found, matrices = pli.align(images)
-    apart("align", [np.linalg.inv(m) for m in matrices[1:]])
+    line("perfectly aligned, neighbours, radius 5", ideal, 5)
+    found, matrices, error = pli.align(images)
+    apart("align (expects an error of %.3f)" % error, [np.linalg.inv(m) for m in matrices[1:]])
     line("align, each pixel alone", found)
+    line("align, neighbours, radius 5", found, 5)
     still = pli.upright(found, tilts, GAIN)
     line("align, upright, each pixel alone", still)
     for radius in (3, 5):

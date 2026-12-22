@@ -150,6 +150,41 @@ fn thin_stripes_survive_their_neighbours() {
     assert!(wrong < 0.05 && off < 0.1, "{wrong} of the stripe slopes the wrong way, {off} radians off");
 }
 
+#[test]
+fn pixels_without_data_leave_their_neighbours_alone() {
+    let setup = Setup::five(3.9f64.to_radians(), 9, 1.6);
+    let (n, mut random) = (24, Random(29));
+    let images = turned(&(0..n * n).map(|_| noisy(&setup, 1500.0, (0.6, 0.4, 0.5), &mut random)).collect::<Vec<_>>());
+    let with = |value: f32| { let mut v = images.clone(); v[11 * n * n + 12 * n + 12] = value; for a in 9..18 { if value == 0.0 { v[a * n * n + 12 * n + 12] = 0.0 } } fit_together(&setup, &v, n, 3, 7.8) };
+    let black = with(0.0);
+    for value in [f32::NAN, f32::INFINITY] {
+        for (i, (a, b)) in with(value).iter().zip(&black).enumerate() {
+            if i == 12 * n + 12 { assert!(a.direction.is_nan() && a.pixels == 0.0) } else { assert!(a == b && a.inclination_error > 0.0 && (a.inclination - 0.4).abs() < 0.1, "pixel {i}: {a:?}") }
+        }
+    }
+}
+
+#[test]
+fn even_images_stay_even_and_still() {
+    let setup = Setup::five(3.9f64.to_radians(), 9, 1.6);
+    for (rows, columns) in [(1, 1), (1, 8), (9, 1), (4, 4), (20, 30)] { for light in [5.0f32, 1500.0, 60000.0, 1e22] {
+        let images = vec![light; 45 * rows * columns];
+        for (i, v) in upright(&setup, &images, columns, false, 3, 7.8).iter().enumerate() { assert!((v / light - 1.0).abs() < 1e-5, "{rows} by {columns} pixels, light {light}: {v} at {i}") }
+    } }
+    // Views of different brightness that lie right. A black rim does not disturb them.
+    let (n, mut random) = (128, Random(31));
+    let pattern = Pattern::new(&mut random, 0.2);
+    let views: Vec<f32> = [1.0, 0.955, 0.985, 1.015, 1.045].iter().flat_map(|light| (0..n * n).map(move |i| (i, light))).map(|(i, light)| {
+        let (y, x) = (i / n, i % n);
+        if y.min(x) < 12 { 0.01 * random.unit() as f32 } else { (1500.0 * light * (1.0 + 0.01 * pattern.at(y as f64, x as f64))) as f32 }
+    }).collect();
+    let (maps, error) = align(&views, n, [STAY; 5], false);
+    for map in maps { let at = map.map(|m| m[0] * 70.0 + m[1] * 70.0 + m[2] - 70.0); assert!(at.iter().all(|v| v.abs() < 0.03), "{at:?} away") }
+    assert!(error < 0.03, "{error}");
+    // Nothing to see: nothing is moved, and the result says so.
+    assert_eq!(align(&vec![1.0; 5 * n * n], n, [STAY; 5], false), ([STAY; 5], f64::INFINITY));
+}
+
 /// A smooth random pattern between about -1 and 1, at any place.
 struct Pattern(Vec<[f64; 4]>);
 impl Pattern {
@@ -230,8 +265,8 @@ fn views_align_in_spite_of_slanted_light() {
     for down in [false, true] {
         let (images, _) = layers(&setup, n, 2.2, &maps, down);
         let views: Vec<f32> = images.chunks(3 * n * n).flat_map(|v| (0..n * n).map(|i| (v[i] + v[n * n + i] + v[2 * n * n + i]) / 3.0)).collect();
-        let found = align(&views, n, [STAY; 5], down);
-        assert_eq!(found[0], STAY);
+        let (found, error) = align(&views, n, [STAY; 5], down);
+        assert!(found[0] == STAY && error < 0.05, "{error}");
         // `found` leads from the flat view to a tilted one and `maps` from there into the tissue: together they do nothing,
         // but for a common way outwards.
         let mut left = [[0.0; 2]; 5];
@@ -336,6 +371,9 @@ fn wrong_input_is_refused() {
     refused(&|| { upright(&setup, &[1.0f32; 45 * 6], 4, false, 1, 7.8); });
     refused(&|| { upright(&Setup { tilts: vec![(0.0, 0.0), (0.1, 0.0), (0.1, PI)], ..setup.clone() }, &[1.0f32; 27 * 4], 2, false, 1, 7.8); });
     refused(&|| { align(&[1.0; 5 * 64 * 64], 64, [STAY; 5], false); });
+    refused(&|| { align(&[1.0; 5 * 128 * 128], 128, [[[f64::NAN; 3]; 2]; 5], false); });
+    refused(&|| { fit_together(&setup, &[1.0f32; 45], 1, 51, 7.8); });
+    refused(&|| { fit(&Setup { gain: f64::INFINITY, ..setup.clone() }, &[1.0f32; 45]); });
     refused(&|| { distributions([1, 1, 2], [1; 3], &[0.0; 2], &[0.0; 3], None, 6); });
     refused(&|| { distributions([1, 1, 2], [1; 3], &[0.0; 2], &[0.0; 2], None, 5); });
     assert!(distributions([0, 4, 4], [1; 3], &[], &[], None, 6).is_empty());

@@ -19,6 +19,7 @@ import json
 import os
 import re
 import sys
+import warnings
 from pathlib import Path
 
 if __name__ == "__main__":  # Huge pages would first have to be put together, which can take longer than the analysis.
@@ -33,16 +34,27 @@ import numpy as np
 _here = Path(__file__).resolve().parent
 _places = [os.environ.get("BISMUTH_LIB"), _here / "libbismuth_pli.so", _here.parent / "target/release/libbismuth_pli.so"]
 _lib = ctypes.CDLL(str(next((p for p in _places if p and Path(p).exists()), "libbismuth_pli.so")))
-_size, _real, _pointer = ctypes.c_size_t, ctypes.c_double, ctypes.c_void_p
+_real, _pointer = ctypes.c_double, ctypes.c_void_p
+
+
+class _size(ctypes.c_size_t):
+    """A size that rejects negative numbers, which ctypes would turn into huge ones."""
+    @classmethod
+    def from_param(cls, value):
+        if not 0 <= value < 2**48:
+            raise ValueError(f"{value} is not a possible size")
+        return ctypes.c_size_t(int(value))
+
+
 _lib.bismuth_pli_fit.argtypes = [_size, _pointer, _size, _real, _real, _size, _pointer, _size, _size, _real, _pointer]
 _lib.bismuth_pli_upright.argtypes = [_size, _pointer, _size, _real, _real, _size, _pointer, _size, ctypes.c_int, _size, _real, _pointer]
-_lib.bismuth_pli_align.argtypes = [_size, _size, _pointer, ctypes.c_int, _pointer]
+_lib.bismuth_pli_align.argtypes = [_size, _size, _pointer, ctypes.c_int, _pointer, _pointer]
 _lib.bismuth_pli_odf.argtypes = [_pointer] * 5 + [_size, _pointer]
 _lib.bismuth_pli_probability.argtypes = [_size, _pointer, _pointer, _real, _real, _real, _size, ctypes.c_uint64, _pointer, _pointer]
 _lib.bismuth_pli_median.argtypes = [_size, _pointer, _pointer, _size, _size, _pointer]
 _lib.bismuth_pli_section.argtypes = [_size, _size, _pointer, _pointer, _pointer, _size, _real, _real, _size, ctypes.c_uint64, _pointer, _pointer, _pointer]
-_LOAD = ctypes.CFUNCTYPE(ctypes.c_int, _size, _size, _pointer, _pointer, _pointer)
-_SAVE = ctypes.CFUNCTYPE(ctypes.c_int, _size, _size, ctypes.POINTER(_pointer), ctypes.POINTER(_pointer), _pointer)
+_LOAD = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_size_t, ctypes.c_size_t, _pointer, _pointer, _pointer)
+_SAVE = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_size_t, ctypes.c_size_t, ctypes.POINTER(_pointer), ctypes.POINTER(_pointer), _pointer)
 _lib.bismuth_pli_strips.argtypes = [_size, _size, _size, _LOAD, ctypes.c_int, _SAVE, _size, _real, _real, _size, ctypes.c_uint64, _pointer]
 _lib.bismuth_pli_region.argtypes = [_size, _size, _pointer, _pointer, _pointer, _size, _pointer, _pointer, _pointer]
 _lib.bismuth_pli_modalities.argtypes = [_size, _real, _size] + [_pointer] * 4
@@ -60,7 +72,15 @@ def _check(code):
 
 
 def _array(a, kind=np.float32):
-    return np.ascontiguousarray(a, dtype=kind)
+    return np.require(np.ascontiguousarray(a, dtype=kind), requirements=["C", "A"])
+
+
+def _matrices(a, *shape):
+    """Affine matrices, checked: the library reads as many numbers as it expects."""
+    a = np.asarray(a, np.float64)
+    if a.shape != shape or not np.isfinite(a).all():
+        raise ValueError(f"finite matrices of the shape {shape} needed")
+    return a
 
 
 def _images(*images, mask=None):
@@ -97,25 +117,28 @@ def fit(images, tilts, gain, offset=0.0, radius=0, limit=7.8):
 
 
 def align(images, start=None, down=False):
-    """Aligns four tilted views with the flat one. Returns the moved images and the five matrices for `transform`.
+    """Aligns four tilted views with the flat one. Returns the moved images, five matrices for `transform`, and the error.
 
     images: [tilt, filter angle, rows, columns], tilts as from `five_tilts`, at least 128 rows and columns.
     start: five 3 by 3 matrices to begin with, for views that are more than about ten pixels off.
     down: as for `upright`. Slanted light shifts the depths of the tissue against each other. That does not mislead this
     method, except for a common way outwards of up to a few tenths of a pixel, which `upright` removes. Moved images are NaN
-    outside of what the camera saw.
+    outside of what the camera saw. The error is what to expect in pixels, without the common way outwards. It is infinite,
+    with a warning, if a view does not resemble the flat one.
     """
     images = _array(images)
     if images.ndim != 4 or len(images) != 5:
         raise ValueError("images must be [tilt, filter angle, rows, columns] of five tilts")
-    back = _array(np.tile(np.eye(3), (5, 1, 1)) if start is None else np.linalg.inv(start), np.float64)[:, :2].copy()
-    views = _array(images.mean(1))
-    _check(_lib.bismuth_pli_align(*images.shape[2:], views.ctypes.data, down, back.ctypes.data))
+    back = np.linalg.inv(_matrices(np.tile(np.eye(3), (5, 1, 1)) if start is None else start, 5, 3, 3))[:, :2].copy()
+    views, error = _array(images.mean(1)), np.zeros(1)
+    _check(_lib.bismuth_pli_align(*images.shape[2:], views.ctypes.data, down, back.ctypes.data, error.ctypes.data))
+    if not error[0] < np.inf:
+        warnings.warn("the views are not aligned: at least one does not resemble the flat one", stacklevel=2)
     moves = np.linalg.inv(np.concatenate([back, np.tile([[[0.0, 0.0, 1.0]]], (5, 1, 1))], 1))
-    return np.stack([images[0]] + [transform(i, m, "cubic") for i, m in zip(images[1:], moves[1:])]), moves
+    return np.stack([images[0]] + [transform(i, m, "cubic") for i, m in zip(images[1:], moves[1:])]), moves, float(error[0])
 
 
-def upright(images, tilts, gain, offset=0.0, radius=3, limit=7.8, down=False):
+def upright(images, tilts, gain, offset=0.0, radius=1, limit=7.8, down=False):
     """The images without the sideways way that slanted light takes through the tissue, for `fit`.
 
     Tilted by 3.9 degrees, light moves sideways by two pixels of the LMP-3D on its way through 60 micrometres. `fit` reads
@@ -124,7 +147,8 @@ def upright(images, tilts, gain, offset=0.0, radius=3, limit=7.8, down=False):
     run towards 0 degrees and rows towards 90, or towards 270 with `down`. The wrong choice does harm, and so do views
     that lie a quarter of a pixel apart: use `align`. Pixels without light or close to saturation stay as they are. Parts
     of an image that are computed on their own should overlap by 24 pixels.
-    radius, limit: as for `fit`, which finds the inclination between the rounds.
+    radius, limit: as for `fit`, which finds the inclination between the rounds. A larger radius gives a little less noise
+    and erases more structures of two or three pixels in weak tissue. With 0 they are safest and even tissue is noisier.
     """
     images, tilts = _array(images), _array(tilts, np.float64).reshape(-1, 2)
     if images.ndim != 4 or images.shape[0] != len(tilts):
@@ -149,8 +173,8 @@ def distributions(direction, inclination, block, bands=6, mask=None):
     direction, inclination = _array(direction), _array(inclination)
     if direction.ndim != 3 or direction.shape != inclination.shape or (mask is not None and np.shape(mask) != direction.shape):
         raise ValueError("direction, inclination and mask must be [sections, rows, columns] of the same size")
-    if min(block) < 1 or bands % 2 or not 0 <= bands <= 32:
-        raise ValueError("blocks of at least one pixel and even bands up to 32")
+    if len(block) != 3 or min(block) < 1 or bands % 2 or not 0 <= bands <= 32:
+        raise ValueError("blocks [sections, rows, columns] of at least one pixel and even bands up to 32")
     shape, block = _array(direction.shape, np.uintp), _array(block, np.uintp)
     out = np.empty([-(-int(s) // int(b)) for s, b in zip(shape, block)] + [(bands // 2 + 1) * (bands + 1)], np.float32)
     mask = None if mask is None else _array(mask, np.uint8)
@@ -274,7 +298,10 @@ def strips(transmittance, retardation, background=None, reference=None, transmit
 
         def give(first, end, floats, marks, plain):
             found = {name: view(address, first, end) for name, address in zip((*_IMAGES, "median"), (*floats[:4], plain))}
-            save(first, end, {**found, **{name: view(address, first, end, np.uint8) for name, address in zip(_MARKS, marks[:3])}})
+            found.update({name: view(address, first, end, np.uint8) for name, address in zip(_MARKS, marks[:3])})
+            for image in found.values():
+                image.flags.writeable = False
+            save(first, end, found)
 
         code = _lib.bismuth_pli_strips(rows, columns, height, _LOAD(careful(load)), mask is not None, _SAVE(careful(give)) if save else _SAVE(),
                                        radius, region, part, draws, seed, levels.ctypes.data)
@@ -309,12 +336,12 @@ def region(transmittance, retardation, levels, rows, columns, mask=None):
     return out
 
 
-def _three(shape, out):
+def _three(shape, out, *images):
     """Memory for three images: new, or the caller's, which saves the time that the system needs to clear new memory."""
     if out is None:
         return np.empty((3,) + shape, np.float32)
-    if out.shape != (3,) + shape or out.dtype != np.float32 or not out.flags.c_contiguous or not out.flags.writeable:
-        raise ValueError(f"out must be a float32 array of the shape {(3,) + shape} without gaps")
+    if out.shape != (3,) + shape or out.dtype != np.float32 or not out.flags.carray or any(np.may_share_memory(out, i) for i in images):
+        raise ValueError(f"out must be a float32 array of the shape {(3,) + shape} without gaps, and not a part of the input")
     return out
 
 
@@ -322,7 +349,7 @@ def modalities(images, offset=0.0, out=None):
     """Transmittance (twice the mean, as in fastPLI), direction and retardation from images [filter angle, ...pixels].
     out: float32 array [3, ...pixels] that takes the results."""
     images = _array(images)
-    out = _three(images.shape[1:], out)
+    out = _three(images.shape[1:], out, images)
     _check(_lib.bismuth_pli_modalities(len(images), offset, out[0].size, images.ctypes.data, *(o.ctypes.data for o in out)))
     return tuple(out)
 
@@ -346,7 +373,7 @@ def colour_sphere(size=128, kind="hsv"):
 def unit_vectors(direction, inclination, mask=None, out=None):
     """Parts of the fibre axes along x, y and z; 0 where the mask is. out: float32 array [3, ...pixels] that takes them."""
     (direction, inclination), mask, _ = _images(direction, inclination, mask=mask)
-    out = _three(direction.shape, out)
+    out = _three(direction.shape, out, direction, inclination)
     _check(_lib.bismuth_pli_orientation(direction.size, direction.ctypes.data, inclination.ctypes.data, None, 2, out.ctypes.data))
     if mask is not None:
         out[:, mask == 0] = 0
@@ -374,7 +401,7 @@ def affine_matrix(before, after):
 def transform(images, matrix, mode="linear"):
     """Moves images [..., rows, columns] by a 3 by 3 matrix acting on (row, column, 1).
     mode: "nearest" repeats the border; "linear" and "cubic" give NaN outside the image."""
-    images, back = _array(images), _array(np.linalg.inv(matrix)[:2], np.float64)
+    images, back = _array(images), _array(np.linalg.inv(_matrices(matrix, 3, 3))[:2], np.float64)
     out = np.empty_like(images)
     rows, columns = images.shape[-2:]
     _check(_lib.bismuth_pli_transform(images.size // (rows * columns), rows, columns, images.ctypes.data, back.ctypes.data,

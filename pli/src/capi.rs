@@ -1,4 +1,6 @@
 //! C interface of the 3D-PLI tools, used by `python/bismuth_pli.py`. Every function returns 0, or 1 for arguments it rejects.
+//! Pointers must be aligned for their type and must not be null, unless the function says so. Results must not overlap with
+//! other arguments.
 use super::{align, filter, maps::{self, Between, Colours}, odf, section::{self, Levels, Maps, Settings}, slant, threshold::{self, Counts, Threshold}, tilt::{self, Fibre, Setup}};
 use core::slice::{from_raw_parts, from_raw_parts_mut};
 use std::ffi::c_int;
@@ -34,15 +36,16 @@ pub unsafe extern "C" fn bismuth_pli_upright(tilts: usize, tilt: *const f64, ang
     })
 }
 
-/// `views`: five images of `rows` by `columns`; `maps`: five maps of six numbers to begin with, replaced by the result.
+/// `views`: five images of `rows` by `columns`; `maps`: five maps of six numbers to begin with, replaced by the result;
+/// `error`: one number, the error to expect in pixels.
 /// # Safety
 /// All pointers must be valid for the given sizes.
 #[no_mangle]
-pub unsafe extern "C" fn bismuth_pli_align(rows: usize, columns: usize, views: *const f32, down: c_int, maps: *mut f64) -> c_int {
+pub unsafe extern "C" fn bismuth_pli_align(rows: usize, columns: usize, views: *const f32, down: c_int, maps: *mut f64, error: *mut f64) -> c_int {
     guard(|| {
         // SAFETY: the caller vouches for the sizes.
-        let (views, maps) = unsafe { (from_raw_parts(views, 5 * rows * columns), &mut *maps.cast::<[align::Map; 5]>()) };
-        *maps = align::align(views, columns, *maps, down != 0);
+        let (views, maps, error) = unsafe { (from_raw_parts(views, 5 * rows * columns), &mut *maps.cast::<[align::Map; 5]>(), &mut *error) };
+        (*maps, *error) = align::align(views, columns, *maps, down != 0);
     })
 }
 

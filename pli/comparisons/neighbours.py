@@ -6,7 +6,7 @@ The images are the same as for race_fastpli.py. No public measurements with tilt
 simulated, as the LMP-3D takes them: 9 filter angles, 3.9 degrees inside the tissue, and the camera noise measured by
 D. Schmitz (thesis, Wuppertal 2020, section 7.1: variance 1.6 times the mean, at a mean of 1000 to 3000).
 
-Without images: two drawn bundles that meet at a straight border, and thin stripes. With images: direction and retardation of every pixel are
+Without images: two drawn bundles that meet at a straight border. With images: direction and retardation of every pixel are
 the measured ones and the inclination is the one PLImig's rules give, so bundles and borders are real. A flat measurement
 does not tell up from down. Pixels where that makes the slope jump are left out.
 
@@ -75,23 +75,6 @@ def drawn():
             print(f"retardation {np.sin(np.pi / 2 * thickness * np.cos(np.radians(20)) ** 2):.2f}, {gap:2d} deg apart:  " + "   ".join(row))
 
 
-def stripes():
-    print("\n== Stripes in even tissue, 20 degrees up instead of down: mean error in degrees, share with the wrong slope, share within the error bars ==")
-    rng, n = np.random.default_rng(4), 256
-    for retardation in (0.08, 0.24, 0.5):
-        for wide in (1, 2, 3, 5, 7):
-            inside = np.broadcast_to(np.arange(n) % 32 < wide, (n, n))
-            slope = np.radians(np.where(inside, -20.0, 20.0))
-            v, thickness = axis(np.full((n, n), 0.6), slope), np.full((n, n), np.arcsin(retardation) * 2 / np.pi / np.cos(np.radians(20)) ** 2)
-            seen, row = views(v, thickness, rng), []
-            for name, images, radius in (("alone", seen, 0), ("averaged 3x3", uniform_filter(seen, (0, 0, 3, 3)), 0), ("radius 3", seen, 3), ("radius 5", seen, 5)):
-                f = bismuth.fit(images, bismuth.five_tilts(TILT), GAIN, radius=radius)
-                found = np.where(np.cos(f["direction"] - 0.6) < 0, -1, 1) * f["inclination"]
-                off, hit = angle(axis(f["direction"], f["inclination"]), v), np.abs(found - slope) < 1.96 * f["inclination_error"]
-                row.append(f"{name} {off[inside].mean():4.1f} {(found > 0)[inside].mean():4.0%} {hit[inside].mean():4.0%}")
-            print(f"retardation {retardation:.2f}, {wide} pixels:  " + "   ".join(row))
-
-
 def border(v, signal):
     """Angle to the most different fibre up to two pixels away, that fibre, and where the slope jumps to its mirror image.
     Only pixels with a clear signal on both sides count."""
@@ -140,4 +123,4 @@ def section(*names):
 
 
 if __name__ == "__main__":
-    section(*sys.argv[1:]) if len(sys.argv) > 1 else (drawn(), stripes())
+    section(*sys.argv[1:]) if len(sys.argv) > 1 else drawn()

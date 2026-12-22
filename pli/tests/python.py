@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -61,13 +62,14 @@ texture = [np.kron(rng.standard_normal((shape[0] // 5 + 2, shape[1] // 5 + 2)), 
 views = measure(0.7 + 0.1 * texture[0], 0.3, 0.4, rng) * np.exp(-0.2 * texture[1]).astype(np.float32)
 views = np.stack([views[q, :, 2 + r:2 + r + shape[0], 2 + c:2 + c + shape[1]] for q, (r, c) in enumerate(((0, 0), (1, 0), (-2, 1), (0, 2), (1, -1)))])
 for down in (False, True):
-    found, matrices = pli.align(views, down=down)
+    found, matrices, error = pli.align(views, down=down)
+    assert error < 0.1
     assert np.abs(matrices[1:, :2, 2] - [[1, 0], [-2, 1], [0, 2], [1, -1]]).max() < 0.3 and np.array_equal(found[0], views[0])
-    again, same_matrices = pli.align(views, start=matrices, down=down)
+    again, same_matrices, _ = pli.align(views, start=matrices, down=down)
     assert np.abs(same_matrices - matrices).max() < 0.05
 still = pli.upright(found, tilts, GAIN)
 assert still.shape == found.shape and np.array_equal(still[0], found[0]) and np.isfinite(still[:, :, 5:-5, 5:-5]).all()
-results = "import sys, numpy as np, bismuth_pli as pli; v = np.load(sys.argv[1]); a, m = pli.align(v); u = pli.upright(a, pli.five_tilts(%r), %r); np.savez(sys.argv[2], a, m, u, pli.fit(u, pli.five_tilts(%r), %r, radius=2))" % (TILT, GAIN, TILT, GAIN)
+results = "import sys, numpy as np, bismuth_pli as pli; v = np.load(sys.argv[1]); a, m, e = pli.align(v); u = pli.upright(a, pli.five_tilts(%r), %r); np.savez(sys.argv[2], a, m, e, u, pli.fit(u, pli.five_tilts(%r), %r, radius=2))" % (TILT, GAIN, TILT, GAIN)
 with tempfile.TemporaryDirectory() as folder:
     np.save(f"{folder}/views.npy", views)
     for threads in ("1", "7"):
@@ -75,6 +77,27 @@ with tempfile.TemporaryDirectory() as folder:
     one, seven = (np.load(f"{folder}/{threads}.npz") for threads in ("1", "7"))
     assert all(one[k].tobytes() == seven[k].tobytes() for k in one.files), "the number of threads changes the result"
 
+with warnings.catch_warnings(record=True) as told:
+    warnings.simplefilter("always")
+    pli.align(np.ones((5, 3, 130, 130), np.float32))
+assert len(told) == 1, "views without structure must be reported"
+# Pointers must be aligned even if the caller's array is not.
+odd = np.frombuffer(b"\0" + images[:, :, 0, 0].tobytes(), np.float32, offset=1).reshape(images[:, :, 0, 0].shape)
+assert same(pli.fit(odd, tilts, GAIN), pli.fit(images[:, :, 0, 0], tilts, GAIN))
+
+buffer = np.zeros((3, 4, 4), np.float32)
+for wrong in (lambda: pli.align(views, start=np.tile(np.eye(3), (4, 1, 1))), lambda: pli.transform(buffer, np.eye(2)), lambda: pli.distributions(buffer, buffer, (1, 1)),
+              lambda: pli.modalities(buffer, out=buffer), lambda: pli.unit_vectors(buffer[0], buffer[1], out=buffer), lambda: pli.transform(buffer, np.full((3, 3), np.nan))):
+    try:
+        wrong()
+    except (ValueError, np.linalg.LinAlgError):
+        continue
+    raise AssertionError("input that does not fit the library's memory was accepted")
+try:
+    pli.fit(images[:, :, 0, 0], tilts, GAIN, radius=-1)
+    raise AssertionError("a negative radius was accepted")
+except pli.ctypes.ArgumentError:
+    pass
 for wrong in (lambda: pli.fit(images[:4], tilts, GAIN), lambda: pli.fit(images[:, 0], tilts[:1], GAIN), lambda: pli.fit(images, tilts, -1.0),
               lambda: pli.upright(images[:, :, 0, 0], tilts[:4] + [(TILT, 0.0)], GAIN), lambda: pli.upright(images, tilts, GAIN), lambda: pli.align(images[:, :, 0, 0])):
     try:

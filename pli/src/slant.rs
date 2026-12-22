@@ -12,8 +12,11 @@
 //! without knowing how far the light moves, how thick the section is or how strongly it refracts. Subtracting them from
 //! the views leaves the inclination.
 //!
+//! That holds for smooth, small shifts of layers that turn the light little. Which way the light moves only changes the
+//! sign of `m`.
+//!
 //! The first round takes `m` from `A + i B`. The next ones subtract the inclination found so far from `A` and `B` and use
-//! both, which halves the noise. Every round solves for `m` by least squares, with a prior that its changes are about as
+//! both. Every round solves for `m` by least squares, with a prior that its changes are about as
 //! large as those seen nearby. That keeps noise out of calm tissue.
 use super::tilt::{self, Fibre, Setup};
 use super::{each, CHUNK};
@@ -46,15 +49,15 @@ pub fn upright<T: Copy + Into<f64> + Sync>(setup: &Setup, images: &[T], columns:
     let five = Setup::five(setup.tilts.last().map_or(0.0, |t| t.0), setup.angles, setup.gain);
     let same = setup.tilts.iter().zip(&five.tilts).all(|(a, b)| (a.0 - b.0).abs() < 1e-6 && (a.1 - b.1).abs() < 1e-6);
     assert!(setup.tilts.len() == 5 && same && setup.tilts[1].0 > 0.0, "bismuth::pli: a flat view and four tilted by one angle towards 0, 90, 180 and 270 degrees needed");
-    assert!(setup.angles >= 3 && setup.gain > 0.0, "bismuth::pli: at least three angles and a positive gain needed");
+    assert!(setup.angles >= 3 && setup.gain > 0.0 && setup.gain < f64::INFINITY, "bismuth::pli: at least three angles and a positive gain needed");
     let pixels = images.len() / (5 * setup.angles);
     assert!(columns > 0 && pixels % columns == 0 && images.len() == 5 * setup.angles * pixels, "bismuth::pli: the images must consist of full rows");
     let waves: Vec<[f64; 2]> = (0..setup.angles).map(|i| 2.0 * (PI * i as f64 / setup.angles as f64 + setup.offset)).map(|a| [a.sin(), -a.cos()]).collect();
     let sign = if down { -1.0 } else { 1.0 };
     let mut seen = vec![Seen::default(); pixels];
     each(seen.chunks_mut(CHUNK).enumerate(), |(c, seen)| for (i, s) in seen.iter_mut().enumerate() {
-        let views = [1, 2, 3, 4].map(|q| view(images, pixels, q, c * CHUNK + i, &waves));
-        if views.iter().all(|v| v.0 > 0.0 && v.0 < f64::INFINITY && v.1[0].hypot(v.1[1]) < MOST) {
+        let [flat, views @ ..] = [0, 1, 2, 3, 4].map(|q| view(images, pixels, q, c * CHUNK + i, &waves));
+        if [flat].iter().chain(&views).all(|v| v.0 > 0.0 && v.0 < f64::INFINITY && v.1[0].hypot(v.1[1]) < MOST) {
             let half = |q: usize, sign: f64| [0, 1].map(|k: usize| (sign * (views[q].1[k] - views[q + 2].1[k]) / 2.0) as f32);
             let noise = |(mean, d): (f64, [f64; 2])| setup.gain / (setup.angles as f64 * mean * d[0].hypot(d[1]).cos().powi(2));
             *s = Seen { a: half(0, 1.0), b: half(1, sign), noise: [0, 1].map(|q| (noise(views[q]) + noise(views[q + 2])) as f32) };
@@ -194,6 +197,9 @@ fn improve(seen: &[Seen], columns: usize, first: bool, sign: f32, m: &mut [Pair]
     // Every number of the state belongs to one pixel: what is left to explain, the step, and the inverse of the diagonal.
     #[derive(Clone, Copy)]
     struct State { left: Pair, turn: f32 }
+    impl State {
+        fn size(&self) -> f64 { f64::from(self.turn) * (f64::from(self.left[0]).powi(2) + f64::from(self.left[1]).powi(2)) }
+    }
     let mut state = vec![State { left: [0.0; 2], turn: 0.0 }; m.len()];
     let last = m.len() / columns;
     let mut sums = vec![0.0f64; last];
@@ -202,12 +208,15 @@ fn improve(seen: &[Seen], columns: usize, first: bool, sign: f32, m: &mut [Pair]
         let around = w(at - usize::from(column > 0), 0) + w(at + usize::from(column + 1 < columns), 0)
             + w(at - if row > 0 { columns } else { 0 }, 1) + w(at + if row + 1 < last { columns } else { 0 }, 1);
         *s = State { left: back(&flow, columns, row, column), turn: if around > 0.0 { 4.0 / around } else { 0.0 } };
-        *sum += f64::from(s.turn * (s.left[0] * s.left[0] + s.left[1] * s.left[1]));
+        *sum += s.size();
     });
     let mut size: f64 = sums.iter().sum();
+    // Every pixel adds about 1 to this if its data are pure noise. Far below that, only rounding errors are left.
+    let done = 1e-8 * size.max(m.len() as f64);
     let mut step: Vec<Pair> = state.iter().map(|s| s.left.map(|v| s.turn * v)).collect();
     let mut bent = vec![[0.0f32; 2]; m.len()];
     for _ in 0..STEPS {
+        if !(size > done) { break }
         each(flow.chunks_mut(columns).enumerate(), |(row, flow)| for (column, f) in flow.iter_mut().enumerate() {
             let w = weights[row * columns + column];
             *f = weigh(all(w), mix(w.0), changes(&step, columns, row, column));
@@ -217,23 +226,22 @@ fn improve(seen: &[Seen], columns: usize, first: bool, sign: f32, m: &mut [Pair]
             for (column, b) in bent.iter_mut().enumerate() {
                 *b = back(&flow, columns, row, column);
                 let p = step[row * columns + column];
-                *sum += f64::from(p[0] * b[0] + p[1] * b[1]);
+                *sum += f64::from(p[0]) * f64::from(b[0]) + f64::from(p[1]) * f64::from(b[1]);
             }
         });
         let curve: f64 = sums.iter().sum();
-        if !(curve > 0.0) { break }
+        if !(curve > 0.0 && curve < f64::INFINITY) { break }
         let far = (size / curve) as f32;
         each(m.chunks_mut(columns).zip(state.chunks_mut(columns)).zip(step.chunks(columns).zip(bent.chunks(columns))).zip(&mut sums), |(((m, state), (step, bent)), sum)| {
             *sum = 0.0;
             for (((m, s), p), b) in m.iter_mut().zip(state).zip(step).zip(bent) {
                 for k in 0..2 { m[k] += far * p[k]; s.left[k] -= far * b[k] }
-                *sum += f64::from(s.turn * (s.left[0] * s.left[0] + s.left[1] * s.left[1]));
+                *sum += s.size();
             }
         });
         let new: f64 = sums.iter().sum();
         let keep = (new / size) as f32;
         size = new;
         each(step.chunks_mut(columns).zip(state.chunks(columns)), |(step, state)| for (p, s) in step.iter_mut().zip(state) { for k in 0..2 { p[k] = s.turn * s.left[k] + keep * p[k] } });
-        if !(size > 0.0) { break }
     }
 }
