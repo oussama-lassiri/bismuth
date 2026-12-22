@@ -147,3 +147,17 @@ fn prepared_products_have_the_same_bits() {
         }
     }
 }
+
+/// Columns beyond 2^31 do not fit the signed positions of the AVX2 gather; the prepared product used to crash there.
+#[test]
+#[ignore = "reserves 17 GB of address space, but touches only a few pages"]
+fn prepared_products_reach_columns_beyond_2_31() {
+    let cols = (1usize << 31) + 64;
+    let mut x = vec![0.0; cols];
+    for i in 0..8 { (x[i], x[(1 << 31) + i]) = (1.0 + i as f64, 10.0 * i as f64) }
+    let entries: Vec<_> = (0..8).flat_map(|i| [(i, i, 1.0), (i, if i % 2 == 0 { (1 << 31) + i } else { 100_000 + i }, 2.0)]).collect();
+    let a = Csr::from_entries(8, cols, &entries).unwrap();
+    let mut y = vec![0.0; 8];
+    a.prepare().mul(1, &x, &mut y);
+    assert_eq!(y, [1.0, 2.0, 43.0, 4.0, 85.0, 6.0, 127.0, 8.0]);
+}

@@ -53,6 +53,7 @@ impl<T: Copy + Default + PartialEq + Into<f64> + Send + Sync + 'static> Slices<T
 
     /// The given rows of the product, or false if they do not start and end at tasks. `a` and `val` are those of `new`.
     pub fn mul<S>(&self, a: &Csr<S>, val: &[T], cast: impl Fn(f64) -> T + Copy, rows: Range<usize>, x: &[T], y: &mut [T]) -> bool {
+        if self.cols > 1 << 31 { return false } // the AVX2 gather reads its positions as signed 32-bit numbers
         if rows.start % CHUNK != 0 || (rows.end % CHUNK != 0 && rows.end != a.rows) { return false }
         assert!(x.len() >= self.cols && y.len() == rows.len(), "bismuth::sparse: x or y has the wrong length");
         for ((t, task), y) in self.tasks.iter().enumerate().skip(rows.start / CHUNK).zip(y.chunks_mut(CHUNK)) {
