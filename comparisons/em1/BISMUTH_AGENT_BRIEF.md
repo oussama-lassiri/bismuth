@@ -1,5 +1,5 @@
 # Bismuth | Research and engineering brief for the next agent
-Snapshot: 17 December 2026, through GPU270. This is a standalone prompt. Start here even if you have no repository access.
+Snapshot: 17 December 2026, through GPU270. It predates the final GPU and CPU races of 20 December; read [their results](final-20261220/results-final-20261220/RESULTS.md) before you rely on any standing against QUDA or openQCD below. This is a standalone prompt. Start here even if you have no repository access.
 
 **Standing correction for all new runs:** follow [the comparison policy](../BASELINES.md).
 Check current upstream sources, tune and retain the strongest validated rivals,
@@ -157,7 +157,7 @@ For every rank visit check both deliveries independently on CPU. For the residen
 
 ## 8. Where to look if you have the code
 
-Paths below are relative to the Bismuth repository. The working tree includes experimental and untracked files. A clean checkout of a6025ad alone does NOT contain all later experiments. Different rows used different builds. Do not silently combine them into one system result.
+Paths below are relative to the Bismuth repository. Commit a6025ad was rewritten before publication; it is fc75843 in the public history, with the same src and gpu trees. The later experiments are in the commits above fc75843, so a clean checkout of that commit alone does NOT contain them. Different rows used different builds. Do not silently combine them into one system result.
 
 - Physics reference: src/dirac/{mod,gauge,clover,op,solver,distill}.rs. CPU: mrhs.rs, mg.rs, shared/{block,krylov,history,vector}.rs and shared/coarse/schur.rs under src/dirac/. CPU clocks: comparisons/em1/light-20261217/{CPU261.csv,CPU264.md,CPU264-pleiades.csv,CPU265.md}.
 - Core GPU: gpu/dirac_gpu.cu, especially solve_schur_dev_locked, solve_full_dev_locked, hop_fused_mrhs_fp16_k, apply_inner and post_poly; gpu/dirac_mg.cuh for existing MG; gpu/distill_series.cuh for series execution. gpu/meson_gpu.cu is a different stage. BENCHLOG.md rows 211–229 and APEX_VERDICT.md are historical, not the current QUDA ranking.
