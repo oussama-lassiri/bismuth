@@ -1,8 +1,8 @@
-//! Opt-in suite `sparse`: products and complete solves against Intel oneMKL's sparse routines on the same arrays.
-//! MKL gets its own analysis step (hints and optimize), untimed. MKL has no such solver, so its product runs inside
-//! Bismuth's f64 iteration; `Csr::solve` is timed with its setup. Every solve must reach a residual of 1e-10.
+//! Opt-in suite `sparse`: products and complete solves against Intel oneMKL on the same arrays. MKL's product gets its own
+//! analysis step (hints and optimize) and `Csr::prepare` is used on our side, both untimed. Solves are timed with everything
+//! they need: `Csr::solve` against MKL's direct solver PARDISO, both to a residual of at most 1e-10.
 use bismuth::dl::Lib;
-use bismuth::iterative::{bicgstab, cg, Precond, Settings};
+use bismuth::iterative::{residuals, Settings};
 use bismuth::sparse::Csr;
 use core::ffi::c_void;
 use std::time::Instant;
@@ -48,16 +48,53 @@ impl Mkl {
     }
 }
 
-/// Neighbours within one step on an m^3 grid (7 or 27 points), scrambled entries for `wind` > 0 (not symmetric).
-fn grid(m: i64, points: usize, wind: f64) -> (Vec<usize>, Vec<u32>, Vec<f64>) {
+/// Solves `A X = B` with MKL's direct sparse solver PARDISO, analysis and factorization included.
+fn pardiso(symmetric: bool, start: &[usize], col: &[u32], val: &[f64], nrhs: usize, b: &[f64], x: &mut [f64]) {
+    type Solve = unsafe extern "C" fn(*mut usize, *const i32, *const i32, *const i32, *const i32, *const i32, *const f64, *const i32, *const i32,
+        *mut i32, *const i32, *mut i32, *const i32, *mut f64, *mut f64, *mut i32);
+    let n = start.len() - 1;
+    let (mut ia, mut ja, mut a) = (vec![1], Vec::new(), Vec::new());
+    for i in 0..n { // of a symmetric matrix it takes the upper triangle, counted from 1
+        for e in (start[i]..start[i + 1]).filter(|&e| !symmetric || col[e] as usize >= i) { ja.push(col[e] as i32 + 1); a.push(val[e]) }
+        ia.push(ja.len() as i32 + 1);
+    }
+    let (mut memory, mut perm, mut b) = ([0usize; 64], vec![0; n], b.to_vec());
+    let mut iparm = [0; 64];
+    iparm[..2].copy_from_slice(&[1, 3]); // own settings: parallel nested dissection
+    if symmetric { iparm[23] = 1 } else { iparm[9] = 13; iparm[10] = 1; iparm[12] = 1 } // faster factorization, or safe pivots
+    iparm[7] = 2; // refinement steps
+    for phase in [13, -1] { // everything, then free the memory
+        let mut error = 0;
+        // SAFETY: LP64 prototype of `pardiso`; the arrays describe an n x n matrix, and b and x hold n * nrhs numbers.
+        unsafe { Lib::mkl().sym::<Solve>("pardiso")(memory.as_mut_ptr(), &1, &1, &if symmetric { 2 } else { 11 }, &phase, &(n as i32), a.as_ptr(), ia.as_ptr(), ja.as_ptr(),
+            perm.as_mut_ptr(), &(nrhs as i32), iparm.as_mut_ptr(), &0, b.as_mut_ptr(), x.as_mut_ptr(), &mut error) }
+        assert_eq!(error, 0, "pardiso");
+    }
+}
+
+/// Diffusion with some wind on nx * ny * nz cells, coupled to 7 or 27 neighbours, fixed values outside. With `varied`, every
+/// cube of 8^3 cells conducts well or a thousand times worse.
+fn grid(size: [i64; 3], points: usize, wind: f64, varied: bool) -> (Vec<usize>, Vec<u32>, Vec<f64>) {
+    let [nx, ny, nz] = size;
+    let conducts = |x: i64, y: i64, z: i64| if varied && (((z / 8) * 10007 + (y / 8) * 101 + x / 8) * 2654435761) >> 7 & 1 == 0 { 1000.0 } else { 1.0 };
     let (mut start, mut col, mut val) = (vec![0], vec![], vec![]);
-    for (z, y, x) in (0..m * m * m).map(|i| (i / (m * m), i / m % m, i % m)) {
+    for (z, y, x) in (0..nx * ny * nz).map(|i| (i / (nx * ny), i / nx % ny, i % nx)) {
+        let (at, here) = (col.len(), conducts(x, y, z));
+        let (mut sum, mut centre) = (0.0, 0);
         for (dz, dy, dx) in (0..27i64).map(|s| (s / 9 - 1, s / 3 % 3 - 1, s % 3 - 1)) {
-            let far = dz.abs() + dy.abs() + dx.abs();
-            if (points == 7 && far > 1) || [z + dz, y + dy, x + dx].iter().any(|v| !(0..m).contains(v)) { continue }
-            col.push(((z + dz) * m * m + (y + dy) * m + x + dx) as u32);
-            val.push(if far == 0 { points as f64 - 1.0 } else { -1.0 + wind * dx as f64 });
+            let (far, to) = (dz.abs() + dy.abs() + dx.abs(), [x + dx, y + dy, z + dz]);
+            if (points == 7 && far > 1) || nz == 1 && dz != 0 { continue }
+            let inside = to.iter().zip(size).all(|(v, m)| (0..m).contains(v));
+            let there = if inside { conducts(to[0], to[1], to[2]) } else { here };
+            let couple = if far == 0 { 0.0 } else { 2.0 * here * there / (here + there) };
+            sum += couple;
+            if !inside { continue }
+            if far == 0 { centre = val.len() }
+            col.push((to[2] * nx * ny + to[1] * nx + to[0]) as u32);
+            val.push(-couple * (1.0 - wind * dx as f64));
         }
+        val[centre] = sum;
+        assert!(at < col.len());
         start.push(col.len());
     }
     (start, col, val)
@@ -69,39 +106,43 @@ fn duel(rounds: usize, mut mkl: impl FnMut(), mut own: impl FnMut()) -> (f64, f6
     (0..rounds).fold((f64::INFINITY, f64::INFINITY), |(m, o), _| (m.min(time(&mut mkl)), o.min(time(&mut own))))
 }
 
+fn numbers(n: usize) -> Vec<f64> { (0..n).map(|i| ((i * 2654435761) % 1000003) as f64 / 500001.5 - 1.0).collect() }
+
 /// Runs inside a pinned child process.
 pub fn run(threads: usize) {
     // SAFETY: nothing else uses MKL yet.
     unsafe { Lib::mkl().set_threads(threads) }
-    let set = Settings { tol: 1e-10, ..Settings::default() };
-    let all = Settings { whole: true, ..set };
-    for (name, m, points, wind) in [("7-point", 100, 7, 0.0), ("27-point", 80, 27, 0.0), ("7-point, wind", 100, 7, 0.5)] {
-        // One core gets a smaller grid, still beyond the caches, to keep the run short.
-        let (start, col, val) = grid(if threads == 1 { m * 2 / 3 } else { m }, points, wind);
+    // One core gets smaller grids, still beyond the caches, to keep the run short.
+    let cube = |m: i64| [if threads == 1 { m * 2 / 3 } else { m }; 3];
+    for (name, size, points, varied) in [("7-point", cube(100), 7, false), ("7-point, varied", cube(100), 7, true), ("27-point", cube(80), 27, false), ("27-point, varied", cube(64), 27, true)] {
+        let (start, col, val) = grid(size, points, 0.0, varied);
         let (n, mkl) = (start.len() - 1, Mkl::new(&start, &col, &val));
         let a = Csr::new(n, n, start, col, val).unwrap();
-        let b: Vec<f64> = (0..n * 8).map(|i| ((i * 2654435761) % 1000003) as f64 / 500001.5 - 1.0).collect();
+        let (b, quick) = (numbers(n * 8), a.prepare());
         let (mut y, mut w) = (vec![0.0; n * 8], vec![0.0; n * 8]);
         for k in [1, 8] {
-            let (tm, tb) = duel(30, || mkl.mul(k, &b, &mut y[..n * k]), || a.mul(k, &b[..n * k], &mut w[..n * k]));
-            assert!(y[..n * k].iter().zip(&w).all(|(a, b)| (a - b).abs() < 1e-12));
+            let (tm, tb) = duel(30, || mkl.mul(k, &b, &mut y[..n * k]), || quick.mul(k, &b[..n * k], &mut w[..n * k]));
+            assert!(y[..n * k].iter().zip(&w).all(|(a, b)| (a - b).abs() < 1e-9));
             let rate = 2.0 * (a.stored() * k) as f64 / 1e9;
             println!("SPARSE\t{name}\tproduct, {k} vectors\t{threads}\t{:.2}\t{:.2}\t{:.2}", rate / tm, rate / tb, tm / tb);
         }
-        let inverse = vec![1.0 / (points as f64 - 1.0); n];
+    }
+    let set = Settings { tol: 1e-10, ..Settings::default() };
+    let flat = if threads == 1 { [500, 500, 1] } else { [1000, 1000, 1] };
+    for (name, size, wind, varied) in [("flat grid", flat, 0.0, false), ("flat grid, varied", flat, 0.0, true), ("flat grid, wind", flat, 0.3, false), ("cube", cube(48), 0.0, false), ("cube, varied", cube(48), 0.0, true)] {
+        let (start, col, val) = grid(size, 7, wind, varied);
+        let n = start.len() - 1;
+        let a = Csr::new(n, n, start.clone(), col.clone(), val.clone()).unwrap();
         for nrhs in [1, 8] {
-            let (b, mut steps) = (&b[..n * nrhs], (0, 0));
-            let product = |_, k, x: &[f64], y: &mut [f64]| mkl.mul(k, x, y);
-            let (tm, tb) = duel(if nrhs == 1 { 5 } else { 2 }, || {
-                let r = if wind == 0.0 { cg(n, nrhs, &product, Precond::Diagonal(&inverse), b, &all).1 } else { bicgstab(n, nrhs, &product, b, &all).1 };
+            let (b, mut x, mut steps) = (numbers(n * nrhs), vec![0.0; n * nrhs], 0);
+            let (tm, tb) = duel(2, || pardiso(wind == 0.0, &start, &col, &val, nrhs, &b, &mut x), || {
+                let r = a.solve(nrhs, &b, &set).1;
                 assert!(r.converged, "{r:?}");
-                steps.0 = r.steps;
-            }, || {
-                let r = a.solve(nrhs, b, &set).1;
-                assert!(r.converged, "{r:?}");
-                steps.1 = r.steps;
+                steps = r.steps;
             });
-            println!("SPARSE\t{name}\tsolve {nrhs}, {} and {} steps\t{threads}\t{tm:.3}\t{tb:.3}\t{:.2}", steps.0, steps.1, tm / tb);
+            let reached = residuals(n, nrhs, &|r, k, x, y| a.mul_rows(r, k, x, y), &b, &x);
+            assert!(reached.iter().all(|&r| r <= 1e-10), "PARDISO reached {reached:?}");
+            println!("SPARSE\t{name}, {n}\tsolve {nrhs}, {steps} steps\t{threads}\t{tm:.3}\t{tb:.3}\t{:.2}", tm / tb);
         }
     }
 }

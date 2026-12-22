@@ -35,12 +35,13 @@ struct Stage { up: Csr<f64>, down: Csr<f64>, coarse: Csr<f64>, weight: Vec<f64>,
 /// Everything that depends on the matrix only. `last` is the inverse of the smallest matrix, of order `size`.
 pub(super) struct Stages { stages: Vec<Stage>, last: Vec<f64>, size: usize }
 
-/// Systems this small are inverted.
+/// Systems this small are inverted, and larger ones up to `MIDDLE` if they cannot be made smaller.
 const SMALL: usize = 400;
+const MIDDLE: usize = 2000;
 
 impl Stages {
     /// None if the matrix does not lend itself to it.
-    pub fn new(finest: &Csr<f64>) -> Option<Self> {
+    pub fn new(finest: &Csr<f64>, symmetric: bool) -> Option<Self> {
         let _timer = crate::monitor::enter("sparse.multigrid");
         let (mut stages, mut weak) = (Vec::<Stage>::new(), 0.35);
         // Normal systems need less than half of these limits. Without them, graphs whose coarse matrices fill in would exhaust
@@ -49,23 +50,31 @@ impl Stages {
         loop {
             let a = stages.last().map_or(finest, |s| &s.coarse);
             if a.rows <= SMALL { break }
-            let up = interpolation(a, weak)?;
-            if up.cols == 0 || up.cols * 10 > a.rows * 8 { return None }
-            let down = transpose(&up);
-            let coarse = multiply(&down, &multiply(a, &up, most)?, most)?;
-            let mut weight = vec![0.0; a.rows];
-            each(weight.chunks_mut(CHUNK).enumerate(), |(c, w)| for (i, w) in w.iter_mut().enumerate() {
-                let (mut d, mut squares) = (0.0, 0.0);
-                for (j, v) in a.row(c * CHUNK + i) { squares += v * v; if j == c * CHUNK + i { d = v } }
-                *w = d / squares; // the best multiple of the residual in the row's own norm
-            });
-            held += coarse.stored();
-            if held > room || weight.iter().any(|w| !w.is_finite()) { return None }
-            let once = visits * if coarse.rows > SMALL { coarse.stored() } else { coarse.rows * coarse.rows };
-            let twice = !stages.is_empty() && cost + 2 * once <= room;
-            if twice { visits *= 2 }
-            cost += if twice { 2 * once } else { once };
-            stages.push(Stage { up, down, coarse, weight, twice });
+            let next = || {
+                let up = interpolation(a, symmetric, weak).filter(|up| up.cols > 0 && up.cols * 10 <= a.rows * 8)?;
+                let down = transpose(&up);
+                let coarse = multiply(&down, &multiply(a, &up, most)?, most)?;
+                let mut weight = vec![0.0; a.rows];
+                each(weight.chunks_mut(CHUNK).enumerate(), |(c, w)| for (i, w) in w.iter_mut().enumerate() {
+                    let (mut d, mut squares) = (0.0, 0.0);
+                    for (j, v) in a.row(c * CHUNK + i) { squares += v * v; if j == c * CHUNK + i { d = v } }
+                    *w = d / squares; // the best multiple of the residual in the row's own norm
+                });
+                let usable = held + coarse.stored() <= room && weight.iter().all(|w| w.is_finite());
+                usable.then_some(Stage { up, down, coarse, weight, twice: false })
+            };
+            let mut stage = match next() {
+                Some(stage) => stage,
+                None if a.rows <= MIDDLE => break,
+                None => return None,
+            };
+            let size = stage.coarse.rows;
+            held += stage.coarse.stored();
+            let once = visits * if size > SMALL { stage.coarse.stored() } else { size * size };
+            stage.twice = !stages.is_empty() && cost + 2 * once <= room;
+            if stage.twice { visits *= 2 }
+            cost += if stage.twice { 2 * once } else { once };
+            stages.push(stage);
             weak *= 0.5;
         }
         let a = stages.last().map_or(finest, |s| &s.coarse);

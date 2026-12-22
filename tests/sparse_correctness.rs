@@ -183,6 +183,18 @@ fn slow_systems_are_solved_in_few_steps() {
         let n = a.shape().0;
         Csr::from_entries(n, n, &(0..n).flat_map(|i| a.row(i).map(move |(j, v)| (i, j, -v))).collect::<Vec<_>>()).unwrap()
     };
+    // A flow that turns around the centre, stronger than the diffusion, with the coupling taken from upstream.
+    let swirl = |speed: f64| {
+        let m = 200usize;
+        let mut e = Vec::new();
+        for i in 0..m * m {
+            let along = |at: usize| (at as f64 / m as f64 - 0.5) * 2.0 * speed;
+            let (u, v) = (-along(i / m), along(i % m));
+            let sides = [(i % m > 0, i.wrapping_sub(1), u), (i % m + 1 < m, i + 1, -u), (i >= m, i.wrapping_sub(m), v), (i + m < m * m, i + m, -v)];
+            for (inside, j, flow) in sides { e.push((i, i, 1.0 + f64::max(flow, 0.0))); if inside { e.push((i, j, -1.0 - f64::max(flow, 0.0))) } }
+        }
+        Csr::from_entries(m * m, m * m, &e).unwrap()
+    };
     let box27 = {
         let m = 24usize;
         let at = |i: usize| [i % m, i / m % m, i / m / m];
@@ -196,7 +208,8 @@ fn slow_systems_are_solved_in_few_steps() {
     use Method::{BiCgStab, ConjugateGradients};
     let cases = [("smooth", &smooth, ConjugateGradients, 80), ("turned", &turned(&smooth), ConjugateGradients, 80), ("jumps", &jumps, ConjugateGradients, 90),
         ("cubes", &cubes, ConjugateGradients, 80), ("flat", &flat, ConjugateGradients, 90), ("layers", &layers, ConjugateGradients, 80), ("nearly singular", &nearly_singular, ConjugateGradients, 100), ("chain", &chain, ConjugateGradients, 100),
-        ("box", &box27, ConjugateGradients, 80), ("wind", &grid(200, 0.02), BiCgStab, 110)];
+        ("box", &box27, ConjugateGradients, 80), ("wind", &grid(200, 0.02), BiCgStab, 110), ("strong wind", &grid(200, 0.4), BiCgStab, 120),
+        ("swirl", &swirl(3.0), BiCgStab, 130), ("strong swirl", &swirl(300.0), BiCgStab, 250)];
     for (name, a, want, most) in cases {
         let n = a.shape().0;
         for nrhs in [1, 3] {

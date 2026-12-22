@@ -75,30 +75,37 @@ pub(super) fn transpose(a: &Csr<f64>) -> Csr<f64> {
 
 const NONE: u32 = u32::MAX;
 /// Interpolation from groups of unknowns that depend strongly on each other, smoothed by one Jacobi step.
-/// A coupling is strong if it exceeds `weak` times the largest ones of its row and column (their geometric mean).
-/// All others are added to the diagonal.
-pub(super) fn interpolation(a: &Csr<f64>, weak: f64) -> Option<Csr<f64>> {
+/// A coupling is strong if, in either direction, it exceeds `weak` times the geometric mean of the largest ones of both
+/// rows. All others are added to the diagonal. Rows that are coupled mostly in one direction, as by a strong flow, are not
+/// smoothed: that would make the smaller systems unstable.
+pub(super) fn interpolation(a: &Csr<f64>, symmetric: bool, weak: f64) -> Option<Csr<f64>> {
     let range = |i: usize| a.start[i]..a.start[i + 1];
     let mut most = vec![0.0; a.rows];
     each(most.chunks_mut(CHUNK).enumerate(), |(c, most)| for (i, most) in most.iter_mut().enumerate() {
         *most = a.row(c * CHUNK + i).filter(|e| e.0 != c * CHUNK + i).fold(0.0, |m: f64, e| m.max(e.1.abs()));
     });
-    let mut strong = vec![false; a.val.len()];
+    let (mut strong, mut one_way) = (vec![false; a.val.len()], vec![false; a.rows]);
     let mut rest = &mut strong[..];
     let mut parts = Vec::new();
-    for lo in (0..a.rows).step_by(CHUNK) {
-        let part;
-        (part, rest) = rest.split_at_mut(a.start[(lo + CHUNK).min(a.rows)] - a.start[lo]);
-        parts.push((lo, part));
+    for (c, one_way) in one_way.chunks_mut(CHUNK).enumerate() {
+        let (lo, part);
+        lo = c * CHUNK;
+        (part, rest) = rest.split_at_mut(a.start[lo + one_way.len()] - a.start[lo]);
+        parts.push((lo, part, one_way));
     }
-    each(parts.into_iter(), |(lo, part)| for i in lo..(lo + CHUNK).min(a.rows) {
+    let reverse = |i: usize, j: usize| a.col[range(j)].binary_search(&(i as u32)).map_or(0.0, |at| a.val[a.start[j] + at]);
+    each(parts.into_iter(), |(lo, part, one_way)| for (i, one_way) in (lo..).zip(one_way) {
         let part = &mut part[a.start[i] - a.start[lo]..a.start[i + 1] - a.start[lo]];
-        let (mut any, mut diagonal, mut others) = (false, 0.0, 0.0);
+        let (mut any, mut diagonal, mut others, mut gap, mut both) = (false, 0.0, 0.0, 0.0, 0.0);
         for ((j, v), strong) in a.row(i).zip(part.iter_mut()) {
-            *strong = j != i && v * v > weak * weak * most[i] * most[j];
+            if j == i { diagonal = v.abs(); continue }
+            let back = if symmetric { v } else { reverse(i, j) };
+            others += v.abs();
+            *strong = f64::max(v * v, back * back) > weak * weak * most[i] * most[j];
             any |= *strong;
-            if j == i { diagonal = v.abs() } else { others += v.abs() }
+            if *strong { gap += f64::abs(v - back); both += v.abs() + back.abs() }
         }
+        *one_way = gap > 0.5 * both;
         // Next to much larger couplings, a row may have only weak ones. It follows the largest of them, unless the diagonal
         // outweighs them all: then it stays out, because smoothing alone solves it.
         if !any && others > 0.2 * diagonal { for ((j, v), strong) in a.row(i).zip(part) { *strong = j != i && v.abs() == most[i] } }
@@ -131,7 +138,7 @@ pub(super) fn interpolation(a: &Csr<f64>, weak: f64) -> Option<Csr<f64>> {
         for e in range(i) { if strong[e] { others += a.val[e].abs() } else { diagonal += a.val[e] } }
         // Large positive couplings may leave a small or negative diagonal. It is kept, or constants would no longer be
         // interpolated exactly, but its absolute value bounds the step.
-        let omega = 4.0 / 3.0 / (f64::abs(diagonal) + others);
+        let omega = if one_way[i] { 0.0 } else { 4.0 / 3.0 / (f64::abs(diagonal) + others) };
         if group[i] != NONE { row.add(group[i], 1.0 - omega * diagonal) }
         for e in range(i).filter(|&e| strong[e]) {
             let g = group[a.col[e] as usize];

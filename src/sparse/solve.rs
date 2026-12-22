@@ -57,12 +57,13 @@ impl Csr<f64> {
         let inverse: Vec<f64> = diagonal.iter().map(|&d| if d.is_normal() { 1.0 / d } else { 1.0 }).collect();
         let stages = OnceCell::new();
         let mut best = (Vec::new(), Report { steps: 0, residuals: Vec::new(), converged: false }, Method::BiCgStab);
-        if diagonal.iter().all(|&d| d > 0.0) && self.is_symmetric() {
-            let (x, report) = self.iterate(nrhs, b, &set, &inverse, &stages, true);
+        let symmetric = self.is_symmetric();
+        if diagonal.iter().all(|&d| d > 0.0) && symmetric {
+            let (x, report) = self.iterate(nrhs, b, &set, &inverse, &stages, symmetric, true);
             best = (x, report, Method::ConjugateGradients);
         }
         if !best.1.converged {
-            let (x, report) = self.iterate(nrhs, b, &set, &inverse, &stages, false);
+            let (x, report) = self.iterate(nrhs, b, &set, &inverse, &stages, symmetric, false);
             if best.0.is_empty() || report.converged { best = (x, report, Method::BiCgStab) }
         }
         if !best.1.converged && n <= DENSE {
@@ -79,7 +80,7 @@ impl Csr<f64> {
     /// Conjugate gradients or BiCGStab: a few steps scaled by the diagonal, then multigrid if they are too slow, then
     /// scaled steps to the end. All of it runs in f32 until rounding gets in the way, and from then on in f64. Every phase
     /// starts from what the one before has reached.
-    fn iterate(&self, nrhs: usize, b: &[f64], set: &Settings, inverse: &[f64], stages: &OnceCell<Option<Stages>>, cg: bool) -> (Vec<f64>, Report) {
+    fn iterate(&self, nrhs: usize, b: &[f64], set: &Settings, inverse: &[f64], stages: &OnceCell<Option<Stages>>, symmetric: bool, cg: bool) -> (Vec<f64>, Report) {
         // BiCGStab works on A D^-1, which needs no extra pass over the vectors.
         let mut scaled = None;
         if !cg {
@@ -109,7 +110,7 @@ impl Csr<f64> {
                     0 => quick.run(sys, single, b, r, x, goal, left, &rough),
                     4 => Phase { limit: (400, 1000), ..quick }.run(sys, single, b, r, x, goal, left, &rough),
                     2 | 3 => {
-                        let Some(stages) = stages.get_or_init(|| Stages::new(self)) else { continue };
+                        let Some(stages) = stages.get_or_init(|| Stages::new(self, symmetric)) else { continue };
                         let plain = plain.get_or_init(|| self.prepare());
                         if next == 2 {
                             let m = grid.get_or_init(|| Multigrid::new(self, stages, single));
@@ -225,4 +226,4 @@ where T: Copy + Default + PartialEq + Into<f64> + Send + Sync + 'static + Add<Ou
 const QUICK: (usize, usize) = (30, 110);
 /// The same for steps with multigrid. They usually take 15 to 30, so more in f32 is a sign of rounding.
 const FAST_GRID: (usize, usize) = (15, 80);
-const GRID: (usize, usize) = (30, 150);
+const GRID: (usize, usize) = (30, 250);
