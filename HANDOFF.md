@@ -13,7 +13,7 @@ Next: try it on real measurements, and ask the Fibre Architecture group whether 
 
 ## 2026-12-22 · Sparse matrices, iterative solvers and multigrid — see BENCHLOG row 267
 
-The owner asked for a more general library and removed the cap of 120 changed lines per ticket (`e03e93c`). `sparse::Csr` now multiplies and solves real and complex systems in one call, `iterative` solves for operators given as a function, and C and Fortran callers have `bismuth_dsparse_solve` and `bismuth_zsparse_solve`. Existing results keep their bits and speed.
+The owner asked for a more general library and removed the cap of 120 changed lines per ticket (`e03e93c`). The same day the owner approved corrections to `AGENTS.md` (sections 4 and 7) and `SPEC.md` (section 6); a branch picks them up by merging `main`. `sparse::Csr` now multiplies and solves real and complex systems in one call, `iterative` solves for operators given as a function, and C and Fortran callers have `bismuth_dsparse_solve` and `bismuth_zsparse_solve`. Existing results keep their bits and speed.
 
 Against AMGCL and PARDISO on twelve public matrices Bismuth is fastest on eight ([comparison](comparisons/sparse/README.md)). Next candidates: a sparse direct solver for shell and thin-structure models such as `af_shell7`, and faster one-core products with eight vectors or varying coefficients.
 
@@ -687,9 +687,9 @@ reuse job 23635894 were pending at the last check. Do not resubmit.
 
 The owner's architectural override replaces the physical-line budget, not the
 evidence requirements. No frozen file was changed. Do not pack a change into
-120 lines or split it into cosmetic tickets to hide its cost.
+fewer lines or split it into cosmetic tickets to hide its cost.
 
-- Keep using `scripts/gate.sh` (120) for an isolated micro-kernel.
+- Keep using `scripts/gate.sh` for an isolated micro-kernel.
 - For an architectural change, put each new responsibility in a reviewable
   module. Stage new files, then run `python3 scripts/gate_arch.py` from the
   root of the isolated ticket checkout based on main. Until the tool is on
@@ -701,7 +701,8 @@ evidence requirements. No frozen file was changed. Do not pack a change into
   and boundaries between modules in review; a formatter is not a complexity metric.
 - A PASS alone is insufficient. Report the diff including net code, load,
   measured rows, matched correctness controls and no-spill results in BENCHLOG.
-  Keep the +3.0% same-host, same-suite Complexity Tax above 50 net lines.
+  Keep the +3.0% same-host, same-suite Complexity Tax above 50 net lines
+  (`AGENTS.md` section 4, which also covers new operations).
   Retain independent CUDA compilation and spill scans where applicable;
   the frozen gate alone only scans CPU micro-kernels.
 - This is a per-ticket route, not a formatter for the assembled history.
@@ -740,7 +741,7 @@ evidence requirements. No frozen file was changed. Do not pack a change into
   library/config and thread limit. Needs sysfs L3 data. A large shared L3
   needs more cold buffers; allocation is first-touch, not NUMA optimized.
 - **Architecture gate** (`4d19ccb`): row 242. Use the per-ticket policy
-  above. Small tuning still has its original budget.
+  above.
 - **C regression** (`aaf87a3`): row 243. The frozen gate does not run
   the C client; compile it against the release core built with `--features capi`.
 
@@ -1355,8 +1356,6 @@ Progress page: https://claude.ai/artifact/UYjL7JkvWKy1vBRjvRRuVa (one store doc 
 Durable toolkit in the coordinator archive
 (`tickets/` every brief incl. AUDIT-TEMPLATE and S4A-T1; `exp/exp.sh` + patches; `dash/`; `gate-negative.sh`).
 
-**Gate cap on this branch:** `scripts/gate.sh $((accepted_lines_vs_main + 120))`; each commit's own diff <= 120.
-
 ### Targets vs gate numbers (I5 gate run, GFLOP/s)
 
 | Target | OpenBLAS | bismuth | status |
@@ -1378,7 +1377,7 @@ Single-core bandwidth on CPU 4 (measured): 28.1 GB/s read, 16.9 GB/s copy. The t
 ### Next steps, in order
 1. (done) I5 committed.
 2. **Stage 4 commit A**: `tickets/S4A-T1.md` was dispatched to a Claude builder at the end of this leg; process its
-   result (gate with cap accepted+120, audit, commit), or re-dispatch the ticket if the thread is gone.
+   result (gate, audit, commit), or re-dispatch the ticket if the thread is gone.
    **Status: committed after a clean audit (BENCHLOG Row 6, page row i05).** Was: src/blis.rs holds the uncommitted S4A change (86 lines; tests green;
    `scripts/gate.sh 481` PASS). Measured, median of 3 (logs in bismuth-coordinator/iter/S4A-*):
    24-core 2048³ f64 **727** (OB 570, 128%), f32 **1420** (OB 1148, 124%); 24-core 1024³ f64 546 (OB 532),
@@ -1392,7 +1391,7 @@ Single-core bandwidth on CPU 4 (measured): 28.1 GB/s read, 16.9 GB/s copy. The t
    `threads.min(units)`; NU = 252 (multiple of NR); this host reports 32 threads with no affinity (tests). (shared packed B, dynamic 48x256 / 96x256 C units over full
    k, `std::thread::scope`, raw-pointer C with SAFETY). Measure median of 3 runs on `large-24t` and `large-8p`.
 3. **Stage 4 commit B (next ticket to write and dispatch).** Measured gaps after S4A: 24-core 727/1420 vs targets
-   950/1900; 24-core 1024³ f32 829 (OB 1115); 8 P-core 2048³ f64 494 (OB 586). In one or two <=120-line commits:
+   950/1900; 24-core 1024³ f32 829 (OB 1115); 8 P-core 2048³ f64 494 (OB 586). In one or two commits:
    (a) persistent spin-then-park pool replacing the two `thread::scope` launches per call; (b) cache the thread
    count per process (OnceLock; each bench suite is its own process) instead of 22-38 us `available_parallelism()`
    per call; (c) `threads.min(units)` and finer units for 1024³; (d) stop re-packing the same A block for every
@@ -1416,11 +1415,6 @@ filter stopped one Sol audit: neutral wording in AUDIT-TEMPLATE.md fixed it.
 **State.** Branch `astra-interim`. I1 is committed (`4fdd1cd`). I2+I3 pass the gate and are committed after
 their audit (see BENCHLOG Row 3). Progress page: https://claude.ai/artifact/UYjL7JkvWKy1vBRjvRRuVa
 (one row per gated iteration in its store, `data/bismuth/runs/iNN`).
-
-**LOC cap on this branch.** The frozen gate counts changed lines against `main`, so work accumulates on
-`astra-interim`. Each gate run passes `cap = (lines already accepted on astra-interim vs main) + 120`, and the
-commit's own diff is reported beside it (I1 120, I2+I3 40). The owner may prefer to fast-forward `main` after
-each accepted iteration instead; flagged for decision.
 
 ### Current numbers (GFLOP/s, 1 thread on CPU 4, gate run of I2+I3)
 
@@ -1459,7 +1453,7 @@ stubbed). Patches used: C/A prefetch, block sweeps, alignment, fast pack, phase 
 ```sh
 . ~/.cargo/env
 OPENBLAS_NUM_THREADS=1 cargo test --release
-scripts/gate.sh 240      # cap = accepted lines (136 vs main incl. I2+I3) + this commit's budget
+scripts/gate.sh
 ```
 
 ---
