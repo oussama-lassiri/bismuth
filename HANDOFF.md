@@ -7,7 +7,7 @@ step. Newest entry first.
 
 ## 2026-12-22 · 3D-PLI: whole sections and races against PLImig and fastPLI — see BENCHLOG row 270
 
-The branch `pli-section` does the work of PLImig and of fastPLI's analysis functions, on the processor alone. On two measured sections it is 57 and 75 times faster than PLImig on an RTX 5080, and 2 to 1,980 times faster than fastPLI ([comparison](comparisons/pli/README.md)). It waits for the owner's approval to merge.
+The branch `pli-section` does the work of PLImigPipeline and of ten of fastPLI's analysis functions, on the processor alone. On two measured sections it is 57 and 75 times faster than PLImig on an RTX 5080, and 2 to 1,980 times faster than fastPLI ([comparison](comparisons/pli/README.md)). It waits for the owner's approval to merge.
 
 PLImig's median filter is not exact. That moves the borders between glass, gray and white matter, so masks differ from PLImig's in 0.15 to 7.1% of the pixels. Passing PLImig's thresholds removes only a part of that.
 

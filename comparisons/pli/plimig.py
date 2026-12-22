@@ -56,6 +56,9 @@ def retardation_threshold(r):
     first = (peaks(h, 0, 128) or [0])[-1]
     start_value, tail = first * (high - low) / 256 + low, h[first:]
     width = np.argmax(tail <= tail[0] * 0.5) if (tail <= tail[0] * 0.5).any() else len(tail)
+    if tail[0] == 0:
+        # Without a peak the lowest bin comes first. In PLImig a rounding error then makes the width 0 or the whole histogram.
+        width = len(tail)
     start, stop = 0, int(np.ceil(64 * 20.0 * width / 256))
     for bins in (64, 128, 256):
         h = normalized(histogram(r, start_value, high, bins))

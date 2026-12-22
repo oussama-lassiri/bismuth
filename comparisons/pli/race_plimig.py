@@ -6,7 +6,7 @@ folder holds name_NTransmittance.h5 and name_Retardation.h5 (dataset /Image, flo
 https://github.com/3d-pli/PLImig (tested: db4075d), built with its own release flags. plimig_race is plimig_race.cpp from
 this folder, linked with PLImig's library: it calls the library in the order of PLImigPipeline and times every step.
 
-The programs take turns. Bismuth uses the processor only, once with all threads and once with one. PLImig uses the graphics
+Afterwards it says how far the results are apart. The programs take turns. Bismuth uses the processor only, once with all threads and once with one. PLImig uses the graphics
 card and all threads. It sleeps for a second whenever it opens a file to write; the race also runs it without these sleeps.
 
 The race measures how much of the processor other programs use during every run. With --quiet, a run starts only when they
@@ -141,6 +141,15 @@ with tempfile.TemporaryDirectory() as folder:
             for key in next(iter(theirs.values())):
                 values = [v[key] for v in theirs.values()]
                 print(f"  PLImig {key}: {min(values):.6g}" + (f" to {max(values):.6g} in {len(values)} runs" if min(values) < max(values) else ""))
+        if args.stages:
+            mine = bismuth.section(*data)
+            read = lambda kind, type=np.float32: np.fromfile(folder / f"theirs.{kind}", type).reshape(data[0].shape)  # noqa: E731
+            mask, inclination, maps = read("mask", np.uint8), np.abs(read("inclination") - mine["inclination"]), [read(f"probability{k}") for k in range(2)]
+            apart, glass, tissue = mask != mine["mask"], (mask == 0) | (mine["mask"] == 0), (mask > 0) & (mine["mask"] > 0)
+            gray, white = ((mask == c) & (mine["mask"] == c) for c in (100, 200))
+            print(f"  masks differ in {apart.mean():.3%} of the pixels: {(apart & glass).mean():.3%} between glass and tissue, {(apart & ~glass).mean():.3%} between gray and white")
+            print(f"  myelin map differs by {np.abs(maps[0] - mine['probability'])[tissue].mean():.5f} on average, between two passes of PLImig by {np.abs(maps[0] - maps[1])[tissue].mean():.5f}")
+            print(f"  inclination differs by {np.median(inclination[gray]):.2f} degrees in gray and {np.median(inclination[white]):.2f} in white matter (medians)")
 if args.json:
     args.json.write_text(json.dumps(log, indent=1))
 print("other programs used %.1f cores on average, at most %.1f; %d disturbed runs were repeated" % (

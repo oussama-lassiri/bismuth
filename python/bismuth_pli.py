@@ -272,7 +272,9 @@ def _main():
         parser.error("as many retardation as transmittance files needed")
     for transmittance, retardation in zip(args.itra, args.iret):
         (t, attributes), (r, _) = read(transmittance, args.dataset), read(retardation, args.dataset)
-        found = section(t, r, args.tback, args.tref, args.tthres, args.rthres, seed=args.seed)
+        # As in PLImig, a negative level is looked for in the images.
+        given = [None if v is None or v < 0 else v for v in (args.tback, args.tref, args.tthres, args.rthres)]
+        found = section(t, r, *given, seed=args.seed)
         name = Path(transmittance).name
         for end in (".gz", ".nii", ".h5", ".hdf5", ".tiff", ".tif", ".npy"):
             name = name.removesuffix(end)
@@ -291,6 +293,7 @@ def _main():
             with h5py.File(args.output / (name.replace("Mask", kind) + ".h5"), "w") as file:
                 for key, image in images.items():
                     file[key] = image
+                file["pyramid/00"] = h5py.SoftLink("/Image")  # where viewers of PLImig's files look
                 file["Image"].attrs.update({**attributes, **values, "image_modality": kind, "software": "bismuth_pli.py"})
         print(name, *(f"{key} {value:.6g}" for key, value in {**limits, **fibres}.items()))
 

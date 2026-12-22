@@ -102,13 +102,15 @@ with tempfile.TemporaryDirectory() as folder:
         for threads in ("1", "7"):
             (folder / threads).mkdir()
             subprocess.run([sys.executable, pli.__file__, "--itra", folder / "S_NTransmittance.h5", "--iret", folder / "S_Retardation.h5", "-o", folder / threads,
-                            "--detailed"], check=True, env={**os.environ, "BISMUTH_NUM_THREADS": threads}, stdout=subprocess.DEVNULL)
+                            "--detailed", *(["--tthres", "-1"] if threads == "7" else [])], check=True, env={**os.environ, "BISMUTH_NUM_THREADS": threads}, stdout=subprocess.DEVNULL)
             for name, key, image in (("S_Mask", "Image", found["mask"]), ("S_Mask", "Probability", found["probability"]), ("S_Inclination", "Image", found["inclination"]),
                                      ("S_Mask", "NoNerveFibers", found["fibreless"] * 255), ("S_Saturation", "Image", found["saturation"]), ("S_median5NTransmittance", "Image", pli.median(light))):
                 image_read, attributes = pli.read(folder / threads / f"{name}.h5", key)
                 assert np.array_equal(image_read, image), (name, key, threads)
                 assert key != "Image" or attributes["animal"] == "none"
         assert pli.read(folder / "7" / "S_Mask.h5")[1]["i_rmax"] == found["levels"]["reference"]
+        with h5py.File(folder / "7" / "S_Mask.h5") as file:
+            assert np.array_equal(file["pyramid/00"], found["mask"])
 
 # The image tools: a rotation there and back, vectors against colours, and an even histogram.
 direction, inclination = rng.uniform(0, np.pi, (50, 60)), np.arcsin(rng.uniform(-1, 1, (50, 60)))
