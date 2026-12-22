@@ -270,6 +270,7 @@ def _main():
     args = parser.parse_args()
     if len(args.itra) != len(args.iret):
         parser.error("as many retardation as transmittance files needed")
+    args.output.mkdir(parents=True, exist_ok=True)
     for transmittance, retardation in zip(args.itra, args.iret):
         (t, attributes), (r, _) = read(transmittance, args.dataset), read(retardation, args.dataset)
         # As in PLImig, a negative level is looked for in the images.

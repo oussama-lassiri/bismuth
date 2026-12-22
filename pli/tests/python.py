@@ -100,7 +100,6 @@ with tempfile.TemporaryDirectory() as folder:
                 file["Image"] = image
                 file["Image"].attrs["animal"] = "none"
         for threads in ("1", "7"):
-            (folder / threads).mkdir()
             subprocess.run([sys.executable, pli.__file__, "--itra", folder / "S_NTransmittance.h5", "--iret", folder / "S_Retardation.h5", "-o", folder / threads,
                             "--detailed", *(["--tthres", "-1"] if threads == "7" else [])], check=True, env={**os.environ, "BISMUTH_NUM_THREADS": threads}, stdout=subprocess.DEVNULL)
             for name, key, image in (("S_Mask", "Image", found["mask"]), ("S_Mask", "Probability", found["probability"]), ("S_Inclination", "Image", found["inclination"]),
