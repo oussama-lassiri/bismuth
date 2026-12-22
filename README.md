@@ -156,7 +156,7 @@ cargo build --release --manifest-path core/Cargo.toml --features pli-capi
 ```python
 import numpy as np, bismuth_pli as pli          # python/bismuth_pli.py
 
-tilts = pli.five_tilts(np.radians(5.0))          # angle inside the tissue
+tilts = pli.five_tilts(np.radians(3.9))          # angle inside the tissue
 fibre = pli.fit(images, tilts, gain=3, radius=2) # images: [tilt, filter angle, rows, columns]
 fibre["inclination"], fibre["inclination_error"]
 
@@ -170,9 +170,9 @@ section["mask"], section["probability"], section["inclination"]
 python python/bismuth_pli.py --itra NTransmittance.h5 --iret Retardation.h5 -o results
 ```
 
-On two measured brain sections of 17 million pixels, PLImig needs 8.8 and 9.1 seconds with a GeForce RTX 5080. Bismuth needs 0.12 and 0.16 seconds on the processor alone, or 1.1 and 1.4 on one thread. Against ten of fastPLI's analysis functions it is 2 to 2,000 times faster. [The comparison](comparisons/pli/README.md) has all numbers and conditions, and says where results differ: PLImig's median filter is not exact, which moves the borders between glass, gray and white matter in some sections.
+On two measured brain sections of 17 million pixels, PLImig needs 8.8 and 9.1 seconds with a GeForce RTX 5080. Bismuth needs 0.12 and 0.16 seconds on the processor alone, or 1.1 and 1.4 on one thread. Against ten of fastPLI's analysis functions it is 2 to 2,000 times faster. fastPLI's tilted fit is the group's public code; its own sections run through a program for graphics cards that we could not race. [The comparison](comparisons/pli/README.md) has all numbers and conditions, and says where results differ: PLImig's median filter is not exact, which moves the borders between glass, gray and white matter in some sections.
 
-`section`, `maps` and `filter` are tested on measured sections, the tilted fit on simulated measurements only. Its error bars are within 3% of the real scatter there. Those of `fit_together` (`radius` of 1 or more) are 5 to 8% too small where neighbouring pixels show equal fibres, and up to 35% too small where their fibres differ by about a degree. The transmittance threshold follows PLImig's rule, which depends on the darkest pixel, so compare only images with the same smallest value.
+`section`, `maps` and `filter` are tested on measured sections, the tilted fit on simulated measurements only. Its error bars are within 3% of the real scatter there. Those of `fit_together` (`radius` of 1 or more) are 5 to 8% too small where neighbouring pixels show equal fibres, and up to 35% too small where their fibres differ by about a degree. In simulated views of two measured sections, neighbours halve the error in weak tissue and leave the edges of fibre bundles sharp. The transmittance threshold follows PLImig's rule, which depends on the darkest pixel, so compare only images with the same smallest value.
 
 ## Check an inverse
 

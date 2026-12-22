@@ -54,9 +54,45 @@ Nanoseconds per pixel. Lower is better. fastPLI's functions use one core. For al
 
 fastPLI's affine transformation needs the whole image and cannot be split. The linear and cubic ones ran on 300 × 300 pixels, where starting the threads takes a good part of Bismuth's time.
 
+The tilted fit was timed with tilts of 5 degrees. The group's microscope LMP-3D has 3.9, which the script now uses; the race was not repeated. fastPLI's fit is the group's public code, not the program it runs on its own sections ([see below](#the-groups-own-program-for-tilted-measurements)).
+
 The results agree to rounding: vectors to 2e-7, distributions to 6e-8, colours to 1 of 255, histograms and nearest pixels exactly. Moved images are slightly closer to the exact ones than fastPLI's. [The log](results-20261222.txt) has all numbers.
 
 These ten are the analysis functions that compute results from images. Bismuth does not have fastPLI's simulator, its fibre models and their orientations, its functions that move angles into another range, its plots, or its export of distributions for MRtrix. Of PLImig's programs it has PLImigPipeline. It cannot take a mask or the levels for the inclination from outside, as CalcIncl can.
+
+## The group's own program for tilted measurements
+
+The group fits its sections with goROFL, a version of the same method for graphics cards ([D. Schmitz, thesis, 2020](https://elekpub.bib.uni-wuppertal.de/ubwhsmig/3552871); [K. Benning, thesis, 2024](https://elekpub.bib.uni-wuppertal.de/ubwhs/content/titleinfo/7729515)). We found no public copy, so there is no race against it. The second thesis gives these times:
+
+| Section | goROFL | Bismuth, estimated |
+|---|---|---|
+| LAP, 4164 × 3120 pixels, 5 views | 22.6 s on one A100, 6.8 s on four | 11 s on one core |
+| LMP-3D, 38 × 52 tiles of 2048 × 2048 pixels, a third of them empty | 43 min on a supercomputer | 5 to 8 min on 32 threads |
+
+The estimates are the times per pixel measured here (0.84 µs with 18 filter angles on one core, 58 ns with 9 on 32 threads) times the number of pixels. They leave out reading and writing, which the thesis may count: the large section alone is several hundred gigabytes. So they show that a processor can keep up, not by how much it wins.
+
+A faster fit would also change little. Of the 114 minutes for the large section, 60 go into aligning the tilted views and 43 into the fit.
+
+## Neighbours fitted together
+
+Both theses describe a fit of each pixel on its own. Benning names that as a limit to overcome, and Schmitz warns that using neighbours would smooth the edges of fibre bundles. `fit(..., radius=r)` adds only those neighbours whose measurements agree with the pixel's fibre. `neighbours.py` tests whether that keeps the edges.
+
+The five views are simulated for the LMP-3D: 9 filter angles, 3.9 degrees, and its camera noise. Direction and retardation of every pixel are the measured ones of two sections. Mean angle to the true fibre in degrees:
+
+| | human: strong | weak | borders | vervet: strong | weak | borders |
+|---|---:|---:|---:|---:|---:|---:|
+| Each pixel alone | 2.6 | 12.2 | 3.3 | 3.2 | 24.7 | 5.2 |
+| With neighbours, radius 3 | 1.6 | 5.0 | 2.7 | 2.6 | 12.8 | 4.5 |
+| Images averaged over 3 × 3 pixels | 2.2 | 9.4 | 7.9 | 2.8 | 16.5 | 9.9 |
+
+Strong tissue has a retardation above 0.3, weak tissue 0.02 to 0.1. At borders the fibres are more than 20 degrees apart.
+
+- **Edges stay sharp.** At borders the result leans towards the fibre on the other side by 0.1% of the angle between them. Averaging the images leans by about 20%, which is the smoothing Schmitz warns of.
+- **The limit is weak tissue with nearly equal fibres.** For two drawn bundles with a retardation of 0.11, 3 degrees apart, the lean is 27% (0.8 degrees), and 6 degrees apart 5%. From 10 degrees on there is none. Even there the result is closer to the true fibre than each pixel alone: 3.5 instead of 17 degrees.
+- **Views must be aligned to about a quarter of a pixel.** If every tilted view lies a quarter of a pixel too far out, the error at borders rises from 3.3 to 6.2 degrees (human) and from 5.2 to 11.8 (vervet). With a whole pixel, strong tissue goes from 2.6 to 7.6 and from 3.2 to 15.6. Neighbours do not repair that.
+- **Perfect alignment does not remove everything.** At 3.9 degrees light crosses 2.2 pixels sideways on its way through 60 µm of tissue. In a simple model of that the borders are off by 5.5 degrees (human) and 7.9 (vervet).
+
+The measured maps contain noise of their own, which counts as real differences between neighbours here. The inclination is an estimate from flat images. Only real tilted measurements can settle the question.
 
 ## Conditions
 
@@ -70,4 +106,4 @@ These ten are the analysis functions that compute results from images. Bismuth d
 
 ## Run it again
 
-`race_plimig.py` and `race_fastpli.py` say in their first lines what they need. The first one also shows how far the results are apart. `compare.py` checks the accuracy of the tilted fit and the distributions against the group's code, and `plimig.py` the thresholds.
+`race_plimig.py` and `race_fastpli.py` say in their first lines what they need. The first one also shows how far the results are apart. `compare.py` checks the accuracy of the tilted fit and the distributions against the group's code, and `plimig.py` the thresholds. `neighbours.py` takes the same images as `race_fastpli.py`; without images it tests drawn bundles.

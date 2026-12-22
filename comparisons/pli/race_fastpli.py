@@ -55,7 +55,7 @@ def prepare(checkout, transmittance, retardation, direction):
     turned = np.stack([5000 * t * (1 + r * np.sin(2 * (a - d))) for a in rho]).astype(np.float32)
     turned += np.sqrt(3 * turned) * rng.standard_normal(turned.shape, np.float32)
     turned_last = np.ascontiguousarray(np.moveaxis(turned, 0, -1))
-    setup = "9 angles, 5 deg"
+    setup = "9 angles, 3.9 deg"
     # Some pixels of tissue, measured with tilts; the birefringence is that of white matter.
     some = np.flatnonzero(tissue)[::300 if THREADS == 1 else 40]
     tilted = compare.measure(d.ravel()[some], i.ravel()[some], np.full(len(some), 0.6), setup, rng)

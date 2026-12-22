@@ -21,8 +21,9 @@ sys.path[:0] = [str(here.parents[1] / "python"), str(here)]
 import bismuth_pli as bismuth  # noqa: E402
 
 GAIN, LIGHT = 3.0, 2500.0
-# Filter angles and tilt inside the tissue: Schmitz et al. 2018, and nine angles as in the large-scale microscope of 2026.
-SETUPS = {"18 angles, 5.5 deg": (18, np.radians(5.5)), "9 angles, 5 deg": (9, np.radians(5.0))}
+# Filter angles and tilt inside the tissue: the LAP of Schmitz et al. 2018 (8 degrees outside) and the microscope LMP-3D
+# (3.9 degrees; D. Schmitz, thesis, Wuppertal 2020, section 7.2; K. Benning, thesis, Wuppertal 2024, section 5.2).
+SETUPS = {"18 angles, 5.5 deg": (18, np.radians(5.5)), "9 angles, 3.9 deg": (9, np.radians(3.9))}
 
 
 def load(checkout):

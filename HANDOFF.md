@@ -11,7 +11,9 @@ The branch `pli-section` does the work of PLImigPipeline and of ten of fastPLI's
 
 PLImig's median filter is not exact. That moves the borders between glass, gray and white matter, so masks differ from PLImig's in 0.15 to 7.1% of the pixels. Passing PLImig's thresholds removes only a part of that.
 
-Next: tell the Fibre Architecture group about the median filter together with the question on the threshold, and test the tilted fit on real measurements with tilts.
+The fit's rival in the race is fastPLI's public code. The group itself uses goROFL on graphics cards, which is not public; by the times in K. Benning's thesis Bismuth's processor-only fit should keep up, but that is an estimate. The stronger point is the fit with neighbours: on simulated LMP-3D views of two measured sections it halves the error in weak tissue and does not blur bundle edges. The tilted views must be aligned to about a quarter of a pixel.
+
+Next: tell the Fibre Architecture group about the median filter together with the question on the threshold, and ask for one tile of real tilted measurements to test the neighbours and the alignment.
 
 ## 2026-12-22 · No standing coordinator, and new GEMM targets
 
