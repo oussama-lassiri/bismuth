@@ -2,17 +2,16 @@
 
 Frozen at Phase 0 (2026-12-11). Only the owner changes this file, on `main`. `scripts/gate.sh`
 rejects any branch that touches it. On 2026-12-22 the owner removed the fixed cap of 120 changed lines
-per ticket.
+per ticket and the standing coordinator; older records still mention both.
 
 ## 1. Roles
 
-| Agent | Role | May write | Never |
+| Role | Who and what | May write | Never |
 |---|---|---|---|
 | **Owner** | Approves each phase and every change to a frozen file. | anything, on `main` | - |
-| **Astra** (GPT-6.2 Astra) | **Interim Coordinator** until Neon resumes. Writes tickets, runs the gate, keeps `BENCHLOG.md` and `HANDOFF.md`. | branch `astra-interim`; `BENCHLOG.md`, `HANDOFF.md`; merges a ticket only on a gate PASS | rewrite `SPEC.md`, `scripts/gate.sh` or any frozen file; merge on prose |
-| **Claude** | **Caged single-ticket builder.** One ticket = one file, one locked signature. | the single file the ticket names | touch a second file; change a signature; add a trait, crate or dependency |
-| **GPT** (Sol) | **Read-only hostile auditor.** Hunts register spills, UB, unsound `unsafe`, bloat and benchmark cheats. | audit reports only | write code, except as fallback builder after Claude hits the 2-Strike Kill Switch on a hypothesis |
-| **Neon** | Resumes coordination later from `HANDOFF.md`. | as Astra | as Astra |
+| **Coordinator** | The agent the owner gives a piece of work to, for that work only. Does it directly or writes tickets, runs the gate, keeps `BENCHLOG.md` and `HANDOFF.md`. | the files the work needs, on `astra-interim` or a branch for it; merges only by section 3 | change a frozen file without the owner's approval; merge on prose |
+| **Builder** | An agent that gets a ticket from the coordinator. One ticket = one file, one locked signature. | the single file the ticket names | touch a second file; change a signature; add a trait, crate or dependency |
+| **Auditor**: GPT (Sol) | **Read-only and hostile.** Hunts register spills, UB, unsound `unsafe`, bloat and benchmark cheats. | audit reports only | write code, except as fallback builder after another agent hits the 2-Strike Kill Switch on a hypothesis |
 
 ## 2. Frozen files
 
@@ -28,11 +27,11 @@ bismuth itself.
 
 ## 3. Merge rule: never on prose
 
-A ticket merges into `astra-interim` only with all of:
+A ticket, or library code the owner assigned directly, merges into `astra-interim` only with all of:
 1. `scripts/gate.sh [cap]` exit 0, ending in `GATE PASS` (correctness, frozen files, changed lines, symbol
    provenance, spill scan, bench);
 2. a new `BENCHLOG.md` row with the gate's measured numbers (commit, date, load average, the table rows
-   the ticket targets);
+   the change targets);
 3. the Complexity Tax satisfied (section 4).
 
 "Should be faster", "looks correct" and "the auditor agreed" are not evidence. Only the gate and the
@@ -57,10 +56,10 @@ Two failed attempts on one hypothesis (gate FAIL, or a gate PASS that misses the
 promised gain) end it:
 1. kill the branch or revert the working tree;
 2. log the hypothesis, both attempts and their numbers in `BENCHLOG.md` under "Killed hypotheses";
-3. pivot to a different hypothesis. If Claude was the builder, GPT may take one fallback attempt on a
+3. pivot to a different hypothesis. If another agent was the builder, GPT may take one fallback attempt on a
    *new* hypothesis, not a third try at the same one.
 
-## 6. Ticket template (Astra -> Claude)
+## 6. Ticket template (coordinator -> builder)
 
 ```text
 Ticket <id>: <hypothesis in one line, with the expected gain and the BENCHLOG row it moves>

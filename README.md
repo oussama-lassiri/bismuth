@@ -319,7 +319,7 @@ chmod 555 scripts/gate.sh
 
 The wrapper runs the frozen gate once, then repeats the complete throughput suite twice. Look for `MULTIRUN PASS` after the table of 26 medians. The three raw logs stay in the directory printed under `target/gate/`. This checks completeness and correctness. A pass alone says nothing about which library was faster.
 
-Use `python3 -I scripts/targets.py --require-targets LOG_DIRECTORY` to score the three logs against the original i9 targets. Use the specified 5.7 GHz P-core for the 1-thread peak check.
+Use `python3 -I scripts/targets.py --require-targets LOG_DIRECTORY` to score the three logs against the i9 targets in [SPEC.md](SPEC.md) section 5. Use the specified 5.7 GHz P-core for the 1-thread peak check.
 
 ### Compare repeated runs
 

@@ -1,6 +1,7 @@
-"""Score the fixed i9 suite using the published, rounded throughput rows."""
+"""Score three runs of the fixed i9 suite against the targets in SPEC.md section 5."""
 import argparse
 from decimal import Decimal, InvalidOperation
+from math import prod
 from pathlib import Path
 from statistics import median
 
@@ -36,30 +37,42 @@ def load(directory):
     return rows
 
 
-def score(key, ob, bi):
-    group, _, ty, count = key
+def required(key, medians):
+    """The target a row belongs to and the GFLOP/s it needs, or None for a control row."""
+    group, shape, ty, count = key
+    ob, _ = medians[key]
     if count == 8:
         return "control", None
+    if count == 24 and shape == "2048x2048x2048":
+        # OpenBLAS can be faster on the 8 P-cores alone, so Bismuth must beat its better result.
+        return "T3", Decimal("1.30") * max(ob, medians["Large (8 P-cores)", shape, ty, 8][0])
     if count == 24:
-        return "T3", bi >= Decimal("1.10") * ob
+        return "T3", Decimal("1.10") * ob
     if group == "Large (1T)":
-        return "T1", bi >= max(Decimal("1.05") * ob, Decimal("0.85") * PEAK[ty])
-    return "T2", bi >= 2 * ob
+        lead = Decimal("1.05") if ty == "f64" else 1
+        return "T1", max(lead * ob, Decimal("0.85") * PEAK[ty])
+    return "T2", Decimal("1.05") * ob
 
 
 def summarize(rows, emit=print):
-    counts = {name: [0, 0] for name in ("T1", "T2", "T3")}
+    counts = {name: [0, 0] for name in ("T1", "T2", "T2 mean", "T3")}
+    medians = {key: tuple(map(median, zip(*samples))) for key, samples in rows.items()}
+    ratios = []
     emit("Three-run medians in GFLOP/s, i9 default 5.7 GHz P-core")
-    for key, samples in rows.items():
+    for key, (ob, bi) in medians.items():
         group, shape, ty, _ = key
-        ob, bi = map(median, zip(*samples))
-        name, passed = score(key, ob, bi)
+        name, need = required(key, medians)
         status = ""
-        if passed is not None:
-            counts[name][0] += int(passed)
+        if need is not None:
+            counts[name][0] += int(bi >= need)
             counts[name][1] += 1
-            status = "met" if passed else "missed"
-        emit(f"{group:24} {shape:15} {ty} OB {ob:8.2f} BI {bi:8.2f} {100*bi/ob:6.1f}% {name} {status}")
+            status = f" needs {need:8.2f} " + ("met" if bi >= need else "missed")
+        if name == "T2":
+            ratios.append(bi / ob)
+        emit(f"{group:24} {shape:15} {ty} OB {ob:8.2f} BI {bi:8.2f} {100*bi/ob:6.1f}% {name}{status}")
+    mean = prod(ratios) ** (Decimal(1) / len(ratios))
+    counts["T2 mean"] = [int(mean >= Decimal("1.20")), 1]
+    emit(f"T2 geometric mean {100*mean:.1f}% needs 120.0% " + ("met" if counts["T2 mean"][0] else "missed"))
     emit("SPEC targets    " + "    ".join(f"{k} {a}/{b}" for k, (a, b) in counts.items()))
     return counts
 

@@ -1,7 +1,8 @@
 # SPEC.md: bismuth (FROZEN)
 
 Frozen at Phase 0 on 2026-12-11. Only the owner edits this file, on `main`; `scripts/gate.sh` rejects
-any branch that changes it. All numbers below were measured on this host on 2026-12-11.
+any branch that changes it. All numbers below were measured on this host, on 2026-12-11 unless another
+date or BENCHLOG row is given.
 
 ## 1. Host silicon (measured)
 
@@ -82,31 +83,39 @@ figures above hold for both core types.
 
 ## 5. Frozen targets
 
+Set by the owner on 2026-12-22 for the GEMM suites of section 4 on this host. They are minimums that
+protect the current lead, not goals.
+
 | Target | Rows | Requirement |
 |---|---|---|
-| T1 | Large 1T (512³-2048³) | >= **105% of OpenBLAS** and >= **85% of theoretical peak** |
-| T2 | Small and Skinny (1T) | **2x-5x OpenBLAS** |
-| T3 | Large multi-thread (all physical cores) | >= **110% of OpenBLAS** |
+| T1 | Large 1T (512³-2048³) | f64 >= **105% of OpenBLAS**, f32 >= **100%**; both >= **85% of theoretical peak** |
+| T2 | Small and Skinny (1T) | every row >= **105% of OpenBLAS**; geometric mean of the 12 rows >= **120%** |
+| T3 | Large on 24 cores | 2048³ >= **130%** of the better OpenBLAS result on 24 cores or 8 P-cores; 1024³ >= **110%** of OpenBLAS on 24 cores |
 
-### Feasibility against measured peak (1T peak: 91.2 f64 / 182.4 f32 GFLOP/s)
+- A verdict uses the medians of three complete runs on a quiet host. `scripts/targets.py` computes it.
+- T3 at 2048³ takes the better OpenBLAS result because OpenBLAS loses throughput on the hybrid split:
+  575 GFLOP/s on 24 cores against about 588 on 8 P-cores (f64, 2026-12-11).
+- The 8 P-core rows have no target. Bismuth reached 94.5-98.8% of OpenBLAS there in the three-run medians
+  of 2026-12-11, and the attempts since then have not closed the gap reliably.
 
-| Row | OpenBLAS f64 | needed f64 (% of peak) | OpenBLAS f32 | needed f32 (% of peak) |
-|---|--:|--:|--:|--:|
-| T1 2048³ (105%) | 75.98 | 79.8 (**87.5%**) | 166.37 | 174.7 (**95.8%**) |
-| T1 512³ (105%) | 73.63 | 77.3 (84.8%; the 85% floor rules) | 165.84 | 174.1 (95.5%) |
-| T2 16³ (2x) | 42.95 | 85.9 (94%) | 69.47 | 138.9 (76%) |
-| T2 32³ (2x) | 59.13 | 118.3 (**130%, impossible**) | 113.07 | 226.1 (**124%, impossible**) |
-| T2 64³ (2x) | 62.88 | 125.8 (**138%, impossible**) | 132.58 | 265.2 (**145%, impossible**) |
-| T2 4096x16x64 (2x) | 42.85 | 85.7 (94%) | 104.37 | 208.7 (**114%, impossible**) |
-| T2 16x4096x64 (2x) | 35.81 | 71.6 (79%) | 104.77 | 209.5 (**115%, impossible**) |
-| T2 1024x32x1024 (2x) | 54.33 | 108.7 (**119%, impossible**) | 108.13 | 216.3 (**119%, impossible**) |
-| T3 24-core 2048³ (110%) | 575.3 | 632.9 (48.6%) | 1161.5 | 1277.6 (49.0%) |
+These targets replace those of Phase 0. That T2 asked for 2x-5x OpenBLAS, but OpenBLAS already runs these
+shapes at 38-73% of peak, so 2x is above theoretical peak on 9 of the 12 rows.
 
-OpenBLAS 0.3.34 single-threaded already runs small and skinny shapes at 38-73% of peak. T2 at 2x is
-therefore above theoretical peak on 9 of the 12 rows. T1 for f32 needs 95.8% of peak, and T3 is
-easy against the 24-core figure because OpenBLAS loses throughput on the hybrid split: 8 P-cores alone
-reach 588 GFLOP/s. Section 8 lists these as owner decisions. Until the owner amends this section,
-the targets stand as written and no agent may reinterpret them.
+| Medians of the gate runs in BENCHLOG rows 267-269 (busy host) | Lowest | Highest |
+|---|--:|--:|
+| T1 f64, % of OpenBLAS | 108.4% | 111.4% |
+| T1 f32, % of OpenBLAS | 102.1% | 106.5% |
+| T2, % of OpenBLAS (geometric mean 125.0%) | 106.8% | 143.9% |
+| T3 2048³, % of the better OpenBLAS result | 146.9% | 168.1% |
+| T3 1024³, % of OpenBLAS on 24 cores | 115.7% | 192.8% |
+
+The busy host also slowed OpenBLAS. Against its quiet results of 2026-12-11 the same Bismuth medians meet
+every target except one: 512³ f32 on one core reaches 98.8% of the 100% it needs. The closest others are
+1024³ and 2048³ f32 on one core (100.7% and 101.0%), 1024x32x1024 (105.6% f64, 105.7% f32) and, on
+24 cores, 1024³ f32 (112.6%) and 2048³ (137% f64, 134% f32). Three runs on a quiet host have to settle
+these rows.
+
+Only the owner amends this section, and no agent may reinterpret the targets.
 
 ## 6. Architecture rules
 
@@ -145,14 +154,8 @@ The tolerance is `eps * sqrt(k) * (|A|max |B|max |alpha| + |C0|max |beta|)`, wit
 all-NaN C and must end with no NaN. C's padding must stay bit-identical, and A/B padding is NaN.
 Phase 0 worst observed error/tolerance: 2.8e-3 (f64), 1.8e-2 (f32).
 
-## 8. Open owner decisions (raised at Phase 0)
+## 8. Owner decisions (raised at Phase 0)
 
-1. **T2 is above peak** on 9/12 rows (section 5). Options:
-   - restate T2 relative to peak;
-   - compare against OpenBLAS's default multi-threaded small-shape path (where "2-5x" usually comes from);
-   - lower the multiplier.
-2. **T1 f32** needs 95.8% of peak. Keep it, or make the f32 bar 100% of OpenBLAS.
-3. **T3 reference:** the 24-core OpenBLAS (575 GFLOP/s, hybrid-crippled), the 8 P-core OpenBLAS
-   (588), or the best of the two.
-4. **Row 1** is the naive `reference.rs` compiled for baseline x86-64. LLVM auto-vectorizes its NN
-   inner loop to SSE2, so Row 1 is naive code, not strictly scalar instructions.
+1. **T2, T1 f32 and the T3 reference** were settled on 2026-12-22 (section 5).
+2. **Row 1**, still open, is the naive `reference.rs` compiled for baseline x86-64. LLVM auto-vectorizes
+   its NN inner loop to SSE2, so Row 1 is naive code, not strictly scalar instructions.
