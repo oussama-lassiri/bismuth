@@ -147,3 +147,87 @@ fn prepared_products_have_the_same_bits() {
         }
     }
 }
+
+/// `-div(c grad u) + shift u` on a box; `c(i, d)` belongs to the face between cell `i` and its neighbour in direction `d`.
+fn flow(size: [usize; 3], shift: f64, c: impl Fn(usize, usize) -> f64) -> Csr<f64> {
+    let (n, step) = (size.iter().product(), [1, size[0], size[0] * size[1]]);
+    let mut e: Vec<_> = (0..n).map(|i| (i, i, shift)).collect();
+    for i in 0..n { for d in 0..3 { if i / step[d] % size[d] + 1 < size[d] {
+        let (j, c) = (i + step[d], c(i, d));
+        e.extend([(i, j, -c), (j, i, -c), (i, i, c), (j, j, c)]);
+    } } }
+    Csr::from_entries(n, n, &e).unwrap()
+}
+
+/// Systems on which plain iterations need hundreds or thousands of steps. The limits leave room for about half as many
+/// steps again as were measured.
+#[test]
+fn slow_systems_are_solved_in_few_steps() {
+    let smooth = flow([200, 200, 1], 1e-4, |_, _| 1.0);
+    let jumps = flow([30, 30, 30], 1e-2, |i, _| if (i % 30 / 10 + i / 30 % 30 / 10 + i / 9000) % 2 == 0 { 1.0 } else { 1e4 });
+    // Random cubes of 4^3 cells, each conducting well or badly. Their coarse matrices have large positive entries.
+    let mut random = Rng(3);
+    let cube: Vec<f64> = (0..1000).map(|_| if random.sym() > 0.0 { 1.0 } else { 1e3 }).collect();
+    let conducts = |i: usize| cube[i % 40 / 4 + 10 * (i / 40 % 40 / 4) + 100 * (i / 1600 / 4)];
+    let cubes = flow([40, 40, 40], 1e-2, |i, d| {
+        let (a, b) = (conducts(i), conducts(i + [1, 40, 1600][d]));
+        2.0 * a * b / (a + b)
+    });
+    let flat = flow([200, 200, 1], 1e-5, |_, d| if d == 0 { 1.0 } else { 1e-3 });
+    // So close to singular that f32 loses the constant part of the solution.
+    let nearly_singular = flow([200, 200, 1], 1e-7, |_, _| 1.0);
+    let chain = flow([40_000, 1, 1], 1e-4, |_, _| 1.0);
+    let turned = |a: &Csr<f64>| {
+        let n = a.shape().0;
+        Csr::from_entries(n, n, &(0..n).flat_map(|i| a.row(i).map(move |(j, v)| (i, j, -v))).collect::<Vec<_>>()).unwrap()
+    };
+    let box27 = {
+        let m = 24usize;
+        let at = |i: usize| [i % m, i / m % m, i / m / m];
+        let near = |i: usize| (0..27).filter_map(move |d| {
+            let to: [usize; 3] = core::array::from_fn(|p| (at(i)[p] + [d % 3, d / 3 % 3, d / 9][p]).wrapping_sub(1));
+            to.iter().all(|&t| t < m).then(|| to[0] + m * (to[1] + m * to[2]))
+        });
+        let e: Vec<_> = (0..m * m * m).flat_map(|i| near(i).map(move |j| (i, j, if i == j { 26.0 } else { -1.0 }))).collect();
+        Csr::from_entries(m * m * m, m * m * m, &e).unwrap()
+    };
+    use Method::{BiCgStab, ConjugateGradients};
+    let cases = [("smooth", &smooth, ConjugateGradients, 80), ("turned", &turned(&smooth), ConjugateGradients, 80), ("jumps", &jumps, ConjugateGradients, 90),
+        ("cubes", &cubes, ConjugateGradients, 80), ("flat", &flat, ConjugateGradients, 90), ("nearly singular", &nearly_singular, ConjugateGradients, 100), ("chain", &chain, ConjugateGradients, 100),
+        ("box", &box27, ConjugateGradients, 80), ("wind", &grid(200, 0.02), BiCgStab, 110)];
+    for (name, a, want, most) in cases {
+        let n = a.shape().0;
+        for nrhs in [1, 3] {
+            let b = numbers(n * nrhs, 9);
+            let (x, report, method) = a.solve(nrhs, &b, &SET);
+            println!("{name}: {} steps for {nrhs}, {:?}", report.steps, report.residuals);
+            assert!(report.converged && method == want && report.steps <= most, "{name} with {nrhs}: {method:?} {report:?}");
+            for (b, x) in b.chunks(n).zip(x.chunks(n)) { assert!(check(a, b, x) <= 1.01e-10, "{name}") }
+        }
+    }
+}
+
+/// Coarse matrices of graphs without any geometry fill in. The solver must notice and do without them.
+#[test]
+fn graphs_that_fill_in_are_still_solved() {
+    let n = 20_000;
+    let mut random = Rng(5);
+    let mut pick = |n: usize| ((random.sym() * 0.5 + 0.5) * n as f64) as usize % n;
+    let mut e = vec![(0, 0, 1.0)];
+    let mut join = |i: usize, j: usize, w: f64| if i != j { e.extend([(i, j, -w), (j, i, -w), (i, i, w), (j, j, w)]) };
+    for i in 1..n { join(i - 1, i, 1.0); if pick(20) == 0 { join(i, pick(n), 1.0) } } // a long ring with shortcuts
+    for i in 0..n { join(n - 1, i, 1e-3) } // and one unknown coupled to all others
+    let (a, b) = (Csr::from_entries(n, n, &e).unwrap(), numbers(n, 6));
+    let (x, report, method) = a.solve(1, &b, &SET);
+    assert!(report.converged && method == Method::ConjugateGradients && check(&a, &b, &x) <= 1.01e-10, "{method:?} {report:?}");
+    // A random graph is easy but for one component, which f32 cannot resolve.
+    let mut e = vec![(0, 0, 0.01)];
+    let mut random = Rng(5);
+    for i in 0..n { for _ in 0..5 {
+        let j = ((random.sym() * 0.5 + 0.5) * n as f64) as usize % n;
+        if i != j { e.extend([(i, j, -1.0), (j, i, -1.0), (i, i, 1.0), (j, j, 1.0)]) }
+    } }
+    let a = Csr::from_entries(n, n, &e).unwrap();
+    let (x, report, _) = a.solve(1, &b, &SET);
+    assert!(report.converged && report.steps < 130 && check(&a, &b, &x) <= 1.01e-10, "{report:?}");
+}

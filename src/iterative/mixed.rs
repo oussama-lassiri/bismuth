@@ -1,51 +1,68 @@
-//! First steps in f32, solution and residual in f64: about half the memory traffic for the same checked accuracy.
-use super::{bicgstab, cg, drive, each, Line, More, Precond, Report, Rows, Settings, System, CHUNK};
-use std::cell::RefCell;
+//! Steps in f32 or f64 on a system whose solution and residual are kept in f64. In f32 they move half the data for the
+//! same checked accuracy, and a phase that makes too little progress can hand over to another method.
+use super::{bicgstab, cg, each, Line, More, Precond, Refresh, Rows, System, CHUNK};
+use core::array::from_fn;
+use std::cell::{Cell, RefCell};
 
-/// [`super::cg`] with `low`, the operator in f32, for the first steps. `d` is the inverse diagonal.
-pub(crate) fn mixed_cg(n: usize, nrhs: usize, a: &Rows<f64>, low: &Rows<f32>, d: &[f64], b: &[f64], set: &Settings) -> (Vec<f64>, Report) {
-    drive(n, nrhs, 1, a, b, set, &|sys, b, r, x, goal, budget| {
-        let steps = first(sys, low, b, r, x, goal, budget, &|small, refresh, r, x, more| {
-            cg::run(small, |v| v as f32, Precond::Diagonal(d), Some(refresh), r, x, goal, more)
-        });
-        steps + cg::run(sys, |v| v, Precond::Diagonal(d), None, r, x, goal, &|s, _| s < budget - steps)
-    })
+/// One way to take steps, on the operator `op` in the precision `T`.
+#[derive(Clone, Copy)]
+pub(crate) struct Phase<'a, T> {
+    pub op: &'a Rows<'a, T>,
+    /// See [`super::Settings::whole`].
+    pub whole: bool,
+    /// Conjugate gradients with this preconditioner, or BiCGStab for None.
+    pub cg: Option<Precond<'a, T>>,
+    /// If `op` is `A M`, multiplies `k` vectors by `M` in place.
+    pub back: &'a (dyn Fn(usize, &mut [T]) + 'a),
+    /// From step `.0` on, every vector must be on course to finish within `.1` steps, or the phase ends.
+    pub limit: (usize, usize),
 }
 
-/// [`super::bicgstab`] with `low`, the operator in f32, for the first steps.
-pub(crate) fn mixed_bicgstab(n: usize, nrhs: usize, a: &Rows<f64>, low: &Rows<f32>, b: &[f64], set: &Settings) -> (Vec<f64>, Report) {
-    drive(n, nrhs, 1, a, b, set, &|sys, b, r, x, goal, budget| {
-        let steps = first(sys, low, b, r, x, goal, budget, &|small, refresh, r, x, more| {
-            bicgstab::run::<f32, false>(small, |v| v as f32, Some(refresh), r, x, goal, more)
-        });
-        steps + bicgstab::run::<f64, false>(sys, |v| v, None, r, x, goal, &|s, _| s < budget - steps)
-    })
-}
-
-type Steps<'a> = dyn Fn(&System<f32>, &dyn Fn(&mut [f32], &mut [f32]), &mut [f32], &mut [f32], &More) -> usize + 'a;
-/// Takes f32 steps for as long as they pay and leaves the solution and its true residual in `x` and `r`.
-#[allow(clippy::too_many_arguments)]
-fn first(sys: &System<f64>, low: &Rows<f32>, b: &[f64], r: &mut [f64], x: &mut [f64], goal: Line, budget: usize, run: &Steps) -> usize {
-    let small = System { n: sys.n, k: sys.k, parts: 1, a: low, whole: false };
-    let (mut r32, mut dx, sums) = (small.zeros(), small.zeros(), sys.sums());
-    convert(r, &mut r32, |v, _| *v as f32);
-    let start = sys.residual(x, b, r, &sums);
-    // Systems that need over about 1000 steps are so ill-conditioned that f32 directions slow the convergence down.
-    // From step 400 on, every vector must be on course to finish within 1000, or f64 takes over.
-    let more = |steps: usize, now: &Line| steps < budget && (steps < 400 || (0..8).all(|j| {
-        now[j] <= goal[j] || (start[j] / now[j]).ln() * 1000.0 >= (start[j] / goal[j]).ln() * steps as f64
-    }));
-    let state = RefCell::new((x, r));
-    let refresh = |dx: &mut [f32], r32: &mut [f32]| {
-        let (x, r) = &mut *state.borrow_mut();
-        convert(dx, x, |d, x| x + f64::from(*d));
-        dx.fill(0.0);
-        sys.residual(x, b, r, &sums);
-        convert(r, r32, |v, _| *v as f32);
-    };
-    let steps = run(&small, &refresh, &mut r32, &mut dx, &more);
-    refresh(&mut dx, &mut r32);
-    steps
+impl<T: Copy + Default + Into<f64> + Send + Sync> Phase<'_, T> {
+    /// Improves `x` until `|r|^2 <= goal`, for at most `budget` steps. Leaves the true residual in `r` and returns the
+    /// steps taken and `|r|^2`. Sets `rough` and ends when rounding undoes more than half of the progress. Vectors whose
+    /// residual has become ten times larger go back to where they started.
+    #[allow(clippy::too_many_arguments)]
+    pub fn run(&self, sys: &System<f64>, cast: impl Fn(f64) -> T + Copy + Sync, b: &[f64], r: &mut [f64], x: &mut [f64],
+               goal: Line, budget: usize, rough: &Cell<bool>) -> (usize, Line) {
+        let own = System { n: sys.n, k: sys.k, parts: sys.parts, a: self.op, whole: self.whole };
+        let (mut small, mut dx, sums) = (own.zeros(), own.zeros(), sys.sums());
+        let (first, start) = (x.to_vec(), sys.residual(x, b, r, &sums));
+        convert(r, &mut small, |v, _| cast(*v));
+        let lost = Cell::new(false);
+        let more = |steps: usize, now: &Line| steps < budget && !lost.get() && (steps < self.limit.0 || (0..8).all(|j| {
+            now[j] <= goal[j] || (start[j] / now[j]).ln() * self.limit.1 as f64 >= (start[j] / goal[j]).ln() * steps as f64
+        }));
+        let state = RefCell::new((x, r, start));
+        let refresh = |dx: &mut [T], small: &mut [T], claim: &Line| {
+            let (x, r, now) = &mut *state.borrow_mut();
+            (self.back)(sys.k, &mut dx[..sys.n * sys.width()]);
+            convert(dx, x, |d, x| x + (*d).into());
+            dx.fill(T::default());
+            let before = core::mem::replace(now, sys.residual(x, b, r, &sums));
+            if (0..8).any(|j| now[j] > goal[j] && claim[j] < 0.1 * before[j] && now[j] * now[j] > before[j] * claim[j]) {
+                lost.set(true);
+                rough.set(true);
+            }
+            convert(r, small, |v, _| cast(*v));
+        };
+        // Recurrences entirely in f64 stay accurate without refreshing; `whole` operators contain an f32 part.
+        let often: Refresh<T> = if size_of::<T>() < 8 || self.whole { Some(&refresh) } else { None };
+        let more: &More = &more;
+        let steps = match self.cg {
+            Some(m) => cg::run(&own, cast, m, often, &mut small, &mut dx, goal, more),
+            None => bicgstab::run::<T, false>(&own, cast, often, &mut small, &mut dx, goal, more),
+        };
+        refresh(&mut dx, &mut small, &[f64::INFINITY; 8]);
+        let (x, r, mut now) = state.into_inner();
+        let worse: [bool; 8] = from_fn(|j| start[j].is_finite() && !(now[j] <= goal[j].max(100.0 * start[j])));
+        if worse.contains(&true) {
+            rough.set(true);
+            each(x.chunks_mut(CHUNK).zip(first.chunks(CHUNK)), |(x, first)| for (e, x) in x.iter_mut().enumerate() { if worse[e % 8] { *x = first[e] } });
+            now = sys.residual(x, b, r, &sums);
+        }
+        (steps, now)
+    }
 }
 
 fn convert<S: Sync, T: Copy + Send>(from: &[S], to: &mut [T], f: impl Fn(&S, T) -> T + Sync) {

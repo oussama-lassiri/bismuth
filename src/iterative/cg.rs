@@ -17,6 +17,8 @@ pub enum Precond<'a, T> {
     Diagonal(&'a [f64]),
     /// Any other, called like the operator: an incomplete factorization, a multigrid cycle and so on.
     Rows(&'a Rows<'a, T>),
+    /// The same, but called once per step for all rows, on the calling thread. It may use all threads itself.
+    Whole(&'a Rows<'a, T>),
 }
 
 /// Solves `A X = B` for `nrhs` columns of length `n`, stored one after the other in `b`.
@@ -38,13 +40,14 @@ pub fn zcg(n: usize, nrhs: usize, a: &Rows<Z>, m: Precond<Z>, b: &[Z], set: &Set
         Precond::None => Precond::None,
         Precond::Diagonal(d) => Precond::Diagonal(d),
         Precond::Rows(f) => { inverse = real(f); Precond::Rows(&inverse) }
+        Precond::Whole(f) => { inverse = real(f); Precond::Whole(&inverse) }
     };
     let (x, report) = drive(n, nrhs, 2, &real(a), b.as_flattened(), set, &|sys, _, r, x, goal, steps| run(sys, |v| v, m, None, r, x, goal, &|s, _| s < steps));
     (x.as_chunks().0.to_vec(), report)
 }
 
 /// The method itself, on `T` = f64 or f32. With `refresh`, the residual is replaced by the true one whenever it has
-/// dropped a thousandfold; keeping the search direction across that preserves the speed of convergence.
+/// dropped a thousandfold (tenfold with [`Precond::Whole`]); keeping the search direction across that preserves the speed of convergence.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run<T: Copy + Default + Into<f64> + Send + Sync>(
     sys: &System<T>, cast: impl Fn(f64) -> T + Copy + Sync, m: Precond<T>, refresh: Refresh<T>,
@@ -60,10 +63,12 @@ pub(super) fn run<T: Copy + Default + Into<f64> + Send + Sync>(
     let width = if d.is_empty() { 0 } else { w };
     let from = |c: usize| d.get(c * CHUNK / w..).unwrap_or(&[]);
     let (mut p, mut q, mut z) = (sys.zeros(), sys.zeros(), Vec::new());
-    if let Precond::Rows(_) = m { z = sys.zeros() }
+    if let Precond::Rows(_) | Precond::Whole(_) = m { z = sys.zeros() }
     let (norms, products) = (sys.sums(), sys.sums());
     let (mut alpha, mut old, mut top, mut dead, mut was) = ([0.0; 8], [0.0; 8], [0.0; 8], [false; 8], [false; 8]);
     let (mut steps, mut fresh) = (0, true);
+    // Strong preconditioners take large steps, whose rounding errors show up sooner.
+    let drop = if let Precond::Whole(_) = m { 1e-2 } else { 1e-6 };
     loop {
         // r -= alpha q, then |r|^2 and <r, M r>
         each(r.chunks_mut(CHUNK).zip(q.chunks(CHUNK)).enumerate(), |(c, (r, q))| {
@@ -71,12 +76,15 @@ pub(super) fn run<T: Copy + Default + Into<f64> + Send + Sync>(
             *norms[c].lock().unwrap() = rr;
             *products[c].lock().unwrap() = rz;
         });
-        if let Precond::Rows(m) = m { sys.apply(m, r, &mut z, |c, z| *products[c].lock().unwrap() = dot(z, &r[c * CHUNK..])) }
+        if let Precond::Rows(f) | Precond::Whole(f) = m {
+            let whole = sys.whole || matches!(m, Precond::Whole(_));
+            sys.apply(f, whole, r, &mut z, |c, z| *products[c].lock().unwrap() = dot(z, &r[c * CHUNK..]))
+        }
         let (rr, rz) = (sys.total(&norms), sys.total(&products));
         let live: [bool; 8] = from_fn(|j| rr[j] > goal[j] && rz[j] > 0.0 && !dead[j]);
         let go = live.contains(&true) && more(steps, &rr);
         if fresh { top = rr }
-        let due = !fresh && refresh.is_some() && (!go || (0..8).any(|j| live[j] && rr[j] < 1e-6 * top[j]));
+        let due = !fresh && refresh.is_some() && (!go || (0..8).any(|j| live[j] && rr[j] < drop * top[j]));
         let beta: Line = from_fn(|j| if live[j] && was[j] { rz[j] / old[j] } else { 0.0 });
         // x += alpha p, then p = M r + beta p. A refresh changes r first, so p waits.
         let source: &[T] = if z.is_empty() { r } else { &z };
@@ -85,9 +93,9 @@ pub(super) fn run<T: Copy + Default + Into<f64> + Send + Sync>(
         });
         alpha = [0.0; 8];
         fresh = due;
-        if let (true, Some(refresh)) = (due, refresh) { refresh(x, r); continue }
+        if let (true, Some(refresh)) = (due, refresh) { refresh(x, r, &rr); continue }
         if !go { return steps }
-        sys.apply(sys.a, &p, &mut q, |c, q| *products[c].lock().unwrap() = dot(q, &p[c * CHUNK..]));
+        sys.apply(sys.a, sys.whole, &p, &mut q, |c, q| *products[c].lock().unwrap() = dot(q, &p[c * CHUNK..]));
         let pq = sys.total(&products);
         for j in 0..8 { dead[j] |= live[j] && !(pq[j] > 0.0 && pq[j].is_finite()) }
         alpha = from_fn(|j| if live[j] && !dead[j] { rz[j] / pq[j] } else { 0.0 });

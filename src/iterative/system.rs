@@ -5,12 +5,12 @@ use core::array::from_fn;
 use std::sync::Mutex;
 
 /// One number per position of a cache line. Position `j` belongs to vector `j % width / parts`.
-pub(super) type Line = [f64; 8];
+pub(crate) type Line = [f64; 8];
 pub(crate) const CHUNK: usize = 4096; // numbers per vector and task: 32 KiB in f64
 
 /// `k` interleaved vectors of `n` numbers with `parts` f64 each (2 for complex). Vectors are padded to whole lines.
 /// `T` is f64, or f32 for steps whose result is checked and corrected in f64; sums are always f64.
-pub(super) struct System<'a, T> { pub n: usize, pub k: usize, pub parts: usize, pub a: &'a Rows<'a, T>, pub whole: bool }
+pub(crate) struct System<'a, T> { pub n: usize, pub k: usize, pub parts: usize, pub a: &'a Rows<'a, T>, pub whole: bool }
 
 /// Runs `f` on every item. Threads claim items one by one, which suits cores of different speed.
 pub(crate) fn each<I: ExactSizeIterator + Send>(items: I, f: impl Fn(I::Item) + Sync) {
@@ -27,12 +27,12 @@ impl<T: Copy + Default + Send + Sync> System<'_, T> {
     pub fn sums(&self) -> Vec<Mutex<Line>> { self.zeros().chunks(CHUNK).map(|_| Mutex::new([0.0; 8])).collect() }
 
     /// `y = op(x)`, then `then(task, y)` on every piece of `y` while it is still in cache.
-    pub fn apply(&self, op: &Rows<T>, x: &[T], y: &mut [T], then: impl Fn(usize, &mut [T]) + Sync) {
+    pub fn apply(&self, op: &Rows<T>, whole: bool, x: &[T], y: &mut [T], then: impl Fn(usize, &mut [T]) + Sync) {
         let (w, len) = (self.width(), self.n * self.width());
-        if self.whole { op(0..self.n, self.k, &x[..len], &mut y[..len]) }
+        if whole { op(0..self.n, self.k, &x[..len], &mut y[..len]) }
         each(y.chunks_mut(CHUNK).enumerate(), |(c, y)| {
             let (lo, hi) = (c * CHUNK / w, ((c + 1) * CHUNK / w).min(self.n));
-            if !self.whole { op(lo..hi, self.k, &x[..len], &mut y[..(hi - lo) * w]) }
+            if !whole { op(lo..hi, self.k, &x[..len], &mut y[..(hi - lo) * w]) }
             then(c, y)
         });
     }
@@ -58,7 +58,7 @@ impl System<'_, f64> {
 
     /// `r = b - A x`; returns `|r|^2`.
     pub fn residual(&self, x: &[f64], b: &[f64], r: &mut [f64], sums: &[Mutex<Line>]) -> Line {
-        self.apply(self.a, x, r, |c, r| *sums[c].lock().unwrap() = subtract(&b[c * CHUNK..], r));
+        self.apply(self.a, self.whole, x, r, |c, r| *sums[c].lock().unwrap() = subtract(&b[c * CHUNK..], r));
         self.total(sums)
     }
 }

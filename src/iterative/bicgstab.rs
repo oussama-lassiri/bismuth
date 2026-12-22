@@ -41,11 +41,11 @@ pub(super) fn run<T: Copy + Default + Into<f64> + Send + Sync, const C: bool>(
     let mut top = rr;
     let (mut on, mut steps): ([bool; 8], usize) = (from_fn(|j| rr[j] > goal[j]), 0);
     while on.contains(&true) && more(steps, &rr) {
-        sys.apply(sys.a, &p, &mut v, |c, v| put(c, measure::<T, C>(&shadow[c * CHUNK..], v, v)));
+        sys.apply(sys.a, sys.whole, &p, &mut v, |c, v| put(c, measure::<T, C>(&shadow[c * CHUNK..], v, v)));
         let alpha = only(over(rho, get().0), &mut on);
         let al = ready(alpha);
         each(r.chunks_mut(CHUNK).zip(v.chunks(CHUNK)), |(r, v)| half::<T, _, C>(cast, &al, v, r));
-        sys.apply(sys.a, r, &mut t, |c, t| put(c, measure::<T, C>(t, &r[c * CHUNK..], t)));
+        sys.apply(sys.a, sys.whole, r, &mut t, |c, t| put(c, measure::<T, C>(t, &r[c * CHUNK..], t)));
         let (ts, tt) = get();
         // t = 0 means r = 0: the first half step already solved the system.
         let omega: Factor = (from_fn(|j| if on[j] && tt[j] > 0.0 { ts.0[j] / tt[j] } else { 0.0 }),
@@ -58,7 +58,7 @@ pub(super) fn run<T: Copy + Default + Into<f64> + Send + Sync, const C: bool>(
         let mut next;
         (next, rr) = get();
         if let Some(refresh) = refresh.filter(|_| (0..8).any(|j| on[j] && rr[j] < goal[j].max(1e-2 * top[j]))) {
-            refresh(x, r);
+            refresh(x, r, &rr);
             (next, rr) = start(r);
             top = rr;
         }

@@ -1,6 +1,6 @@
 //! The same matrix rearranged for fast products with one vector. The results are bit-identical.
 //!
-//! Within each task of 4096 rows, rows of equal length are collected and stored eight at a time. Entry `j` of eight such
+//! Within each task of up to 4096 rows, rows of equal length are collected and stored eight at a time. Entry `j` of eight such
 //! rows forms a block, stored as compactly as it allows: consecutive columns need only the first one, columns close to
 //! each other 16 bits each, and eight equal values are kept once. Each row still adds its entries in the usual order.
 use super::Csr;
@@ -19,16 +19,20 @@ struct Task<T> {
     order: Vec<u16>, slices: Vec<(u32, bool)>, kind: Vec<u8>, base: Vec<u32>,
     near: Vec<[u16; 8]>, far: Vec<[u32; 8]>, all: Vec<[T; 8]>, one: Vec<T>,
 }
-pub(super) struct Slices<T> { cols: usize, tasks: Vec<Task<T>> }
+/// `step` is the number of rows in a task.
+pub(super) struct Slices<T> { cols: usize, pub step: usize, tasks: Vec<Task<T>> }
 
 impl<T: Copy + Default + PartialEq + Into<f64> + Send + Sync + 'static> Slices<T> {
     /// Arranges `a` with the values `val`, which may be rounded ones.
     pub fn new<S: Sync>(a: &Csr<S>, val: &[T]) -> Self {
         assert_eq!(val.len(), a.col.len());
+        // Tasks of 4096 to 16384 entries, about 32 of them if there are few, in steps that divide the solvers' tasks.
+        let rows = |entries: usize| (entries * a.rows / a.col.len().max(1)).max(1);
+        let step = (a.rows / 32).clamp(rows(CHUNK), rows(4 * CHUNK)).next_power_of_two().clamp(64, CHUNK);
         let mut tasks: Vec<Task<T>> = Vec::new();
-        tasks.resize_with(a.rows.div_ceil(CHUNK), Task::default);
+        tasks.resize_with(a.rows.div_ceil(step), Task::default);
         each(tasks.iter_mut().enumerate(), |(t, task)| {
-            let start = &a.start[t * CHUNK..=((t + 1) * CHUNK).min(a.rows)];
+            let start = &a.start[t * step..=((t + 1) * step).min(a.rows)];
             let len = |r: u16| start[r as usize + 1] - start[r as usize];
             task.order = (0..start.len() - 1).map(|r| r as u16).collect();
             task.order.sort_by_key(|&r| len(r)); // stable, so neighbours stay together
@@ -48,15 +52,16 @@ impl<T: Copy + Default + PartialEq + Into<f64> + Send + Sync + 'static> Slices<T
                 }
             }
         });
-        Self { cols: a.cols, tasks }
+        Self { cols: a.cols, step, tasks }
     }
 
     /// The given rows of the product, or false if they do not start and end at tasks. `a` and `val` are those of `new`.
     pub fn mul<S>(&self, a: &Csr<S>, val: &[T], cast: impl Fn(f64) -> T + Copy, rows: Range<usize>, x: &[T], y: &mut [T]) -> bool {
-        if rows.start % CHUNK != 0 || (rows.end % CHUNK != 0 && rows.end != a.rows) { return false }
+        let step = self.step;
+        if rows.start % step != 0 || (rows.end % step != 0 && rows.end != a.rows) { return false }
         assert!(x.len() >= self.cols && y.len() == rows.len(), "bismuth::sparse: x or y has the wrong length");
-        for ((t, task), y) in self.tasks.iter().enumerate().skip(rows.start / CHUNK).zip(y.chunks_mut(CHUNK)) {
-            let start = &a.start[t * CHUNK..];
+        for ((t, task), y) in self.tasks.iter().enumerate().skip(rows.start / step).zip(y.chunks_mut(step)) {
+            let start = &a.start[t * step..];
             #[cfg(target_arch = "x86_64")]
             if crate::avx2_fma() {
                 // SAFETY: AVX2 was detected. All columns in `task` are below `self.cols`, and `x` is at least that long.

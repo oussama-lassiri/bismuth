@@ -29,9 +29,8 @@ mod factor;
 mod loops;
 mod mixed;
 mod system;
-use self::system::{Line, System};
-pub(crate) use self::mixed::{mixed_bicgstab, mixed_cg};
-pub(crate) use self::system::{each, CHUNK};
+pub(crate) use self::mixed::Phase;
+pub(crate) use self::system::{each, Line, System, CHUNK};
 pub use self::bicgstab::{bicgstab, zbicgstab};
 pub use self::cg::{cg, zcg, Precond};
 
@@ -82,14 +81,15 @@ fn measure(n: usize, nrhs: usize, parts: usize, a: &Rows<f64>, whole: bool, b: &
 }
 
 /// `inner(system, b, r, x, goal, steps)` improves `x` until `|r|^2 <= goal`, updating `r` by recurrence.
-type Inner<'a> = dyn Fn(&System<f64>, &[f64], &mut [f64], &mut [f64], Line, usize) -> usize + 'a;
+pub(crate) type Inner<'a> = dyn Fn(&System<f64>, &[f64], &mut [f64], &mut [f64], Line, usize) -> usize + 'a;
 /// Whether to take another step after so many steps, given the current `|r|^2`.
 type More<'a> = dyn Fn(usize, &Line) -> bool + 'a;
-/// Folds the correction in the first vector into the solution and replaces the second by the true residual.
-type Refresh<'a, T> = Option<&'a dyn Fn(&mut [T], &mut [T])>;
+/// Folds the correction in the first vector into the solution and replaces the second, whose `|r|^2` is said to be the
+/// given one, by the true residual.
+type Refresh<'a, T> = Option<&'a dyn Fn(&mut [T], &mut [T], &Line)>;
 
 /// Outer loop shared by all methods. The residual is then recomputed; if rounding made the two disagree, the method starts again.
-fn drive(n: usize, nrhs: usize, parts: usize, a: &Rows<f64>, b: &[f64], set: &Settings,
+pub(crate) fn drive(n: usize, nrhs: usize, parts: usize, a: &Rows<f64>, b: &[f64], set: &Settings,
          inner: &Inner) -> (Vec<f64>, Report) {
     assert_eq!(Some(b.len()), (n * parts).checked_mul(nrhs), "bismuth::iterative: b must hold n * nrhs numbers");
     let (mut out, mut most) = (vec![0.0; b.len()], 0);

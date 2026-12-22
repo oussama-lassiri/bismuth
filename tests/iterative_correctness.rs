@@ -106,8 +106,9 @@ fn bits_do_not_depend_on_the_thread_count() {
         return;
     };
     let mut hash = 0u64;
-    for wind in [0.0, 0.3] {
-        let (x, report, _) = grid(90, wind).solve(6, &numbers(90 * 90 * 6, 2), &SET);
+    // The larger ones go through multigrid, for symmetric and other matrices.
+    for (m, wind, k) in [(90, 0.0, 6), (90, 0.3, 6), (260, 0.0, 1), (260, 0.0, 3), (260, 0.01, 1)] {
+        let (x, report, _) = grid(m, wind).solve(k, &numbers(m * m * k, 2), &SET);
         assert!(report.converged);
         for v in x { hash = (hash ^ v.to_bits()).wrapping_mul(0x100_0000_01B3).rotate_left(17) }
     }

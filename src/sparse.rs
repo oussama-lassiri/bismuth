@@ -1,6 +1,9 @@
 //! Sparse matrices in compressed row storage, for real (`f64`) and complex (`[re, im]`) numbers.
-use crate::iterative::{each, CHUNK};
+use crate::iterative::each;
 use core::ops::Range;
+use std::sync::Arc;
+mod coarsen;
+mod multigrid;
 mod product;
 mod slices;
 mod solve;
@@ -8,7 +11,7 @@ pub use self::solve::Method;
 
 /// A checked sparse matrix: within every row the columns ascend and occur once.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Csr<T> { rows: usize, cols: usize, start: Vec<usize>, col: Vec<u32>, val: Vec<T> }
+pub struct Csr<T> { rows: usize, cols: usize, start: Arc<Vec<usize>>, col: Arc<Vec<u32>>, val: Vec<T> }
 
 impl<T: Copy> Csr<T> {
     /// Takes the three usual arrays: row `i` owns the entries `start[i]..start[i + 1]` of `col` and `val`.
@@ -22,7 +25,7 @@ impl<T: Copy> Csr<T> {
             row.windows(2).all(|c| c[0] < c[1]) && row.last().is_none_or(|&c| (c as usize) < cols)
         };
         if !start.windows(2).all(ordered) { return Err("columns must ascend within a row and be in range") }
-        Ok(Self { rows, cols, start, col, val })
+        Ok(Self { rows, cols, start: start.into(), col: col.into(), val })
     }
     /// Rows and columns.
     pub fn shape(&self) -> (usize, usize) { (self.rows, self.cols) }
@@ -95,7 +98,8 @@ impl Prepared<'_> {
     pub fn mul(&self, k: usize, x: &[f64], y: &mut [f64]) {
         if k != 1 { return self.matrix.mul(k, x, y) }
         assert_eq!(y.len(), self.matrix.rows, "bismuth::sparse: y must hold rows * k numbers");
-        each(y.chunks_mut(CHUNK).enumerate(), |(c, y)| self.mul_rows(c * CHUNK..c * CHUNK + y.len(), 1, x, y));
+        let step = self.slices.step;
+        each(y.chunks_mut(step).enumerate(), |(c, y)| self.mul_rows(c * step..c * step + y.len(), 1, x, y));
     }
     /// Same as [`Csr::mul_rows`].
     pub fn mul_rows(&self, rows: Range<usize>, k: usize, x: &[f64], y: &mut [f64]) {
