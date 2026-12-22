@@ -21,7 +21,7 @@ The complete programs, from the input files to the written results:
 | human | 12.31 | 9.22 | 0.37 (25 times faster than without sleeps) | 1.86 (5 times) |
 | vervet | 12.59 | 9.63 | 0.43 (22 times) | 2.15 (4 times) |
 
-PLImigPipeline sleeps for a second whenever it opens a file to write. The second column leaves these sleeps out.
+PLImigPipeline sleeps for a second whenever it opens a file to write. The second column leaves these sleeps out. `bismuth_pli.py` wrote plain files here, as PLImigPipeline does. It now compresses them and adds smaller levels for viewers, which takes longer and was not timed.
 
 ## Are the results the same?
 

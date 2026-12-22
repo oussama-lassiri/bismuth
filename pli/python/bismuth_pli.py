@@ -9,9 +9,13 @@ It is looked for in $BISMUTH_LIB, next to this file and in target/release of the
 As a program it takes the place of PLImig's PLImigPipeline, with the same options, file names, datasets and attributes:
 
     python bismuth_pli.py --itra NTransmittance.h5 --iret Retardation.h5 -o folder [--detailed]
+
+It reads and writes HDF5 files as the group lays them out now (see read and write).
 """
 import ctypes
+import json
 import os
+import re
 from pathlib import Path
 
 if __name__ == "__main__":  # Huge pages would first have to be put together, which can take longer than the analysis.
@@ -227,13 +231,94 @@ def transform(images, matrix, mode="linear"):
     return out
 
 
+def _hdf5():
+    """h5py, and hdf5plugin or None. Importing hdf5plugin lets h5py read and write files compressed with Blosc."""
+    import h5py
+    try:
+        import hdf5plugin
+    except ImportError:
+        hdf5plugin = None
+    return h5py, hdf5plugin
+
+
+def _plain(value):
+    """An HDF5 attribute, with bytes as text and an array of one element as that element."""
+    array = np.asarray(value)
+    array = np.char.decode(array, "utf-8", "replace") if array.dtype.kind == "S" else array
+    return array.item() if array.size == 1 else array
+
+
+def _decode(item):
+    """The value of an entry {"value": ..., "dtype": ...} of a JSON file, or the entry itself if it has another form."""
+    if not isinstance(item, dict) or "value" not in item:
+        return item
+    value, kind = item["value"], str(item.get("dtype", ""))
+    if isinstance(value, list):
+        return np.array(value, kind or None)
+    if value is None or not kind:
+        return value
+    if "bool" in kind:
+        return str(value).lower() in ("true", "1")
+    return next((convert(value) for word, convert in (("str", str), ("int", int), ("float", float)) if word in kind), value)
+
+
+def _encode(value):
+    """The value in plain Python types, and the name of its type for a JSON file."""
+    value = np.asarray(json.dumps(value, default=str) if isinstance(value, dict) else value)
+    value = value if value.dtype.kind in "biuf" else value.astype(str)
+    return value.tolist(), {"b": "bool", "i": "int", "u": "int", "f": "float"}.get(value.dtype.kind, "str")
+
+
+def _read_hdf5(path, dataset):
+    h5py, hdf5plugin = _hdf5()
+    with h5py.File(path, "r") as file:
+        name = dataset.strip("/")
+        if name == "Image" and name not in file:
+            name = "pyramid/00"
+        try:
+            image = file[name][()]
+        except OSError as error:
+            if hdf5plugin is None:
+                raise OSError(f"{path} cannot be read. If it is compressed with Blosc, install hdf5plugin.") from error
+            raise
+        attributes = {key: _plain(value) for key, value in file[name].attrs.items()}
+        if name != "Image" and not name.startswith("pyramid/"):
+            return image, attributes
+        full = file["Image" if "Image" in file else "pyramid/00"]
+        attributes = {**{key: _plain(value) for key, value in full.attrs.items()}, **attributes}
+        step = round(full.shape[0] / image.shape[0])
+    beside = Path(path).with_suffix(".json")
+    if beside.exists():
+        described = json.loads(beside.read_text(encoding="utf-8"))
+        if not isinstance(described, dict):
+            raise ValueError(f"{beside} does not describe an image")
+        attributes.update((key, _decode(item)) for key, item in described.items())
+    # Without a JSON file only a Transmittance is still to be divided: NTransmittance, Mask and others may have copied the value.
+    factor = attributes.get("normalization_value") or 1
+    if factor > 0 and factor != 1 and (beside.exists() or str(attributes.get("image_modality")).lower() == "transmittance"):
+        image = image.astype(np.float32, copy=False)
+        image /= np.float32(factor)
+    for key in ("normalization_value", "minintensity", "maxintensity", "minimum", "maximum"):
+        attributes.pop(key, None)
+    if "pixel_width" not in attributes and np.size(attributes.get("spacing")) == 2:
+        attributes["pixel_height"], attributes["pixel_width"] = attributes["spacing"]
+    if step > 1:  # a smaller level
+        for key in ("spacing", "scale", "image_height", "image_width"):
+            attributes.pop(key, None)
+        attributes.update({key: attributes[key] * step for key in ("pixel_height", "pixel_width") if key in attributes})
+    angles_last = image.ndim > 2 and image.shape[2] == attributes.get("samples_per_pixel") != 1
+    return np.moveaxis(image, 2, 0) if angles_last else image, attributes
+
+
 def read(path, dataset="/Image"):
-    """An image from an HDF5, NIfTI, TIFF or NumPy file, and its HDF5 attributes. HDF5 needs h5py, TIFF tifffile."""
+    """An image from an HDF5, NIfTI, TIFF or NumPy file, and its attributes. HDF5 needs h5py, TIFF tifffile.
+
+    HDF5 files can be those that the Fibre Architecture group in Jülich writes now, with the attributes in a JSON file beside them
+    and compressed, which needs hdf5plugin, or older ones. The image is divided by its normalization_value. Several filter
+    angles come first: [filter angle, rows, columns]. pixel_height and pixel_width are in micrometres."""
     name = str(path).lower()
     if name.endswith((".h5", ".hdf5")):
-        import h5py
-        with h5py.File(path, "r") as file:
-            return file[dataset][()], dict(file[dataset].attrs)
+        return _read_hdf5(path, dataset)
     if name.endswith((".tif", ".tiff")):
         import tifffile
         return tifffile.imread(path), {}
@@ -254,11 +339,56 @@ def read(path, dataset="/Image"):
     return (image if slope in (0, 1) and start == 0 else image * slope + start), {}
 
 
+def write(path, image, attributes=None, **more):
+    """Writes an image [rows, columns] or [rows, columns, colours] as the viewers and servers of the Fibre Architecture group in
+    Jülich read it: an HDF5 file with smaller levels for display, and a JSON file beside it with the attributes. Needs h5py,
+    and compresses the image if hdf5plugin is installed.
+
+    attributes: such as those from read. image_modality is the kind of image, in the group's words: transmittance, retardation,
+    direction, inclination (both in degrees), mask. pixel_height and pixel_width are in micrometres.
+    more: further datasets for the same file."""
+    path, image, attributes = Path(path), np.asarray(image), dict(attributes or {})
+    if path.suffix not in (".h5", ".hdf5") or image.ndim not in (2, 3) or image.size == 0 or (image.ndim == 3 and image.shape[2] not in (3, 4)):
+        raise ValueError("write needs a name ending in .h5 and an image [rows, columns] or [rows, columns, 3 or 4]")
+    h5py, hdf5plugin = _hdf5()
+    packed = hdf5plugin.Blosc(cname="lz4", clevel=5, shuffle=hdf5plugin.Blosc.BITSHUFFLE) if hdf5plugin else {}
+    # In the group's published files the smaller levels of the transmittance are means, all others show every second pixel.
+    kind = str(attributes.get("image_modality", "")).lower()
+    kind = "transmittance" if kind.endswith("transmittance") else kind
+    levels = [image]
+    while min(levels[-1].shape[:2]) >= 128:  # The viewers leave out levels below 64 pixels.
+        last = levels[-1]
+        if kind == "transmittance" and image.dtype.kind == "f":
+            low, right = (np.minimum(np.arange(1, n + 1, 2), n - 1) for n in last.shape[:2])
+            below = last[low]
+            levels.append((last[::2, ::2] + last[::2, right] + below[:, ::2] + below[:, right]) / 4)
+        else:
+            levels.append(last[::2, ::2])
+    limits = {"minintensity": np.nanmin(image), "maxintensity": np.nanmax(image)}
+    attributes.update(limits, image_height=image.shape[0], image_width=image.shape[1], samples_per_pixel=1, color_channels=image.shape[2] if image.ndim == 3 else 1)
+    simple = {key: _encode(value) for key, value in attributes.items()}
+    with h5py.File(path, "w") as file:
+        for key, data in {"Image": image, **more}.items():
+            data = np.asarray(data)
+            file.create_dataset(key, data=data, chunks=tuple(min(n, 2048) for n in data.shape[:2]) + data.shape[2:], **packed)
+        file["pyramid/00"] = h5py.SoftLink("/Image")
+        for number, level in enumerate(levels[1:], 1):
+            file[f"pyramid/{number:02}"] = level
+        file["pyramid"].attrs.update({"scales": [0.5 ** n for n in range(len(levels))], **limits})
+        # Older tools read the attributes here. HDF5 takes none above 64 KB.
+        file["Image"].attrs.update({key: value for key, (value, _) in simple.items() if len(str(value)) < 10000})
+    simple["image_modality"], described = (kind, "str"), {}
+    for key, (value, name) in simple.items():
+        if name == "float" and not np.isfinite(value).all():  # JSON has no word for them, but the group's readers take "nan" as a number.
+            value = np.asarray(value).astype(str).tolist()
+        described[key] = {"value": value, "dtype": name, **({"unit": "um"} if key in ("pixel_height", "pixel_width") else {})}
+    path.with_suffix(".json").write_text(json.dumps(described, indent=1), encoding="utf-8")
+
+
 def _main():
     import argparse
-    import h5py
     parser = argparse.ArgumentParser(description="Masks, myelin map and inclination of brain sections from 3D-PLI.")
-    parser.add_argument("--itra", nargs="+", required=True, metavar="FILE", help="transmittance files, relative to the light without tissue")
+    parser.add_argument("--itra", nargs="+", required=True, metavar="FILE", help="transmittance files, relative to the light without tissue or with its normalization_value")
     parser.add_argument("--iret", nargs="+", required=True, metavar="FILE", help="retardation files, in the same order")
     parser.add_argument("-o", "--output", required=True, type=Path, help="folder for the results")
     parser.add_argument("-d", "--dataset", default="/Image", help="HDF5 dataset to read")
@@ -279,7 +409,7 @@ def _main():
         name = Path(transmittance).name
         for end in (".gz", ".nii", ".h5", ".hdf5", ".tiff", ".tif", ".npy"):
             name = name.removesuffix(end)
-        name = name.replace("NTransmittance", "Mask").replace("Transmittance", "Mask")
+        name = re.sub("NTransmittance|Transmittance|(?<![a-z])n?transmittance", "Mask", name)
         name = name if "Mask" in name else name + "_Mask"
         level = found["levels"]
         limits = {"i_lower": level["transmittance"], "r_thres": level["retardation"], "i_rmax": level["reference"], "i_upper": level["background"]}
@@ -291,11 +421,8 @@ def _main():
             files["Mask"][0]["NoNerveFibers"] = found["fibreless"] * np.uint8(255)
             files["Saturation"] = ({"Image": found["saturation"]}, fibres)
         for kind, (images, values) in files.items():
-            with h5py.File(args.output / (name.replace("Mask", kind) + ".h5"), "w") as file:
-                for key, image in images.items():
-                    file[key] = image
-                file["pyramid/00"] = h5py.SoftLink("/Image")  # where viewers of PLImig's files look
-                file["Image"].attrs.update({**attributes, **values, "image_modality": kind, "software": "bismuth_pli.py"})
+            write(args.output / (name.replace("Mask", kind) + ".h5"), images.pop("Image"),
+                  {**attributes, **values, "image_modality": kind, "software": "bismuth_pli.py"}, **images)
         print(name, *(f"{key} {value:.6g}" for key, value in {**limits, **fibres}.items()))
 
 

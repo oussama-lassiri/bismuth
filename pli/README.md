@@ -33,6 +33,16 @@ section["mask"], section["probability"], section["inclination"]
 python pli/python/bismuth_pli.py --itra NTransmittance.h5 --iret Retardation.h5 -o results
 ```
 
+It reads and writes the HDF5 files that the group uses today: Blosc compression in chunks of 2048 × 2048 pixels, smaller levels for display, and a JSON file with the attributes beside each image. Values are divided by their `normalization_value`. Older files with the attributes inside still work, and so do NIfTI, TIFF and NumPy images as input. Four of the group's own readers open the results: the napari viewer, the landmark tool, the image server and h5rawpy. No file from the microscopes was at hand; the layout comes from the group's public code. Install `h5py` and `hdf5plugin`. Without `hdf5plugin` the results are not compressed, and compressed files cannot be read, not even by h5py.
+
+In Python, `pli.read` and `pli.write` do the same for any image:
+
+```python
+images, about = pli.read("raw.h5")               # [filter angle, rows, columns] if there are several angles
+transmittance, direction, retardation = pli.modalities(images)
+pli.write("direction.h5", np.degrees(direction), {**about, "image_modality": "direction"})
+```
+
 On two measured brain sections of 17 million pixels, PLImig needs 8.8 and 9.1 seconds with a GeForce RTX 5080. Bismuth needs 0.12 and 0.16 seconds on the processor alone, or 1.1 and 1.4 on one thread. Against ten of fastPLI's analysis functions it is 2 to 2,000 times faster. fastPLI's tilted fit is the group's public code; its own sections run through a program for graphics cards that we could not race. [The comparison](comparisons/README.md) has all numbers and conditions, and says where results differ: PLImig's median filter is not exact, which moves the borders between glass, gray and white matter in some sections.
 
 `section`, `maps` and `filter` are tested on measured sections, the tilted fit on simulated measurements only. Its error bars are within 3% of the real scatter there. Those of `fit_together` (`radius` of 1 or more) are 5 to 8% too small where neighbouring pixels show equal fibres, and up to 35% too small where their fibres differ by about a degree. In simulated views of two measured sections, neighbours halve the error in weak tissue and leave the edges of fibre bundles sharp. The transmittance threshold follows PLImig's rule, which depends on the darkest pixel, so compare only images with the same smallest value.
@@ -41,5 +51,5 @@ On two measured brain sections of 17 million pixels, PLImig needs 8.8 and 9.1 se
 
 ```sh
 cargo test --manifest-path pli/Cargo.toml
-python3 pli/tests/python.py    # after the release build; needs numpy
+python3 pli/tests/python.py    # after the release build; needs numpy; with h5py and hdf5plugin it tests the files too
 ```

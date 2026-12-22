@@ -1,8 +1,9 @@
-"""Tests pli/python/bismuth_pli.py with simulated measurements. Needs numpy and the library:
+"""Tests pli/python/bismuth_pli.py with simulated measurements. Needs numpy and the library, and h5py and hdf5plugin for the files:
 
     cargo build --release --manifest-path pli/Cargo.toml
     python3 pli/tests/python.py
 """
+import json
 import os
 import subprocess
 import sys
@@ -108,8 +109,74 @@ with tempfile.TemporaryDirectory() as folder:
                 assert np.array_equal(image_read, image), (name, key, threads)
                 assert key != "Image" or attributes["animal"] == "none"
         assert pli.read(folder / "7" / "S_Mask.h5")[1]["i_rmax"] == found["levels"]["reference"]
-        with h5py.File(folder / "7" / "S_Mask.h5") as file:
-            assert np.array_equal(file["pyramid/00"], found["mask"])
+
+        # The layout that the group in Jülich writes now: a JSON file beside each image, values still to be divided, 2048 x 2048
+        # chunks and Blosc. The results must be those of the older files, and must follow the same layout.
+        blosc = pli._hdf5()[1]
+        packed = blosc.Blosc(cname="lz4", clevel=5, shuffle=blosc.Blosc.BITSHUFFLE) if blosc else {}
+        for kind, image, factor in (("transmittance", light, 4096), ("retardation", delay, 1)):
+            with h5py.File(folder / f"0007_{kind}.h5", "w") as file:
+                file.create_dataset("Image", data=image * np.float32(factor), chunks=image.shape, **packed)
+                file["pyramid/00"], file["pyramid/01"] = h5py.SoftLink("/Image"), image[::2, ::2] * np.float32(factor)
+            described = {"image_modality": (kind, "str"), "normalization_value": (factor, "float32"), "pixel_width": (1.25, "float"), "pixel_height": (1.5, "float"),
+                         "samples_per_pixel": (1, "int"), "color_channels": (1, "int"), "maxintensity": (4096.0, "float"), "stitched": ("false", "bool"), "origin": ([1, 2], "int64")}
+            (folder / f"0007_{kind}.json").write_text(json.dumps({key: {"value": value, "dtype": name} for key, (value, name) in described.items()}))
+        image_read, attributes = pli.read(folder / "0007_transmittance.h5")
+        assert np.array_equal(image_read, light) and attributes["stitched"] is False and attributes["origin"].tolist() == [1, 2]
+        assert not {"normalization_value", "maxintensity"} & set(attributes), "they describe the stored values"
+        image_read, attributes = pli.read(folder / "0007_transmittance.h5", "/pyramid/01")
+        assert np.array_equal(image_read, light[::2, ::2]) and (attributes["pixel_width"], attributes["pixel_height"]) == (2.5, 3.0)
+        pli.write(folder / "half.h5", image_read, {**attributes, "samples_per_pixel": 9})
+        with h5py.File(folder / "half.h5") as file:
+            assert [file["Image"].attrs[key] for key in ("image_height", "image_width", "samples_per_pixel", "pixel_width")] == [150, 130, 1, 2.5]
+        subprocess.run([sys.executable, pli.__file__, "--itra", folder / "0007_transmittance.h5", "--iret", folder / "0007_retardation.h5", "-o", folder / "new", "--detailed"],
+                       check=True, stdout=subprocess.DEVNULL)
+        for name, kind, image in (("Mask", "mask", found["mask"]), ("Inclination", "inclination", found["inclination"]), ("median5NTransmittance", "transmittance", pli.median(light))):
+            with h5py.File(folder / "new" / f"0007_{name}.h5") as file:
+                levels = [file[f"pyramid/{number:02}"][()] for number in range(len(file["pyramid"]))]
+                assert file["Image"].chunks == (300, 260) and np.array_equal(file["Image"], image) and file["pyramid/01"].chunks is None
+                assert file["pyramid"].attrs["scales"].tolist() == [1, 0.5, 0.25] and [level.shape for level in levels] == [(300, 260), (150, 130), (75, 65)]
+                assert file["Image"].id.get_create_plist().get_nfilters() == bool(blosc)
+            if kind == "transmittance":
+                assert np.allclose(levels[2], image.reshape(75, 4, 65, 4).mean(axis=(1, 3)), rtol=1e-5)
+            else:
+                assert np.array_equal(levels[2], image[::4, ::4])
+            described = json.loads((folder / "new" / f"0007_{name}.json").read_text())
+            described = {key: item["value"] for key, item in described.items() if item["dtype"] in ("int", "float", "str", "bool")}
+            wanted = {"image_modality": kind, "image_height": 300, "image_width": 260, "samples_per_pixel": 1, "color_channels": 1, "pixel_width": 1.25, "pixel_height": 1.5,
+                      "stitched": False, "origin": [1, 2], "minintensity": image.min(), "maxintensity": image.max()}
+            assert {key: described[key] for key in wanted} == wanted and "normalization_value" not in described
+
+        # Older files: only a transmittance is still to be divided, a mask has merely copied the value.
+        for kind, factor in ((b"Transmittance", 2), (b"NTransmittance", 1), (b"Mask", 1)):
+            with h5py.File(folder / "old.h5", "w") as file:
+                file["Image"] = np.full((70, 71), 200, np.uint8)
+                file["Image"].attrs.update({"image_modality": np.bytes_(kind), "normalization_value": np.array([2.0]), "spacing": [1.5, 1.25]})
+            image_read, attributes = pli.read(folder / "old.h5")
+            assert image_read[0, 0] == 200 / factor and (attributes["pixel_height"], attributes["pixel_width"]) == (1.5, 1.25)
+
+        # Raw images hold the filter angles last. Colours, odd sizes and unusual attributes go through, also without hdf5plugin.
+        raw = rng.random((40, 41, 9), np.float32)
+        with h5py.File(folder / "raw.h5", "w") as file:
+            file["Image"] = raw
+        (folder / "raw.json").write_text(json.dumps({"samples_per_pixel": {"value": 9, "dtype": "int"}}))
+        assert np.array_equal(pli.read(folder / "raw.h5")[0], np.moveaxis(raw, 2, 0))
+        sys.modules["hdf5plugin"] = None
+        colours = pli.colours(direction := rng.uniform(0, 3, (129, 131)), direction / 2)
+        pli.write(folder / "colours.h5", colours, {"image_modality": "fom", "none": np.nan, "long": list(range(50_000)), "words": ["a", "ü"], "more": {"a": 1}})
+        del sys.modules["hdf5plugin"]
+        image_read, attributes = pli.read(folder / "colours.h5")
+        assert np.array_equal(image_read, colours) and attributes["color_channels"] == 3 and np.isnan(attributes["none"])
+        assert len(attributes["long"]) == 50_000 and attributes["words"].tolist() == ["a", "ü"] and attributes["more"] == '{"a": 1}'
+        assert "NaN" not in (folder / "colours.json").read_text(), "JSON has no such word"
+        pli.write(folder / "odd.h5", light[:129, :131], {"image_modality": "NTransmittance"})
+        assert np.isclose(pli.read(folder / "odd.h5", "/pyramid/01")[0][64, 65], light[128, 130]), "the last pixel stands alone"
+        for wrong in (lambda: pli.write(folder / "raw.h5", raw), lambda: pli.write(folder / "image.png", light)):
+            try:
+                wrong()
+            except ValueError:
+                continue
+            raise AssertionError("wrong output was accepted")
 
 # The image tools: a rotation there and back, vectors against colours, and an even histogram.
 direction, inclination = rng.uniform(0, np.pi, (50, 60)), np.arcsin(rng.uniform(-1, 1, (50, 60)))
