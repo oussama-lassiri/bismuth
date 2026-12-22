@@ -5123,6 +5123,103 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 416.12 | 416.79 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 602.84 | 1095.27 |
 
+### Row 267 — 2026-12-22 · Sparse matrices, iterative solvers and multigrid
+
+- Commits atop `main` (`e03e93c`, which removes the cap of 120 changed lines on the owner's decision):
+  - `32318db`: `sparse::Csr` (real and complex products, `prepare`), `iterative::{cg, zcg, bicgstab, zbicgstab}` for any operator, one-call `Csr::solve`.
+  - then smoothed-aggregation multigrid with an f64 hierarchy and f32 cycles, one-call complex solves, `bismuth_dsparse_solve` and `bismuth_zsparse_solve` in the C ABI, and `comparisons/sparse/` against AMGCL and PARDISO.
+- New operations, so no earlier BENCHLOG row exists for them. The rows of the existing suites are not targeted. An interleaved before/after check on 8 P-cores gave the same bits (hash `54f359141894fa08`) and, as the best of 6, 42.0 → 41.4 ms for one Dirac solve, 105.3 → 101.8 ms for twelve, 3.65 → 3.70 ms for GEMM 1024 and 8.57 → 8.65 ms for a dense solve.
+- Sparse suite (`BISMUTH_MKL_LIB=… bench_openblas sparse`, load 8.5): GFLOP/s for products against oneMKL 2025.3, seconds for solves against PARDISO. The last column is Bismuth's advantage; below 1 the rival is faster.
+
+| Matrix | Work | Threads | oneMKL | Bismuth | Advantage |
+|---|---|---:|---:|---:|---:|
+| 7-point | product, 1 vectors | 1 | 8.62 | 12.05 | 1.40 |
+| 7-point | product, 8 vectors | 1 | 16.29 | 15.13 | 0.93 |
+| 7-point, varied | product, 1 vectors | 1 | 7.70 | 7.02 | 0.91 |
+| 7-point, varied | product, 8 vectors | 1 | 16.54 | 15.60 | 0.94 |
+| 27-point | product, 1 vectors | 1 | 7.29 | 13.02 | 1.79 |
+| 27-point | product, 8 vectors | 1 | 27.04 | 24.49 | 0.91 |
+| 27-point, varied | product, 1 vectors | 1 | 9.42 | 7.70 | 0.82 |
+| 27-point, varied | product, 8 vectors | 1 | 27.48 | 23.66 | 0.86 |
+| flat grid, 250000 | solve 1, 42 steps | 1 | 0.470 | 0.141 | 3.33 |
+| flat grid, 250000 | solve 8, 42 steps | 1 | 0.585 | 0.475 | 1.23 |
+| flat grid, varied, 250000 | solve 1, 64 steps | 1 | 0.461 | 0.335 | 1.38 |
+| flat grid, varied, 250000 | solve 8, 64 steps | 1 | 0.592 | 0.845 | 0.70 |
+| flat grid, wind, 250000 | solve 1, 58 steps | 1 | 0.708 | 0.383 | 1.85 |
+| flat grid, wind, 250000 | solve 8, 59 steps | 1 | 0.929 | 1.472 | 0.63 |
+| cube, 32768 | solve 1, 59 steps | 1 | 0.185 | 0.029 | 6.38 |
+| cube, 32768 | solve 8, 51 steps | 1 | 0.214 | 0.067 | 3.21 |
+| cube, varied, 32768 | solve 1, 53 steps | 1 | 0.185 | 0.046 | 4.03 |
+| cube, varied, 32768 | solve 8, 50 steps | 1 | 0.213 | 0.086 | 2.48 |
+| 7-point | product, 1 vectors | 8 | 13.01 | 27.57 | 2.12 |
+| 7-point | product, 8 vectors | 8 | 25.69 | 28.17 | 1.10 |
+| 7-point, varied | product, 1 vectors | 8 | 12.35 | 13.97 | 1.13 |
+| 7-point, varied | product, 8 vectors | 8 | 25.81 | 28.30 | 1.10 |
+| 27-point | product, 1 vectors | 8 | 13.37 | 45.44 | 3.40 |
+| 27-point | product, 8 vectors | 8 | 47.71 | 52.65 | 1.10 |
+| 27-point, varied | product, 1 vectors | 8 | 16.45 | 21.91 | 1.33 |
+| 27-point, varied | product, 8 vectors | 8 | 53.52 | 63.20 | 1.18 |
+| flat grid, 1000000 | solve 1, 43 steps | 8 | 0.887 | 0.201 | 4.42 |
+| flat grid, 1000000 | solve 8, 43 steps | 8 | 1.285 | 1.197 | 1.07 |
+| flat grid, varied, 1000000 | solve 1, 73 steps | 8 | 0.869 | 0.425 | 2.05 |
+| flat grid, varied, 1000000 | solve 8, 73 steps | 8 | 1.382 | 1.957 | 0.71 |
+| flat grid, wind, 1000000 | solve 1, 67 steps | 8 | 1.253 | 0.908 | 1.38 |
+| flat grid, wind, 1000000 | solve 8, 70 steps | 8 | 2.101 | 4.629 | 0.45 |
+| cube, 110592 | solve 1, 53 steps | 8 | 0.505 | 0.071 | 7.09 |
+| cube, 110592 | solve 8, 52 steps | 8 | 0.632 | 0.145 | 4.35 |
+| cube, varied, 110592 | solve 1, 51 steps | 8 | 0.507 | 0.137 | 3.70 |
+| cube, varied, 110592 | solve 8, 50 steps | 8 | 0.657 | 0.180 | 3.65 |
+
+- Twelve SuiteSparse matrices, 8 P-cores, seconds and steps for one right-hand side, setup included (load 6 to 21, [conditions](comparisons/sparse/README.md)):
+
+| Matrix | Problem | Unknowns | Bismuth | Best AMGCL | PARDISO |
+|---|---|---:|---:|---:|---:|
+| ecology2 | landscape grid | 999,999 | 0.23 (44) | 0.24 (18), aggregation+spai0 | 0.75 |
+| parabolic_fem | diffusion, finite elements | 525,825 | 0.15 (55) | 0.18 (31), aggregation+spai0 | 0.75 |
+| tmt_sym | electromagnetics | 726,713 | 0.52 (62) | 0.43 (21), aggregation+spai0 | 0.91 |
+| tmt_unsym | electromagnetics, nonsymmetric | 917,825 | 0.58 (42) | 0.74 (15), aggregation+spai0 | 1.09 |
+| atmosmodd | atmosphere, nonsymmetric | 1,270,432 | 0.49 (59) | 0.43 (8), aggregation+spai0 | 78.85 |
+| atmosmodj | atmosphere, nonsymmetric | 1,270,432 | 0.48 (60) | 0.44 (8), aggregation+spai0 | 72.52 |
+| G2_circuit | circuit | 150,102 | 0.066 (54) | 0.10 (19), ruge-stuben+spai0 | 0.12 |
+| G3_circuit | circuit | 1,585,478 | 0.59 (56) | 0.86 (29), aggregation+spai0 | 1.83 |
+| apache2 | 3D structure | 715,176 | 0.35 (60) | 0.49 (16), ruge-stuben+spai0 | 1.64 |
+| thermal2 | heat, finite elements | 1,228,045 | 0.70 (56) | 0.97 (18), aggregation+chebyshev | 1.58 |
+| FEM_3D_thermal2 | heat, nonsymmetric | 147,900 | 0.053 (37) | 0.81 (3), aggregation+ilu0 | 0.52 |
+| af_shell7 | sheet metal, shell elements | 504,855 | 13.56 (4039) | not solved in 1000 steps | 1.01 |
+
+- First run of the eight unseen matrices, before any change made because of them: 0.40 / 0.23 / 0.58 / 0.59 / 0.96 / 0.19 / 3.64 / 18.4 s for `ecology2`, `parabolic_fem`, `tmt_sym`, `tmt_unsym`, `atmosmodj`, `G2_circuit`, `apache2`, `af_shell7`. `apache2` needed 4420 steps because rows with only weak couplings were left out of the coarse grids. That is fixed.
+- Open gaps: no sparse direct solver (`af_shell7`, and many right-hand sides on flat grids, favour PARDISO); on one core, products with 8 vectors or varying coefficients reach 0.82 to 0.94 of oneMKL; indefinite, biharmonic and very badly scaled systems may miss the tolerance and are then reported as not converged.
+- Verification: core tests in debug and release, 119 root unit tests with all integration tests including 7/7 frozen `correctness.rs`, 33 `campaign` tests, `scripts/check_rust_core.sh`, `scripts/check_abi.sh` (776 exports each for LP64 and ILP64). Solutions are bit-identical for 1, 3 and 8 threads and with or without AVX2. `scripts/gate.sh`: `GATE PASS (loc=2437)`, load 8.55 → 9.47:
+
+| Suite | m × n × k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|---:|---:|---:|
+| Small (1T) | 16x16x16 | f64 | 1 | 43.06 | 56.73 |
+| Small (1T) | 16x16x16 | f32 | 1 | 69.90 | 101.01 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.16 | 68.38 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.41 | 141.80 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.87 | 74.15 |
+| Small (1T) | 64x64x64 | f32 | 1 | 132.34 | 153.26 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 41.52 | 54.87 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.35 | 129.28 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 32.64 | 40.81 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.21 | 147.03 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 52.51 | 55.11 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 104.55 | 114.26 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.15 | 80.56 |
+| Large (1T) | 512x512x512 | f32 | 1 | 158.92 | 158.17 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 74.71 | 80.62 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 159.85 | 161.69 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 75.54 | 80.48 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 164.31 | 169.01 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 405.14 | 557.09 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1068.95 | 1253.99 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 357.90 | 778.96 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1104.31 | 1621.94 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 416.46 | 480.99 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 750.30 | 877.46 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 477.48 | 496.83 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 923.44 | 970.24 |
+
 ## Killed hypotheses
 
 - Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.

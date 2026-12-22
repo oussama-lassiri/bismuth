@@ -5,6 +5,12 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-22 · Sparse matrices, iterative solvers and multigrid — see BENCHLOG row 267
+
+The owner asked for a more general library and removed the cap of 120 changed lines per ticket (`e03e93c`). `sparse::Csr` now multiplies and solves real and complex systems in one call, `iterative` solves for operators given as a function, and C and Fortran callers have `bismuth_dsparse_solve` and `bismuth_zsparse_solve`. Existing results keep their bits and speed.
+
+Against AMGCL and PARDISO on twelve public matrices Bismuth is fastest on eight ([comparison](comparisons/sparse/README.md)). Next candidates: a sparse direct solver for shell and thin-structure models such as `af_shell7`, and faster one-core products with eight vectors or varying coefficients.
+
 ## 2026-12-21 · United baseline with `rsi-final-278`, deterministic mRHS & W4 Dirac — see BENCHLOG row 266
 
 `astra-interim` merges `rsi-final-278` (`bd82ea1`) with `main` (`90802a4`) at `c5990ec` and lands two gated Dirac improvements from the closed drafts:
@@ -1523,7 +1529,7 @@ items 1-2.)
 . ~/.cargo/env
 OPENBLAS_NUM_THREADS=1 cargo test --release -- --nocapture   # ~1 s
 OPENBLAS_NUM_THREADS=1 cargo run --release --bin bench_openblas   # ~60 s; add suite names to subset
-scripts/gate.sh            # full gate, default LOC cap 120
+scripts/gate.sh            # full gate; an argument sets a cap on changed lines
 ```
 
 ### Environment notes
