@@ -50,7 +50,7 @@ pub struct Fibre {
     /// Number of pixels that took part: 1 for a pixel on its own.
     pub pixels: f32,
 }
-const DARK: Fibre = Fibre {
+pub(super) const DARK: Fibre = Fibre {
     direction: f32::NAN, inclination: f32::NAN, thickness: f32::NAN, direction_error: f32::NAN, inclination_error: f32::NAN,
     thickness_error: f32::NAN, axis_error: f32::NAN, deviation: f32::NAN, pixels: 0.0,
 };
@@ -61,7 +61,7 @@ const LONGEST: f64 = 2.0;
 const TRIES: usize = 6;
 
 /// One row pair of the rotation into a tilted frame, and the phase factor of the longer light path there.
-struct Frame { x: [f64; 3], y: [f64; 3], k: f64 }
+pub(super) struct Frame { pub(super) x: [f64; 3], pub(super) y: [f64; 3], pub(super) k: f64 }
 fn frame(&(tau, psi): &(f64, f64)) -> Frame {
     let ((st, ct), (s, c)) = (tau.sin_cos(), psi.sin_cos());
     Frame { x: [ct * c * c + s * s, (ct - 1.0) * s * c, c * st], y: [(ct - 1.0) * s * c, ct * s * s + c * c, s * st], k: FRAC_PI_2 / ct }
@@ -69,7 +69,7 @@ fn frame(&(tau, psi): &(f64, f64)) -> Frame {
 
 /// Quadratic form of one tilt: `a u·u - 2 b·u + c` with the symmetric matrix `a`.
 #[derive(Clone, Copy, Default)]
-struct Form { a: [Lane; 3], b: [Lane; 2], c: Lane }
+pub(super) struct Form { pub(super) a: [Lane; 3], pub(super) b: [Lane; 2], pub(super) c: Lane }
 
 /// Fits every pixel. `images` holds one image after the other: all filter angles of the first tilt, then the next tilt.
 pub fn fit<T: Copy + Into<f64> + Sync>(setup: &Setup, images: &[T]) -> Vec<Fibre> {
@@ -88,7 +88,7 @@ pub fn fit<T: Copy + Into<f64> + Sync>(setup: &Setup, images: &[T]) -> Vec<Fibre
     out
 }
 /// Frames of the tilts, sine and cosine factors of the filter angles, and number of pixels.
-fn prepare<T>(setup: &Setup, images: &[T]) -> (Vec<Frame>, Vec<[f64; 2]>, usize) {
+pub(super) fn prepare<T>(setup: &Setup, images: &[T]) -> (Vec<Frame>, Vec<[f64; 2]>, usize) {
     let (tilts, angles) = (setup.tilts.len(), setup.angles);
     assert!((2..=16).contains(&tilts) && setup.tilts[0].0 == 0.0 && setup.tilts.iter().all(|t| t.0.abs() < 1.0 && t.1.is_finite()), "bismuth::pli: a flat measurement first, then 1 to 15 tilted by less than 1 radian needed");
     assert!(angles >= 3 && setup.gain > 0.0 && setup.gain < f64::INFINITY && setup.offset.is_finite(), "bismuth::pli: at least three angles and a positive gain needed");
@@ -222,7 +222,7 @@ fn gather [] [] (frames: &[Frame], stored: &[f32], alone: &[f32], now: &[Known],
 
 wide! {
 /// Reduces the images of eight pixels (fewer at the end) to one form per tilt. Tells which pixels have light in every tilt.
-fn reduce [T: Copy + Into<f64>] [T] (images: &[T], pixels: usize, first: usize, count: usize, waves: &[[f64; 2]], gain: f64, forms: &mut [Form]) -> [bool; L] {
+pub(super) fn reduce [T: Copy + Into<f64>] [T] (images: &[T], pixels: usize, first: usize, count: usize, waves: &[[f64; 2]], gain: f64, forms: &mut [Form]) -> [bool; L] {
     let (n, mut lit) = (waves.len(), [true; L]);
     let read = |image: usize| -> Lane {
         let at = &images[image * pixels + first..][..count];
@@ -259,7 +259,7 @@ fn reduce [T: Copy + Into<f64>] [T] (images: &[T], pixels: usize, first: usize, 
 
 /// `s = sin(k h) / h` and its derivative by `h`, from the series, which is accurate to 1e-9 up to `h` = [`LONGEST`].
 #[inline(always)]
-fn phase(k: f64, h: &Lane) -> (Lane, Lane) {
+pub(super) fn phase(k: f64, h: &Lane) -> (Lane, Lane) {
     let (mut s, mut d) = ([0.0; L], [0.0; L]);
     for n in (0..12).rev() {
         for l in 0..L {
@@ -334,7 +334,7 @@ fn shorten(v: &mut [Lane; 3]) {
 
 wide! {
 /// Best `v` of eight pixels, the error there and the Gauss-Newton matrix.
-fn solve [] [] (frames: &[Frame], forms: &[Form]) -> ([Lane; 3], Lane, [Lane; 6]) {
+pub(super) fn solve [] [] (frames: &[Frame], forms: &[Form]) -> ([Lane; 3], Lane, [Lane; 6]) {
     // The first tilt gives u = sin(k h) (cos 2 direction, sin 2 direction) with h = X² + Y², so X and Y are known up to noise.
     let f = &forms[0];
     let det = lane(|l| f.a[0][l] * f.a[2][l] - f.a[1][l] * f.a[1][l]);

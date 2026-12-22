@@ -8,7 +8,8 @@ bismuth-pli computes nerve fibre orientations and tissue maps from 3D polarized 
 
 - `section::analyse` does the work of the group's PLImig on a whole section: it separates background, gray and white matter, and computes the probability of strong myelination, the inclination, and maps of saturated and fibreless pixels. It takes masks from other programs. `section::strips` does the same for sections that are larger than the memory, and `section::region` computes any part of a section again.
 - `tilt::fit` finds direction, inclination, relative thickness and their errors for every pixel from a flat and several tilted measurements. It minimizes the same error as the group's ROFL method.
-- `tilt::fit_together` fits a pixel together with those neighbours that show the same fibre.
+- `shared::fit_shared` learns direction and slope from the neighbours one after the other, so that neighbours with other directions still help with the slope. It is the best choice for tilted views of tissue.
+- `tilt::fit_together` fits a pixel together with those neighbours that show the same fibre. It is `fit` with a radius in Python.
 - `align::align` brings the tilted views together with the flat one, to a few hundredths of a pixel.
 - `slant::upright` takes the sideways way of slanted light out of the views. Without that, a fit reads it as inclination.
 - `odf::distributions` describes how the fibres in a block of pixels are spread, in spherical harmonics.
@@ -24,7 +25,7 @@ import numpy as np, bismuth_pli as pli
 tilts = pli.five_tilts(np.radians(3.9))          # angle inside the tissue
 images, moves, error = pli.align(images)         # images: [tilt, filter angle, rows, columns]; error in pixels
 images = pli.upright(images, tilts, gain=1.6)    # gain: variance of the camera signal divided by its mean
-fibre = pli.fit(images, tilts, gain=1.6, radius=5) # with the neighbours that show nearly the same fibre
+fibre = pli.fit_shared(images, tilts, gain=1.6)  # with help from the neighbours; pli.fit takes each pixel alone
 fibre["inclination"], fibre["inclination_error"]
 
 section = pli.section(transmittance, retardation) # transmittance: relative to the light without tissue
@@ -81,11 +82,19 @@ On two measured brain sections of 17 million pixels, PLImig needs 8.8 and 9.1 se
 
 ## Tilted views, pixel by pixel
 
-At 3.9 degrees, light moves sideways by two pixels of the LMP-3D while it crosses a section. D. Schmitz names such shifts as the likely reason why the tilted fit gives plausible bundles but unreliable single pixels. In six simulated tissues, `align`, `upright` and neighbours together lower the mean error of the fibre axis from 17.5 degrees, for the published way as we rebuilt it, to 3.1. Most of that comes from using neighbours: a plain average over 9 × 9 pixels reaches 4.1, and 3.6 after `align` and `upright`. The difference is largest in weak tissue that changes from pixel to pixel: 9.5 degrees, against 19 for that average or without `upright`. [The comparison](comparisons/README.md#slanted-light) has the conditions and the limits. We found no measured views with tilts, so this still has to be shown on real ones.
+At 3.9 degrees, light moves sideways by two pixels of the LMP-3D while it crosses a section. D. Schmitz names such shifts as the likely reason why the tilted fit gives plausible bundles but unreliable single pixels. In six simulated tissues with the noise of a measured section, `align`, `upright` and `fit_shared` together lower the mean error of the fibre axis from 11.8 degrees, for the published way as we rebuilt it, to 2.7. Most of that comes from using neighbours: a plain average over 9 × 9 pixels reaches 4.3, and 3.8 after `align` and `upright`. The difference is largest in weak tissue that changes from pixel to pixel: 8.4 degrees, against 19 for that average.
+
+A pixel shows the direction of its fibres well and their slope badly, because a tilt of 3.9 degrees changes its signal little. In real tissue the direction changes from pixel to pixel, so few neighbours show the same fibre. `fit_shared` therefore learns the two one after the other. It first takes the direction from the pixel and similar neighbours, then finds the slope that suits the pixel's views, and then learns this slope from the neighbours whatever their direction is. A neighbour counts less the noisier it is and the more it differs. The noise that neighbours have in common is measured from the images.
+
+[The comparison](comparisons/README.md#slanted-light) has the conditions and the limits. We found no measured views with tilts, so this still has to be shown on real ones.
 
 ## What is tested, and known limits
 
-`section`, `maps` and `filter` are tested on measured sections, the tilted fit, `align` and `upright` on simulated measurements only. The error bars were within 3% of the real scatter in even tissue at 25 degrees, for single pixels and with neighbours. They are too small in these cases: by 40% for steep fibres in very weak tissue (thickness 0.08, 60 degrees), by up to a third after `upright`, and by a quarter to 70% with a radius of 5 where neighbours differ by about a degree at random. Neighbours leave the edges of wide fibre bundles sharp, but sheets of fibres thinner than about five pixels can vanish if only their slope differs, and the error bars do not warn. The comparison shows when. `radius=3` is safer for them than 5, and `radius=0` shows each pixel alone. The transmittance threshold follows PLImig's rule, which depends on the darkest pixel, so compare only images with the same smallest value.
+`section`, `maps` and `filter` are tested on measured sections, the tilted fit, `align` and `upright` on simulated measurements only. The error bars of `fit` were within 3% of the real scatter in even tissue at 25 degrees, for single pixels and with neighbours. They are too small in these cases: by 40% for steep fibres in very weak tissue (thickness 0.08, 60 degrees), by up to a third after `upright`, by a quarter to 70% with a radius of 5 where neighbours differ by about a degree at random, and to less than half where neighbours have noise in common, as in resampled images.
+
+Those of `fit_shared` allow for that. Two of them should cover 95% of the pixels: they cover 97 to 99% in simulated bundles and 67 to 91% in tissue made from measured sections, where `fit` with a radius of 5 covers 26 to 53%. In perfectly even tissue they are two to four times too large, and for slopes above 80 degrees up to four times too small. At 80 degrees in very weak tissue (thickness 0.1) with strong noise, `fit` with a radius of 5 is off by 3 degrees and `fit_shared` by 6; with the noise of a measured section it is 8 against 5.
+
+Neighbours leave the edges of wide fibre bundles sharp, but sheets of fibres thinner than about five pixels can vanish in weak tissue if only their slope differs, and the error bars do not always warn. The comparison shows when. `radius=3` is safer for them than 7, and `pli.fit` shows each pixel alone. The transmittance threshold follows PLImig's rule, which depends on the darkest pixel, so compare only images with the same smallest value.
 
 ## Test it
 

@@ -1,7 +1,7 @@
 //! C interface of the 3D-PLI tools, used by `python/bismuth_pli.py`. Every function returns 0, or 1 for arguments it rejects.
 //! Pointers must be aligned for their type and must not be null, unless the function says so. Results must not overlap with
 //! other arguments.
-use super::{align, filter, maps::{self, Between, Colours}, odf, section::{self, Levels, Maps, Settings}, slant, threshold::{self, Counts, Threshold}, tilt::{self, Fibre, Setup}};
+use super::{align, filter, maps::{self, Between, Colours}, odf, section::{self, Levels, Maps, Settings}, shared, slant, threshold::{self, Counts, Threshold}, tilt::{self, Fibre, Setup}};
 use core::slice::{from_raw_parts, from_raw_parts_mut};
 use std::ffi::c_int;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -20,6 +20,19 @@ pub unsafe extern "C" fn bismuth_pli_fit(tilts: usize, tilt: *const f64, angles:
         let (tilt, images, out) = unsafe { (from_raw_parts(tilt, 2 * tilts), from_raw_parts(images, tilts * angles * pixels), from_raw_parts_mut(out.cast::<Fibre>(), pixels)) };
         let setup = Setup { tilts: tilt.chunks(2).map(|t| (t[0], t[1])).collect(), angles, offset, gain };
         out.copy_from_slice(&if radius == 0 { tilt::fit(&setup, images) } else { tilt::fit_together(&setup, images, columns, radius, limit) });
+    })
+}
+
+/// Arguments as for [`bismuth_pli_fit`]; the images must show a single section, and `radius` must be 1 to 50.
+/// # Safety
+/// All pointers must be valid for the given sizes.
+#[no_mangle]
+pub unsafe extern "C" fn bismuth_pli_fit_shared(tilts: usize, tilt: *const f64, angles: usize, offset: f64, gain: f64, pixels: usize, images: *const f32, columns: usize, radius: usize, out: *mut f32) -> c_int {
+    guard(|| {
+        // SAFETY: the caller vouches for the sizes; `Fibre` is nine f32 in C layout.
+        let (tilt, images, out) = unsafe { (from_raw_parts(tilt, 2 * tilts), from_raw_parts(images, tilts * angles * pixels), from_raw_parts_mut(out.cast::<Fibre>(), pixels)) };
+        let setup = Setup { tilts: tilt.chunks(2).map(|t| (t[0], t[1])).collect(), angles, offset, gain };
+        out.copy_from_slice(&shared::fit_shared(&setup, images, columns, radius));
     })
 }
 

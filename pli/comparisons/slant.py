@@ -8,7 +8,9 @@ analysis every tilted view is moved by about a pixel, turned and stretched a lit
 python slant.py [seed] [plain | fine | steep | large]    needs numpy, scipy, and OpenCV for the published alignment
 python slant.py seed name_NTransmittance name_Retardation name_direction
 python slant.py seed sheets
-With `doubts` at the end, the analysis is repeated with wrong settings and damaged views, all aligned.
+With `real` after that, the camera has the noise found on the glass beside a measured section: weaker, and partly in common
+with the next pixels. Measured tissue then also gets slopes like those of real sections. With `doubts`, the analysis is
+repeated with wrong settings and damaged views, all aligned.
 
 With images (those of neighbours.py) the tissue is measured: direction and retardation of the window with the most borders,
 the inclination from PLImig's rules. Only the depth is made up: every fibre goes on straight along its own axis.
@@ -17,13 +19,21 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import numpy as np
-from scipy.ndimage import affine_transform, gaussian_filter, map_coordinates, shift, uniform_filter
+from scipy.ndimage import affine_transform, correlate1d, gaussian_filter, map_coordinates, shift, uniform_filter
 here = Path(__file__).resolve().parent
 sys.path[:0] = [str(here.parent / "python"), str(here)]
 import bismuth_pli as pli  # noqa: E402
 from compare import angle, axis  # noqa: E402
 
 PIXEL, THICK, LAYERS, ANGLES, TILT, GAIN, LIGHT = 1.85, 60.0, 24, 9, np.radians(3.9), 1.6, 4000.0
+COMMON = 0.0  # what a pixel takes over from the noise of the next ones, as a share of its own
+REAL = {"GAIN": 0.42, "COMMON": 0.347}
+# Slopes in degrees that part the pixels into tenths, for retardations of 0 to 0.03, to 0.05 and so on. Measured with real
+# tilts in sections 1, 9 and 15 of doi.org/10.26165/JUELICH-DATA/2C1HTE (CC0).
+CLASSES = [0, 0.03, 0.05, 0.08, 0.12, 0.2, 0.3, 0.5, 1.01]
+SLOPES = [[0, 1, 3, 5, 8, 11, 14, 19, 25, 36, 88], [0, 3, 6, 8, 12, 15, 19, 23, 30, 40, 86], [0, 3, 6, 9, 12, 16, 20, 25, 33, 50, 85],
+          [0, 3, 7, 10, 14, 19, 25, 34, 44, 58, 79], [0, 4, 8, 13, 18, 24, 30, 38, 46, 55, 74], [0, 4, 7, 11, 15, 19, 24, 30, 36, 45, 72],
+          [0, 3, 6, 9, 12, 15, 18, 22, 27, 32, 64], [0, 2, 4, 6, 8, 10, 12, 15, 18, 22, 38]]
 DEPTH = ((np.arange(LAYERS) + 0.5) / LAYERS - 0.5) * THICK / PIXEL
 KINDS = {"plain": {}, "fine": dict(thick=(3, 12), many=2.5), "steep": dict(steep=80), "large": dict(thick=(30, 90), many=0.5)}
 
@@ -62,7 +72,17 @@ def tissue(n, rng, thick=(5, 40), steep=60, many=1.0):
 def measured(n, *names):
     """Tissue whose middle layer is a measured section."""
     from neighbours import chosen
-    v0, strength, _ = chosen(*names, n)
+    v0, strength, signal = chosen(*names, n)
+    if COMMON:  # The slopes keep their pattern, but as many are flat or steep as in real sections.
+        old = np.arcsin(np.clip(np.abs(v0[..., 2]), 0, 1))
+        new = old.copy()
+        for low, high, slopes in zip(CLASSES, CLASSES[1:], np.radians(SLOPES)):
+            at = np.nonzero((signal >= low) & (signal < high))
+            rank = np.argsort(np.argsort(old[at], kind="stable"), kind="stable")
+            new[at] = np.interp((rank + 0.5) / max(len(rank), 1), np.linspace(0, 1, 11), slopes)
+        new = np.minimum(new, np.radians(80))
+        strength = np.minimum(strength * np.cos(old) ** 2 / np.cos(new) ** 2, 1)
+        v0 = np.concatenate([v0[..., :2] * (np.cos(new) / np.cos(old))[..., None], np.copysign(np.sin(new), v0[..., 2])[..., None]], -1)
     v0 = v0 * np.where(v0[..., 2:] < 0, -1, 1)
     y, x = np.mgrid[:n, :n].astype(np.float32)
     # Fibres that lie flatter than about 25 degrees go less far to the side than they should.
@@ -101,7 +121,12 @@ def camera(T, U, rng):
     """Images [filter angle, rows, columns]."""
     rho = np.pi * np.arange(ANGLES)[:, None, None] / ANGLES
     mean = LIGHT / 2 * T * (1 + np.sin(2 * rho) * U.real - np.cos(2 * rho) * U.imag)
-    return rng.negative_binomial(np.maximum(mean, 1e-9) / (GAIN - 1), 1 / GAIN).astype(np.float32)
+    if not COMMON:
+        return rng.negative_binomial(np.maximum(mean, 1e-9) / (GAIN - 1), 1 / GAIN).astype(np.float32)
+    noise = rng.standard_normal(mean.shape)
+    for way in (1, 2):
+        noise = correlate1d(noise, np.array([COMMON, 1, COMMON]) / np.sqrt(1 + 2 * COMMON ** 2), way)
+    return (mean + np.sqrt(GAIN * mean) * noise).astype(np.float32)
 
 
 def main_fibre(v, b):
@@ -158,11 +183,11 @@ def key_points(flat, view):
 
 
 def doubts(views, seed, truth, use):
-    """Errors as measured and after `upright`, with neighbours up to 3 pixels away, when the assumptions do not hold."""
+    """Errors as measured and after `upright`, both with shared slopes, when the assumptions do not hold."""
     def show(name, images, tilt=TILT):
         tilts, row = pli.five_tilts(tilt), []
         for seen in (images, pli.upright(images, tilts, GAIN)):
-            f = pli.fit(seen, tilts, GAIN, radius=3)
+            f = pli.fit_shared(seen, tilts, GAIN)
             row.append(np.nanmean(angle(axis(f["direction"], f["inclination"]), truth)[use]))
         print(f"{name:50s}{row[0]:8.2f}{row[1]:8.2f}", flush=True)
 
@@ -171,7 +196,7 @@ def doubts(views, seed, truth, use):
 
     rng = np.random.default_rng(seed)
     seen = np.stack([camera(T, U, rng) for T, U in views])
-    print(f"\nwith neighbours, strong and uneven tissue:{'':9s}as seen upright")
+    print(f"\nshared slopes, strong and uneven tissue:{'':11s}as seen upright")
     show("as assumed", seen)
     for degrees in (3.4, 4.4):
         show(f"analysed with {degrees} degrees", seen, np.radians(degrees))
@@ -199,9 +224,10 @@ def sheets(seed, n=256):
             b = np.full(v.shape[1:], np.arcsin(retardation) * 2 / np.pi / np.cos(np.radians(20)) ** 2, np.float32)
             seen = np.stack([camera(*look(v, b, np.full_like(b, 0.7), *t), rng) for t in tilts])
             still, kept, row = pli.upright(seen, tilts, GAIN), pli.upright(seen, tilts, GAIN, radius=0), []
-            for name, images, radius in (("alone", seen, 0), ("averaged 3x3", uniform_filter(seen, (0, 0, 3, 3)), 0), ("radius 3", seen, 3), ("radius 5", seen, 5),
-                                         ("upright, 3", still, 3), ("upright, 5", still, 5), ("upright with 0, 3", kept, 3), ("upright with 0, 5", kept, 5)):
-                f = pli.fit(images, tilts, GAIN, radius=radius)
+            for name, images, how, radius in (("alone", seen, pli.fit, 0), ("averaged 3x3", uniform_filter(seen, (0, 0, 3, 3)), pli.fit, 0),
+                                              ("upright, neighbours 3", still, pli.fit, 3), ("neighbours 5", still, pli.fit, 5), ("shared 3", still, pli.fit_shared, 3),
+                                              ("shared 5", still, pli.fit_shared, 5), ("shared 7", still, pli.fit_shared, 7), ("upright with 0, shared 7", kept, pli.fit_shared, 7)):
+                f = how(images, tilts, GAIN, radius=radius)
                 found = axis(f["direction"], f["inclination"])
                 wrong = np.sign(found[..., 1] * found[..., 2]) != np.sign(truth[..., 1] * truth[..., 2])
                 row.append(f"{name} {angle(found, truth)[edge][inside[edge]].mean():4.1f} {wrong[edge][inside[edge]].mean():4.0%}")
@@ -211,7 +237,8 @@ def sheets(seed, n=256):
 def main(seed=1, *kind, n=640):
     if kind == ("sheets",):
         return sheets(int(seed))
-    kind, doubtful = [k for k in kind if k != "doubts"], "doubts" in kind
+    kind, doubtful, real = [k for k in kind if k not in ("doubts", "real")], "doubts" in kind, "real" in kind
+    globals().update(REAL if real else {})
     rng, tilts = np.random.default_rng(int(seed)), pli.five_tilts(TILT)
     v, b, mu = measured(n, *kind) if len(kind) == 3 else tissue(n, rng, **KINDS[kind[0] if kind else "plain"])
     kind = Path(kind[0] if kind else "plain").stem
@@ -224,10 +251,10 @@ def main(seed=1, *kind, n=640):
     inner[16:-16, 16:-16] = pure[16:-16, 16:-16] > 0.9
     groups = {"all": strength > 0, "strong, uneven": (strength > 0.2) & (rough > 0.3), "weak, even": (strength < 0.1) & (rough < 0.15), "weak, uneven": (strength < 0.1) & (rough > 0.3)}
     groups = {k: g & inner for k, g in groups.items()}
-    print(f"seed {seed}, {kind}: mean angle to the true fibre in degrees, by tissue\n{'':50s}" + "".join(f"{k + ' %.0f%%' % (100 * g.sum() / n / n):>20s}" for k, g in groups.items()) + "   off by > 20   in 2 bars")
+    print(f"seed {seed}, {kind}{', real noise' if real else ''}: mean angle to the true fibre in degrees, by tissue\n{'':50s}" + "".join(f"{k + ' %.0f%%' % (100 * g.sum() / n / n):>20s}" for k, g in groups.items()) + "   off by > 20   in 2 bars")
 
-    def line(name, views, radius=0):
-        f = pli.fit(views, tilts, GAIN, radius=radius)
+    def line(name, views, radius=0, how=pli.fit):
+        f = how(views, tilts, GAIN, radius=radius)
         off, out = angle(axis(f["direction"], f["inclination"]), truth), f"{name:50s}"
         for g in groups.values():
             out += f"{np.nanmean(off[g]):20.2f}"
@@ -271,6 +298,8 @@ def main(seed=1, *kind, n=640):
     line("align, upright, averaged over 9 x 9 pixels", uniform_filter(np.nan_to_num(still), (1, 1, 9, 9)))
     for radius in (3, 5):
         line(f"align, upright, neighbours, radius {radius}", still, radius)
+    for radius in (3, 5, 7):
+        line(f"align, upright, shared slopes, radius {radius}", still, radius, pli.fit_shared)
     if doubtful:
         doubts(views, int(seed), truth, groups["strong, uneven"])
 

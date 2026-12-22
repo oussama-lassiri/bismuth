@@ -29,6 +29,7 @@ pub mod maps;
 mod math;
 pub mod odf;
 pub mod section;
+pub mod shared;
 pub mod slant;
 pub mod threshold;
 pub mod tilt;

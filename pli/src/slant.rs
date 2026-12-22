@@ -124,28 +124,47 @@ fn without_shift<T: Copy + Into<f64> + Sync>(images: &[T], waves: &[[f64; 2]], s
     out
 }
 
-/// Changes of `m` along the row and from row to row: half the difference of the neighbours. A pixel at the border is its
-/// own neighbour.
+/// Weights of the differences between the pixels 1, 2, 3 and 4 steps to both sides that make up a slope. The last ones are
+/// exact for wide structures and within 5% for waves down to 2.7 pixels, where half the difference of the next pixels falls
+/// short by 70%. Towards the border there is less and less room. The first one is for the last pixel, which can only be
+/// compared with the pixel before it.
+const SLOPE: [[f32; 4]; 5] = [[1.0, 0.0, 0.0, 0.0], [0.5, 0.0, 0.0, 0.0], [2.0 / 3.0, -1.0 / 12.0, 0.0, 0.0], [0.75, -0.15, 1.0 / 60.0, 0.0], [0.93338, -0.37513, 0.16433, -0.04403]];
+#[inline(always)]
+fn slope(i: usize, last: usize) -> &'static [f32; 4] { &SLOPE[i.min(last - i).min(4)] }
+/// Changes of `m` along the row and from row to row.
 #[inline(always)]
 fn changes(m: &[Pair], columns: usize, row: usize, column: usize) -> [Pair; 2] {
-    let (at, last) = (row * columns + column, m.len() / columns - 1);
-    let half = |from: usize, to: usize| [0, 1].map(|k: usize| (m[to][k] - m[from][k]) / 2.0);
-    [half(at - usize::from(column > 0), at + usize::from(column + 1 < columns)), half(at - if row > 0 { columns } else { 0 }, at + if row < last { columns } else { 0 })]
+    let at = row * columns + column;
+    [(column, columns - 1, 1), (row, m.len() / columns - 1, columns)].map(|(i, last, step)| {
+        let (weights, room) = (slope(i, last), i.min(last - i).max(1));
+        let mut sum = [0.0; 2];
+        for (j, w) in weights.iter().enumerate() {
+            let far = (j + 1).min(room);
+            for k in 0..2 { sum[k] += w * (m[at + far.min(last - i) * step][k] - m[at - far.min(i) * step][k]) }
+        }
+        sum
+    })
 }
 /// The transpose of [`changes`].
 #[inline(always)]
 fn back(g: &[[Pair; 2]], columns: usize, row: usize, column: usize) -> Pair {
-    let (at, last) = (row * columns + column, g.len() / columns - 1);
-    let part = |d: usize, k: usize, inside: bool, to: usize| if inside { g[to][d][k] } else { -g[at][d][k] };
-    [0, 1].map(|k: usize| (part(0, k, column > 0, at.wrapping_sub(1)) - part(0, k, column + 1 < columns, at + 1)
-        + part(1, k, row > 0, at.wrapping_sub(columns)) - part(1, k, row < last, at + columns)) / 2.0)
+    let (at, mut sum) = (row * columns + column, [0.0; 2]);
+    for (d, i, last, step) in [(0, column, columns - 1, 1), (1, row, g.len() / columns - 1, columns)] {
+        for j in 1..=4 {
+            if i >= j { let w = slope(i - j, last)[j - 1]; for k in 0..2 { sum[k] += w * g[at - j * step][d][k] } }
+            if i + j <= last { let w = slope(i + j, last)[j - 1]; for k in 0..2 { sum[k] -= w * g[at + j * step][d][k] } }
+        }
+        let end = f32::from(i == last) - f32::from(i == 0);
+        for k in 0..2 { sum[k] += end * g[at][d][k] }
+    }
+    sum
 }
 
-/// Means of the first numbers over the pixels nearby. The last is the weight of the pixel, and in the result the sum of
-/// the weights.
-fn nearby(mut values: Vec<[f32; 4]>, columns: usize) -> Vec<[f32; 4]> {
-    let reach = (4.0 * NEARBY) as usize;
-    let bell: Vec<f32> = (0..=reach).map(|i| (-0.5 * (i as f64 / NEARBY).powi(2)).exp() as f32).collect();
+/// Means of the first numbers over the pixels nearby, with a Gaussian of this width. The last is the weight of the pixel, and
+/// in the result the sum of the weights.
+pub(super) fn nearby(mut values: Vec<[f32; 4]>, columns: usize, width: f64) -> Vec<[f32; 4]> {
+    let reach = (4.0 * width) as usize;
+    let bell: Vec<f32> = (0..=reach).map(|i| (-0.5 * (i as f64 / width).powi(2)).exp() as f32).collect();
     let (mut across, rows) = (vec![[0.0f32; 4]; values.len()], values.len() / columns);
     each(across.chunks_mut(columns).zip(values.chunks(columns)), |(out, row)| for (i, o) in out.iter_mut().enumerate() {
         for j in i.saturating_sub(reach)..(i + reach + 1).min(columns) {
@@ -176,7 +195,7 @@ fn improve(seen: &[Seen], columns: usize, first: bool, sign: f32, m: &mut [Pair]
     let near = nearby(seen.iter().map(|s| {
         let size = if first { power(weigh([1.0; 2], 1.0, [s.a, s.b])) / 2.0 } else { power([s.a, s.b]) };
         [s.noise[0], s.noise[1], size, f32::from(s.noise[0] > 0.0)]
-    }).collect(), columns);
+    }).collect(), columns, NEARBY);
     // Weights of the data along x and y, and of the prior. The first round sees both together with the noise of both.
     // The noise of the better pair of views sets the smallest changes, so that a dim view cannot pass for tissue.
     let weights: Vec<([f32; 2], f32)> = seen.iter().zip(&near).map(|(s, &[a, b, size, inside])| {
@@ -204,10 +223,15 @@ fn improve(seen: &[Seen], columns: usize, first: bool, sign: f32, m: &mut [Pair]
     let last = m.len() / columns;
     let mut sums = vec![0.0f64; last];
     each(state.chunks_mut(columns).zip(&mut sums).enumerate(), |(row, (state, sum))| for (column, s) in state.iter_mut().enumerate() {
-        let (at, w) = (row * columns + column, |at: usize, d: usize| all(weights[at])[d]);
-        let around = w(at - usize::from(column > 0), 0) + w(at + usize::from(column + 1 < columns), 0)
-            + w(at - if row > 0 { columns } else { 0 }, 1) + w(at + if row + 1 < last { columns } else { 0 }, 1);
-        *s = State { left: back(&flow, columns, row, column), turn: if around > 0.0 { 4.0 / around } else { 0.0 } };
+        let (at, mut around) = (row * columns + column, 0.0);
+        for (d, i, end, step) in [(0, column, columns - 1, 1), (1, row, last - 1, columns)] {
+            for j in 1..=4 {
+                if i >= j { around += slope(i - j, end)[j - 1].powi(2) * all(weights[at - j * step])[d] }
+                if i + j <= end { around += slope(i + j, end)[j - 1].powi(2) * all(weights[at + j * step])[d] }
+            }
+            if (i == 0) != (i == end) { around += all(weights[at])[d] }
+        }
+        *s = State { left: back(&flow, columns, row, column), turn: if around > 0.0 { 1.0 / around } else { 0.0 } };
         *sum += s.size();
     });
     let mut size: f64 = sums.iter().sum();
@@ -243,5 +267,33 @@ fn improve(seen: &[Seen], columns: usize, first: bool, sign: f32, m: &mut [Pair]
         let keep = (new / size) as f32;
         size = new;
         each(step.chunks_mut(columns).zip(state.chunks(columns)), |(step, state)| for (p, s) in step.iter_mut().zip(state) { for k in 0..2 { p[k] = s.turn * s.left[k] + keep * p[k] } });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn back_is_the_transpose_of_changes() {
+        let mut state = 1u32;
+        let mut next = || { state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223); (state >> 16) as f32 / 65536.0 - 0.5 };
+        for (rows, columns) in [(1, 1), (1, 2), (2, 5), (7, 3), (12, 20)] {
+            let m: Vec<Pair> = (0..rows * columns).map(|_| [next(), next()]).collect();
+            let g: Vec<[Pair; 2]> = (0..rows * columns).map(|_| [[next(), next()], [next(), next()]]).collect();
+            let dot = |a: Pair, b: Pair| f64::from(a[0]) * f64::from(b[0]) + f64::from(a[1]) * f64::from(b[1]);
+            let (mut there, mut here) = (0.0, 0.0);
+            for row in 0..rows { for column in 0..columns {
+                let (c, at) = (changes(&m, columns, row, column), row * columns + column);
+                there += dot(c[0], g[at][0]) + dot(c[1], g[at][1]);
+                here += dot(m[at], back(&g, columns, row, column));
+            } }
+            assert!((there - here).abs() < 1e-5, "{rows} by {columns}: {there} {here}");
+        }
+        // A plane has the same slope everywhere, up to the border.
+        let plane: Vec<Pair> = (0..12 * 20).map(|i| [0.5 * (i / 20) as f32, 0.25 * (i % 20) as f32]).collect();
+        for i in 0..12 * 20 {
+            let [x, y] = changes(&plane, 20, i / 20, i % 20);
+            assert!((x[1] - 0.25).abs() < 1e-3 && x[0].abs() < 1e-3 && (y[0] - 0.5).abs() < 1e-3 && y[1].abs() < 1e-3, "{i}: {x:?} {y:?}");
+        }
     }
 }

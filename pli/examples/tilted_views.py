@@ -28,13 +28,15 @@ except ImportError:  # not installed: take the one beside this file
     import bismuth_pli as pli
 
 
-def analyse(images, tilt, gain, down=False, radius=5):
+def analyse(images, tilt, gain, down=False, radius=7):
     """The whole method. images: [view, filter angle, rows, columns]. Returns the fibres and the aligned images."""
     tilts = pli.five_tilts(np.radians(tilt))
     aligned, _, error = pli.align(images, down=down)                        # 1. bring the views together
     print(f"views aligned to about {error:.2f} pixels")
     corrected = pli.upright(aligned, tilts, gain, down=down)                # 2. take out the sideways way of slanted light
-    return pli.fit(corrected, tilts, gain, radius=radius), aligned          # 3. fit each pixel with its neighbours
+    if radius == 0:
+        return pli.fit(corrected, tilts, gain), aligned
+    return pli.fit_shared(corrected, tilts, gain, radius=radius), aligned   # 3. find the fibres with help from the neighbours
 
 
 def load(names):
@@ -113,7 +115,7 @@ def main():
     parser.add_argument("--tilt", type=float, default=3.9, help="tilt inside the tissue in degrees (default: %(default)s, the LMP-3D)")
     parser.add_argument("--gain", type=float, help="variance of the camera signal divided by its mean (default: measured in the flat view)")
     parser.add_argument("--down", action="store_true", help="90 degrees point up in the image, so that rows run towards 270 degrees")
-    parser.add_argument("--radius", type=int, default=5, help="use neighbours up to this many pixels away; 3 is safer for thin fibre sheets, 0 fits every pixel alone (default: %(default)s)")
+    parser.add_argument("--radius", type=int, default=7, help="use neighbours up to this many pixels away; 3 is safer for thin fibre sheets, 0 fits every pixel alone (default: %(default)s)")
     parser.add_argument("-o", "--output", type=Path, default=Path("fibres"), help="folder for the results (default: %(default)s)")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)

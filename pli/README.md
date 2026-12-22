@@ -8,7 +8,7 @@ bismuth-pli turns 3D polarized light images (3D-PLI) of brain sections into maps
 
 ## What it does
 
-- **Tilted views:** finds the direction and slope of the fibres from one flat and four tilted views. It brings the views together, corrects the sideways shift of light that crosses the section at an angle, and lets each pixel learn from neighbours that show the same fibre.
+- **Tilted views:** finds the direction and slope of the fibres from one flat and four tilted views. It brings the views together, corrects the sideways shift of light that crosses the section at an angle, and lets each pixel learn from its neighbours. Neighbours whose fibres run in another direction still help with the slope.
 - **Whole sections:** separates gray matter, white matter and background, and maps myelin and slope from flat images, by the rules of the group's program PLImig. Sections that are larger than the memory work too.
 - **Tools:** colour maps, histograms, filters and orientation distributions, by the conventions of fastPLI.
 
@@ -63,7 +63,7 @@ import bismuth_pli as pli
 tilts = pli.five_tilts(np.radians(3.9))
 images, moves, error = pli.align(images)
 images = pli.upright(images, tilts, gain=1.6)
-fibres = pli.fit(images, tilts, gain=1.6, radius=5)
+fibres = pli.fit_shared(images, tilts, gain=1.6)
 
 fibres["direction"], fibres["inclination"], fibres["inclination_error"]  # in radians
 ```
@@ -78,20 +78,20 @@ python -m bismuth_pli --itra NTransmittance.h5 --iret Retardation.h5 -o results
 
 ## How accurate is it?
 
-Mean error of the fibre direction in space, on six simulated tissues:
+Mean error of the fibre direction in space, on six simulated tissues. We took two kinds of camera noise: what we found on the glass beside a measured section, and the stronger noise that D. Schmitz measured on a prototype of the LMP-3D.
 
-| Method | Error |
-|---|---:|
-| Published method, each pixel alone, as we rebuilt it from the theses | 17.5° |
-| Average over 9 × 9 pixels, after our alignment and correction | 3.6° |
-| bismuth-pli | **3.1°** |
+| Method | Noise of a section | Stronger noise |
+|---|---:|---:|
+| Published method, each pixel alone, as we rebuilt it from the theses | 11.8° | 17.5° |
+| Average over 9 × 9 pixels, after our alignment and correction | 3.8° | 3.6° |
+| bismuth-pli | **2.7°** | **2.6°** |
 
 Please keep in mind:
 
-- **Only simulated so far.** We found no public measurements with tilted views. If you have some, we would love to test it on them.
+- **Tilted views are only simulated so far,** partly from measured sections. We found no public ones. If you have some, we would love to test it on them.
 - **We could not compare with the group's current program** for tilted views, because it is not public. It may do better than our copy of the published method.
-- **Thin sheets of fibres are a weak point.** Sheets under about 5 pixels that differ from their surroundings only in slope can get the wrong slope. `--radius 3` is safer for them.
-- **The error bars are often too small,** mostly where neighbouring fibres differ a little.
+- **Thin sheets of fibres are a weak point in weak tissue.** Sheets under about 5 pixels that differ from their surroundings only in slope can get the wrong slope. `--radius 3` is safer for them.
+- **The error bars are estimates.** In tissue made from measured sections they are somewhat too small, in very even tissue up to four times too large.
 
 ## Read more
 

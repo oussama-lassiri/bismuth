@@ -69,7 +69,10 @@ for down in (False, True):
     assert np.abs(same_matrices - matrices).max() < 0.05
 still = pli.upright(found, tilts, GAIN)
 assert still.shape == found.shape and np.array_equal(still[0], found[0]) and np.isfinite(still[:, :, 5:-5, 5:-5]).all()
-results = "import sys, numpy as np, bismuth_pli as pli; v = np.load(sys.argv[1]); a, m, e = pli.align(v); u = pli.upright(a, pli.five_tilts(%r), %r); np.savez(sys.argv[2], a, m, e, u, pli.fit(u, pli.five_tilts(%r), %r, radius=2))" % (TILT, GAIN, TILT, GAIN)
+fibre = pli.fit_shared(still, tilts, GAIN)
+assert fibre.shape == shape and np.array_equal(np.isnan(fibre["direction"]), np.isnan(pli.fit(still, tilts, GAIN)["direction"]))
+assert np.nanmedian(fibre["inclination_error"]) < 0.5 * np.nanmedian(pli.fit(still, tilts, GAIN)["inclination_error"])
+results = "import sys, numpy as np, bismuth_pli as pli; v = np.load(sys.argv[1]); a, m, e = pli.align(v); u = pli.upright(a, pli.five_tilts(%r), %r); np.savez(sys.argv[2], a, m, e, u, pli.fit(u, pli.five_tilts(%r), %r, radius=2), pli.fit_shared(u, pli.five_tilts(%r), %r))" % (3 * (TILT, GAIN))
 with tempfile.TemporaryDirectory() as folder:
     np.save(f"{folder}/views.npy", views)
     for threads in ("1", "7"):
@@ -83,7 +86,7 @@ with warnings.catch_warnings(record=True) as told:
 assert len(told) == 1, "views without structure must be reported"
 # Pointers must be aligned even if the caller's array is not.
 odd = np.frombuffer(b"\0" + images[:, :, 0, 0].tobytes(), np.float32, offset=1).reshape(images[:, :, 0, 0].shape)
-assert same(pli.fit(odd, tilts, GAIN), pli.fit(images[:, :, 0, 0], tilts, GAIN))
+assert same(pli.fit(odd, tilts, GAIN), pli.fit(images[:, :, 0, 0], tilts, GAIN)) and same(pli.fit_shared(odd, tilts, GAIN), pli.fit_shared(images[:, :, 0, 0], tilts, GAIN))
 
 buffer = np.zeros((3, 4, 4), np.float32)
 for wrong in (lambda: pli.align(views, start=np.tile(np.eye(3), (4, 1, 1))), lambda: pli.transform(buffer, np.eye(2)), lambda: pli.distributions(buffer, buffer, (1, 1)),
@@ -104,7 +107,8 @@ hole = np.arange(16, dtype=np.float32).reshape(4, 4)
 hole[1, 2] = np.nan
 assert all(np.array_equal(pli.transform(hole, np.eye(3), mode), hole, equal_nan=True) for mode in ("nearest", "linear", "cubic")), "NaN spreads"
 for wrong in (lambda: pli.fit(images[:4], tilts, GAIN), lambda: pli.fit(images[:, 0], tilts[:1], GAIN), lambda: pli.fit(images, tilts, -1.0),
-              lambda: pli.upright(images[:, :, 0, 0], tilts[:4] + [(TILT, 0.0)], GAIN), lambda: pli.upright(images, tilts, GAIN), lambda: pli.align(images[:, :, 0, 0])):
+              lambda: pli.upright(images[:, :, 0, 0], tilts[:4] + [(TILT, 0.0)], GAIN), lambda: pli.upright(images, tilts, GAIN), lambda: pli.align(images[:, :, 0, 0]),
+              lambda: pli.fit_shared(images, tilts, GAIN), lambda: pli.fit_shared(images[:, :, 0, 0], tilts[:4], GAIN), lambda: pli.fit_shared(images[:, :, 0, 0], tilts, GAIN, radius=0)):
     try:
         wrong()
     except ValueError:

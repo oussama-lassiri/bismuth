@@ -1,6 +1,7 @@
 //! 3D-PLI tools against the light model written out in full, closed formulas and simple statistics.
 use bismuth_pli::align::{align, Map, STAY};
 use bismuth_pli::odf::{coefficients, distributions};
+use bismuth_pli::shared::fit_shared;
 use bismuth_pli::slant::upright;
 use bismuth_pli::threshold::{bootstrap, probability, retardation_threshold, transmittance_threshold, Counts, Threshold};
 use bismuth_pli::tilt::{fit, fit_together, Fibre, Setup};
@@ -164,6 +165,61 @@ fn fibres_that_turn_slowly_are_better_together() {
     assert!(wide < 0.9 * strict, "{wide} instead of {strict} radians off");
 }
 
+/// Mean angle to the truth in radians, and the share of pixels whose slope is within two error bars of it.
+fn quality(found: &[Fibre], truth: &dyn Fn(usize) -> (f64, f64, f64)) -> (f64, f64) {
+    let n = found.len() as f64;
+    let off = found.iter().enumerate().map(|(i, f)| between(f, axis(truth(i).0, truth(i).1))).sum::<f64>();
+    let hit = found.iter().enumerate().filter(|&(i, f)| {
+        let t = truth(i);
+        let side = if (f64::from(f.direction) - t.0).cos() < 0.0 { -1.0 } else { 1.0 };
+        (side * f64::from(f.inclination) - t.1).abs() < 2.0 * f64::from(f.inclination_error)
+    }).count();
+    (off / n, hit as f64 / n)
+}
+
+#[test]
+fn slopes_are_shared_by_fibres_of_other_directions() {
+    let setup = Setup::five(3.9f64.to_radians(), 9, 1.6);
+    let (n, mut random) = (64, Random(43));
+    let directions: Vec<f64> = (0..n * n).map(|_| 1.5 + 0.35 * random.normal()).collect();
+    let truth = |i: usize| (directions[i], 0.45 * ((i % n) as f64 / 14.0).sin(), 0.3);
+    let images = turned(&(0..n * n).map(|i| noisy(&setup, 1500.0, truth(i), &mut random)).collect::<Vec<_>>());
+    let [alone, together, shared] = [fit(&setup, &images), fit_together(&setup, &images, n, 5, 20.0), fit_shared(&setup, &images, n, 7)].map(|f| quality(&f, &truth));
+    assert!(shared.0 < 0.6 * together.0 && shared.0 < 0.35 * alone.0 && shared.1 > 0.9, "{shared:?} shared, {together:?} together, {alone:?} alone");
+    // Fibres that stand upright have no direction, but they still agree.
+    for (slope, thickness) in [(FRAC_PI_2, 0.3), (1.3, 0.5), (0.0, 0.1)] {
+        let images = turned(&(0..n * n).map(|_| noisy(&setup, 1500.0, (0.7, slope, thickness), &mut random)).collect::<Vec<_>>());
+        let [alone, shared] = [fit(&setup, &images), fit_shared(&setup, &images, n, 7)].map(|f| quality(&f, &|_| (0.7, slope, thickness)).0);
+        assert!(shared < 0.25 * alone, "slope {slope}: {shared} shared, {alone} alone");
+    }
+    // Every 16 columns a stripe of 3 slopes the other way.
+    let truth = |i: usize| (0.6, if i % n % 16 < 3 { -0.35 } else { 0.35 }, 0.4);
+    let images = turned(&(0..n * n).map(|i| noisy(&setup, 1500.0, truth(i), &mut random)).collect::<Vec<_>>());
+    let found = fit_shared(&setup, &images, n, 7);
+    let wrong = found.iter().enumerate().filter(|&(i, f)| f64::from(f.inclination) * truth(i).1 < 0.0).count();
+    assert!(wrong < n * n / 200, "{wrong} pixels slope the wrong way");
+}
+
+#[test]
+fn common_noise_does_not_pass_for_certainty() {
+    // Every pixel takes a part of its noise from its neighbours, as after a move by a fraction of a pixel.
+    let setup = Setup::five(3.9f64.to_radians(), 9, 1.6);
+    let (n, mut random, fibre) = (72, Random(53), (0.6, 0.4, 0.3));
+    let images = turned(&(0..n * n).map(|_| noisy(&setup, 1500.0, fibre, &mut random)).collect::<Vec<_>>());
+    let blurred: Vec<f32> = images.chunks(n * n).flat_map(|image| {
+        let mean = image.iter().sum::<f32>() / image.len() as f32;
+        (0..n * n).map(move |i| {
+            let near = |y: usize, x: usize| image[(i / n + y) % n * n + (i % n + x) % n] - mean;
+            // The variance stays the same: the squares of the weights add up to 1.
+            mean + [[0.25, 0.5, 0.25], [0.5, 1.0, 0.5], [0.25, 0.5, 0.25]].iter().enumerate().flat_map(|(y, w)| w.iter().enumerate().map(move |(x, w)| w * near(y, x))).sum::<f32>() / 1.5
+        })
+    }).collect();
+    for (images, kind) in [(&images, "own"), (&blurred, "common")] {
+        let (off, hit) = quality(&fit_shared(&setup, images, n, 5), &|_| fibre);
+        assert!(hit > 0.88, "{kind} noise: {hit} within two error bars, {off} radians off");
+    }
+}
+
 #[test]
 fn pixels_without_data_leave_their_neighbours_alone() {
     let setup = Setup::five(3.9f64.to_radians(), 9, 1.6);
@@ -175,6 +231,22 @@ fn pixels_without_data_leave_their_neighbours_alone() {
         for (i, (a, b)) in with(value).iter().zip(&black).enumerate() {
             if i == 12 * n + 12 { assert!(a.direction.is_nan() && a.pixels == 0.0) } else { assert!(a == b && a.inclination_error > 0.0 && (a.inclination - 0.4).abs() < 0.1, "pixel {i}: {a:?}") }
         }
+    }
+    for value in [0.0, f32::NAN, f32::INFINITY] {
+        let mut images = images.clone();
+        for a in 9..18 { images[a * n * n + 12 * n + 12] = value }
+        for (i, f) in fit_shared(&setup, &images, n, 3).iter().enumerate() {
+            if i == 12 * n + 12 { assert!(f.direction.is_nan() && f.pixels == 0.0) } else { assert!(f.inclination_error > 0.0 && f.pixels >= 1.0 && (f.inclination - 0.4).abs() < 0.12, "pixel {i}: {f:?}") }
+        }
+    }
+    assert!(fit_shared(&setup, &vec![0.0f32; 45 * 12], 4, 7).iter().all(|f| f.direction.is_nan()));
+    // Any shape will do, and integers. A pixel without neighbours is only a pixel.
+    for (rows, columns) in [(1, 1), (1, 9), (17, 1), (2, 3)] {
+        let images: Vec<Vec<f32>> = (0..rows * columns).map(|_| noisy(&setup, 1500.0, (0.6, 0.4, 0.5), &mut random).iter().map(|v| v.round()).collect()).collect();
+        let found = fit_shared(&setup, &turned(&images), columns, 7);
+        assert!(found.iter().all(|f| f.inclination.is_finite() && f.inclination_error > 0.0));
+        assert_eq!(found, fit_shared(&setup, &turned(&images).iter().map(|&v| v as u16).collect::<Vec<_>>(), columns, 7));
+        if rows * columns == 1 { assert!(between(&found[0], axis(fit(&setup, &images[0])[0].direction.into(), fit(&setup, &images[0])[0].inclination.into())) < 0.01, "{found:?}") }
     }
 }
 
@@ -273,10 +345,11 @@ fn slanted_light_goes_upright() {
     damaged[20 * n * n + 50 * n + 10] = f32::NAN;
     let (clean, seen) = (upright(&setup, &slanted, n, false, 1, 7.8), upright(&setup, &damaged, n, false, 1, 7.8));
     assert_eq!(seen[..9 * n * n], slanted[..9 * n * n]);
+    // Farther off, less changes than a tenth of the camera noise.
     for (i, (a, b)) in clean.iter().zip(&seen).enumerate() {
         let (y, x) = (i / n % n, i % n);
         let near = |r: usize, c: usize| y.abs_diff(r).max(x.abs_diff(c)) < 20;
-        if (y, x) == (30, 30) || (y, x) == (50, 10) { assert!(b.to_bits() == damaged[i].to_bits()) } else { assert!(b.is_finite() && (near(30, 30) || near(50, 10) || (a / b - 1.0).abs() < 1e-3), "{y} {x}: {a} {b}") }
+        if (y, x) == (30, 30) || (y, x) == (50, 10) { assert!(b.to_bits() == damaged[i].to_bits()) } else { assert!(b.is_finite() && (near(30, 30) || near(50, 10) || (a / b - 1.0).abs() < 2e-3), "{y} {x}: {a} {b}") }
     }
     let mut missing = slanted.clone();
     missing[9 * n * n..18 * n * n].fill(0.0);
@@ -393,7 +466,9 @@ fn wrong_input_is_refused() {
     refused(&|| { fit(&Setup { tilts: vec![(0.0, 0.0)], ..setup.clone() }, &[1.0f32; 9]); });
     refused(&|| { fit(&Setup { tilts: vec![(0.1, 0.0), (0.0, 0.0)], ..setup.clone() }, &[1.0f32; 18]); });
     refused(&|| { fit_together(&setup, &[1.0f32; 45 * 6], 4, 1, 7.8); });
-    assert!(upright::<f32>(&setup, &[], 4, false, 1, 7.8).is_empty());
+    assert!(upright::<f32>(&setup, &[], 4, false, 1, 7.8).is_empty() && fit_shared::<f32>(&setup, &[], 4, 7).is_empty());
+    refused(&|| { fit_shared(&setup, &[1.0f32; 45 * 6], 4, 7); });
+    for radius in [0, 51] { refused(&|| { fit_shared(&setup, &[1.0f32; 45], 1, radius); }) }
     refused(&|| { upright(&setup, &[1.0f32; 45 * 6], 4, false, 1, 7.8); });
     refused(&|| { upright(&Setup { tilts: vec![(0.0, 0.0), (0.1, 0.0), (0.1, PI)], ..setup.clone() }, &[1.0f32; 27 * 4], 2, false, 1, 7.8); });
     refused(&|| { align(&[1.0; 5 * 64 * 64], 64, [STAY; 5], false); });

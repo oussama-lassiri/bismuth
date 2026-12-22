@@ -51,6 +51,7 @@ class _size(ctypes.c_size_t):
 
 
 _lib.bismuth_pli_fit.argtypes = [_size, _pointer, _size, _real, _real, _size, _pointer, _size, _size, _real, _pointer]
+_lib.bismuth_pli_fit_shared.argtypes = [_size, _pointer, _size, _real, _real, _size, _pointer, _size, _size, _pointer]
 _lib.bismuth_pli_upright.argtypes = [_size, _pointer, _size, _real, _real, _size, _pointer, _size, ctypes.c_int, _size, _real, _pointer]
 _lib.bismuth_pli_align.argtypes = [_size, _size, _pointer, ctypes.c_int, _pointer, _pointer]
 _lib.bismuth_pli_odf.argtypes = [_pointer] * 5 + [_size, _pointer]
@@ -122,6 +123,24 @@ def fit(images, tilts, gain, offset=0.0, radius=0, limit=20.0):
     return out
 
 
+def fit_shared(images, tilts, gain, offset=0.0, radius=7):
+    """Like `fit`, but direction and slope are learned from the neighbours one after the other. Best for real tissue.
+
+    images: one section, [tilt, filter angle, rows, columns], as `upright` returns them. The other arguments are those of
+    `fit`. Neighbours whose directions differ still help with the slope, which a single pixel hardly shows. What they
+    predict counts only as far as it is surer than the pixel's own measurement. Sheets of two or three pixels can vanish
+    in tissue with a weak signal if they differ in slope alone; a radius of 3 is safer for them.
+    `pixels` of the result says how many times surer the slope is than from the pixel alone.
+    """
+    images, tilts = _array(images), _array(tilts, np.float64).reshape(-1, 2)
+    if images.ndim != 4 or images.shape[0] != len(tilts):
+        raise ValueError("images must be [tilt, filter angle, rows, columns] with one entry in tilts per tilt")
+    out = np.empty(images.shape[2:], FIBRE)
+    _check(_lib.bismuth_pli_fit_shared(len(tilts), tilts.ctypes.data, images.shape[1], offset, gain, out.size, images.ctypes.data,
+                                       images.shape[-1], radius, out.ctypes.data))
+    return out
+
+
 def align(images, start=None, down=False):
     """Aligns four tilted views with the flat one. Returns the moved images, five matrices for `transform`, and the error.
 
@@ -152,7 +171,7 @@ def upright(images, tilts, gain, offset=0.0, radius=1, limit=20.0, down=False):
     images: aligned views of one section, [tilt, filter angle, rows, columns], with tilts from `five_tilts`. Columns must
     run towards 0 degrees and rows towards 90, or towards 270 with `down`. The wrong choice does harm, and so do views
     that lie a quarter of a pixel apart: use `align`. Pixels without light or close to saturation stay as they are. Parts
-    of an image that are computed on their own should overlap by 24 pixels.
+    of an image that are computed on their own should overlap by 32 pixels.
     radius, limit: as for `fit`, which finds the inclination between the rounds. A larger radius gives a little less noise
     and erases more structures of two or three pixels in weak tissue. With 0 they are safest and even tissue is noisier.
     """
