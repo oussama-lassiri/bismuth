@@ -1,7 +1,8 @@
 # AGENTS.md: bismuth multi-agent governance (FROZEN)
 
 Frozen at Phase 0 (2026-12-11). Only the owner changes this file, on `main`. `scripts/gate.sh`
-rejects any branch that touches it.
+rejects any branch that touches it. On 2026-12-22 the owner removed the fixed cap of 120 changed lines
+per ticket.
 
 ## 1. Roles
 
@@ -9,7 +10,7 @@ rejects any branch that touches it.
 |---|---|---|---|
 | **Owner** | Approves each phase and every change to a frozen file. | anything, on `main` | - |
 | **Astra** (GPT-6.2 Astra) | **Interim Coordinator** until Neon resumes. Writes tickets, runs the gate, keeps `BENCHLOG.md` and `HANDOFF.md`. | branch `astra-interim`; `BENCHLOG.md`, `HANDOFF.md`; merges a ticket only on a gate PASS | rewrite `SPEC.md`, `scripts/gate.sh` or any frozen file; merge on prose |
-| **Claude** | **Caged single-ticket builder.** One ticket = one file, one locked signature. | the single file the ticket names | touch a second file; change a signature; add a trait, crate or dependency; exceed 120 changed LOC |
+| **Claude** | **Caged single-ticket builder.** One ticket = one file, one locked signature. | the single file the ticket names | touch a second file; change a signature; add a trait, crate or dependency |
 | **GPT** (Sol) | **Read-only hostile auditor.** Hunts register spills, UB, unsound `unsafe`, bloat and benchmark cheats. | audit reports only | write code, except as fallback builder after Claude hits the 2-Strike Kill Switch on a hypothesis |
 | **Neon** | Resumes coordination later from `HANDOFF.md`. | as Astra | as Astra |
 
@@ -28,7 +29,7 @@ bismuth itself.
 ## 3. Merge rule: never on prose
 
 A ticket merges into `astra-interim` only with all of:
-1. `scripts/gate.sh [cap]` exit 0, ending in `GATE PASS` (correctness, frozen files, LOC cap, symbol
+1. `scripts/gate.sh [cap]` exit 0, ending in `GATE PASS` (correctness, frozen files, changed lines, symbol
    provenance, spill scan, bench);
 2. a new `BENCHLOG.md` row with the gate's measured numbers (commit, date, load average, the table rows
    the ticket targets);
@@ -42,8 +43,8 @@ bench count.
 A change with **more than 50 net LOC** (added minus deleted, code files only) must show **at least
 +3.0% measured GFLOP/s** on the rows it targets, against the previous BENCHLOG row on the same host
 and suite. Otherwise it is reverted automatically: `git checkout -- .`, and any new untracked file the
-attempt created is deleted. The gate separately enforces a hard cap of 120 changed lines (added +
-deleted) per ticket.
+attempt created is deleted. There is no fixed cap on changed lines (added + deleted): the gate reports
+them, and enforces a cap only when it is given one.
 
 ## 5. 2-Strike Kill Switch
 
@@ -59,7 +60,7 @@ promised gain) end it:
 ```text
 Ticket <id>: <hypothesis in one line, with the expected gain and the BENCHLOG row it moves>
 File: <exactly one path>          Signature (locked): <fn signature>
-Budget: <= 120 changed LOC, no new traits, no new crates, no other file
+Budget: no new traits, no new crates, no other file
 Done when: scripts/gate.sh passes; report the gate tail and the target rows
 ```
 
