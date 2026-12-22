@@ -111,14 +111,18 @@ the targets stand as written and no agent may reinterpret them.
 ## 6. Architecture rules
 
 1. **BLIS 5-loop in clean Rust:** `JC (NC) -> PC (KC) -> pack B -> IC (MC) -> pack A -> JR (NR) -> IR (MR)`.
-   The loops, packing and edge handling are safe Rust. `unsafe` is confined to the micro-kernel and to
-   the packed-buffer pointer arithmetic that feeds it.
-2. **Micro-kernel:** a tiny, spill-free `unsafe` function using `core::arch` intrinsics under
-   `#[target_feature(enable = "avx2,fma")]`, selected at runtime with `is_x86_feature_detected!`. The
-   scalar `reference.rs` path stays the fallback. It escalates to inline `asm!` only after the first
-   spill that intrinsics cannot remove.
-3. **Kernel naming, required by the gate:** every micro-kernel is named `bismuth_ukr_<type>_<MR>x<NR>`
-   (for example `bismuth_ukr_f64_6x8`) and is `#[inline(never)]`. The gate disassembles each
+   In this driver `unsafe` is confined to the micro-kernels, the SIMD packing routines, calls that need a
+   checked CPU feature, and the pointer arithmetic around them: packed buffers, edge tiles, and the
+   separate tiles of C that workers write. The rest is safe Rust. Code outside the driver follows the
+   `// SAFETY:` rule in `AGENTS.md` section 7.
+2. **Micro-kernel:** a tiny, spill-free `unsafe` function. The tuned kernels use `core::arch` intrinsics
+   under `#[target_feature(enable = "avx2,fma")]`; `src/blis/wide/` adds AVX-512F (with the `avx512` or
+   `capi` feature), NEON, VSX and RVV kernels. The backend is selected at runtime by CPU feature
+   detection, and the portable scalar driver built on `reference.rs` stays the fallback. The VSX and RVV
+   kernels are written in inline `asm!`; the others escalate to it only after the first spill that
+   intrinsics cannot remove.
+3. **Kernel naming, required by the gate:** every micro-kernel has a name starting with `bismuth_ukr_`
+   (for example `bismuth_ukr_f64_8x6`) and is `#[inline(never)]`. The gate disassembles each
    `bismuth_ukr_*` symbol and fails it on any vector register next to an `[rsp]`/`[rbp]` operand. A
    kernel defined in `src/` but missing from the bench binary also fails.
 4. **Locked public API:** `gemm_f64` / `gemm_f32(layout, transa, transb, m, n, k, alpha, a, lda, b,

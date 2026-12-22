@@ -42,9 +42,14 @@ bench count.
 
 A change with **more than 50 net LOC** (added minus deleted, code files only) must show **at least
 +3.0% measured GFLOP/s** on the rows it targets, against the previous BENCHLOG row on the same host
-and suite. Otherwise it is reverted automatically: `git checkout -- .`, and any new untracked file the
-attempt created is deleted. There is no fixed cap on changed lines (added + deleted): the gate reports
-them, and enforces a cap only when it is given one.
+and suite. Otherwise it is reverted without discussion: undo the attempt's own changes, nobody else's,
+and delete the new files it created.
+
+A new operation has no earlier row to compare with. It needs passing conformance tests and the owner's
+approval instead. Existing routines get no such exemption.
+
+There is no fixed cap on changed lines (added + deleted): the gate reports them, and enforces a cap only
+when it is given one.
 
 ## 5. 2-Strike Kill Switch
 
@@ -71,5 +76,6 @@ Done when: scripts/gate.sh passes; report the gate tail and the target rows
 - `src/reference.rs` is never deleted or made faster. It is the baseline and the semantic spec.
 - No runtime dependencies. `std`/`core` only.
 - Every `unsafe` block carries a `// SAFETY:` comment naming the invariant.
-- The host is a live server. Benchmark only through `bench_openblas`, never run anything that pins all
-  cores for long, and never touch other projects' processes or containers.
+- The host is a live server. Benchmark only through `bench_openblas` and `bench_dominance`; any other
+  benchmark, including `bench_dirac` (it can use the GPU), needs the owner's approval. Never run anything
+  that pins all cores for long, and never touch other projects' processes or containers.
