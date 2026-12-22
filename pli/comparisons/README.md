@@ -129,33 +129,33 @@ The first row is our reconstruction from the theses, not the group's program. Ke
 | `align`, `upright`, `fit_shared`, radius 7 | **2.6** | **2.7** | **1.8** | **3.2** | **8.4** | **0.2** |
 
 - **Most of the mean gain comes from using neighbours.** `upright` has its effect where tissue changes from pixel to pixel: with `fit` and a radius of 5 the error there is a third lower in strong and half as large in weak tissue. In even tissue it costs a little.
-- **Learning the slope alone helps most with real noise.** Noise that neighbours have in common makes them look more different than they are. `fit` then finds fewer of them, and `fit_shared` measures how much they have in common.
-- **Alignment matters.** Views that lie 0.1 pixels apart at random raise the error by about a fifth in strong, uneven tissue. With a quarter of a pixel `upright` no longer helps. `align` leaves 0.004 to 0.013 pixels here, and 0.02 to 0.03 with measured maps, after taking out a common way outwards of below 0.1 pixels. The error that it states itself was between 0.007 and 0.057 on these images. On smooth patterns the real error was 0.7 to 1.6 times as large as stated, and a few hundredths of a pixel from the interpolation come on top. If a quarter of the image moved on its own by a pixel, it stated 0.32 instead of 0.41. It cannot see a repeating pattern that fits one period off. The key points leave 0.3 to 1.3 pixels on images of this size. On whole sections they may do better, and we do not know how well the views of the LMP-3D are aligned today.
+- **Learning the slope alone helps most with the noise of a section.** `fit` does worse there although the noise is weaker. Two reasons are likely, but we did not test them one by one: noise that neighbours have in common averages out less, and with less noise fewer neighbours pass the test of `fit`. `fit_shared` measures how much they have in common.
+- **Alignment matters.** Views that lie 0.1 pixels apart at random raise the error by about a fifth in strong, uneven tissue. With a quarter of a pixel `upright` no longer helps. `align` leaves 0.004 to 0.013 pixels here, and 0.02 to 0.03 with measured maps, after taking out a common way outwards of below 0.1 pixels. The error that it states itself was between 0.007 and 0.057 on these images. On smooth patterns the real error was 0.7 to 1.6 times as large as stated, and a few hundredths of a pixel from the interpolation come on top. If a quarter of the image moved on its own by a pixel, it stated 0.32 instead of 0.41. It cannot see a repeating pattern that fits one period off. The key points leave 0.2 to 1.3 pixels on images of this size. On whole sections they may do better, and we do not know how well the views of the LMP-3D are aligned today.
 - **Wrong settings cost something.** In strong, uneven tissue with the stronger noise the error of `fit_shared` was 1.8 degrees with `upright` and 2.9 without. Analysed with 3.4 degrees instead of 3.9 it was 2.7 and 3.3, with 4.4 degrees 2.5 and 3.6, with a quarter of the light 2.3 and 3.1, and with one view at 4% of the light 2.6 and 3.4. Light that differs by 5% between the views or by 20% across them, and more blur, changed it by about 0.1 degrees or less.
 - **Where there is nothing to correct, `upright` costs a little.** In even tissue without any shift the error of `fit_shared` rises from 1.7 to 1.8 degrees in weak tissue (retardation 0.10, slope 25 degrees, stronger noise) and by less than 0.1 in strong tissue, and with a section's noise from 1.9 to 2.1.
-- **Columns with crossing fibres are not counted.** The tables show columns of tissue whose fibres mostly agree (main axis above 0.9), without a rim of 16 pixels: 76 to 80% of the drawn ones and 38 to 88% of the measured ones. The model of the fit has one fibre per pixel, and nothing here changes that.
+- **Columns with crossing fibres are not counted.** The tables show columns of tissue whose fibres mostly agree (main axis above 0.9), without a rim of 16 pixels: 76 to 80% of the drawn ones. Of the measured ones it is 88% (human) and 38% (vervet), and with real slopes 14 and 33%. The model of the fit has one fibre per pixel, and nothing here changes that.
 - **The correction is one of first order.** It holds for shifts that are small against the structures, and for fibres that turn little from layer to layer. A map of one depth per place, which would also undo larger shifts, did not help: it was better where all fibres of a place lie at one depth, and worse where bundles cross.
 
 ### With measured sections
 
-`slant.py` also takes a measured section and lets every fibre go on along its axis into the depth, in the window with the most borders. Its direction and retardation are measured. The slope comes from PLImig's rules in the first and third column, where fibres flatter than about 25 degrees go less far to the side than they should. In the other two the slopes are spread like those found with real tilts in [three sections of another study](https://doi.org/10.26165/JUELICH-DATA/2C1HTE) (CC0), and the noise is that of a section. Mean angle to the true fibre in degrees:
+`slant.py` also takes a measured section and lets every fibre go on along its axis into the depth, in the window with the most borders. Fibres flatter than about 25 degrees go less far to the side than they should. Direction and retardation are measured. In the first and third column the slope comes from PLImig's rules, and the noise is the stronger one. In the other two the slopes keep their pattern but are spread about like those found with real tilts in [three sections of another study](https://doi.org/10.26165/JUELICH-DATA/2C1HTE) (CC0), up to 80 degrees, and the noise is that of a section. Mean angle to the true fibre in degrees:
 
 | | human | human, real slopes | vervet | vervet, real slopes |
 |---|---:|---:|---:|---:|
-| Published way, rebuilt and helped: key points, nearest pixel, each pixel alone | 7.0 | 11.8 | 12.2 | 10.8 |
-| Aligned perfectly, each pixel alone | 5.3 | 10.6 | 9.2 | 9.2 |
-| Aligned perfectly, averaged over 9 × 9 pixels | 3.2 | 8.3 | 9.2 | 5.9 |
-| Aligned perfectly, `fit`, radius 5 | 2.9 | 8.1 | 6.5 | 6.7 |
-| `align`, `fit`, radius 5 | 2.9 | 8.1 | 6.5 | 6.7 |
-| `align`, `upright`, each pixel alone | 4.5 | 10.0 | 7.2 | 6.1 |
-| `align`, `upright`, averaged over 9 × 9 pixels | 3.2 | 8.3 | 9.2 | 5.2 |
-| `align`, `upright`, `fit`, radius 5 | 2.9 | 8.0 | **6.0** | 4.5 |
-| `align`, `upright`, `fit_shared`, radius 5 | **2.7** | 7.7 | 6.1 | 3.8 |
-| `align`, `upright`, `fit_shared`, radius 7 | **2.7** | **7.6** | 6.1 | **3.7** |
+| Published way, rebuilt and helped: key points, nearest pixel, each pixel alone | 7.0 | 11.7 | 12.2 | 10.6 |
+| Aligned perfectly, each pixel alone | 5.3 | 10.6 | 9.2 | 9.1 |
+| Aligned perfectly, averaged over 9 × 9 pixels | 3.2 | 8.3 | 9.2 | 5.6 |
+| Aligned perfectly, `fit`, radius 5 | 2.9 | 8.1 | 6.5 | 6.6 |
+| `align`, `fit`, radius 5 | 2.9 | 8.1 | 6.5 | 6.6 |
+| `align`, `upright`, each pixel alone | 4.5 | 10.0 | 7.2 | 6.0 |
+| `align`, `upright`, averaged over 9 × 9 pixels | 3.2 | 8.3 | 9.2 | 4.8 |
+| `align`, `upright`, `fit`, radius 5 | 2.9 | 8.0 | **6.0** | 4.3 |
+| `align`, `upright`, `fit_shared`, radius 5 | **2.7** | 7.7 | 6.1 | 3.6 |
+| `align`, `upright`, `fit_shared`, radius 7 | **2.7** | **7.6** | 6.1 | **3.5** |
 
-- **With real slopes and noise, `fit_shared` lowers the error of `fit` from 4.5 to 3.7 degrees** in the vervet section, and from 8.0 to 7.6 in the human one.
+- **With real slopes and noise, `fit_shared` lowers the error of `fit` from 4.3 to 3.5 degrees** in the vervet section, and from 8.0 to 7.6 in the human one.
 - **In one of the four cases `fit_shared` is slightly worse than `fit`,** by 0.1 degrees: vervet with slopes from PLImig's rules, in strong tissue.
-- **The error bars are still too small here.** Two of them hold for 67 to 91% of the pixels with `fit_shared` and for 26 to 53% with `fit` and a radius of 5. They should hold for 95%. In the simulated bundles `fit_shared` reaches 97 to 99%.
+- **The error bars are still too small here.** Two of those of the inclination hold for 67 to 92% of the pixels with `fit_shared` and for 26 to 52% with `fit` and a radius of 5. They should hold for 95%. In the simulated bundles `fit_shared` reaches 97 to 100%.
 
 ### Thin sheets
 
@@ -176,7 +176,7 @@ Upright sheets in even tissue that differ from it only in slope, 20 degrees down
 | 0.50, 3 pixels | 8.7, 6% | 11.5, 1% | 15.2, 9% | 21.3, 54% | 7.5, 1% | 7.7, 1% | 6.0, 5% |
 | 0.50, 5 pixels | 7.4, 4% | 7.3, 0% | 6.6, 0% | 5.1, 0% | 4.2, 2% | 4.6, 2% | 4.0, 4% |
 
-In strong tissue `fit_shared` keeps sheets of two and three pixels that `fit` loses, at a retardation of 0.24 those of three pixels. In very weak tissue (0.08) it loses them too, and with a radius of 7 more than `fit` does; a plain average over 3 × 3 pixels or a radius of 3 is then better. `upright(radius=0)` keeps sheets of two and three pixels best.
+In strong tissue `fit_shared` keeps sheets of two and three pixels that `fit` loses, at a retardation of 0.24 those of three pixels. In very weak tissue (0.08) it loses them too, and with a radius of 7 more than `fit` does; a plain average over 3 × 3 pixels or a radius of 3 is then better. With `upright(radius=0)` a radius of 7 gives a smaller mean error in sheets of two and three pixels, but in strong tissue some more of their pixels slope the wrong way.
 
 **All of this is simulated.** Only real tilted measurements can settle the question.
 

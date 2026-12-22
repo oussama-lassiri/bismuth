@@ -91,7 +91,7 @@ pub fn fit<T: Copy + Into<f64> + Sync>(setup: &Setup, images: &[T]) -> Vec<Fibre
 pub(super) fn prepare<T>(setup: &Setup, images: &[T]) -> (Vec<Frame>, Vec<[f64; 2]>, usize) {
     let (tilts, angles) = (setup.tilts.len(), setup.angles);
     assert!((2..=16).contains(&tilts) && setup.tilts[0].0 == 0.0 && setup.tilts.iter().all(|t| t.0.abs() < 1.0 && t.1.is_finite()), "bismuth::pli: a flat measurement first, then 1 to 15 tilted by less than 1 radian needed");
-    assert!(angles >= 3 && setup.gain > 0.0 && setup.gain < f64::INFINITY && setup.offset.is_finite(), "bismuth::pli: at least three angles and a positive gain needed");
+    assert!((3..=100_000).contains(&angles) && setup.gain > 0.0 && setup.gain < f64::INFINITY && setup.offset.is_finite(), "bismuth::pli: 3 to 100000 angles and a positive gain needed");
     assert_eq!(images.len() % (tilts * angles), 0, "bismuth::pli: images must hold tilts * angles images of equal size");
     let waves = (0..angles).map(|i| 2.0 * (PI * i as f64 / angles as f64 + setup.offset)).map(|a| [a.sin(), -a.cos()]).collect();
     (setup.tilts.iter().map(frame).collect(), waves, images.len() / (tilts * angles))

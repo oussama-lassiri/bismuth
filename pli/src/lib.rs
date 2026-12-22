@@ -2,8 +2,8 @@
 //! nerve fibre orientations from tilted measurements, fibre orientation distributions, colour images and image
 //! transformations.
 //!
-//! The methods are those published by the Fibre Architecture group at Forschungszentrum Jülich; every module names its
-//! source. What is new is how they are computed. Results are bit-identical for every thread count.
+//! Most methods are those published by the Fibre Architecture group at Forschungszentrum Jülich; every module names its
+//! source. New are the modules `align`, `slant` and `shared` for tilted views, and how the rest is computed. Results are bit-identical for every thread count.
 use std::sync::Mutex;
 
 /// Defines a function that is compiled twice: for AVX2, used where the CPU has it, and for any CPU. No fused operations

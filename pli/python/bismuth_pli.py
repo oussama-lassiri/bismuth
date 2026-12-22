@@ -124,13 +124,14 @@ def fit(images, tilts, gain, offset=0.0, radius=0, limit=20.0):
 
 
 def fit_shared(images, tilts, gain, offset=0.0, radius=7):
-    """Like `fit`, but direction and slope are learned from the neighbours one after the other. Best for real tissue.
+    """Like `fit`, but direction and slope are learned from the neighbours one after the other. For tissue that changes a lot.
 
     images: one section, [tilt, filter angle, rows, columns], as `upright` returns them. The other arguments are those of
     `fit`. Neighbours whose directions differ still help with the slope, which a single pixel hardly shows. What they
     predict counts only as far as it is surer than the pixel's own measurement. Sheets of two or three pixels can vanish
     in tissue with a weak signal if they differ in slope alone; a radius of 3 is safer for them.
-    `pixels` of the result says how many times surer the slope is than from the pixel alone.
+    `pixels` of the result says how many times smaller the variance of the part out of the plane is than from the pixel
+    alone. For relative thicknesses up to 1.
     """
     images, tilts = _array(images), _array(tilts, np.float64).reshape(-1, 2)
     if images.ndim != 4 or images.shape[0] != len(tilts):

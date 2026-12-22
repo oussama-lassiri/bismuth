@@ -20,6 +20,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import numpy as np
 from scipy.ndimage import affine_transform, correlate1d, gaussian_filter, map_coordinates, shift, uniform_filter
+from scipy.stats import rankdata
 here = Path(__file__).resolve().parent
 sys.path[:0] = [str(here.parent / "python"), str(here)]
 import bismuth_pli as pli  # noqa: E402
@@ -27,7 +28,7 @@ from compare import angle, axis  # noqa: E402
 
 PIXEL, THICK, LAYERS, ANGLES, TILT, GAIN, LIGHT = 1.85, 60.0, 24, 9, np.radians(3.9), 1.6, 4000.0
 COMMON = 0.0  # what a pixel takes over from the noise of the next ones, as a share of its own
-REAL = {"GAIN": 0.42, "COMMON": 0.347}
+DRAWN, REAL = {"GAIN": GAIN, "COMMON": COMMON}, {"GAIN": 0.42, "COMMON": 0.347}
 # Slopes in degrees that part the pixels into tenths, for retardations of 0 to 0.03, to 0.05 and so on. Measured with real
 # tilts in sections 1, 9 and 15 of doi.org/10.26165/JUELICH-DATA/2C1HTE (CC0).
 CLASSES = [0, 0.03, 0.05, 0.08, 0.12, 0.2, 0.3, 0.5, 1.01]
@@ -73,13 +74,12 @@ def measured(n, *names):
     """Tissue whose middle layer is a measured section."""
     from neighbours import chosen
     v0, strength, signal = chosen(*names, n)
-    if COMMON:  # The slopes keep their pattern, but as many are flat or steep as in real sections.
+    if COMMON:  # The slopes keep their pattern, but about as many are flat or steep as in real sections. Equal ones stay equal.
         old = np.arcsin(np.clip(np.abs(v0[..., 2]), 0, 1))
         new = old.copy()
         for low, high, slopes in zip(CLASSES, CLASSES[1:], np.radians(SLOPES)):
             at = np.nonzero((signal >= low) & (signal < high))
-            rank = np.argsort(np.argsort(old[at], kind="stable"), kind="stable")
-            new[at] = np.interp((rank + 0.5) / max(len(rank), 1), np.linspace(0, 1, 11), slopes)
+            new[at] = np.interp((rankdata(old[at]) - 0.5) / max(len(at[0]), 1), np.linspace(0, 1, 11), slopes)
         new = np.minimum(new, np.radians(80))
         strength = np.minimum(strength * np.cos(old) ** 2 / np.cos(new) ** 2, 1)
         v0 = np.concatenate([v0[..., :2] * (np.cos(new) / np.cos(old))[..., None], np.copysign(np.sin(new), v0[..., 2])[..., None]], -1)
@@ -235,10 +235,10 @@ def sheets(seed, n=256):
 
 
 def main(seed=1, *kind, n=640):
-    if kind == ("sheets",):
-        return sheets(int(seed))
     kind, doubtful, real = [k for k in kind if k not in ("doubts", "real")], "doubts" in kind, "real" in kind
-    globals().update(REAL if real else {})
+    globals().update(REAL if real else DRAWN)
+    if kind == ["sheets"]:
+        return sheets(int(seed))
     rng, tilts = np.random.default_rng(int(seed)), pli.five_tilts(TILT)
     v, b, mu = measured(n, *kind) if len(kind) == 3 else tissue(n, rng, **KINDS[kind[0] if kind else "plain"])
     kind = Path(kind[0] if kind else "plain").stem
@@ -258,12 +258,10 @@ def main(seed=1, *kind, n=640):
         off, out = angle(axis(f["direction"], f["inclination"]), truth), f"{name:50s}"
         for g in groups.values():
             out += f"{np.nanmean(off[g]):20.2f}"
-        slope = np.degrees(np.arcsin(np.clip(np.sum(truth * axis(f["direction"], 0 * f["inclination"]), -1), -1, 1)))
         side = np.where(np.cos(f["direction"]) * truth[..., 0] + np.sin(f["direction"]) * truth[..., 1] < 0, -1, 1)
         true = np.arcsin(np.clip(side * truth[..., 2], -1, 1))
         hit = np.abs(f["inclination"] - true) < 1.96 * f["inclination_error"]
         print(out + f"{100 * np.mean(off[groups['all']] > 20):12.1f} %{100 * np.mean(hit[groups['all']]):10.0f} %", flush=True)
-        return slope
 
     y, x = np.mgrid[:n:16, :n:16]
     p = np.stack([y, x, np.ones_like(x)]).reshape(3, -1)

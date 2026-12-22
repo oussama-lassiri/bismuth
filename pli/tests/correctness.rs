@@ -72,6 +72,21 @@ fn clean_signals_give_back_the_fibre() {
 }
 
 #[test]
+fn single_clean_pixels_are_fitted_as_well_without_neighbours() {
+    // Learning the parts one after the other must not lose what the pixel shows: upright fibres, those along 0 degrees, wide tilts.
+    for tilts in [Setup::five(3.9f64.to_radians(), 9, 1.6).tilts, vec![(0.0, 0.0), (0.85, 0.0), (0.85, 1.2)]] {
+        let setup = Setup { tilts, ..Setup::five(0.1, 9, 1.6) };
+        for direction in [0.0, 0.5, 1.6, 2.9, PI - 1e-7] { for i in -8..=8 { for thickness in [0.05, 0.3, 0.9] {
+            let slope = f64::from(i) * PI / 16.0;
+            let images: Vec<f32> = signal(&setup, direction, slope, thickness).iter().map(|s| (1500.0 * (1.0 + s)) as f32).collect();
+            let found = &fit_shared(&setup, &images, 1, 7)[0];
+            assert!(between(found, axis(direction, slope)) < 5e-3 && (f64::from(found.thickness) - thickness).abs() < 5e-3, "{found:?} should be {direction}, {slope}, {thickness}");
+            assert!((0.0..std::f32::consts::PI).contains(&found.direction));
+        } } }
+    }
+}
+
+#[test]
 fn noisy_signals_give_the_least_error() {
     let setup = Setup::five(5.5f64.to_radians(), 18, 3.0);
     let mut random = Random(7);
@@ -238,6 +253,14 @@ fn pixels_without_data_leave_their_neighbours_alone() {
         for (i, f) in fit_shared(&setup, &images, n, 3).iter().enumerate() {
             if i == 12 * n + 12 { assert!(f.direction.is_nan() && f.pixels == 0.0) } else { assert!(f.inclination_error > 0.0 && f.pixels >= 1.0 && (f.inclination - 0.4).abs() < 0.12, "pixel {i}: {f:?}") }
         }
+    }
+    // What a pixel without data shows in the other views changes nothing. One absurd value stays where it is.
+    let row = |value: f32| { let mut v = images.clone(); for a in 0..18 { for c in 0..n { v[a * n * n + c] = if a < 9 { 0.0 } else if a == 9 { value } else { v[a * n * n + c] } } } fit_shared(&setup, &v, n, 3) };
+    assert_eq!(row(1500.0)[n..], row(65535.0)[n..]);
+    for all in [false, true] {
+        let mut images = images.clone();
+        for a in 0..if all { 45 } else { 1 } { images[a * n * n + 12 * n + 12] = f32::MAX }
+        for (i, f) in fit_shared(&setup, &images, n, 3).iter().enumerate().filter(|&(i, _)| i != 12 * n + 12) { assert!(f.inclination_error > 0.0 && (f.inclination - 0.4).abs() < 0.12, "pixel {i}: {f:?}") }
     }
     assert!(fit_shared(&setup, &vec![0.0f32; 45 * 12], 4, 7).iter().all(|f| f.direction.is_nan()));
     // Any shape will do, and integers. A pixel without neighbours is only a pixel.
@@ -463,6 +486,7 @@ fn wrong_input_is_refused() {
     let setup = Setup::five(0.1, 9, 3.0);
     assert!(fit::<f32>(&setup, &[]).is_empty() && fit_together::<f32>(&setup, &[], 4, 2, 7.8).is_empty());
     refused(&|| { fit(&setup, &[1.0f32; 46]); });
+    refused(&|| { fit::<f32>(&Setup { angles: 1 << 40, ..setup.clone() }, &[]); });
     refused(&|| { fit(&Setup { tilts: vec![(0.0, 0.0)], ..setup.clone() }, &[1.0f32; 9]); });
     refused(&|| { fit(&Setup { tilts: vec![(0.1, 0.0), (0.0, 0.0)], ..setup.clone() }, &[1.0f32; 18]); });
     refused(&|| { fit_together(&setup, &[1.0f32; 45 * 6], 4, 1, 7.8); });

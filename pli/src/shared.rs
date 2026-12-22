@@ -41,6 +41,8 @@ const MISFIT: f64 = 2.0;
 const UNSURE: f32 = 0.1;
 /// Variance of what is not known. Its square root is far above any value.
 const UNKNOWN: f32 = 1e20;
+/// Smallest variance. No camera is that good, and smaller numbers could overflow in the weights.
+const LEAST: f64 = 1e-12;
 
 /// Numbers per pixel, one line of a row after the other.
 struct Lines { of: Vec<f32>, lines: usize, columns: usize }
@@ -58,19 +60,21 @@ impl Lines {
 /// Fits every pixel with help from the neighbours up to `radius` pixels away. `images` must show a single section with rows
 /// of `columns` pixels: all rows count as neighbours of the next.
 ///
-/// Take views that [`super::slant::upright`] has corrected. Of the results, `deviation` is that of the pixel alone, and
-/// `pixels` says how many times smaller the variance of the slope is than from the pixel alone.
+/// Take views that [`super::slant::upright`] has corrected, of sections that turn the light by a quarter wave at most
+/// (`thickness` up to 1). Of the results, `deviation` is that of the pixel alone, and `pixels` says how many times smaller
+/// the variance of the part out of the plane is than from the pixel alone.
 ///
-/// In tissue whose fibres stand at 80 to 85 degrees and turn the light little, slopes come out too flat, though better than
-/// from single pixels. Sheets of two or three pixels can vanish in tissue with a weak signal if they differ from it only in
-/// slope. Their error bars do not show it. A small `radius` is safer for these.
+/// Slopes of 80 to 85 degrees come out too flat in tissue that turns the light little, though better than from single
+/// pixels. Sheets of two or three pixels can vanish in tissue with a weak signal if they differ from it only in slope, and
+/// their error bars do not show it. A small `radius` is safer for these.
 pub fn fit_shared<T: Copy + Into<f64> + Sync>(setup: &Setup, images: &[T], columns: usize, radius: usize) -> Vec<Fibre> {
     let (frames, waves, pixels) = prepare(setup, images);
     assert!(columns > 0 && pixels % columns == 0, "bismuth::pli: the images must consist of full rows");
     assert!((1..=50).contains(&radius), "bismuth::pli: a radius of 1 to 50 needed");
     let tilts = frames.len();
-    // Of every pixel alone: the part in the plane, its noise, the misfit of the views, the deviation, and the forms of the tilts.
-    let alone = Lines::new(5 + 5 * tilts, columns, pixels).fill(|row, out| {
+    // Of every pixel alone: the part in the plane, its noise, the misfit of the views, the deviation, the part out of the
+    // plane, and the forms of the tilts.
+    let alone = Lines::new(6 + 5 * tilts, columns, pixels).fill(|row, out| {
         let mut forms = vec![Form::default(); tilts];
         for from in (0..columns).step_by(L) {
             let count = L.min(columns - from);
@@ -80,14 +84,15 @@ pub fn fit_shared<T: Copy + Into<f64> + Sync>(setup: &Setup, images: &[T], colum
             let mut put = |k: usize, part: &Lane, dark: f32| for l in 0..count { out[k * columns + from + l] = if lit[l] { part[l] as f32 } else { dark } };
             put(0, &lane(|l| v[0][l] * v[0][l] - v[1][l] * v[1][l]), 0.0);
             put(1, &lane(|l| 2.0 * v[0][l] * v[1][l]), 0.0);
-            put(2, &noise, UNKNOWN);
+            put(2, &noise.map(|n| n.max(LEAST)), UNKNOWN);
             put(3, &misfit, 0.0);
             put(4, &error, 0.0);
-            for (t, f) in forms.iter().enumerate() { for (k, part) in f.a.iter().chain(&f.b).enumerate() { put(5 + t * 5 + k, part, 0.0) } }
+            put(5, &lane(|l| if v[0][l] < 0.0 { -v[2][l] } else { v[2][l] }), 0.0);
+            for (t, f) in forms.iter().enumerate() { for (k, part) in f.a.iter().chain(&f.b).enumerate() { put(6 + t * 5 + k, part, 0.0) } }
         }
     });
     let lit = |row: usize, column: usize| alone.line(row, 2)[column] < UNKNOWN;
-    let common = in_common(images, &waves, tilts, columns);
+    let common = in_common(images, &waves, tilts, columns, lit);
     // How much larger the errors are than the noise explains: 1 where the views suit each other.
     let misfit = nearby((0..pixels).map(|i| {
         let (row, column) = (i / columns, i % columns);
@@ -102,21 +107,23 @@ pub fn fit_shared<T: Copy + Into<f64> + Sync>(setup: &Setup, images: &[T], colum
     // From here on the part in the plane is `w`, the root of the delay.
     let plane = Lines::new(3, columns, pixels).fill(|row, out| for c in 0..columns {
         let [a, b, noise] = [0, 1, 2].map(|k: usize| flat.line(row, k)[c]);
-        let size = a.hypot(b);
-        let (x, y) = (((size + a) / 2.0).max(0.0).sqrt(), ((size - a) / 2.0).max(0.0).sqrt());
-        for (k, v) in [x, if b < 0.0 { -y } else { y }, noise / (4.0 * size.max(noise.sqrt()))].into_iter().enumerate() { out[k * columns + c] = v }
+        let [x, y] = root(a, b);
+        for (k, v) in [x, y, noise / (4.0 * a.hypot(b).max(noise.sqrt()))].into_iter().enumerate() { out[k * columns + c] = v }
     });
     let steep = Lines::new(2, columns, pixels).fill(|row, out| {
         let mut forms = vec![Form::default(); tilts];
         for from in (0..columns).step_by(L) {
             let read = |lines: &Lines, k: usize| load(&lines.line(row, k)[from..]);
             for (t, f) in forms.iter_mut().enumerate() {
-                let part = |k: usize| read(&alone, 5 + t * 5 + k);
+                let part = |k: usize| read(&alone, 6 + t * 5 + k);
                 *f = Form { a: [part(0), part(1), part(2)], b: [part(3), part(4)], c: [0.0; L] };
             }
-            let (z, sure) = slope(&frames, &forms, &[read(&plane, 0), read(&plane, 1)]);
+            let (w, q, z) = ([read(&plane, 0), read(&plane, 1)], [read(&alone, 0), read(&alone, 1)], read(&alone, 5));
+            // The same side as in the fit of the pixel alone, whose root may be the other one.
+            let first = lane(|l| { let [x, y] = root(q[0][l] as f32, q[1][l] as f32).map(f64::from); if x * w[0][l] + y * w[1][l] < 0.0 { -z[l] } else { z[l] } });
+            let (z, sure) = slope(&frames, &forms, &w, &first);
             for (l, c) in (from..columns).take(L).enumerate() {
-                (out[c], out[columns + c]) = if lit(row, c) { (z[l] as f32, worse(row, c) / sure[l].max(1.0) as f32) } else { (0.0, UNKNOWN) };
+                (out[c], out[columns + c]) = if lit(row, c) { (z[l] as f32, worse(row, c) / sure[l].clamp(1.0, 1.0 / LEAST) as f32) } else { (0.0, UNKNOWN) };
             }
         }
     });
@@ -126,16 +133,26 @@ pub fn fit_shared<T: Copy + Into<f64> + Sync>(setup: &Setup, images: &[T], colum
         let ([x, y, across], [z, up]) = ([0, 1, 2].map(|k: usize| plane.line(row, k)[c]), [0, 1].map(|k: usize| best.line(row, k)[c]));
         let h = (x * x + y * y).max(1e-12);
         let n = h + z * z;
-        let (flip, direction) = (if y < 0.0 { -1.0 } else { 1.0 }, y.atan2(x));
-        let direction = if y < 0.0 { direction + PI } else { direction };
+        // `x` is not negative. Directions below 0 are turned around, unless they are so close to it that they would end at pi.
+        let direction = y.atan2(x);
+        let (flip, direction) = if direction < 0.0 && direction + PI < PI { (-1.0, direction + PI) } else { (1.0, direction.max(0.0)) };
         let slope = (h * up + z * z * across) / (n * n);
         *out = Fibre {
-            direction: if direction >= PI { 0.0 } else { direction }, inclination: (flip * z).atan2(h.sqrt()), thickness: n,
+            direction, inclination: (flip * z).atan2(h.sqrt()), thickness: n,
             direction_error: (across / h).sqrt(), inclination_error: slope.sqrt(), thickness_error: 2.0 * (h * across + z * z * up).sqrt(),
             axis_error: (across / n + slope).sqrt(), deviation: alone.line(row, 4)[c], pixels: steep.line(row, 1)[c] / up,
         };
     });
     out
+}
+
+/// The part in the plane whose square is the delay `a + i b`: one of the two roots, that with a positive first part.
+#[inline(always)]
+fn root(a: f32, b: f32) -> [f32; 2] {
+    let large = ((a.hypot(b) + a.abs()) / 2.0).sqrt();
+    let small = if large > 0.0 { b.abs() / (2.0 * large) } else { 0.0 };
+    let (x, y) = if a < 0.0 { (small, large) } else { (large, small) };
+    [x, if b < 0.0 { -y } else { y }]
 }
 
 wide! {
@@ -157,33 +174,41 @@ fn plain [] [] (forms: &[Form], v: &[Lane; 3], error: &Lane) -> (Lane, Lane) {
 
 wide! {
 /// The part of eight pixels out of the plane that suits all their views best if the part in the plane is `w`, and the
-/// inverse of its variance. The signal of the tilts is almost linear in it, so a few Gauss-Newton steps from 0 will do.
-fn slope [] [] (frames: &[Frame], forms: &[Form], w: &[Lane; 2]) -> (Lane, Lane) {
-    let (mut z, mut sure) = ([0.0; L], [0.0; L]);
-    for step in 0..6 {
-        let mut down = [0.0; L];
-        sure = [1e-9; L];
-        for (r, f) in frames.iter().zip(forms) {
-            let x = lane(|l| r.x[0] * w[0][l] + r.x[1] * w[1][l] + r.x[2] * z[l]);
-            let y = lane(|l| r.y[0] * w[0][l] + r.y[1] * w[1][l] + r.y[2] * z[l]);
-            let (s, d) = phase(r.k, &lane(|l| x[l] * x[l] + y[l] * y[l]));
+/// inverse of its variance. The signal of the tilts is almost linear in it, so a few Gauss-Newton steps from 0 will do for
+/// most. Steep fibres need a second start, from the fit of the pixel alone: `first`.
+fn slope [] [] (frames: &[Frame], forms: &[Form], w: &[Lane; 2], first: &Lane) -> (Lane, Lane) {
+    let (mut best, mut sure, mut least) = ([0.0; L], [1e-9; L], [f64::INFINITY; L]);
+    for start in [&[0.0; L], first] {
+        let mut z = lane(|l| start[l].clamp(-1.0, 1.0));
+        for _ in 0..6 {
+            let (mut error, mut down, mut firm) = ([0.0; L], [0.0; L], [1e-9; L]);
+            for (r, f) in frames.iter().zip(forms) {
+                let x = lane(|l| r.x[0] * w[0][l] + r.x[1] * w[1][l] + r.x[2] * z[l]);
+                let y = lane(|l| r.y[0] * w[0][l] + r.y[1] * w[1][l] + r.y[2] * z[l]);
+                let (s, d) = phase(r.k, &lane(|l| x[l] * x[l] + y[l] * y[l]));
+                for l in 0..L {
+                    let (p, q) = (x[l] * x[l] - y[l] * y[l], 2.0 * x[l] * y[l]);
+                    let h = 2.0 * d[l] * (x[l] * r.x[2] + y[l] * r.y[2]);
+                    let (u, v) = (h * p + 2.0 * s[l] * (x[l] * r.x[2] - y[l] * r.y[2]), h * q + 2.0 * s[l] * (y[l] * r.x[2] + x[l] * r.y[2]));
+                    let (p, q) = (s[l] * p, s[l] * q);
+                    let (a, b) = (f.a[0][l] * p + f.a[1][l] * q - f.b[0][l], f.a[1][l] * p + f.a[2][l] * q - f.b[1][l]);
+                    error[l] += p * (a - f.b[0][l]) + q * (b - f.b[1][l]);
+                    down[l] += a * u + b * v;
+                    firm[l] += u * (f.a[0][l] * u + f.a[1][l] * v) + v * (f.a[1][l] * u + f.a[2][l] * v);
+                }
+            }
             for l in 0..L {
-                let (p, q) = (x[l] * x[l] - y[l] * y[l], 2.0 * x[l] * y[l]);
-                let h = 2.0 * d[l] * (x[l] * r.x[2] + y[l] * r.y[2]);
-                let (u, v) = (h * p + 2.0 * s[l] * (x[l] * r.x[2] - y[l] * r.y[2]), h * q + 2.0 * s[l] * (y[l] * r.x[2] + x[l] * r.y[2]));
-                let (a, b) = (f.a[0][l] * u + f.a[1][l] * v, f.a[1][l] * u + f.a[2][l] * v);
-                down[l] += s[l] * (a * p + b * q) - u * f.b[0][l] - v * f.b[1][l];
-                sure[l] += a * u + b * v;
+                if error[l] < least[l] { (least[l], best[l], sure[l]) = (error[l], z[l], firm[l]) }
+                z[l] = (z[l] - down[l] / firm[l]).clamp(-1.0, 1.0);
             }
         }
-        if step < 5 { for l in 0..L { z[l] = (z[l] - down[l] / sure[l]).clamp(-1.0, 1.0) } }
     }
-    (z, sure)
+    (best, sure)
 } }
 
 /// How much the noise of neighbours has in common: the factor by which the mean over many of them is less sure than that of
 /// pixels with noise of their own. Measured on what a sine leaves of every view, for the next pixels and those after them.
-fn in_common<T: Copy + Into<f64> + Sync>(images: &[T], waves: &[[f64; 2]], tilts: usize, columns: usize) -> f32 {
+fn in_common<T: Copy + Into<f64> + Sync>(images: &[T], waves: &[[f64; 2]], tilts: usize, columns: usize, lit: impl Fn(usize, usize) -> bool + Sync) -> f32 {
     let (n, pixels) = (waves.len(), images.len() / (tilts * waves.len()));
     let rows = pixels / columns;
     if n < 4 { return 1.0 } // three angles leave nothing
@@ -194,9 +219,9 @@ fn in_common<T: Copy + Into<f64> + Sync>(images: &[T], waves: &[[f64; 2]], tilts
         let left: Vec<Vec<f64>> = (i * every..rows.min(i * every + 3)).map(|row| {
             let read = |angle: usize, c: usize| -> f64 { images[(tilt * n + angle) * pixels + row * columns + c].into() };
             let mut out = vec![f64::NAN; n * columns];
-            for c in 0..columns {
+            for c in (0..columns).filter(|&c| lit(row, c)) {
                 let [mean, a, b] = (0..n).fold([0.0; 3], |[m, a, b], k| { let v = read(k, c); [m + v, a + waves[k][0] * v, b + waves[k][1] * v] }).map(|v| v / n as f64);
-                if mean > 0.0 && mean < f64::INFINITY { for k in 0..n { out[k * columns + c] = (read(k, c) - mean - 2.0 * (a * waves[k][0] + b * waves[k][1])) / mean.sqrt() } }
+                for k in 0..n { out[k * columns + c] = (read(k, c) - mean - 2.0 * (a * waves[k][0] + b * waves[k][1])) / mean.sqrt() }
             }
             out
         }).collect();
@@ -258,15 +283,16 @@ fn gather [const N: usize] [N] (plane: &Lines, seen: &Lines, guess: &Lines, row:
         // Numbers of the pixels and of their neighbours, for the same places in the slices.
         macro_rules! pair { ($of:expr, $k:expr) => { (&$of.line(row, $k)[here..][..count], &$of.line(line, $k)[there..][..count]) } }
         let known: [_; N] = core::array::from_fn(|k| pair!(guess, k));
-        let (doubt, noisy, [across, along]) = (pair!(guess, N), pair!(seen, N).1, [0, 1].map(|k: usize| pair!(plane, k)));
+        let (doubt, noisy, [across, along, vague]) = (pair!(guess, N), pair!(seen, N).1, [0, 1, 2].map(|k: usize| pair!(plane, k)));
         for (i, ((turned, weight), noise)) in turned[..count].iter_mut().zip(&mut weight[here..][..count]).zip(&mut noise[here..][..count]).enumerate() {
+            let noises = doubt.0[i] + doubt.1[i];
             let (mut turn, mut far) = (1.0, 0.0);
-            if N == 1 { // v and -v are the same fibre
+            if N == 1 { // v and -v are the same fibre: take the one that is likelier to agree
                 let ((a, b), (c, d)) = ((across.0[i], across.1[i]), (along.0[i], along.1[i]));
-                turn = if a * b + c * d < 0.0 { -1.0 } else { 1.0 };
+                let agree = (a * b + c * d) / (vague.0[i] + vague.1[i]) + known[0].0[i] * known[0].1[i] / noises;
+                turn = if agree < 0.0 { -1.0 } else { 1.0 };
                 far = (turn * b - a).powi(2) + (turn * d - c).powi(2);
             }
-            let noises = doubt.0[i] + doubt.1[i];
             let mut apart = 0.0;
             for (a, b) in &known { apart += (turn * b[i] - a[i]).powi(2) / N as f32 }
             let same = (OTHER * noises / apart).min(1.0);

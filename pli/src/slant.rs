@@ -49,7 +49,7 @@ pub fn upright<T: Copy + Into<f64> + Sync>(setup: &Setup, images: &[T], columns:
     let five = Setup::five(setup.tilts.last().map_or(0.0, |t| t.0), setup.angles, setup.gain);
     let same = setup.tilts.iter().zip(&five.tilts).all(|(a, b)| (a.0 - b.0).abs() < 1e-6 && (a.1 - b.1).abs() < 1e-6);
     assert!(setup.tilts.len() == 5 && same && setup.tilts[1].0 > 0.0, "bismuth::pli: a flat view and four tilted by one angle towards 0, 90, 180 and 270 degrees needed");
-    assert!(setup.angles >= 3 && setup.gain > 0.0 && setup.gain < f64::INFINITY, "bismuth::pli: at least three angles and a positive gain needed");
+    assert!((3..=100_000).contains(&setup.angles) && setup.gain > 0.0 && setup.gain < f64::INFINITY, "bismuth::pli: 3 to 100000 angles and a positive gain needed");
     let pixels = images.len() / (5 * setup.angles);
     assert!(columns > 0 && pixels % columns == 0 && images.len() == 5 * setup.angles * pixels, "bismuth::pli: the images must consist of full rows");
     let waves: Vec<[f64; 2]> = (0..setup.angles).map(|i| 2.0 * (PI * i as f64 / setup.angles as f64 + setup.offset)).map(|a| [a.sin(), -a.cos()]).collect();
