@@ -90,6 +90,29 @@ for whole, mask in ((found, None), (masked, kinds)):
         part = pli.region(light, delay, whole["levels"], rows, columns, mask)
         assert all(np.array_equal(part[name], whole[name][slice(*rows), slice(*columns)]) for name in maps), (rows, columns)
 
+# A section in strips has the bits of the whole, and errors in the caller's functions arrive.
+for whole, mask in ((found, None), (masked, kinds)):
+    for height in (1, 64, 299, 1000):
+        parts = {name: np.full_like(image, 77) for name, image in {**whole, "median": light}.items() if name != "levels"}
+        levels = pli.strips(light, delay, mask=mask, height=height, save=lambda first, end, results: [np.copyto(parts[name][first:end], image) for name, image in results.items()])
+        assert levels == whole["levels"] and all(np.array_equal(parts[name], whole[name]) for name in maps) and np.array_equal(parts["median"], pli.median(light))
+assert pli.strips(light.tolist(), delay, background=0.97, reference=0.4, transmittance_threshold=0.5, retardation_threshold=0.1) == kept
+
+
+class Broken:
+    shape = light.shape
+
+    def __getitem__(self, part):
+        raise KeyError("no such rows")
+
+
+for wrong in (lambda: pli.strips(light, Broken()), lambda: pli.strips(light, delay, save=lambda *results: {}["no such name"])):
+    try:
+        wrong()
+    except KeyError:
+        continue
+    raise AssertionError("an error was lost")
+
 
 def nifti(path, image, order):
     head = bytearray(352)
@@ -171,6 +194,30 @@ with tempfile.TemporaryDirectory() as folder:
         assert np.array_equal(pli.read(folder / "masked" / "0007_Mask.h5")[0], masked["mask"])
         part = pli.region(*files, folder / "masked" / "0007_Inclination.h5", (0, 50), (0, 60), folder / "tissue.h5")
         assert np.array_equal(part["inclination"], masked["inclination"][:50, :60])
+
+        # Little memory changes no file. Results of any size are written block by block; 5000 rows need three blocks.
+        subprocess.run([sys.executable, pli.__file__, "--itra", files[0], "--iret", files[1], "-o", folder / "strips", "--detailed", "--memory", "0"], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        assert sorted(path.name for path in (folder / "strips").iterdir()) == sorted(path.name for path in (folder / "new").iterdir())
+        for path in (folder / "new").glob("*.json"):
+            assert path.read_text() == (folder / "strips" / path.name).read_text()
+            with h5py.File(path.with_suffix(".h5")) as one, h5py.File(folder / "strips" / path.with_suffix(".h5").name) as other:
+                assert list(one) == list(other) and list(one["pyramid"]) == list(other["pyramid"]) and dict(one["Image"].attrs).keys() == dict(other["Image"].attrs).keys()
+                assert all(np.array_equal(one[key][()], other[key][()], equal_nan=True) for key in (*(set(one) - {"pyramid"}), *(f"pyramid/{level}" for level in one["pyramid"])))
+        assert pli.strips(*files) == found["levels"]
+        long = rng.random((5001, 131), np.float32)
+        for kind in ("transmittance", "retardation"):
+            pli.write(folder / "long.h5", long, {"image_modality": kind})
+            writer = pli._Writer(folder / "pieces.h5", kind, Image=(long.shape, long.dtype))
+            for first, end in ((0, 1), (1, 2038), (2038, 2048), (2048, 4500), (4500, 5001)):
+                writer.add(Image=long[first:end])
+            writer.close({"image_modality": kind})
+            smaller = long[::2, ::2]
+            if kind == "transmittance":
+                more = np.pad(long, ((0, 1), (0, 1)), "edge")
+                smaller = (more[::2, ::2] + more[::2, 1::2] + more[1::2, ::2] + more[1::2, 1::2]) / 4
+            for path in (folder / "long.h5", folder / "pieces.h5"):
+                assert np.array_equal(pli.read(path)[0], long) and np.array_equal(pli.read(path, "/pyramid/01")[0], smaller), (path, kind)
+        assert not list(folder.glob("**/*.part"))
 
         # Older files: only a transmittance is still to be divided, a mask has merely copied the value.
         for kind, factor in ((b"Transmittance", 2), (b"NTransmittance", 1), (b"Mask", 1)):

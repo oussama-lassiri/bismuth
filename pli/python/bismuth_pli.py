@@ -10,18 +10,24 @@ As a program it takes the place of PLImig's PLImigPipeline, with the same option
 
     python bismuth_pli.py --itra NTransmittance.h5 --iret Retardation.h5 -o folder [--detailed]
 
-It reads and writes HDF5 files as the group lays them out now (see read and write).
+It reads and writes HDF5 files as the group lays them out now (see read and write). Sections that are too large for the memory
+are computed strip by strip, with the same results.
 """
+import contextlib
 import ctypes
 import json
 import os
 import re
+import sys
 from pathlib import Path
 
 if __name__ == "__main__":  # Huge pages would first have to be put together, which can take longer than the analysis.
     os.environ.setdefault("NUMPY_MADVISE_HUGEPAGE", "0")
     _threads = os.environ.get("BISMUTH_NUM_THREADS", "")
     os.environ.setdefault("BLOSC_NTHREADS", str(min(8, int(_threads) if _threads.isdigit() and int(_threads) else os.cpu_count() or 1)))
+    with contextlib.suppress(AttributeError):  # HDF5 takes memory for every chunk. The C library shall keep it instead of clearing it anew.
+        for _what, _bytes in ((-1, 256 << 20), (-3, 32 << 20)):  # M_TRIM_THRESHOLD and M_MMAP_THRESHOLD
+            ctypes.CDLL(None).mallopt(_what, _bytes)
 import numpy as np
 
 _here = Path(__file__).resolve().parent
@@ -33,6 +39,9 @@ _lib.bismuth_pli_odf.argtypes = [_pointer] * 5 + [_size, _pointer]
 _lib.bismuth_pli_probability.argtypes = [_size, _pointer, _pointer, _real, _real, _real, _size, ctypes.c_uint64, _pointer, _pointer]
 _lib.bismuth_pli_median.argtypes = [_size, _pointer, _pointer, _size, _size, _pointer]
 _lib.bismuth_pli_section.argtypes = [_size, _size, _pointer, _pointer, _pointer, _size, _real, _real, _size, ctypes.c_uint64, _pointer, _pointer, _pointer]
+_LOAD = ctypes.CFUNCTYPE(ctypes.c_int, _size, _size, _pointer, _pointer, _pointer)
+_SAVE = ctypes.CFUNCTYPE(ctypes.c_int, _size, _size, ctypes.POINTER(_pointer), ctypes.POINTER(_pointer), _pointer)
+_lib.bismuth_pli_strips.argtypes = [_size, _size, _size, _LOAD, ctypes.c_int, _SAVE, _size, _real, _real, _size, ctypes.c_uint64, _pointer]
 _lib.bismuth_pli_region.argtypes = [_size, _size, _pointer, _pointer, _pointer, _size, _pointer, _pointer, _pointer]
 _lib.bismuth_pli_modalities.argtypes = [_size, _real, _size] + [_pointer] * 4
 _lib.bismuth_pli_orientation.argtypes = [_size, _pointer, _pointer, _pointer, ctypes.c_int, _pointer]
@@ -137,19 +146,32 @@ LEVELS = ("background", "reference", "transmittance", "transmittance_above", "tr
           "retardation", "retardation_above", "retardation_below", "gray", "dark", "strong", "weak", "clear", "least", "usual")
 
 
+def _kinds(mask):
+    """A mask from elsewhere as bytes, which keeps the known kinds of tissue."""
+    mask = np.asarray(mask)
+    return mask if mask.dtype == np.uint8 else np.where((mask == 100) | (mask == 200), mask, mask != 0).astype(np.uint8)
+
+
+_IMAGES, _MARKS = ("transmittance", "retardation", "probability", "inclination"), ("mask", "saturation", "fibreless")
+
+
 def _analyse(transmittance, retardation, mask, run):
     """Calls run with the inputs and with memory for the results, and returns these."""
-    if mask is not None and np.asarray(mask).dtype != np.uint8:  # keeps the known kinds of tissue
-        mask = np.asarray(mask)
-        mask = np.where((mask == 100) | (mask == 200), mask, mask != 0).astype(np.uint8)
-    (transmittance, retardation), mask, address = _images(transmittance, retardation, mask=mask)
+    (transmittance, retardation), mask, address = _images(transmittance, retardation, mask=None if mask is None else _kinds(mask))
     if transmittance.ndim != 2:
         raise ValueError("transmittance and retardation must be [rows, columns]")
-    out = {name: np.empty(transmittance.shape, np.float32) for name in ("transmittance", "retardation", "probability", "inclination")}
-    out.update({name: np.empty(transmittance.shape, np.uint8) for name in ("mask", "saturation", "fibreless")})
-    images, marks = (_pointer * 4)(*(a.ctypes.data for a in list(out.values())[:4])), (_pointer * 3)(*(a.ctypes.data for a in list(out.values())[4:]))
+    out = {name: np.empty(transmittance.shape, np.float32) for name in _IMAGES}
+    out.update({name: np.empty(transmittance.shape, np.uint8) for name in _MARKS})
+    images, marks = (_pointer * 4)(*(out[name].ctypes.data for name in _IMAGES)), (_pointer * 3)(*(out[name].ctypes.data for name in _MARKS))
     _check(run((transmittance.size, transmittance.shape[1], transmittance.ctypes.data, retardation.ctypes.data, address), (images, marks)))
     return out
+
+
+def _given(background, reference, transmittance, retardation):
+    """Memory for the levels, with those that are given."""
+    levels = np.full(len(LEVELS), np.nan)
+    levels[:4] = [np.nan if v is None else v for v in (background, reference, transmittance, retardation)]
+    return levels
 
 
 def section(transmittance, retardation, background=None, reference=None, transmittance_threshold=None, retardation_threshold=None,
@@ -165,11 +187,59 @@ def section(transmittance, retardation, background=None, reference=None, transmi
     (in degrees), mask (0 background, 100 gray, 200 white matter), saturation and fibreless, and with the levels, named as in
     LEVELS, and the radius. From these numbers `region` computes any part again.
     """
-    levels = np.full(len(LEVELS), np.nan)
-    levels[:4] = [np.nan if v is None else v for v in (background, reference, transmittance_threshold, retardation_threshold)]
+    levels = _given(background, reference, transmittance_threshold, retardation_threshold)
     out = _analyse(transmittance, retardation, mask, lambda images, results: _lib.bismuth_pli_section(*images, radius, region, part, draws, seed, levels.ctypes.data, *results))
     out["levels"] = {**dict(zip(LEVELS, levels.tolist())), "radius": radius}
     return out
+
+
+def strips(transmittance, retardation, background=None, reference=None, transmittance_threshold=None, retardation_threshold=None,
+           radius=5, region=1e-4, part=0.25, draws=200, seed=1, mask=None, save=None, height=2048):
+    """What `section` does, for sections that are too large for the memory. Returns the levels; all results have the same bits.
+
+    transmittance, retardation, mask: names of files, or anything with a shape of which slices are arrays, such as datasets of
+    h5py. Everything is read `height` rows at a time, five times and once more with `save`. Of the files only HDF5 and NumPy
+    files are read in parts; the others are in memory as a whole.
+    save: called with the first row, the end and the results for these rows, from the top to the bottom. The results are named as
+    in `section`, with the transmittance after a plain median filter as "median". They must be copied to be kept.
+    Memory: about 31 bytes for every pixel of `height` rows and, in measured sections, up to 0.5 bytes for every pixel in all.
+    """
+    levels, errors = _given(background, reference, transmittance_threshold, retardation_threshold), []
+
+    def careful(work):  # An exception must not pass through the library.
+        def call(*values):
+            try:
+                work(*values)
+            except BaseException as error:
+                errors.append(error)
+            return len(errors)
+        return call
+
+    with _opened(transmittance, retardation, mask) as images:
+        rows, columns = shape = images[0].shape if len(images[0].shape) == 2 else (0, 0)
+        if not rows * columns or any(image is not None and image.shape != shape for image in images):
+            raise ValueError("transmittance, retardation and mask must be [rows, columns] of the same size")
+
+        def view(address, first, end, kind=np.float32):
+            data = (ctypes.c_char * ((end - first) * columns * np.dtype(kind).itemsize)).from_address(address)
+            return np.frombuffer(data, kind).reshape(end - first, columns)
+
+        def load(first, end, *to):
+            for image, address in zip(images[:2], to):
+                view(address, first, end)[:] = image[first:end]
+            if images[2] is not None:
+                view(to[2], first, end, np.uint8)[:] = _kinds(images[2][first:end])
+
+        def give(first, end, floats, marks, plain):
+            found = {name: view(address, first, end) for name, address in zip((*_IMAGES, "median"), (*floats[:4], plain))}
+            save(first, end, {**found, **{name: view(address, first, end, np.uint8) for name, address in zip(_MARKS, marks[:3])}})
+
+        code = _lib.bismuth_pli_strips(rows, columns, height, _LOAD(careful(load)), mask is not None, _SAVE(careful(give)) if save else _SAVE(),
+                                       radius, region, part, draws, seed, levels.ctypes.data)
+    if errors:
+        raise errors[0]
+    _check(code)
+    return {**dict(zip(LEVELS, levels.tolist())), "radius": radius}
 
 
 def region(transmittance, retardation, levels, rows, columns, mask=None):
@@ -188,7 +258,8 @@ def region(transmittance, retardation, levels, rows, columns, mask=None):
     # The median filters look at 2 * radius pixels around the part. At the border of the section slices end by themselves.
     up, before = min(top, 2 * radius), min(left, 2 * radius)
     around = np.s_[top - up:bottom + 2 * radius, left - before:right + 2 * radius]
-    parts = [None if image is None else read(image, part=around)[0] if isinstance(image, (str, Path)) else image[around] for image in (transmittance, retardation, mask)]
+    with _opened(transmittance, retardation, mask) as images:
+        parts = [None if image is None else image[around] for image in images]
     out = _analyse(*parts, lambda images, results: _lib.bismuth_pli_region(*images, radius, numbers.ctypes.data, *results))
     out = {name: image[up:up + bottom - top, before:before + right - left].copy() for name, image in out.items()}
     if out["mask"].shape != (bottom - top, right - left):
@@ -307,45 +378,98 @@ def _encode(value):
     return value.tolist(), {"b": "bool", "i": "int", "u": "int", "f": "float"}.get(value.dtype.kind, "str")
 
 
-def _read_hdf5(path, dataset, part):
-    h5py, hdf5plugin = _hdf5()
-    with h5py.File(path, "r") as file:
+class _File:
+    """An image in an HDF5 file, with the attributes that `read` returns. Slices read no more than they need."""
+
+    def __init__(self, path, dataset):
+        h5py, self.plugin = _hdf5()
+        self.path, self.file = path, h5py.File(path, "r")
         name = dataset.strip("/")
-        if name == "Image" and name not in file:
+        if name == "Image" and name not in self.file:
             name = "pyramid/00"
-        try:
-            image = file[name][() if part is None else part]
-        except OSError as error:
-            if hdf5plugin is None:
-                raise OSError(f"{path} cannot be read. If it is compressed with Blosc, install hdf5plugin.") from error
-            raise
-        attributes = {key: _plain(value) for key, value in file[name].attrs.items()}
-        if name != "Image" and not name.startswith("pyramid/"):
-            return image, attributes
-        full = file["Image" if "Image" in file else "pyramid/00"]
-        attributes = {**{key: _plain(value) for key, value in full.attrs.items()}, **attributes}
-        step = round(full.shape[0] / file[name].shape[0])
-    beside = Path(path).with_suffix(".json")
-    if beside.exists():
-        described = json.loads(beside.read_text(encoding="utf-8"))
-        if not isinstance(described, dict):
-            raise ValueError(f"{beside} does not describe an image")
-        attributes.update((key, _decode(item)) for key, item in described.items())
-    # Without a JSON file only a Transmittance is still to be divided: NTransmittance, Mask and others may have copied the value.
-    factor = attributes.get("normalization_value") or 1
-    if factor > 0 and factor != 1 and (beside.exists() or str(attributes.get("image_modality")).lower() == "transmittance"):
-        image = image.astype(np.float32, copy=False)
-        image /= np.float32(factor)
-    for key in ("normalization_value", "minintensity", "maxintensity", "minimum", "maximum"):
-        attributes.pop(key, None)
-    if "pixel_width" not in attributes and np.size(attributes.get("spacing")) == 2:
-        attributes["pixel_height"], attributes["pixel_width"] = attributes["spacing"]
-    if step > 1:  # a smaller level
-        for key in ("spacing", "scale", "image_height", "image_width"):
+        self.data = self.file[name]
+        self.shape, self.factor, self.angles_last = self.data.shape, 1, False
+        self.attributes = {key: _plain(value) for key, value in self.data.attrs.items()}
+        if name == "Image" or name.startswith("pyramid/"):
+            self._describe(self.file["Image" if "Image" in self.file else "pyramid/00"])
+
+    def _describe(self, full):
+        """Completes the attributes from those of the full image and from the JSON file."""
+        attributes = self.attributes = {**{key: _plain(value) for key, value in full.attrs.items()}, **self.attributes}
+        step = round(full.shape[0] / self.shape[0])
+        beside = Path(self.path).with_suffix(".json")
+        if beside.exists():
+            described = json.loads(beside.read_text(encoding="utf-8"))
+            if not isinstance(described, dict):
+                raise ValueError(f"{beside} does not describe an image")
+            attributes.update((key, _decode(item)) for key, item in described.items())
+        # Without a JSON file only a Transmittance is still to be divided: NTransmittance, Mask and others may have copied the value.
+        factor = attributes.get("normalization_value") or 1
+        if factor > 0 and (beside.exists() or str(attributes.get("image_modality")).lower() == "transmittance"):
+            self.factor = factor
+        for key in ("normalization_value", "minintensity", "maxintensity", "minimum", "maximum"):
             attributes.pop(key, None)
-        attributes.update({key: attributes[key] * step for key in ("pixel_height", "pixel_width") if key in attributes})
-    angles_last = image.ndim > 2 and image.shape[2] == attributes.get("samples_per_pixel") != 1
-    return np.moveaxis(image, 2, 0) if angles_last else image, attributes
+        if "pixel_width" not in attributes and np.size(attributes.get("spacing")) == 2:
+            attributes["pixel_height"], attributes["pixel_width"] = attributes["spacing"]
+        if step > 1:  # a smaller level
+            for key in ("spacing", "scale", "image_height", "image_width"):
+                attributes.pop(key, None)
+            attributes.update({key: attributes[key] * step for key in ("pixel_height", "pixel_width") if key in attributes})
+        self.angles_last = len(self.shape) > 2 and self.shape[2] == attributes.get("samples_per_pixel") != 1
+
+    def __getitem__(self, part):
+        try:
+            image = self.data[part]
+        except OSError as error:
+            if self.plugin is None:
+                raise OSError(f"{self.path} cannot be read. If it is compressed with Blosc, install hdf5plugin.") from error
+            raise
+        if self.factor != 1:
+            image = image.astype(np.float32, copy=False)
+            image /= np.float32(self.factor)
+        return np.moveaxis(image, 2, 0) if self.angles_last else image
+
+
+def _nifti(path):
+    import gzip
+    with (gzip.open if str(path).lower().endswith(".gz") else open)(path, "rb") as file:
+        data = file.read()
+    order = "<" if data[:4] == (348).to_bytes(4, "little") else ">"
+    head = lambda kind, at, count=1: np.frombuffer(data, order + kind, count, at)
+    kinds = {2: "u1", 4: "i2", 8: "i4", 16: "f4", 64: "f8", 256: "i1", 512: "u2", 768: "u4"}
+    shape = head("i2", 40, 8)
+    image = head(kinds[int(head("i2", 70)[0])], int(head("f4", 108)[0]), int(np.prod(shape[1:1 + shape[0]], dtype=np.int64)))
+    slope, start = head("f4", 112, 2)
+    image = image.reshape(shape[1:1 + shape[0]][::-1]).squeeze()
+    return image if slope in (0, 1) and start == 0 else image * slope + start
+
+
+def _open(image, dataset="/Image"):
+    """Something with a shape of which slices are arrays, from the name of a file or from an image."""
+    if not isinstance(image, (str, Path)):
+        return image if image is None or hasattr(image, "shape") else np.asarray(image)
+    name = str(image).lower()
+    if name.endswith((".h5", ".hdf5")):
+        return _File(image, dataset)
+    if name.endswith((".tif", ".tiff")):
+        import tifffile
+        return tifffile.imread(image)
+    if name.endswith(".npy"):
+        return np.load(image, mmap_mode="r")
+    if name.endswith((".nii", ".nii.gz")):
+        return _nifti(image)
+    raise ValueError(f"unknown file type: {image}")
+
+
+@contextlib.contextmanager
+def _opened(*images, dataset="/Image"):
+    images = [_open(image, dataset) for image in images]
+    try:
+        yield images
+    finally:
+        for image in images:
+            if isinstance(image, _File):
+                image.file.close()
 
 
 def read(path, dataset="/Image", part=None):
@@ -356,30 +480,87 @@ def read(path, dataset="/Image", part=None):
     HDF5 files can be those that the Fibre Architecture group in Jülich writes now, with the attributes in a JSON file beside them
     and compressed, which needs hdf5plugin, or older ones. The image is divided by its normalization_value. Several filter
     angles come first: [filter angle, rows, columns]. pixel_height and pixel_width are in micrometres."""
-    name = str(path).lower()
-    if name.endswith((".h5", ".hdf5")):
-        return _read_hdf5(path, dataset, part)
-    if part is not None:
-        image, attributes = read(path)
-        return image[part], attributes
-    if name.endswith((".tif", ".tiff")):
-        import tifffile
-        return tifffile.imread(path), {}
-    if name.endswith(".npy"):
-        return np.load(path), {}
-    if not name.endswith((".nii", ".nii.gz")):
-        raise ValueError(f"unknown file type: {path}")
-    import gzip
-    with (gzip.open if name.endswith(".gz") else open)(path, "rb") as file:
-        data = file.read()
-    order = "<" if data[:4] == (348).to_bytes(4, "little") else ">"
-    head = lambda kind, at, count=1: np.frombuffer(data, order + kind, count, at)
-    kinds = {2: "u1", 4: "i2", 8: "i4", 16: "f4", 64: "f8", 256: "i1", 512: "u2", 768: "u4"}
-    shape = head("i2", 40, 8)
-    image = head(kinds[int(head("i2", 70)[0])], int(head("f4", 108)[0]), int(np.prod(shape[1:1 + shape[0]], dtype=np.int64)))
-    slope, start = head("f4", 112, 2)
-    image = image.reshape(shape[1:1 + shape[0]][::-1]).squeeze()
-    return (image if slope in (0, 1) and start == 0 else image * slope + start), {}
+    with _opened(path, dataset=dataset) as (image,):
+        found = image[() if part is None else part]
+        return np.array(found) if isinstance(found, np.memmap) else found, getattr(image, "attributes", {})
+
+
+class _Writer:
+    """Writes what `write` describes, any number of rows at a time. The file gets its name when it is complete."""
+
+    def __init__(self, path, kind, **like):
+        """kind: the image_modality. like: the shape and the type of every dataset, first of all of Image."""
+        self.path, (shape, dtype) = Path(path), like["Image"]
+        if self.path.suffix not in (".h5", ".hdf5") or len(shape) not in (2, 3) or 0 in shape or (len(shape) == 3 and shape[2] not in (3, 4)):
+            raise ValueError("write needs a name ending in .h5 and an image [rows, columns] or [rows, columns, 3 or 4]")
+        h5py, plugin = _hdf5()
+        packed = plugin.Blosc(cname="lz4", clevel=5, shuffle=plugin.Blosc.BITSHUFFLE) if plugin else {}
+        kind = str(kind or "").lower()
+        self.kind = "transmittance" if kind.endswith("transmittance") else kind
+        # In the group's published files the smaller levels of the transmittance are means, all others show every second pixel.
+        self.means = self.kind == "transmittance" and np.dtype(dtype).kind == "f"
+        self.part = self.path.with_name(self.path.name + ".part")
+        self.file = h5py.File(self.part, "w")
+        self.data = {name: self.file.create_dataset(name, shape, dtype, chunks=tuple(min(n, 2048) for n in shape[:2]) + shape[2:], **packed)
+                     for name, (shape, dtype) in like.items()}
+        self.file["pyramid/00"] = h5py.SoftLink("/Image")
+        self.levels = [self.data["Image"]]
+        while min(shape[:2]) >= 128:  # The viewers leave out levels below 64 pixels.
+            shape = ((shape[0] + 1) // 2, (shape[1] + 1) // 2, *shape[2:])
+            self.levels.append(self.file.create_dataset(f"pyramid/{len(self.levels):02}", shape, dtype))
+        self.block = max(2048, 2 ** (len(self.levels) - 1))  # rows written at once: whole chunks, and whole rows of the last level
+        self.done, self.waiting, self.limits = dict.fromkeys(like, 0), {}, None
+
+    def add(self, **images):
+        """The next rows of these datasets."""
+        for name, image in images.items():
+            while len(image):
+                kept = self.done[name] % self.block
+                first = self.done[name] - kept
+                size = min(self.block, len(self.data[name]) - first)
+                new, image = image[:size - kept], image[size - kept:]
+                self.done[name] += len(new)
+                if len(new) < size:  # Compressed chunks can only be written whole.
+                    if name not in self.waiting:
+                        self.waiting[name] = np.empty((self.block, *new.shape[1:]), new.dtype)
+                    self.waiting[name][kept:kept + len(new)] = new
+                    new = self.waiting[name][:size]
+                if self.done[name] == first + size:
+                    self._put(name, first, new)
+
+    def _put(self, name, first, image):
+        self.data[name][first:first + len(image)] = image
+        if name != "Image":
+            return
+        limits = [f.reduce(image, axis=None) for f in (np.fmin, np.fmax)]
+        self.limits = limits if self.limits is None else [f(a, b) for f, a, b in zip((np.fmin, np.fmax), self.limits, limits)]
+        for level in self.levels[1:]:
+            if self.means:
+                low, right = (np.minimum(np.arange(1, n + 1, 2), n - 1) for n in image.shape[:2])
+                below = image[low]
+                image = (image[::2, ::2] + image[::2, right] + below[:, ::2] + below[:, right]) / 4
+            else:
+                image = image[::2, ::2]
+            first //= 2
+            level[first:first + len(image)] = image
+
+    def close(self, attributes):
+        if any(self.done[name] != len(data) for name, data in self.data.items()):
+            raise ValueError(f"{self.path} is not complete")
+        shape, limits = self.data["Image"].shape, dict(zip(("minintensity", "maxintensity"), self.limits))
+        attributes = {**attributes, **limits, "image_height": shape[0], "image_width": shape[1], "samples_per_pixel": 1, "color_channels": shape[2] if len(shape) == 3 else 1}
+        simple = {key: _encode(value) for key, value in attributes.items()}
+        self.file["pyramid"].attrs.update({"scales": [0.5 ** n for n in range(len(self.levels))], **limits})
+        # Older tools read the attributes here. HDF5 takes none above 64 KB.
+        self.file["Image"].attrs.update({key: value for key, (value, _) in simple.items() if len(str(value)) < 10000})
+        self.file.close()
+        self.part.replace(self.path)
+        simple["image_modality"], described = (self.kind, "str"), {}
+        for key, (value, name) in simple.items():
+            if name == "float" and not np.isfinite(value).all():  # JSON has no word for them, but the group's readers take "nan" as a number.
+                value = np.asarray(value).astype(str).tolist()
+            described[key] = {"value": value, "dtype": name, **({"unit": "um"} if key in ("pixel_height", "pixel_width") else {})}
+        self.path.with_suffix(".json").write_text(json.dumps(described, indent=1), encoding="utf-8")
 
 
 def write(path, image, attributes=None, **more):
@@ -390,42 +571,29 @@ def write(path, image, attributes=None, **more):
     attributes: such as those from read. image_modality is the kind of image, in the group's words: transmittance, retardation,
     direction, inclination (both in degrees), mask. pixel_height and pixel_width are in micrometres.
     more: further datasets for the same file."""
-    path, image, attributes = Path(path), np.asarray(image), dict(attributes or {})
-    if path.suffix not in (".h5", ".hdf5") or image.ndim not in (2, 3) or image.size == 0 or (image.ndim == 3 and image.shape[2] not in (3, 4)):
-        raise ValueError("write needs a name ending in .h5 and an image [rows, columns] or [rows, columns, 3 or 4]")
-    h5py, hdf5plugin = _hdf5()
-    packed = hdf5plugin.Blosc(cname="lz4", clevel=5, shuffle=hdf5plugin.Blosc.BITSHUFFLE) if hdf5plugin else {}
-    # In the group's published files the smaller levels of the transmittance are means, all others show every second pixel.
-    kind = str(attributes.get("image_modality", "")).lower()
-    kind = "transmittance" if kind.endswith("transmittance") else kind
-    levels = [image]
-    while min(levels[-1].shape[:2]) >= 128:  # The viewers leave out levels below 64 pixels.
-        last = levels[-1]
-        if kind == "transmittance" and image.dtype.kind == "f":
-            low, right = (np.minimum(np.arange(1, n + 1, 2), n - 1) for n in last.shape[:2])
-            below = last[low]
-            levels.append((last[::2, ::2] + last[::2, right] + below[:, ::2] + below[:, right]) / 4)
-        else:
-            levels.append(last[::2, ::2])
-    limits = {"minintensity": np.nanmin(image), "maxintensity": np.nanmax(image)}
-    attributes.update(limits, image_height=image.shape[0], image_width=image.shape[1], samples_per_pixel=1, color_channels=image.shape[2] if image.ndim == 3 else 1)
-    simple = {key: _encode(value) for key, value in attributes.items()}
-    with h5py.File(path, "w") as file:
-        for key, data in {"Image": image, **more}.items():
-            data = np.asarray(data)
-            file.create_dataset(key, data=data, chunks=tuple(min(n, 2048) for n in data.shape[:2]) + data.shape[2:], **packed)
-        file["pyramid/00"] = h5py.SoftLink("/Image")
-        for number, level in enumerate(levels[1:], 1):
-            file[f"pyramid/{number:02}"] = level
-        file["pyramid"].attrs.update({"scales": [0.5 ** n for n in range(len(levels))], **limits})
-        # Older tools read the attributes here. HDF5 takes none above 64 KB.
-        file["Image"].attrs.update({key: value for key, (value, _) in simple.items() if len(str(value)) < 10000})
-    simple["image_modality"], described = (kind, "str"), {}
-    for key, (value, name) in simple.items():
-        if name == "float" and not np.isfinite(value).all():  # JSON has no word for them, but the group's readers take "nan" as a number.
-            value = np.asarray(value).astype(str).tolist()
-        described[key] = {"value": value, "dtype": name, **({"unit": "um"} if key in ("pixel_height", "pixel_width") else {})}
-    path.with_suffix(".json").write_text(json.dumps(described, indent=1), encoding="utf-8")
+    attributes, images = attributes or {}, {name: np.asarray(data) for name, data in {"Image": image, **more}.items()}
+    writer = _Writer(path, attributes.get("image_modality"), **{name: (data.shape, data.dtype) for name, data in images.items()})
+    writer.add(**images)
+    writer.close(attributes)
+
+
+def _available():
+    """Three quarters of the memory that is free now, in GB."""
+    try:
+        return 0.75e-6 * next(int(line.split()[1]) for line in open("/proc/meminfo") if line.startswith("MemAvailable"))
+    except (OSError, StopIteration):
+        return np.inf
+
+
+def _height(rows, columns, memory):
+    """Rows to compute at once, so that the program needs at most this many GB. Strips have at least 64 rows."""
+    pixels = rows * columns
+    if 30 * pixels < memory * 1e9:
+        return rows
+    height = 2048
+    while height > 64 and columns * (35 * height + 20 * 2048) + 0.6 * pixels > memory * 1e9:
+        height //= 2
+    return height
 
 
 def _main():
@@ -440,6 +608,7 @@ def _main():
     for names, text in ((("--tthres", "--ilower"), "transmittance between white and gray matter"), (("--rthres",), "retardation between white and gray matter"),
                         (("--tref", "--irmax"), "transmittance of the region with the strongest retardation"), (("--tback", "--iupper"), "transmittance between gray matter and background")):
         parser.add_argument(*names, type=float, help=text)
+    parser.add_argument("--memory", type=float, metavar="GB", help="compute larger sections in strips, with the same results (default: three quarters of the free memory)")
     parser.add_argument("--seed", type=int, default=1, help="seed of the random draws")
     args = parser.parse_args()
     if len(args.itra) != len(args.iret):
@@ -448,28 +617,45 @@ def _main():
         parser.error("as many masks as transmittance files needed")
     args.output.mkdir(parents=True, exist_ok=True)
     for transmittance, retardation, mask in zip(args.itra, args.iret, args.mask or [None] * len(args.itra)):
-        (t, attributes), (r, _) = read(transmittance, args.dataset), read(retardation, args.dataset)
-        # As in PLImig, a negative level is looked for in the images.
-        given = [None if v is None or v < 0 else v for v in (args.tback, args.tref, args.tthres, args.rthres)]
-        found = section(t, r, *given, seed=args.seed, mask=None if mask is None else read(mask)[0])
         name = Path(transmittance).name
         for end in (".gz", ".nii", ".h5", ".hdf5", ".tiff", ".tif", ".npy"):
             name = name.removesuffix(end)
         name = re.sub("NTransmittance|Transmittance|(?<![a-z])n?transmittance", "Mask", name)
         name = name if "Mask" in name else name + "_Mask"
-        level = found["levels"]
+        # The files with their datasets and what they show.
+        files = {"median5NTransmittance": {"Image": "median"}, "Mask": {"Image": "mask", "Probability": "probability"}, "Inclination": {"Image": "inclination"}}
+        if args.detailed:
+            files["Mask"]["NoNerveFibers"], files["Saturation"] = "fibreless", {"Image": "saturation"}
+        writers = {}
+
+        def save(first, end, found):
+            if args.detailed:
+                found["fibreless"] = found["fibreless"] * np.uint8(255)
+            for kind, images in files.items():
+                if first == 0:
+                    path = args.output / (name.replace("Mask", kind) + ".h5")
+                    writers[kind] = _Writer(path, kind, **{key: (shape, found[what].dtype) for key, what in images.items()})
+                writers[kind].add(**{key: found[what] for key, what in images.items()})
+
+        with _opened(transmittance, retardation, dataset=args.dataset) as (t, r), _opened(mask) as (mask,):
+            shape, attributes = t.shape, dict(getattr(t, "attributes", {}))
+            # As in PLImig, a negative level is looked for in the images.
+            settings = [None if v is None or v < 0 else v for v in (args.tback, args.tref, args.tthres, args.rthres)]
+            height = _height(*shape[:2], _available() if args.memory is None else args.memory)
+            if height < shape[0]:
+                print(f"{name}: too large for the memory at once, computed in strips of {height} rows", file=sys.stderr)
+                level = strips(t, r, *settings, seed=args.seed, mask=mask, save=save, height=height)
+            else:
+                t = t[()]
+                found = section(t, r[()], *settings, seed=args.seed, mask=None if mask is None else mask[()])
+                level, found["median"] = found.pop("levels"), median(t)
+                save(0, shape[0], found)
         attributes["bismuth_levels"] = list(level.values())  # for region
         limits = {"i_lower": level["transmittance"], "r_thres": level["retardation"], "i_rmax": level["reference"], "i_upper": level["background"]}
         fibres = {"im": level["dark"], "ic": level["gray"], "rmax_white": level["strong"], "rmax_gray": level["weak"]}
-        files = {"median5NTransmittance": ({"Image": median(t)}, {"median_kernel_size": 5}),
-                 "Mask": ({"Image": found["mask"], "Probability": found["probability"]}, limits),
-                 "Inclination": ({"Image": found["inclination"]}, fibres)}
-        if args.detailed:
-            files["Mask"][0]["NoNerveFibers"] = found["fibreless"] * np.uint8(255)
-            files["Saturation"] = ({"Image": found["saturation"]}, fibres)
-        for kind, (images, values) in files.items():
-            write(args.output / (name.replace("Mask", kind) + ".h5"), images.pop("Image"),
-                  {**attributes, **values, "image_modality": kind, "software": "bismuth_pli.py"}, **images)
+        for kind, writer in writers.items():
+            values = {"median5NTransmittance": {"median_kernel_size": 5}, "Mask": limits}.get(kind, fibres)
+            writer.close({**attributes, **values, "image_modality": kind, "software": "bismuth_pli.py"})
         print(name, *(f"{key} {value:.6g}" for key, value in {**limits, **fibres}.items()))
 
 

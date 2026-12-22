@@ -40,26 +40,12 @@ impl Counts {
     }
     /// Reads the values from `low` to `high`, which are at least 0.
     pub(super) fn between(image: &[f32], low: f32, high: f32) -> Self {
-        let (from, to) = (f64::from(low), f64::from(high));
-        if !(low < high && high < f32::INFINITY) { return Self { low: from, high: from, zeros: 0, grid: [from, 1.0], before: Arc::new(vec![0; FINE + 1]), drawn: None } }
-        let scale = (FINE as f64 / (to - from)) as f32;
-        let total = Mutex::new((vec![0u64; FINE + 1], 0));
-        each(image.chunks(image.len().div_ceil(64).max(1 << 18)), |part| {
-            let mut own = vec![0u32; FINE];
-            for part in part.chunks(1 << 30) {
-                let mut zeros = 0;
-                for &v in part {
-                    if v >= low && v <= high { own[(((v - low) * scale) as usize).min(FINE - 1)] += 1; zeros += u64::from(v == 0.0) }
-                }
-                let mut total = total.lock().unwrap();
-                for (t, o) in total.0[1..].iter_mut().zip(&mut own) { *t += u64::from(core::mem::take(o)) }
-                total.1 += zeros;
-            }
-        });
-        let (mut before, zeros) = total.into_inner().unwrap();
-        for i in 0..FINE { before[i + 1] += before[i] }
-        Self { low: from, high: to, zeros, grid: [from, (to - from) / FINE as f64], before: Arc::new(before), drawn: None }
+        let mut counter = Counter::new(low, high);
+        counter.add(image);
+        counter.done()
     }
+    /// Number of pixels from about `value` on, to one of the 65536 bins.
+    pub(super) fn above(&self, value: f64) -> u64 { self.before[FINE] - self.before[((value - self.grid[0]) / self.grid[1]).clamp(0.0, FINE as f64) as usize] }
     pub fn total(&self) -> u64 { self.up_to(&[FINE])[0] }
 
     /// Number of pixels before the given fine bins, which are in rising order.
@@ -106,6 +92,38 @@ impl Counts {
     pub(super) fn histogram(&self, from: f64, to: f64, count: usize) -> Vec<f32> {
         let edge = |i: usize| ((from + (to - from) * i as f64 / count as f64 - self.grid[0]) / self.grid[1] - 0.5).ceil().max(0.0).min(FINE as f64) as usize;
         self.up_to(&(0..=count).map(edge).collect::<Vec<_>>()).windows(2).map(|w| (w[1] - w[0]) as f32).collect()
+    }
+}
+/// Adds up the counts of an image that comes in several parts.
+pub(super) struct Counter { low: f32, high: f32, bins: Vec<u64>, zeros: u64 }
+impl Counter {
+    /// For the values from `low` to `high`, which are at least 0.
+    pub fn new(low: f32, high: f32) -> Self { Self { low, high, bins: vec![0; FINE + 1], zeros: 0 } }
+    fn empty(&self) -> bool { !(self.low < self.high && self.high < f32::INFINITY) }
+    pub fn add(&mut self, image: &[f32]) {
+        if self.empty() { return }
+        let (low, high) = (self.low, self.high);
+        let scale = (FINE as f64 / (f64::from(high) - f64::from(low))) as f32;
+        let total = Mutex::new((&mut self.bins, &mut self.zeros));
+        each(image.chunks(image.len().div_ceil(64).max(1 << 18)), |part| {
+            let mut own = vec![0u32; FINE];
+            for part in part.chunks(1 << 30) {
+                let mut zeros = 0;
+                for &v in part {
+                    if v >= low && v <= high { own[(((v - low) * scale) as usize).min(FINE - 1)] += 1; zeros += u64::from(v == 0.0) }
+                }
+                let mut total = total.lock().unwrap();
+                for (t, o) in total.0[1..].iter_mut().zip(&mut own) { *t += u64::from(core::mem::take(o)) }
+                *total.1 += zeros;
+            }
+        });
+    }
+    pub fn done(self) -> Counts {
+        let (from, to) = (f64::from(self.low), f64::from(self.high));
+        if self.empty() { return Counts { low: from, high: from, zeros: 0, grid: [from, 1.0], before: Arc::new(self.bins), drawn: None } }
+        let mut before = self.bins;
+        for i in 0..FINE { before[i + 1] += before[i] }
+        Counts { low: from, high: to, zeros: self.zeros, grid: [from, (to - from) / FINE as f64], before: Arc::new(before), drawn: None }
     }
 }
 /// Smallest and largest finite value, both at least 0.

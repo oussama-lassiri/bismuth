@@ -12,7 +12,7 @@ Seconds from the two images in memory to all results. Lower is better.
 | vervet | 4717 × 3702 | 9.05 | 0.159 (57 times) | 1.40 (6 times) |
 | vervet, coarser copy of a larger section | 8532 × 11095 | 59.4 | 0.76 (78 times) | |
 
-The last one takes PLImig 14.2 GB of memory and Bismuth 2.6 GB. At 17063 × 22190 pixels Bismuth takes 3.2 seconds and 10.2 GB. PLImig was stopped there when it reached the 30 GB it was allowed.
+The last one takes PLImig 14.2 GB of memory and Bismuth 2.6 GB. At 17063 × 22190 pixels Bismuth takes 3.2 seconds and 10.2 GB, or less memory in strips (see the [package](../README.md)). PLImig was stopped there when it reached the 30 GB it was allowed.
 
 The complete programs, from the input files to the written results:
 

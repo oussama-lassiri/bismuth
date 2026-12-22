@@ -1,7 +1,7 @@
 //! The section analysis and the image tools of 3D-PLI against plain versions and closed formulas.
 use bismuth_pli::filter::median;
 use bismuth_pli::maps::{colours, histogram, modalities, transform, unit_vectors, Between, Colours};
-use bismuth_pli::section::{analyse, region, Levels, Maps, Settings, GRAY, WHITE};
+use bismuth_pli::section::{analyse, region, strips, Levels, Maps, Settings, GRAY, WHITE};
 use std::f64::consts::PI;
 
 struct Random(u64);
@@ -157,6 +157,58 @@ fn regions_have_the_bits_of_the_whole() {
             assert!(at(&found, (top - up..bottom - up).flat_map(|y| (left - before..right - before).map(move |x| y * wide + x))) == wanted, "rows {top}..{bottom}, columns {left}..{right}, radius {radius}");
         }
     }
+}
+
+/// Compares the levels, all images and the plain median.
+fn compare_strips(t: &[f32], r: &[f32], columns: usize, height: usize, set: &Settings, what: &str) {
+    let (levels, whole) = run(t, r, columns, set);
+    let rows = t.len() / columns;
+    let (mut loaded, mut passes, mut saved, mut plain) = (0, 0, Vec::new(), Vec::new());
+    let mut load = |part: std::ops::Range<usize>, a: &mut [f32], b: &mut [f32], m: &mut [u8]| {
+        // In rising order, without gaps, and up to multiples of the height.
+        assert!(part.start == loaded && (part.end == rows || height <= 2 * set.radius || part.end % height == 0), "{what}: {part:?}");
+        loaded = part.end % rows;
+        passes += usize::from(loaded == 0);
+        let part = part.start * columns..part.end * columns;
+        a.copy_from_slice(&t[part.clone()]);
+        b.copy_from_slice(&r[part.clone()]);
+        if let Some(mask) = set.mask { m.copy_from_slice(&mask[part]) } else { assert!(m.is_empty()) }
+    };
+    let mut save = |part: std::ops::Range<usize>, maps: &Maps, median: &[f32]| {
+        assert!(part.start * columns == saved.len() && median.len() == part.len() * columns);
+        for i in 0..median.len() {
+            saved.push([maps.transmittance[i].to_bits(), maps.retardation[i].to_bits(), maps.probability[i].to_bits(), maps.inclination[i].to_bits(), maps.mask[i].into(), maps.saturation[i].into(), maps.fibreless[i].into()]);
+        }
+        plain.extend_from_slice(median);
+    };
+    let found = strips(rows, columns, height, &Settings { mask: None, ..*set }, set.mask.is_some(), &mut load, Some(&mut save));
+    assert_eq!(format!("{levels:?}"), format!("{found:?}"), "{what}");
+    assert!(saved == at(&whole, 0..t.len()), "{what}");
+    let mut filtered = vec![0.0; t.len()];
+    median(t, None, columns, set.radius, &mut filtered);
+    assert!(filtered.iter().zip(&plain).all(|(a, b)| a.to_bits() == b.to_bits()), "{what}");
+    assert!((4..=9).contains(&passes), "{what}: {passes} passes");
+}
+
+#[test]
+fn strips_have_the_bits_of_the_whole() {
+    let columns = 110;
+    let (t, r, kind) = section(120, columns);
+    let known: Vec<u8> = kind.iter().enumerate().map(|(i, &k)| if i % columns < 55 && k > 0 { 1 } else { k }).collect();
+    let all = Settings { draws: 20, ..Settings::default() };
+    for (height, set) in [
+        (64, all), (1, all), (120, all), (119, all), (115, all), (5000, all), (64, Settings { mask: Some(&known), ..all }), (37, Settings { mask: Some(&known), radius: 2, ..all }),
+        (50, Settings { region: 0.05, ..all }), (50, Settings { region: 0.0, ..all }), (50, Settings { region: 0.7, ..all }), (128, Settings { background: Some(0.97), ..all }),
+        (128, Settings { background: Some(0.97), reference: Some(0.4), transmittance: Some(0.5), retardation: Some(0.1), ..all }), (90, Settings { mask: Some(&vec![0; t.len()]), ..all }),
+    ] {
+        compare_strips(&t, &r, columns, height, &set, &format!("height {height}, radius {}, region {}, mask {}", set.radius, set.region, set.mask.is_some()));
+    }
+    // Images without structure or numbers, a single column and a single pixel.
+    let mut random = Random(13);
+    let noise: Vec<f32> = (0..7_000).map(|_| random.unit() as f32).collect();
+    for (light, delay) in [(1.0, 0.0), (0.0, 0.0), (0.5, 0.5), (f32::NAN, f32::NAN), (-1.0, -1.0)] { compare_strips(&[light; 900], &[delay; 900], 30, 12, &all, &format!("{light} {delay}")) }
+    for (rows, columns) in [(500, 1), (200, 7), (7, 1000)] { let noise = &noise[..rows * columns]; compare_strips(noise, &noise.iter().map(|v| 1.0 - v).collect::<Vec<_>>(), columns, 40, &Settings { region: 0.01, ..all }, &format!("noise in {columns} columns")) }
+    compare_strips(&[0.5], &[0.1], 1, 40, &all, "one pixel");
 }
 
 #[test]

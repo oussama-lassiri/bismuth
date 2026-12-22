@@ -103,9 +103,36 @@ pub unsafe extern "C" fn bismuth_pli_section(pixels: usize, columns: usize, tran
     guard(|| {
         // SAFETY: the caller vouches for the sizes, and that no two results overlap.
         let (t, r, mask, found, mut maps) = unsafe { (from_raw_parts(transmittance, pixels), from_raw_parts(retardation, pixels), given(known, pixels), &mut *found.cast::<[f64; LEVELS]>(), results(pixels, *images, *marks)) };
-        let known = |v: f64| Some(v).filter(|v| !v.is_nan());
-        let set = Settings { radius, region, draws, part, seed, background: known(found[0]), reference: known(found[1]), transmittance: known(found[2]), retardation: known(found[3]), mask };
-        *found = list(&section::analyse(t, r, columns, &set, &mut maps));
+        *found = list(&section::analyse(t, r, columns, &settings(radius, region, part, draws, seed, found, mask), &mut maps));
+    })
+}
+fn settings<'a>(radius: usize, region: f64, part: f64, draws: usize, seed: u64, found: &[f64; LEVELS], mask: Option<&'a [u8]>) -> Settings<'a> {
+    let known = |v: f64| Some(v).filter(|v| !v.is_nan());
+    Settings { radius, region, draws, part, seed, background: known(found[0]), reference: known(found[1]), transmittance: known(found[2]), retardation: known(found[3]), mask }
+}
+/// Fills the rows from the first number to the second of transmittance, retardation and mask (null if there is none).
+type Load = extern "C" fn(usize, usize, *mut f32, *mut f32, *mut u8) -> c_int;
+/// Takes the results of these rows: `images` and `marks` as in `bismuth_pli_section`, then the plain median.
+type Save = extern "C" fn(usize, usize, *const [*const f32; 4], *const [*const u8; 3], *const f32) -> c_int;
+/// `bismuth_pli_section` for sections of any size, strip by strip. Both functions return 0, or anything else to stop.
+/// # Safety
+/// `found` must be valid for 15 values. `load` and `save` must stay inside the given rows of `columns` pixels.
+#[no_mangle]
+pub unsafe extern "C" fn bismuth_pli_strips(rows: usize, columns: usize, height: usize, load: Load, masked: c_int, save: Option<Save>, radius: usize, region: f64, part: f64, draws: usize, seed: u64, found: *mut f64) -> c_int {
+    guard(|| {
+        // SAFETY: the caller vouches for the size.
+        let found = unsafe { &mut *found.cast::<[f64; LEVELS]>() };
+        let set = settings(radius, region, part, draws, seed, found, None);
+        let mut load = |rows: core::ops::Range<usize>, t: &mut [f32], r: &mut [f32], mask: &mut [u8]| {
+            let mask = if masked != 0 { mask.as_mut_ptr() } else { core::ptr::null_mut() };
+            assert!(load(rows.start, rows.end, t.as_mut_ptr(), r.as_mut_ptr(), mask) == 0, "bismuth::pli: the caller stopped while loading");
+        };
+        let mut save = save.map(|save| move |rows: core::ops::Range<usize>, maps: &Maps, plain: &[f32]| {
+            let images = [&*maps.transmittance, maps.retardation, maps.probability, maps.inclination].map(<[f32]>::as_ptr);
+            let marks = [&*maps.mask, maps.saturation, maps.fibreless].map(<[u8]>::as_ptr);
+            assert!(save(rows.start, rows.end, &images, &marks, plain.as_ptr()) == 0, "bismuth::pli: the caller stopped while saving");
+        });
+        *found = list(&section::strips(rows, columns, height, &set, masked != 0, &mut load, save.as_mut().map(|s| s as &mut section::Save)));
     })
 }
 /// A part of a section, from the 15 numbers that `bismuth_pli_section` returned in `found`.
