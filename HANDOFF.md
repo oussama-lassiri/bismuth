@@ -5,6 +5,12 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-22 · bismuth-pli analyses sections that are larger than the memory — see BENCHLOG row 274
+
+`pli-region` is merged and pushed. The branch `pli-blocks` removes the known limit of row 273: the levels are found strip by strip, with the same bits, so a full LMP-3D section (10 billion pixels) needs about 7 GB instead of about 280. The program does this by itself when a section does not fit; `--memory` sets the limit. The owner decides on the merge.
+
+Known limits: a full-size section was only tested enlarged from a smaller one and without files. Regions exist at full resolution only, so a zoomed-out view still needs the stored levels of the pyramid. The neighbour fit waits for real tilted images.
+
 ## 2026-12-22 · bismuth-pli takes outside masks and computes any part on demand — see BENCHLOG row 273
 
 `pli-files` is merged and pushed. The branch `pli-region` adds the second step of the plan: masks from other programs, and `region`, which gives any part of a section from 16 saved numbers with the bits of the whole. The program was timed again with compressed results. The owner decides on the merge.

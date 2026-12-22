@@ -5461,6 +5461,44 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 571.71 | 566.22 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1182.81 | 1169.28 |
 
+### Row 274 — 2026-12-22 · bismuth-pli analyses sections that are larger than the memory
+
+- Branch `pli-blocks` (`f851586`). The owner asked for it. Finding the levels needed the whole section in memory. The search now looks at the section in passes, whole or in strips of rows, with one routine for both. New: `section::strips`, `bismuth_pli_strips`, `pli.strips`, and `--memory GB` for the program, which otherwise uses strips when a section needs more than three quarters of the free memory. Results are written block by block and get their name when they are complete.
+- Verification: strips give the bits of the whole. In the program, on two measured sections, one also in the group's file format and with a mask, every dataset, attribute and JSON file is the same as from the merged version, whole and in strips of 64 rows (34 items each); on 17063 × 22190 pixels 38 images are the same with strips of 2048 and 1024 rows. The tests add 23 cases: strip heights, radii, masks, given levels, noise, images without structure or numbers. The 32 earlier results keep their bits. Four readers from Jülich open results written in strips. Package tests in debug and release, `pli/tests/python.py` in four setups, `scripts/check_rust_core.sh`, `scripts/check_abi.sh`.
+- 17063 × 22190 pixels (the human section enlarged, with noise), whole program with compressed files and `--detailed`, single runs: 12.3 s and 10.5 GB whole, 22.4 s and 2.5 GB in strips of 2048 rows. An earlier build needed 1.7 GB with strips of 1024 rows.
+- Full size, 118,697 × 85,055 = 10.1 billion pixels, made row by row from the same section, without files: 488 s on 8 threads at low priority while other checks ran, 88 s of it to make the images; peak 6.7 GB. 98 images of 14 parts computed on their own have the same bits. No measured section of this size was at hand.
+- Sections that fit are not slower: whole program, 25 pairs in turns, medians 0.474 against 0.485 s (human) and 0.528 against 0.541 s (vervet). At first it was 11 and 5% slower, because the C library gave the memory of every HDF5 chunk back to the system; the program now tells it to keep that memory.
+- `scripts/gate.sh`: GATE PASS, 1071 changed lines, load 8.34 to 7.91. No GEMM code changed:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 43.15 | 56.36 |
+| Small (1T) | 16x16x16 | f32 | 1 | 70.46 | 101.60 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.25 | 77.99 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.85 | 142.45 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.17 | 73.91 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.32 | 152.39 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.36 | 58.83 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.88 | 125.89 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 35.34 | 43.97 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.27 | 146.18 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 53.81 | 58.46 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 107.37 | 117.34 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.60 | 80.80 |
+| Large (1T) | 512x512x512 | f32 | 1 | 163.38 | 166.47 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.15 | 85.33 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 157.86 | 171.78 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 75.98 | 85.30 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 165.64 | 174.02 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 533.29 | 819.07 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1115.37 | 1243.16 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 569.96 | 849.47 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1149.30 | 1784.17 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 539.34 | 552.20 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1139.08 | 1123.50 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 502.76 | 502.93 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1193.00 | 1183.65 |
+
 ## Killed hypotheses
 
 - Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.
