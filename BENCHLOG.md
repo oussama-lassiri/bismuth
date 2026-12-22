@@ -5220,6 +5220,41 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 477.48 | 496.83 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 923.44 | 970.24 |
 
+### Row 268 — 2026-12-22 · Prepared sparse products beyond 2^31 columns
+
+- `caaf00c`, merged on top of `a322449`: `Slices::mul` hands matrices with more than 2^31 columns to the plain product. The AVX2 gather reads its positions as signed 32-bit numbers, so `Csr::prepare().mul` crashed there with a segmentation fault.
+- The new test `prepared_products_reach_columns_beyond_2_31` crashes without the fix and passes with it. It is ignored by default because it reserves 17 GB of address space.
+- One comparison per call; no row is targeted. `scripts/gate.sh`: GATE PASS, 15 changed lines, load 7.99 to 8.46.
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 43.01 | 56.51 |
+| Small (1T) | 16x16x16 | f32 | 1 | 70.58 | 101.37 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.27 | 74.46 |
+| Small (1T) | 32x32x32 | f32 | 1 | 113.09 | 151.69 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.45 | 73.95 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.34 | 152.41 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 42.24 | 57.69 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 105.03 | 129.06 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 34.24 | 41.86 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.15 | 147.64 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 53.70 | 57.36 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 105.80 | 114.84 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.58 | 81.12 |
+| Large (1T) | 512x512x512 | f32 | 1 | 163.60 | 166.52 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.23 | 85.09 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 156.23 | 168.60 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.08 | 84.50 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 165.57 | 168.08 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 283.92 | 781.14 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1083.89 | 1586.17 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 556.10 | 802.74 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 888.50 | 1698.15 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 533.57 | 530.12 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 866.10 | 1083.44 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 548.01 | 535.85 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 983.66 | 949.33 |
+
 ## Killed hypotheses
 
 - Z70 and Z70b, sharing reverse column swaps at smaller orders. Across ZGETRI 301 / 335 / 367 / 421 / 479 on 24 physical cores, the `903e799` medians were 2.287 / 3.275 / 3.662 / 4.216 / 6.163 ms. Starting the 128-row jobs at order 256 gave 2.621 / 3.027 / 3.785 / 4.220 / 5.649 ms (0.9991x -0.09% time saved, 2/5 faster). Changing to 32 rows per job below 512 gave 2.415 / 2.992 / 3.590 / 4.043 / 5.397 ms (1.0472x +4.50% time saved, 4/5 faster). Both missed the required 1.05× throughput. The sub-512 change stayed in scratch and the checkout retains its original threshold. Raw records are in `persistent/results/R6Z70*` and `persistent/round6`.
