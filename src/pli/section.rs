@@ -5,7 +5,7 @@
 //! LICENSE-PLImig.txt. Three things differ. The medians are exact; PLImig's sorting stops before its last pass. Regions are
 //! connected across all eight neighbours everywhere; PLImig misses some diagonal ones between its blocks. And random draws
 //! have a seed, so the same section gives the same result.
-use super::{filter, lane, load, math::{asin, ln}, threshold::{self, Counts, Threshold}, L};
+use super::{filter, lane, load, math::{asin, ln}, threshold::{self, Counts, Threshold}, settle, L};
 use crate::iterative::each;
 use core::f64::consts::FRAC_PI_2;
 use core::ops::Range;
@@ -97,8 +97,21 @@ fn mean(image: &[f32], at: Option<&[usize]>) -> f64 {
 }
 
 /// Sets of connected pixels that grow pixel by pixel.
-struct Regions { columns: isize, /** 1 + position in `sets` of every pixel added. */ place: Vec<u32>, sets: Vec<(u32, u32)>, best: (u32, u32) }
+struct Regions {
+    columns: isize,
+    /// 1 + position in `sets` of every pixel added.
+    place: Vec<u32>,
+    /// The set above each one, or itself, and its size.
+    sets: Vec<(u32, u32)>,
+    best: (u32, u32),
+}
 impl Regions {
+    fn new(pixels: usize, columns: usize) -> Self { Self { columns: columns as isize, place: vec![0; pixels], sets: Vec::new(), best: (0, 0) } }
+    fn clear(&mut self, pixels: &[Vec<usize>]) {
+        for &i in pixels.iter().flatten() { self.place[i] = 0 }
+        self.sets.clear();
+        self.best = (0, 0);
+    }
     fn root(&mut self, mut s: u32) -> u32 {
         while self.sets[s as usize].0 != s { let up = self.sets[self.sets[s as usize].0 as usize].0; self.sets[s as usize].0 = up; s = up }
         s
@@ -152,20 +165,19 @@ impl Limits {
 /// and finds all regions of the whole image at each step. A region only grows when the limit falls. So here pixels are added
 /// from the highest value down, until the region is too large. That gives its size at every higher limit at once, and touches
 /// a few thousand pixels instead of all. The limits tried, and with them the result, are those of PLImig.
-fn brightest(image: &[f32], ranks: &Limits, columns: usize, part: f64, inside: &[u8]) -> Option<Vec<usize>> {
+fn brightest(image: &[f32], ranks: &Limits, regions: &mut Regions, part: f64, inside: &[u8]) -> Option<Vec<usize>> {
     let goal = pieces(image.len(), |r| inside[r].iter().map(|&i| u32::from(i > 0)).sum::<u32>()).iter().map(|&c| f64::from(c)).sum::<f64>() * part;
     let (mut top, mut sum) = (LIMITS - 1, 0.0);
     while sum < 1.5 * goal && top > 0 { sum += f64::from(ranks.counts[top]); top -= 1 }
 
-    let mut regions = Regions { columns: columns as isize, place: vec![0; image.len()], sets: Vec::new(), best: (0, 0) };
     // Size of the largest region at every limit from the highest down, and the pixels that exceed no higher one.
     let (mut sizes, mut found) = (Vec::new(), vec![Vec::new(); LIMITS]);
-    let (mut from, mut want) = (LIMITS, 64.0 * goal);
+    let (mut from, mut want) = (LIMITS, 16.0 * goal);
     while from > 0 && !(from <= top && sizes.last().is_some_and(|&s: &u32| f64::from(s) > 1.1 * goal)) {
         // Collects the pixels of the next few limits, and of more each time.
         let (mut to, mut sum) = (from, 0.0);
         while to > 0 && (sum == 0.0 || sum < want) { to -= 1; sum += f64::from(ranks.counts[to]) }
-        want *= 8.0;
+        want *= 4.0;
         for piece in pieces(image.len(), |r| {
             let mut own = Vec::new();
             for (at, (values, inside)) in r.clone().step_by(64).zip(image[r.clone()].chunks(64).zip(inside[r].chunks(64))) {
@@ -190,15 +202,14 @@ fn brightest(image: &[f32], ranks: &Limits, columns: usize, part: f64, inside: &
         else if size(at) > 1.1 * goal { least = at; at = ((at as f64 + (most - least) as f64 / 2.0) as usize).max(at + 1) }
         else { break }
     }
-    let last = last?;
     // Once more up to this limit, for the pixels of its largest region.
-    for i in found.iter().flatten() { regions.place[*i] = 0 }
-    regions.sets.clear();
-    regions.best = (0, 0);
+    regions.clear(&found);
+    let last = last?;
     for b in (last..LIMITS).rev() { for &i in &found[b] { regions.add(i) } }
     let best = regions.best.0;
     let mut out: Vec<usize> = found[last..].iter().flatten().copied().filter(|&i| { let s = regions.place[i] - 1; regions.root(s) == best }).collect();
     out.sort_unstable();
+    regions.clear(&found);
     Some(out)
 }
 
@@ -207,6 +218,9 @@ pub fn analyse(transmittance: &[f32], retardation: &[f32], columns: usize, set: 
     let n = transmittance.len();
     let sizes = [retardation.len(), maps.transmittance.len(), maps.retardation.len(), maps.mask.len(), maps.probability.len(), maps.inclination.len(), maps.saturation.len(), maps.fibreless.len()];
     assert!(n > 0 && columns > 0 && n % columns == 0 && sizes.iter().all(|&s| s == n), "bismuth::pli: images of equal size with full rows needed");
+
+    for out in [&mut *maps.transmittance, maps.retardation, maps.probability, maps.inclination] { settle(out) }
+    for out in [&mut *maps.mask, maps.saturation, maps.fibreless] { settle(out) }
 
     // Glass slide: set to the largest transmittance and the smallest retardation. Until the inclination is known, its image
     // holds this transmittance, and the mask marks the tissue in which the reference is looked for.
@@ -227,8 +241,8 @@ pub fn analyse(transmittance: &[f32], retardation: &[f32], columns: usize, set: 
     let (t, r) = (&*maps.inclination, &*maps.retardation);
 
     // Gray and white matter.
-    let ranks = Limits::of(r);
-    let reference = set.reference.unwrap_or_else(|| mean(t, brightest(r, &ranks, columns, set.region, maps.mask).as_deref()));
+    let (ranks, mut regions) = (Limits::of(r), Regions::new(n, columns));
+    let reference = set.reference.unwrap_or_else(|| mean(t, brightest(r, &ranks, &mut regions, set.region, maps.mask).as_deref()));
     let level = |given: Option<f64>, image, low, high, seed, rule: &(dyn Fn(&Counts) -> f64 + Sync)| {
         let mut found = threshold::bootstrap(&Counts::between(image, low, high), set.part, set.draws, seed, rule);
         if let Some(value) = given { found = Threshold { value, above: value, below: value } }
@@ -254,7 +268,7 @@ pub fn analyse(transmittance: &[f32], retardation: &[f32], columns: usize, set: 
     let t = &*maps.transmittance;
     let peak = tally(n, 1000, |i| if mask[i] == GRAY && p[i] < 0.05 && t[i] >= 0.0 { (f64::from(t[i]) * 1000.0) as usize } else { 1000 });
     let gray = threshold::highest(&peak, 0, 1000) as f64 / 1000.0;
-    let region = brightest(r, &ranks, columns, set.region, mask);
+    let region = brightest(r, &ranks, &mut regions, set.region, mask);
     let sure = |i: &usize| p[*i] > 0.9;
     let core: Vec<usize> = match &region { Some(at) => at.iter().copied().filter(sure).collect(), None => pieces(n, |i| i.filter(sure).collect::<Vec<_>>()).concat() };
     let dark = if core.is_empty() { mean(t, region.as_deref()) } else { mean(t, Some(&core)) };
@@ -355,8 +369,9 @@ mod tests {
                 bumps.iter().map(|b| b[3] * (-((y - b[0]).powi(2) + (x - b[1]).powi(2)) / (b[2] * b[2])).exp()).sum::<f32>() + noise * random()
             }).collect();
             let inside: Vec<u8> = (0..image.len()).map(|i| u8::from(i % 7 > 0 || round % 2 == 0)).collect();
+            let mut regions = Regions::new(image.len(), columns);
             for part in [0.0, 1e-3, 0.01, 0.1, 0.4, 0.9] {
-                let (ours, theirs) = (brightest(&image, &Limits::of(&image), columns, part, &inside), plain(&image, columns, part, &inside));
+                let (ours, theirs) = (brightest(&image, &Limits::of(&image), &mut regions, part, &inside), plain(&image, columns, part, &inside));
                 // Of several largest regions either may be meant.
                 assert_eq!(ours.as_ref().map(Vec::len), theirs.as_ref().map(Vec::len), "{rows} x {columns}, {part}");
                 found += usize::from(ours.is_some() && ours == theirs);

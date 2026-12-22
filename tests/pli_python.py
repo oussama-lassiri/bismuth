@@ -113,6 +113,13 @@ with tempfile.TemporaryDirectory() as folder:
 # The image tools: a rotation there and back, vectors against colours, and an even histogram.
 direction, inclination = rng.uniform(0, np.pi, (50, 60)), np.arcsin(rng.uniform(-1, 1, (50, 60)))
 vectors = pli.unit_vectors(direction, inclination, direction > 1)
+ready = np.ones((3,) + direction.shape, np.float32)
+assert all(np.array_equal(a, b) and np.shares_memory(a, ready) for a, b in zip(pli.unit_vectors(direction, inclination, direction > 1, ready), vectors))
+try:
+    pli.unit_vectors(direction, inclination, out=ready.astype(float))
+    raise SystemExit("memory of the wrong type was taken")
+except ValueError:
+    pass
 assert np.allclose(np.linalg.norm(vectors, axis=0), direction > 1, atol=1e-6)
 assert np.abs(pli.colours(direction, inclination, direction > 1, "rgb") - np.abs(np.moveaxis(vectors, 0, -1)) * 255).max() <= 1.001
 assert pli.colour_sphere(64).shape == (64, 64, 3) and pli.colour_sphere(64, "rgb")[32, 32].tolist() == [0, 0, 255]

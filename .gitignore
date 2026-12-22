@@ -1,4 +1,4 @@
 /target
 /core/target
 /campaign/target
-/tests/__pycache__/
+__pycache__/

@@ -13,6 +13,13 @@ pub mod tilt;
 #[cfg(feature = "pli-capi")]
 mod capi;
 
+/// Touches every memory page of a result before it is computed, each thread in an area of its own. In fresh memory the
+/// threads would otherwise meet in the same huge page, and each would clear all of it.
+fn settle<T: Copy + Default + Send>(out: &mut [T]) {
+    let step = 4096 / core::mem::size_of::<T>();
+    crate::iterative::each(out.chunks_mut(512 * step), |area| for page in area.chunks_mut(step) { page[0] = T::default() });
+}
+
 /// Lanes computed side by side.
 const L: usize = 8;
 type Lane = [f64; L];

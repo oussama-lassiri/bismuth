@@ -154,10 +154,20 @@ def section(transmittance, retardation, background=None, reference=None, transmi
     return out
 
 
-def modalities(images, offset=0.0):
-    """Transmittance (twice the mean, as in fastPLI), direction and retardation from images [filter angle, ...pixels]."""
+def _three(shape, out):
+    """Memory for three images: new, or the caller's, which saves the time that the system needs to clear new memory."""
+    if out is None:
+        return np.empty((3,) + shape, np.float32)
+    if out.shape != (3,) + shape or out.dtype != np.float32 or not out.flags.c_contiguous or not out.flags.writeable:
+        raise ValueError(f"out must be a float32 array of the shape {(3,) + shape} without gaps")
+    return out
+
+
+def modalities(images, offset=0.0, out=None):
+    """Transmittance (twice the mean, as in fastPLI), direction and retardation from images [filter angle, ...pixels].
+    out: float32 array [3, ...pixels] that takes the results."""
     images = _array(images)
-    out = [np.empty(images.shape[1:], np.float32) for _ in range(3)]
+    out = _three(images.shape[1:], out)
     _check(_lib.bismuth_pli_modalities(len(images), offset, out[0].size, images.ctypes.data, *(o.ctypes.data for o in out)))
     return tuple(out)
 
@@ -178,10 +188,10 @@ def colour_sphere(size=128, kind="hsv"):
     return colours(np.arctan2(y, x) % np.pi, np.arccos(np.minimum(flat, 1)), flat <= 1, kind)
 
 
-def unit_vectors(direction, inclination, mask=None):
-    """Parts of the fibre axes along x, y and z; 0 where the mask is."""
+def unit_vectors(direction, inclination, mask=None, out=None):
+    """Parts of the fibre axes along x, y and z; 0 where the mask is. out: float32 array [3, ...pixels] that takes them."""
     (direction, inclination), mask, _ = _images(direction, inclination, mask=mask)
-    out = np.empty((3,) + direction.shape, np.float32)
+    out = _three(direction.shape, out)
     _check(_lib.bismuth_pli_orientation(direction.size, direction.ctypes.data, inclination.ctypes.data, None, 2, out.ctypes.data))
     if mask is not None:
         out[:, mask == 0] = 0

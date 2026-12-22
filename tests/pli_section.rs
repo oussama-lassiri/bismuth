@@ -167,7 +167,7 @@ fn orientations_become_colours_vectors_and_counts() {
         let w = [a.cos() * d.cos(), a.cos() * d.sin(), a.sin()];
         for k in 0..3 {
             assert!((f64::from(v[k][i]) - w[k]).abs() < 1e-6);
-            assert!((f64::from(axes[3 * i + k]) - (w[k].abs() * 255.0).floor()).abs() <= if (w[k] * 255.0).fract().abs() % 1.0 < 1e-4 { 1.0 } else { 0.0 });
+            assert!((f64::from(axes[3 * i + k]) - (w[k].abs() * 255.0).floor()).abs() <= if (w[k].abs() * 255.0 + 5e-5).fract() < 1e-4 { 1.0 } else { 0.0 });
         }
         // The hue in six sectors, as in fastPLI.
         let (sixth, light) = (2.0 * d / PI * 3.0, 1.0 - 2.0 * a.abs() / PI);

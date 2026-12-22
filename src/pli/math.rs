@@ -59,6 +59,24 @@ pub fn sin_cos(a: &Lane) -> (Lane, Lane) {
     }
     (s, c)
 }
+/// Sine and cosine to about 1e-7 for angles of a few turns. Polynomials of `sinf` and `cosf` in S. Moshier's Cephes.
+#[inline(always)]
+pub fn sin_cos_f32(a: &[f32; 2 * L]) -> ([f32; 2 * L], [f32; 2 * L]) {
+    let (mut s, mut c) = ([0.0; 2 * L], [0.0; 2 * L]);
+    for l in 0..2 * L {
+        const ROUND: f32 = 12_582_912.0; // 1.5 * 2^23: leaves the number of quarter turns in the lowest bits
+        let turns = a[l] * core::f32::consts::FRAC_2_PI + ROUND;
+        let (q, quarter) = (turns - ROUND, turns.to_bits());
+        let r = a[l] - q * 1.570_312_5 - q * 4.837_513e-4 - q * 7.549_79e-8;
+        let z = r * r;
+        let sin = r + r * z * (-1.666_665_5e-1 + z * (8.332_161e-3 - z * 1.951_529_6e-4));
+        let cos = 1.0 - 0.5 * z + z * z * (4.166_664_6e-2 + z * (-1.388_731_6e-3 + z * 2.443_315_7e-5));
+        let (big, small) = if quarter & 1 == 1 { (cos, sin) } else { (sin, cos) };
+        s[l] = f32::from_bits(big.to_bits() ^ ((quarter & 2) << 30));
+        c[l] = f32::from_bits(small.to_bits() ^ ((quarter.wrapping_add(1) & 2) << 30));
+    }
+    (s, c)
+}
 /// Angle of the point (x, y), from -pi to pi. The polynomial is that of `atanf` in FreeBSD's libm.
 #[inline(always)]
 pub fn atan2(y: &Lane, x: &Lane) -> Lane {
@@ -108,6 +126,11 @@ mod tests {
             let (s, c) = sin_cos(&[a; 8]);
             assert!((s[1] - a.sin()).abs() < 3e-14 && (c[1] - a.cos()).abs() < 3e-14);
             assert!((atan2(&[3.0 * s[1]; 8], &[3.0 * c[1]; 8])[2] - a.sin().atan2(a.cos())).abs() < 2e-8);
+        }
+        for i in 0..20_000 {
+            let a = i as f32 * 1e-3 - 10.0;
+            let (s, c) = sin_cos_f32(&[a; 16]);
+            assert!((f64::from(s[9]) - f64::from(a).sin()).abs() < 1.2e-7 && (f64::from(c[9]) - f64::from(a).cos()).abs() < 1.2e-7, "{a}");
         }
         assert_eq!(atan2(&[0.0; 8], &[0.0; 8])[0], 0.0);
         assert!(erfc(&[f64::INFINITY; 8])[0] == 0.0 || erfc(&[1e5; 8])[0] < 1e-300);
