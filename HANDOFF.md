@@ -5,6 +5,14 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-22 · 3D-PLI: whole sections and races against PLImig and fastPLI — see BENCHLOG row 270
+
+The branch `pli-section` does the work of PLImig and of fastPLI's analysis functions, on the processor alone. On two measured sections it is 57 and 75 times faster than PLImig on an RTX 5080, and 2 to 1,980 times faster than fastPLI ([comparison](comparisons/pli/README.md)). It waits for the owner's approval to merge.
+
+PLImig's median filter is not exact. That moves the border between gray and white matter in some sections, so results differ there from earlier PLImig analyses. Passing PLImig's thresholds restores the borders.
+
+Next: tell the Fibre Architecture group about the median filter together with the question on the threshold, and test the tilted fit on real measurements with tilts.
+
 ## 2026-12-22 · No standing coordinator, and new GEMM targets
 
 The owner decided both. The agent the owner gives a piece of work to coordinates that work; the one-file limit applies only to tickets it hands to another agent (`AGENTS.md` section 1). `SPEC.md` section 5 has new targets, and `scripts/targets.py` scores them. They replace the Phase 0 targets and every fixed GFLOP/s target in the entries of 11 December, such as 950 / 1900 on 24 cores.
@@ -15,7 +23,7 @@ The medians of the gate runs in BENCHLOG rows 267 to 269 meet all of them, but o
 
 Prepared sparse products no longer crash beyond 2^31 columns (row 268). The branch `pli` is merged with its section handling and error bars corrected (row 269): `pli::tilt`, `pli::odf` and `pli::threshold`, with `python/bismuth_pli.py` for NumPy.
 
-Next: try it on real measurements, and ask the Fibre Architecture group whether PLImig's transmittance threshold is meant to depend on the darkest pixel. Until then the rule stays as in PLImig.
+Next: ask the Fibre Architecture group whether PLImig's transmittance threshold is meant to depend on the darkest pixel. Until then the rule stays as in PLImig.
 
 ## 2026-12-22 · Sparse matrices, iterative solvers and multigrid — see BENCHLOG row 267
 
