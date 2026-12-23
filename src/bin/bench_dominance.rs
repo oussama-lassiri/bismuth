@@ -194,10 +194,12 @@ pub fn run() {
         println!("auto compares permuted dominant and general dense solves. LU resets inputs outside timing. IR and auto include allocation.");
     }
     if cats.contains(&"cabi") {
-        println!("cabi alternates the order by row. It copies the input before each call and subtracts the time that the copies take by themselves.");
+        println!("cabi alternates the order by row. The timer includes a copy of the input before each call, and the time of as many copies alone is subtracted. For dsyev and dgesvd it also includes clearing 10,000 numbers.");
     }
     println!("All worker pools park before each warmup. Timing excludes that wait.");
-    println!("Order alternates by precision or caller count. TRSM includes both RHS resets.");
+    if cats.iter().any(|c| *c != "cabi") {
+        println!("Outside cabi, order alternates by precision or caller count, and TRSM includes both RHS resets.");
+    }
     println!("load = {}", std::fs::read_to_string("/proc/loadavg").unwrap_or_default());
     let mut table = String::new();
     let mkl_lib = std::env::var("BISMUTH_MKL_LIB").ok();
