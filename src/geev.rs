@@ -64,13 +64,14 @@ fn compute<T: Copy, R>(n: usize, a: &[T], lda: usize, left: bool, right: bool, r
     // Balancing can bring a tiny entry level with a huge one, so before it nothing is made smaller than its norms need.
     let first = rescale(&mut h, 1e305);
     let (order, part) = balance::isolate(n, &mut h);
-    let d = balance::balance(n, &mut h, part);
+    let d = balance::balance(n, &mut h, part.clone());
     let second = rescale(&mut h, 1e120);
     let mut q = if left || right { vec![ZERO; n * n] } else { Vec::new() };
     for (j, col) in q.chunks_exact_mut(n).enumerate() { col[j] = ONE; }
     let mut schur = Schur { n, h, q, order, d };
     let unconverged = schur.reduce(real);
-    let values = (0..n).map(|i| put(schur.at(i, i).map(|v| v * second * first))).collect();
+    // An eigenvalue that stands alone is an entry of A, which scaling for the others may have rounded to zero.
+    let values = (0..n).map(|i| put(if part.contains(&i) { schur.at(i, i).map(|v| v * second * first) } else { get(a[schur.order[i] * (lda + 1)]) })).collect();
     let vectors = |wanted, adjoint| -> Vec<R> {
         if wanted && unconverged == 0 {
             schur.vectors(adjoint).into_iter().map(put).collect()

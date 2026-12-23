@@ -25,7 +25,7 @@ fn rotate(x: &mut [Z], y: &mut [Z], c: f64, s: Z) {
 fn project(large: &[Z], small: &mut [Z], a: f64, b: f64, dot: Z) {
     for (&x, y) in large.iter().zip(small) {
         let correction = mul(dot, x.map(|v| v / a));
-        *y = [(y[0] / b - correction[0]) * b, (y[1] / b - correction[1]) * b];
+        *y = [y[0] - correction[0] * b, y[1] - correction[1] * b];
     }
 }
 

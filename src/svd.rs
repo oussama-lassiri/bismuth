@@ -131,6 +131,8 @@ fn dependent_and_subnormal_columns() {
         let s = dgesvd(2, 2, &[1., 0., 1., p], 2, SvdVectors::Thin, SvdVectors::Thin).unwrap_or_else(|_| panic!("{p:e}"));
         assert!((s.values[1] / p - 0.5f64.sqrt()).abs() < 1e-15, "{p:e}: {:?}", s.values);
     }
+    let s = dgesvd(2, 2, &[1e300, 0., 1e100, 1e-250], 2, SvdVectors::Thin, SvdVectors::Thin).unwrap();
+    assert!((s.values[0] / 1e300 - 1.).abs() < 1e-15 && (s.values[1] / 1e-250 - 1.).abs() < 1e-15, "{:?}", s.values);
     for tiny in [1e-300, 1e-310, 1e-318, 1e-322] {
         let a: Vec<f64> = (0..12 * 9).map(|q| draw() * if q < 12 * 5 { 1. } else { tiny }).collect();
         check(12, 9, &a, 5);

@@ -74,6 +74,12 @@ fn entries_far_apart() {
 }
 
 #[test]
+fn small_values_next_to_huge_ones() {
+    let e = super::dgeev(3, &[1e250, 0., 0., 1e200, 1e-195, 0., 3., 0., -1e-300], 3, true, true).unwrap();
+    assert!(e.wr == [1e250, 1e-195, -1e-300] && e.wi == [0.; 3], "{:?}", e.wr);
+}
+
+#[test]
 fn huge_couplings() {
     // Values and residuals of small matrices whose balancing or solution can leave the range of f64.
     let (p, q) = (1e180, 1e-180);
