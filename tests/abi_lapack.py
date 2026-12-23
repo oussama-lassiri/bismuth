@@ -114,6 +114,18 @@ def posv(libs, prefix, a, b):
             close(got, expected)
 
 
+def pivots(libs, prefix, dtype, rng):
+    """?getrf takes the reference's pivots; the first one is in the last row."""
+    for m, n in [(2, 2), (7, 5), (5, 7), (33, 33), (130, 70), (70, 130), (300, 300)]:
+        a = rng.normal(size=(m, n)) + 1j * rng.normal(size=(m, n))
+        a = np.asfortranarray((a if prefix in "cz" else a.real).astype(dtype))
+        a[m - 1, 0] = 10
+        taken = [np.zeros(min(m, n), dtype=np.int32) for _ in libs]
+        for lib, piv in zip(libs, taken):
+            assert call(lib, prefix + "getrf", m, n, a.copy(order="F"), m, piv) == 0
+        np.testing.assert_array_equal(*taken, err_msg=f"{prefix}getrf pivots, {m}x{n}")
+
+
 def load_pair(bismuth, reference):
     if os.path.samefile(bismuth, reference):
         raise ValueError("Bismuth and reference must be distinct files")
@@ -136,6 +148,7 @@ if __name__ == "__main__":
             a, h, r = (m.astype(dtype) if prefix in "cz" else m.real.astype(dtype) for m in (general, spd, b))
             lu(libraries, prefix, a, r)
             posv(libraries, prefix, h, r)
+            pivots(libraries, prefix, dtype, rng)
             if prefix in "cz":
                 cholesky(libraries, prefix, h, r)
     print("Bismuth and reference LAPACK ABI checks passed")
