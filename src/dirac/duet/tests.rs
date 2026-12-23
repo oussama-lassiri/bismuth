@@ -22,11 +22,25 @@ fn the_split_over_workers_does_not_change_the_answer() {
     }).collect();
     let b: Vec<&[Spinor]> = b.iter().map(|b| &b[..]).collect();
     let cpus = team::process_cpus();
-    let run = |workers| Solver::new(&op, &cpus, workers).unwrap().solve(&b, 1e-10, 1e-2, 2000).x;
+    let run = |workers| Solver::new(&op, &cpus, workers).unwrap().solve(&b, 1e-10, 2000).x;
     let want = run(1);
     for &workers in &[2, 3, 4, 6] {
         assert!(run(workers) == want, "{} workers", workers);
     }
+}
+
+/// The first step size overflows single precision here. The second one must start from zero and take its full length,
+/// not one pair from NaN.
+#[test]
+fn the_second_attempt_starts_over_after_nan() {
+    if !crate::avx2_fma() {
+        return;
+    }
+    let op = DiracOp::new(&GaugeField::unit(Lattice::new([8, 2, 2, 2])), -3.99999, 0.0);
+    let mut b = vec![Spinor::default(); op.lat.vol];
+    b[0][0][0][0] = 1.0;
+    let group = Solver::new(&op, &team::process_cpus(), 1).unwrap().solve(&[&b], 1e-10, 1000);
+    assert!(group.corrections == 2 && group.steps > 300, "{} {}", group.corrections, group.steps);
 }
 
 #[test]

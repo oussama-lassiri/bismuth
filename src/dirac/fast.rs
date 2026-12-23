@@ -18,8 +18,9 @@ pub struct FastStats {
 /// On x86-64 Linux with AVX2 and FMA, lattices with at least 8 time slices go to the Duet solver, eight right-hand
 /// sides at a time. It starts at most as many threads as the library may use (`BISMUTH_NUM_THREADS`), all gone when
 /// this returns. Every answer is checked with [`true_rel_residual`]. What misses `tol` goes to `solve_mrhs_bicgstab`,
-/// from the better iterate if Duet came close; so do all other lattices, processors and systems, and right-hand sides
-/// with NaN or Inf. The fallback count says how often that happened.
+/// from Duet's answer if that came close; so do all other lattices, processors and systems, and right-hand sides
+/// with NaN or Inf. The fallback count says how often that happened. A column that nothing brings to `tol` gets the
+/// best answer found on the way.
 ///
 /// `max_iters` bounds Duet to `2 * max_iters` operator applications per group of eight, and to a limit of its own, and
 /// then applies to each call of `solve_mrhs_bicgstab` in full (two calls at most per right-hand side).
@@ -72,6 +73,8 @@ fn solve_within(
     }
     measure(op, bs, &mut found);
     let mut warm = Vec::new();
+    // The best answer so far of the columns in `cold`, if there is any better than zero.
+    let mut kept: Vec<Option<(f64, Vec<Spinor>)>> = vec![None; n];
     for (r, res, x) in found {
         if res <= tol {
             stats.max_true_rel_res = stats.max_true_rel_res.max(res);
@@ -80,11 +83,20 @@ fn solve_within(
             warm.push((r, res, x));
         } else {
             cold.push(r);
+            kept[r] = Some((res, x)).filter(|_| res < 1.0);
         }
     }
     let fallback = warm.len() + cold.len();
     if !warm.is_empty() {
-        correct(op, bs, tol, max_iters, warm, &mut xs, &mut cold, &mut stats);
+        for (r, res, x) in correct(op, bs, tol, max_iters, warm, &mut stats) {
+            if res <= tol {
+                stats.max_true_rel_res = stats.max_true_rel_res.max(res);
+                xs[r] = x;
+            } else {
+                cold.push(r);
+                kept[r] = Some((res, x));
+            }
+        }
     }
     if !cold.is_empty() {
         cold.sort();
@@ -96,12 +108,24 @@ fn solve_within(
             &chosen[..]
         };
         let (x, last) = solve_mrhs_bicgstab(op, rest, tol, max_iters);
-        for (r, x) in cold.into_iter().zip(x) {
+        let mut worst = last.max_true_rel_res;
+        let mut found: Vec<_> = cold.into_iter().zip(x).map(|(r, x)| (r, 0.0, x)).collect();
+        if !last.converged && found.iter().any(|f| kept[f.0].is_some()) {
+            measure(op, bs, &mut found);
+            for (r, res, x) in &mut found {
+                if let Some(better) = kept[*r].take().filter(|k| !(*res <= k.0)) {
+                    *res = better.0;
+                    *x = better.1;
+                }
+            }
+            worst = found.iter().fold(0.0, |m, f| fmax_nan(m, f.1));
+        }
+        for (r, _, x) in found {
             xs[r] = x;
         }
         stats.outer_restarts += last.outer_restarts;
         stats.inner_matvecs += last.inner_matvecs;
-        stats.max_true_rel_res = fmax_nan(stats.max_true_rel_res, last.max_true_rel_res);
+        stats.max_true_rel_res = fmax_nan(stats.max_true_rel_res, worst);
     }
     stats.converged = stats.max_true_rel_res.is_finite() && stats.max_true_rel_res <= tol;
     (xs, FastStats { stats, fallback }, workers)
@@ -112,12 +136,15 @@ fn measure(op: &DiracOp, bs: &[Vec<Spinor>], found: &mut [(usize, f64, Vec<Spino
     super::solver::par_rhs(found.len(), found.iter_mut(), |(r, res, x)| *res = true_rel_residual(op, x, &bs[*r]));
 }
 
-/// Solve `D e = b - D x` for the columns that came close and keep `x + e` where it meets `tol`; the rest join `cold`.
-#[allow(clippy::too_many_arguments)]
+/// The tolerance for the correction of an answer with the residual `worst`, so that the corrected one meets `tol`.
+fn correction_tol(tol: f64, worst: f64) -> f64 {
+    0.9 * tol / worst
+}
+
+/// Solve `D e = b - D x` for the columns `(column, residual, x)` that came close. Returns `x + e` where it is better.
 fn correct(
-    op: &DiracOp, bs: &[Vec<Spinor>], tol: f64, max_iters: usize, mut warm: Vec<(usize, f64, Vec<Spinor>)>,
-    xs: &mut [Vec<Spinor>], cold: &mut Vec<usize>, stats: &mut SolveStats,
-) {
+    op: &DiracOp, bs: &[Vec<Spinor>], tol: f64, max_iters: usize, warm: Vec<(usize, f64, Vec<Spinor>)>, stats: &mut SolveStats,
+) -> Vec<(usize, f64, Vec<Spinor>)> {
     let errors: Vec<Vec<Spinor>> = warm.iter().map(|&(r, _, ref x)| {
         let mut e = vec![Spinor::default(); op.lat.vol];
         op.apply_full(x, &mut e);
@@ -128,23 +155,17 @@ fn correct(
     }).collect();
     // One tolerance serves all: relative to `b`, the column furthest off needs the most.
     let worst = warm.iter().fold(0.0, |m: f64, w| m.max(w.1));
-    let (es, more) = solve_mrhs_bicgstab(op, &errors, 0.9 * tol / worst, max_iters);
+    let (es, more) = solve_mrhs_bicgstab(op, &errors, correction_tol(tol, worst), max_iters);
     stats.outer_restarts += more.outer_restarts;
     stats.inner_matvecs += more.inner_matvecs;
-    for (w, e) in warm.iter_mut().zip(es) {
-        for (x, e) in w.2.iter_mut().flatten().flatten().flatten().zip(e.iter().flatten().flatten().flatten()) {
-            *x += e;
+    let mut better: Vec<_> = warm.iter().zip(es).map(|(w, mut e)| {
+        for (e, x) in e.iter_mut().flatten().flatten().flatten().zip(w.2.iter().flatten().flatten().flatten()) {
+            *e += x;
         }
-    }
-    measure(op, bs, &mut warm);
-    for (r, res, x) in warm {
-        if res <= tol {
-            stats.max_true_rel_res = stats.max_true_rel_res.max(res);
-            xs[r] = x;
-        } else {
-            cold.push(r);
-        }
-    }
+        (w.0, 0.0, e)
+    }).collect();
+    measure(op, bs, &mut better);
+    better.into_iter().zip(warm).map(|(new, old)| if new.1 <= old.1 { new } else { old }).collect()
 }
 
 /// Duet's answers for finite, nonzero columns, and how many workers it used.
@@ -155,7 +176,7 @@ fn duet(
     use std::panic::{catch_unwind, AssertUnwindSafe};
     let steps = max_iters.saturating_mul(2);
     // A failure inside leaves nothing behind but the panic message: its threads have ended, its memory is freed.
-    let run = || super::duet::solve(op, columns, tol, KEEP, steps, threads);
+    let run = || super::duet::solve(op, columns, tol, steps, threads);
     match catch_unwind(AssertUnwindSafe(run)) {
         Ok(out) => {
             stats.outer_restarts += out.corrections;

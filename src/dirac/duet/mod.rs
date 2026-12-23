@@ -71,7 +71,7 @@ impl Policy {
 
 /// What [`solve`] found.
 pub struct Answers {
-    /// Per input. `None`: Duet has nothing worth keeping. An answer may still miss the tolerance; the caller checks.
+    /// Per input, `None` if Duet did not take it up. Any answer may miss the tolerance or hold NaN; the caller checks.
     pub x: Vec<Option<Vec<Spinor>>>,
     pub corrections: usize,
     /// Applications of K, each on up to eight inputs.
@@ -80,11 +80,11 @@ pub struct Answers {
 }
 
 /// Solve for any number of finite inputs of `op.lat.vol` sites, with at most `threads` workers and `max_steps`
-/// applications of K per group of eight. Answers further from the solution than `keep` are not returned.
+/// applications of K per group of eight.
 ///
 /// # Panics
 /// If memory for the tables is missing, a worker fails or `op` was tampered with. All workers have ended by then.
-pub fn solve(op: &DiracOp, b: &[&[Spinor]], tol: f64, keep: f64, max_steps: usize, threads: usize) -> Answers {
+pub fn solve(op: &DiracOp, b: &[&[Spinor]], tol: f64, max_steps: usize, threads: usize) -> Answers {
     let mut out = Answers { x: b.iter().map(|_| None).collect(), corrections: 0, steps: 0, workers: 0 };
     if b.is_empty() || max_steps < 3 {
         return out;
@@ -105,7 +105,7 @@ pub fn solve(op: &DiracOp, b: &[&[Spinor]], tol: f64, keep: f64, max_steps: usiz
     };
     out.workers = workers;
     for (b, x) in b.chunks(WIDTH).zip(out.x.chunks_mut(WIDTH)) {
-        let group = solver.solve(b, tol, keep, max_steps);
+        let group = solver.solve(b, tol, max_steps);
         out.corrections += group.corrections;
         out.steps += group.steps;
         for (x, found) in x.iter_mut().zip(group.x) {
@@ -606,7 +606,7 @@ impl<'a> Solver<'a> {
     }
 
     /// Solve up to eight finite inputs of the right length. `tol` is positive and finite.
-    fn solve(&mut self, b: &[&[Spinor]], tol: f64, keep: f64, max_steps: usize) -> Group {
+    fn solve(&mut self, b: &[&[Spinor]], tol: f64, max_steps: usize) -> Group {
         assert!(b.len() <= WIDTH && b.iter().all(|b| b.len() == self.op.lat.vol));
         let mut group = Group { x: Vec::new(), corrections: 0, steps: 0 };
         let mut scale = [1.0; WIDTH];
@@ -629,12 +629,14 @@ impl<'a> Solver<'a> {
         let start = relative(r);
         // Aim below the limit: the last correction must not miss it by a hair.
         let goal = 0.9 * tol;
+        // In e-folds. The quotient itself can overflow.
+        let above_goal = |error: f64| error.ln() - goal.ln();
         // `fresh`: no correction has written `x` since the last `begin`.
         let (mut error, mut fresh) = (start, true);
         let usual = Policy::for_mass(self.op.m0);
         for (attempt, policy) in [usual, usual.careful()].iter().enumerate() {
-            // The second attempt goes on from where the first one stopped, unless that is worse than nothing.
-            if attempt > 0 && error > tol && !(error < 1.0) {
+            // The second attempt goes on from where the first one stopped, unless that is NaN or worse than nothing.
+            if attempt > 0 && !(error <= tol || error < 1.0) {
                 self.begin(b, &scale);
                 error = start;
                 fresh = true;
@@ -643,7 +645,7 @@ impl<'a> Solver<'a> {
             while !(error <= tol) {
                 let room = (STEPS - taken).min(max_steps - group.steps);
                 // Split what is left evenly over as few corrections as single precision allows.
-                let left = (error / goal).ln();
+                let left = above_goal(error);
                 let gain = left / (left / REACH).ceil();
                 let pairs = ((gain / rate).ceil() as usize).max(1).min(room.saturating_sub(1) / 2);
                 if pairs == 0 {
@@ -662,12 +664,13 @@ impl<'a> Solver<'a> {
                 rate = if taken > steps { policy.rate[1].min(0.8 * gained) } else { policy.rate[1] };
                 error = now;
                 // Stop as well if the rest is out of reach at the pace just seen.
-                if worse || (error / goal).ln() / gained > ((STEPS - taken) / 2) as f64 {
+                if worse || above_goal(error) / gained > ((STEPS - taken) / 2) as f64 {
                     break;
                 }
             }
         }
-        if error <= tol || error < keep {
+        // `error` is that of the worst column. The others may have come closer, so the caller judges each by itself.
+        if error <= tol || !fresh {
             if fresh {
                 // SAFETY: each worker clears its own part.
                 self.team.run(|me| (0..self.grid.t).for_each(|t| unsafe { self.x.at(me, t).write_bytes(0, self.grid.h * SITE) }));

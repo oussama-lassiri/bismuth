@@ -181,6 +181,63 @@ fn a_close_answer_is_corrected_instead_of_thrown_away() {
     }
 }
 
+/// The free field with a source at the origin.
+fn free(m0: f64) -> (DiracOp, Vec<Spinor>) {
+    let op = DiracOp::new(&GaugeField::unit(Lattice::new([8, 2, 2, 2])), m0, 0.0);
+    let mut b = vec![Spinor::default(); op.lat.vol];
+    b[0][0][0][0] = 1.0;
+    (op, b)
+}
+
+/// Twelve applications are too few for any of the solvers. Duet and its correction come closest.
+#[test]
+fn a_failed_solve_returns_the_best_answer_of_all() {
+    let _serial = serial();
+    let (op, b) = free(1.0);
+    let (x, info) = solve_mrhs_fast(&op, &[b.clone()], 1e-12, 6);
+    assert!(!info.stats.converged && info.stats.max_true_rel_res == true_rel_residual(&op, &x[0], &b));
+    let (_, reference) = solve_mrhs_bicgstab(&op, &[b], 1e-12, 6);
+    assert!(info.stats.max_true_rel_res <= if duet_runs() { 1e-10 } else { reference.max_true_rel_res }, "{:?}", info);
+}
+
+/// A tolerance out of reach must not make Duet stop early: the logarithm of what is left is finite.
+#[test]
+fn a_tiny_tolerance_does_not_shorten_the_corrections() {
+    let _serial = serial();
+    let (op, b) = free(1.0);
+    let (_, info) = solve_mrhs_fast(&op, &[b], 1e-320, 20);
+    assert!(!info.stats.converged && info.stats.max_true_rel_res < 1e-15, "{:?}", info);
+}
+
+/// What the correction leaves of the residual is just below the tolerance, however far off the answer was.
+#[test]
+fn a_correction_asks_for_no_more_than_it_needs() {
+    for &worst in &[1e-3, 3e-9] {
+        assert!((0.5 * TOL..=TOL).contains(&(worst * correction_tol(TOL, worst))));
+    }
+}
+
+/// One column that converges slowly, on which the group as a whole fails, must not cost the other its answer.
+#[test]
+fn a_hard_column_does_not_spoil_an_easy_one() {
+    let _serial = serial();
+    let lat = Lattice::new([8, 2, 2, 2]);
+    let mut gauge = GaugeField::unit(lat.clone());
+    for site in (0..lat.vol).filter(|&i| lat.t_of(i) == 7) {
+        (0..2).for_each(|c| gauge.links[4 * site][c][c][0] = -1.0);
+    }
+    let op = DiracOp::new(&gauge, 0.15, 0.0);
+    let mut b = vec![vec![Spinor::default(); lat.vol]; 2];
+    for (i, &lex) in lat.lex_of_eo[..lat.half].iter().enumerate() {
+        b[0][i][0][0][0] = if lex >= 8 { 0.0 } else if lex % 2 == 0 { 1.0 } else { -1.0 };
+        b[1][i][0][0][0] = 1.0;
+    }
+    let (x, info) = solve_mrhs_fast(&op, &b, TOL, 4);
+    if duet_runs() {
+        check(&op, &x, &b, &info, TOL);
+    }
+}
+
 #[test]
 fn what_duet_does_not_take_goes_to_the_present_solver_unchanged() {
     let _serial = serial();
