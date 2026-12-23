@@ -5,6 +5,19 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-23 · The work of the full audit is in `main`
+
+The owner approved the merge on 23 December: `audit-fixes`, `speed`, `race-cpu`, `race-gpu` and `report-corrections` are merged. The entries below were written on those branches and still call them separate or unapproved; that is settled. The owner approved in particular:
+
+- the two race solvers `solve_mrhs_fast` and `dirac_gpu_solve_duet_f64` as new operations;
+- timing them on this computer, with `bench_dirac` and on the GPU;
+- commits above 50 net lines without a gain in speed. They are repairs, named in rows 280 to 282;
+- the research report, which the gate cannot check because it contains a PDF.
+
+`scripts/gate.sh` and `scripts/gate_all.sh` passed on each code branch and again on all four merged together. GPT Astra's three reviews are used up. It has not seen the repairs of its last findings; the tests and the comparison with exact fractions cover those.
+
+Next: time the two solvers, bring the website to this version, and look at the largest gaps to OpenBLAS (symmetric eigenvalues, and vector and matrix-vector routines on many threads).
+
 ## 2026-12-23 · The GPU solver of the race is an optional function of the CUDA library
 
 The branch `race-gpu` stands on `audit-fixes`. It adds `dirac_gpu_solve_duet_f64` to `libdirac_gpu`, a new operation that needs the owner's approval. It runs Duet2 from the GPU race of 20 December first, checks every right-hand side in double precision on the full equation, and gives the others to the present solver. Nothing that existed before calls it.
