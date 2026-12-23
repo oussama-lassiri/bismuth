@@ -35,6 +35,22 @@ def dense(prefix, dtype, real, tol, abi, row):
         matrix_vector(prefix + "gemv", abi, lambda t: flags(abi, row, t), [m, n], a, row, dtype, real, tol, (m, n))
 
 
+def band_storage(values, kl, ku, dtype, row):
+    """The BLAS band layout of the matrix `values`; cells outside the band are NaN."""
+    m, n = values.shape
+    ab = padded(m, kl + ku + 1, dtype, row) if row else padded(kl + ku + 1, n, dtype, row)
+    for i, j in np.ndindex(m, n):
+        if -kl <= j - i <= ku:
+            ab[(i, kl + j - i) if row else (ku + i - j, j)] = values[i, j]
+    return ab
+
+
+def band(prefix, dtype, real, tol, abi, row):
+    for (m, n), (kl, ku) in itertools.product((*SHAPES[::3], SHAPES[-1]), ((0, 0), (2, 0), (0, 3), (3, 2), (40, 40))):
+        ab = band_storage(random((m, n), dtype), kl, ku, dtype, row)
+        matrix_vector(prefix + "gbmv", abi, lambda t: flags(abi, row, t), [m, n, kl, ku], ab, row, dtype, real, tol, (m, n))
+
+
 def rank_one(prefix, dtype, real, tol, abi, row):
     for (m, n), (ix, iy), al in itertools.product(SHAPES, STRIDES, (0, 1, -0.75 + 0.4j)):
         al = al if dtype.kind == "c" else al.real
@@ -54,4 +70,5 @@ if __name__ == "__main__":
     for types, (abi, row) in itertools.product(TYPES, ABIS):
         dense(*types, abi, row)
         rank_one(*types, abi, row)
+        band(*types, abi, row)
     print("Level-2 CBLAS and Fortran symbols match OpenBLAS")
