@@ -46,7 +46,7 @@ macro_rules! scalars { ($($t:ident)*) => { $(
 )* } }
 scalars!(f32 f64);
 
-#[target_feature(enable = "avx2")]
+#[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2"))]
 pub(crate) unsafe fn on_avx2<R>(f: impl FnOnce() -> R) -> R { f() }
 
 /// Compiles an unsafe call into a function with AVX2, which runs if the CPU has it, and into one without.
@@ -54,6 +54,7 @@ macro_rules! fastest { ($call:expr) => { if crate::avx2_fma() { crate::loops::on
 
 /// Asks for the 256 bytes that a loop will reach after the next kilobyte. In a sum over the columns of a matrix, where the
 /// CPU starts to fetch ahead anew for each column, this saves a fifth of the time. The scaled addition gains nothing.
+#[cfg_attr(not(target_arch = "x86_64"), allow(unused_variables))]
 #[inline(always)]
 fn ahead<T>(p: *const T) {
     #[cfg(target_arch = "x86_64")]

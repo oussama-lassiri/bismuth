@@ -70,7 +70,7 @@ fn herk<F: Copy + Into<f64>>(layout: Layout, uplo: Uplo, trans: CTranspose, n: u
         for j in 0..n {
             for i in if lower { j..n } else { 0..j + 1 } {
                 let old = &mut c[at + i + (at + j) * ldc];
-                let mut new = if beta == 0.0 { [0.0; 2] } else { old.map(|x| beta * x.into()) };
+                let mut new = if beta == 0.0 { [0.0; 2] } else if i == j { [beta * old[0].into(), 0.0] } else { old.map(|x| beta * x.into()) };
                 if product { for (new, x) in new.iter_mut().zip(block[i + j * n]) { *new += x.into() } }
                 *old = if i == j { real(new[0]) } else { new.map(back) };
             }
