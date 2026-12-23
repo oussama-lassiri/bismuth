@@ -239,6 +239,14 @@ fn checked_f64_inverse() {
     let (rel,raw) = unchecked(2,&a);
     assert!(rel < 1e-14 && raw >= 1.);
     assert_eq!(inverse(2,&a),Err(2));
+    // Exactly singular, but LU meets no zero pivot and the rounded residual is below one.
+    let a = [5.,2.,4.,0.,6.,-18.,-8.,2.,-22.];
+    assert!(unchecked(3,&a).1 < 1.);
+    assert_eq!(inverse(3,&a),Err(3));
+    assert_eq!(bismuth::invert_f64_ir(3,&a).map(|_| ()),Err(3));
+    // Far apart scales alone do not make a matrix singular.
+    let (x,_) = inverse(3,&[1e200,0.,0.,3e-100,1e-100,0.,0.,7e-250,1e-250]).unwrap();
+    assert!([(x[0],1e-200),(x[4],1e100),(x[6],21e-200),(x[8],1e250)].iter().all(|(x,y)| (x/y-1.).abs() < 1e-15));
     let h = 2f64.powi(1023);
     assert_eq!(inverse(2,&[1.,1.,h,-h]), Err(2)); // finite input, LU pivot overflows
     assert_eq!(inverse(2,&[1.,2.,2.,4.]), Err(1));

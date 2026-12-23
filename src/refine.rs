@@ -452,7 +452,7 @@ fn refine(n: usize, nrhs: usize, a: &[f64], b: &[f64], na: f64, x: &mut Vec<f64>
             worst_column(n, a, na, b, x, &mut r, &mut scales)
         };
         if !res.is_finite() { break }
-        if (!inverse || num < 1.) && best.as_ref().is_none_or(|(_, b)| res < *b) {
+        if (!inverse || num < 1. && proves_inverse(n, a, x, num, na * nx)) && best.as_ref().is_none_or(|(_, b)| res < *b) {
             if res <= TARGET { return Some(res); } // already in x
             if res <= 1e-13 * (n as f64).sqrt() { best = Some((x.clone(), res)) }
         }
@@ -472,6 +472,19 @@ fn refine(n: usize, nrhs: usize, a: &[f64], b: &[f64], na: f64, x: &mut Vec<f64>
     let (bx, res) = best?;
     *x = bx;
     Some(res)
+}
+
+/// `||I - A X|| < 1` shows that `A` is invertible, but only if it holds for the exact residual. Its rounding error is at
+/// most `(n + 2) eps |A| |X|`. The product of the norms bounds that for ordinary matrices without further work.
+fn proves_inverse(n: usize, a: &[f64], x: &[f64], num: f64, norms: f64) -> bool {
+    let limit = (1. - num) / ((n + 2) as f64 * f64::EPSILON);
+    if norms < limit { return true }
+    let product = |m: &[f64], v: &[f64]| {
+        let mut out = vec![0.; n];
+        for (col, v) in m.chunks_exact(n).zip(v) { out.iter_mut().zip(col).for_each(|(o, m)| *o += m.abs() * v) }
+        out
+    };
+    product(a, &product(x, &vec![1.; n])).iter().all(|&row| row < limit)
 }
 
 /// `num / (na nx + nb)` without overflow in the denominator. Not finite if any norm is NaN.
