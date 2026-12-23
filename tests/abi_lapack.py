@@ -132,6 +132,8 @@ def load_pair(bismuth, reference):
     libs = [ct.CDLL(os.path.abspath(p), mode=os.RTLD_DEEPBIND) for p in (bismuth, reference)]
     if libs[0]._handle == libs[1]._handle:
         raise ValueError("Bismuth and reference aliased after loading")
+    if hasattr(libs[1], "bismuth_trim_scratch"):
+        raise ValueError("The reference is a Bismuth library; pass an independent OpenBLAS")
     return libs
 
 

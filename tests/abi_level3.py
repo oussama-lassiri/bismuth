@@ -20,7 +20,10 @@ def load_libraries(paths):
     reference = paths[1] if len(paths) > 1 else os.environ.get("BISMUTH_LAPACK_LIB")
     if not reference:
         raise SystemExit("Pass an independent OpenBLAS shared library as the second argument or set BISMUTH_LAPACK_LIB.")
-    return load(paths[0]), load(reference)
+    libraries = load(paths[0]), load(reference)
+    if hasattr(libraries[1], "bismuth_trim_scratch"):
+        raise SystemExit("The reference is a Bismuth library; pass an independent OpenBLAS.")
+    return libraries
 
 
 def ptr(matrix):
