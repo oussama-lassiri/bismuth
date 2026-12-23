@@ -3,7 +3,7 @@ name = "bismuth-core"
 version = "0.0.0"
 edition = "2021"
 publish = false
-build = false
+build = "build.rs"
 description = "Bismuth without the vendor validation harness"
 
 [lib]

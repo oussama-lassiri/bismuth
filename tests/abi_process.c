@@ -1,5 +1,5 @@
 /* Calls at the edges of a process: in exit handlers and after fork, or first from a thread tied to one CPU; and a
- * program that brings its own xerbla_. */
+ * program that brings its own xerbla_, or another function with a name of the library. */
 #include "bismuth.h"
 #include <math.h>
 #include <pthread.h>
@@ -101,6 +101,12 @@ int xerbla_(char *name, int *info, int length) {
     return 0;
 }
 
+/* The library calls its own dgesv_, not this one, as if another BLAS were loaded. */
+void dgesv_(const int *n, const int *nrhs, double *a, const int *lda, int *ipiv, double *b, const int *ldb, int *info) {
+    (void)n, (void)nrhs, (void)a, (void)lda, (void)ipiv, (void)b, (void)ldb;
+    *info = 77;
+}
+
 int main(void) {
     pthread_t other;
     int bad = -1, one = 1, info;
@@ -108,6 +114,8 @@ int main(void) {
     cblas_dgemm(CblasColMajor, CblasNoTrans, CblasNoTrans, bad, 1, 1, 1, &x, 1, &x, 1, 0, &x, 1);
     dgetrf_(&bad, &one, &x, &one, &one, &info);
     if (strcmp(reported, "DGEMM 3;DGETRF1;") != 0) return fprintf(stderr, "xerbla_ got \"%s\"\n", reported), 1;
+    double two = 2;
+    if (LAPACKE_dgesv(LAPACK_COL_MAJOR, 1, 1, &two, 1, &info, &x, 1) != 0) return fputs("calls a foreign dgesv_\n", stderr), 1;
     int all = threads_of(NULL), tied = threads_of(&other);
     if (all < 1 || tied != all) return fprintf(stderr, "%d threads, but %d after a call from a tied one\n", all, tied), 1;
     if (atexit(late) != 0 || !works()) return 1;

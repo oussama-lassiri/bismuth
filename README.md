@@ -213,7 +213,8 @@ For wider standalone coverage without a vendor shared library, use the optional
 Build with `--features capi` for LP64. For 64-bit BLAS dimensions, strides, pivots, and LAPACK
 status values, build a **separate** library with `--features ilp64` and compile C callers with
 `-DBISMUTH_ILP64`. Both variants export the same routine names and are binary-incompatible:
-do not mix the header setting, callers, or libraries. The C ABI uses the standard library and
+do not mix the header setting, callers, or libraries. On Linux each library calls its own routines even when
+another BLAS was loaded first; only `xerbla_` is taken from the program if it has one. The C ABI uses the standard library and
 the system C runtime. Both features include the AVX-512 backend on x86-64 and require a newer
 compiler for the C-variadic `cblas_xerbla` entry point. Use Rust 1.100.1, not 1.88.0.
 
