@@ -65,10 +65,25 @@ def rank_one(prefix, dtype, real, tol, abi, row):
             same(prefix + kind, abi, args, bound)
 
 
+def triangular(prefix, dtype, real, tol, abi, row):
+    for n, upper, unit in itertools.product((*range(41), 65, 129), (True, False), (False, True)):
+        keep = np.triu(np.ones((n, n), bool)) if upper else np.tril(np.ones((n, n), bool))
+        t = np.where(keep, random((n, n), dtype) / max(n, 1), np.nan).astype(dtype)  # small off the diagonal
+        np.fill_diagonal(t, np.nan if unit else 2 + (0.5j if dtype.kind == "c" else 0))
+        a = padded(n, n, dtype, row)
+        a[:n, :n] = t
+        layouts = (("tr", [n], [a, ld(a, row)]),)
+        for (family, dims, stored), trans, inc, kind in itertools.product(layouts, "NTC", (1, -2, 3), ("mv", "sv")):
+            x = vector(dtype, n, inc)
+            args = [*flags(abi, row, "U" if upper else "D", trans, "I" if unit else "E"), *dims, *stored, x, inc]
+            same(prefix + family + kind, abi, args, tol * 8 * size(x))
+
+
 if __name__ == "__main__":
     LIBS.extend(load_libraries(sys.argv[1:]))
     for types, (abi, row) in itertools.product(TYPES, ABIS):
         dense(*types, abi, row)
         rank_one(*types, abi, row)
         band(*types, abi, row)
+        triangular(*types, abi, row)
     print("Level-2 CBLAS and Fortran symbols match OpenBLAS")
