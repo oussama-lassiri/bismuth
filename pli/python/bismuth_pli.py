@@ -44,6 +44,12 @@ except OSError as error:
 _real, _pointer = ctypes.c_double, ctypes.c_void_p
 
 
+_INTERFACE = 1  # as bismuth_pli_interface in src/capi.rs
+if getattr(_lib, "bismuth_pli_interface", lambda: 0)() != _INTERFACE:
+    raise ImportError(f"{_lib._name} was built from another version of bismuth-pli: build it again with `pip install .` "
+                      "or `cargo build --release` in the folder pli")
+
+
 class _size(ctypes.c_size_t):
     """A size that rejects negative numbers, which ctypes would turn into huge ones, and fractions."""
     @classmethod

@@ -394,4 +394,7 @@ def imported(library):
 
 
 assert "ImportError: BISMUTH_LIB" in imported("/nonexistent/libbismuth_pli.so")
+# A library without the number of this interface, as older builds are, is not called. NumPy's own stands in for one.
+other = next(p for p in Path(np.__file__).parent.rglob("_multiarray_umath*") if p.suffix in (".so", ".pyd"))
+assert "built from another version" in (told := imported(other)), told
 print("pli_python: all passed")
