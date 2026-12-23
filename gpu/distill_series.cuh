@@ -55,6 +55,7 @@ static int distill_locked(DiracGpuCtx *ctx, int count, const int *starts, int n_
     const cuDoubleComplex one = make_cuDoubleComplex(1.0, 0.0),
                           zero = make_cuDoubleComplex(0.0, 0.0);
     auto t0 = std::chrono::steady_clock::now();
+    (void)cudaGetLastError(); // slice, series and strip all come through here
     CK_CLEAN(ensure_full_ws_locked(ctx, batch_R, prec_mode == 1 || prec_mode >= 3, false));
     if (!ctx->cublas && cublasCreate(&ctx->cublas) != CUBLAS_STATUS_SUCCESS) {
         ctx->cublas = nullptr;
@@ -225,6 +226,8 @@ int dirac_gpu_distill_slice(DiracGpuCtx *ctx, int start, int n, int batch, int p
     if (!distill_valid(ctx, n, batch, precision, tol, iters) || !basis || !output || start < 0 ||
         start >= ctx->lt)
         return -1;
+    if (!on_device(ctx))
+        return BISMUTH_GPU_WRONG_DEVICE;
     std::lock_guard<std::mutex> lock(ctx->mtx);
     return distill_locked(ctx, 1, &start, n, batch, precision, tol, iters, basis, &output, worst,
                           ms, UINT64_MAX, false, nullptr);
@@ -244,6 +247,8 @@ int dirac_gpu_distill_series(DiracGpuCtx *ctx, int count, const int *starts, int
         if (starts[i] < 0 || starts[i] >= ctx->lt || !outputs[i])
             return -1;
     }
+    if (!on_device(ctx))
+        return BISMUTH_GPU_WRONG_DEVICE;
     std::lock_guard<std::mutex> lock(ctx->mtx);
     int step = policy ? count : 1;
     for (int i = 0; i < count; i += step) {
@@ -271,6 +276,8 @@ int dirac_gpu_distill_strip(DiracGpuCtx *ctx, double **resident, int start, int 
     if (!distill_valid(ctx, n, width, 4, tol, iters) || !stats || !basis || !output || first < 0 ||
         columns < 1 || columns > 4 * n - first || start < 0 || start >= ctx->lt)
         return -1;
+    if (!on_device(ctx))
+        return BISMUTH_GPU_WRONG_DEVICE;
     *stats = {};
     return distill_locked(ctx, 1, &start, n, width, 4, tol, iters, basis, &output,
                           &stats->worst_residual, nullptr, limit, true, stats, first, columns,

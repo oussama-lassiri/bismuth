@@ -1,4 +1,4 @@
-// D21a: on-GPU two-grid MG setup (included at the end of dirac_gpu.cu). bdims[mu] = 4 if dims[mu] % 4 == 0 && dims[mu] >= 8, else 2; n_vec = 8 chiral-split test
+// D21a: on-GPU two-grid MG setup (included at the end of dirac_gpu.cu). bdims[mu] = 2 in every direction; n_vec = 8 chiral-split test
 // vectors -> nc = 16 coarse DOFs per block (DOF k < 8: sp 0,1 of vector k; DOF 8+k: sp 2,3). FP16 P with FP32 scales; FP32 D_c = P^H D P built from that stored P.
 #include <vector>
 struct DiracMgCtx {
@@ -130,9 +130,9 @@ __global__ void __launch_bounds__(256) mg_c_upd_k(int n_c16, int R, int mode, co
 static cudaError_t mg_ensure_cws(DiracMgCtx *mg, int R) {
     if (R <= mg->c_cap_R) return cudaSuccess; cudaFree(mg->c_ws); mg->c_ws = nullptr; mg->c_cap_R = 0;
     cudaError_t e = cudaMalloc(&mg->c_ws, ((size_t)8 * mg->cvol * 32 * R + 704) * 4); if (!e) mg->c_cap_R = R; return e; }
-// re_e (FP32 [s][24][R]) -> ze_e ~ S^{-1} re_e: z = (P D_c^{-1} P^H (re, 0))_e with D_c^{-1} = coarse BiCGStab (<= coarse_iters matvecs, per-RHS stop at
-// ||r_c|| <= 0.12 ||b_c||), then smooth_deg Horner terms z += sum_{j<deg} K^j A_ee^{-1} (re - S z). Caller: mg->g->mtx held, ensure_ws_locked(g, R, true),
-// 1 <= R <= 32, ws_r64 dead (2 nf floats: d_tmp, d_res), re/ze disjoint from ws_r64 and from each other. Non-finite coarse scalars -> cudaErrorUnknown.
+// re_e (FP32 [s][24][R]) -> ze_e ~ S^{-1} re_e: z = (P D_c^{-1} P^H (re, 0))_e with D_c^{-1} = coarse BiCGStab (coarse_iters matvecs, rounded down to even;
+// no stop test), then smooth_deg Horner terms z += sum_{j<deg} K^j A_ee^{-1} (re - S z). Caller: mg->g->mtx held, ensure_ws_locked(g, R, true),
+// 1 <= R <= 32, ws_r64 dead (2 nf floats: d_tmp, d_res), re/ze disjoint from ws_r64 and from each other. No finiteness check here (a zero or NaN denominator gives 0): the callers test.
 static cudaError_t mg_vcycle_dev_locked(DiracMgCtx *mg, int R, int coarse_iters, int smooth_deg, const float *d_re_in, float *d_ze_out) {
     DiracGpuCtx *g = mg->g; cudaStream_t st = g->stream; int hv = g->half_vol, cv = mg->cvol, n16 = cv * 16, rt = R <= 8 ? 8 : (R <= 16 ? 16 : 32), grd = (int)(((size_t)hv * rt + 127) / 128);
     cudaError_t e = mg_ensure_cws(mg, R); if (e) return e;
@@ -184,8 +184,8 @@ void dirac_gpu_mg_destroy(DiracMgCtx *mg) {
     if (mg) { cudaFree(mg->d_blk_sites); cudaFree(mg->d_blk_of_id); cudaFree(mg->d_loc_of_id); cudaFree(mg->d_cfwd); cudaFree(mg->d_cbwd); cudaFree(mg->d_p_h); cudaFree(mg->d_p_sc); cudaFree(mg->d_dc); cudaFree(mg->c_ws); delete mg; } }
 // 8 random RHS -> full solve (scaled-FP16 mode 4, tol 1e-3, <= setup_iters) -> per-block chiral MGS2 -> D_c. nullptr on bad args, CUDA error or NaN.
 DiracMgCtx* dirac_gpu_mg_setup(DiracGpuCtx *ctx, int setup_iters, uint64_t seed, double *out_setup_ms) {
-    if (!ctx || setup_iters < 1) return nullptr; std::lock_guard<std::mutex> lk(ctx->mtx); auto t0 = std::chrono::steady_clock::now();
-    DiracMgCtx *mg = nullptr;
+    if (!ctx || setup_iters < 1 || !on_device(ctx)) return nullptr; std::lock_guard<std::mutex> lk(ctx->mtx); auto t0 = std::chrono::steady_clock::now();
+    (void)cudaGetLastError(); DiracMgCtx *mg = nullptr;
     try {
     mg = new DiracMgCtx{}; mg->g = ctx; mg->n_vec = 8; mg->nc = 16; mg->bvol = mg->cvol = 1;
     int d[4] = {ctx->lt, ctx->lx, ctx->ly, ctx->lz}, *bd = mg->bdims, *cd = mg->cdims, hv = ctx->half_vol, cnt[2] = {0, 0}, rk = 0;
@@ -216,7 +216,7 @@ DiracMgCtx* dirac_gpu_mg_setup(DiracGpuCtx *ctx, int setup_iters, uint64_t seed,
     } catch (...) { dirac_gpu_mg_destroy(mg); return nullptr; } }
 // Max over blocks of ||X - G5 Y^H G5||_F / ||X||_F for (X, Y) = (D_c[c][0], same) and (D_c[c][1+mu], D_c[cfwd(c, mu)][5+mu]). NaN on CUDA error.
 double dirac_gpu_mg_check_g5(DiracMgCtx *mg) {
-    if (!mg) return NAN; std::vector<__half> dc((size_t)mg->cvol * 9 * 512); std::vector<int> cf(mg->cvol * 4); double worst = 0.0;
+    if (!mg || !on_device(mg->g)) return NAN; std::vector<__half> dc((size_t)mg->cvol * 9 * 512); std::vector<int> cf(mg->cvol * 4); double worst = 0.0;
     if (cudaMemcpy(dc.data(), mg->d_dc, dc.size() * 2, cudaMemcpyDeviceToHost) || cudaMemcpy(cf.data(), mg->d_cfwd, cf.size() * 4, cudaMemcpyDeviceToHost)) return NAN;
     for (int c = 0; c < mg->cvol; ++c) for (int dir = 0; dir < 5; ++dir) {
         const __half *X = &dc[((size_t)c * 9 + dir) * 512], *Y = dir ? &dc[((size_t)cf[c * 4 + dir - 1] * 9 + 4 + dir) * 512] : X; double num = 0.0, den = 0.0;
@@ -228,8 +228,8 @@ double dirac_gpu_mg_check_g5(DiracMgCtx *mg) {
     return worst; }
 // Test hook: h_re [half_vol][24][R] FP32 -> h_ze = M_MG(h_re); out_ms = GPU time of the second (warm) V-cycle. 0 ok, -1 bad args, -2 CUDA error, -3 non-finite.
 int dirac_gpu_mg_apply_vcycle_test(DiracMgCtx *mg, int R, int coarse_iters, int smooth_deg, const float *h_re, float *h_ze, double *out_ms) {
-    if (!mg || !h_re || !h_ze || R < 1 || R > 32 || coarse_iters < 0 || smooth_deg < 0) return -1; DiracGpuCtx *g = mg->g; std::lock_guard<std::mutex> lk(g->mtx);
-    size_t nf = (size_t)g->half_vol * 24 * R; float ms = 0.f; cudaError_t e = ensure_ws_locked(g, R, true); cudaStream_t st = g->stream;
+    if (!mg || !h_re || !h_ze || R < 1 || R > 32 || coarse_iters < 0 || smooth_deg < 0) return -1; if (!on_device(mg->g)) return BISMUTH_GPU_WRONG_DEVICE; DiracGpuCtx *g = mg->g; std::lock_guard<std::mutex> lk(g->mtx);
+    (void)cudaGetLastError(); size_t nf = (size_t)g->half_vol * 24 * R; float ms = 0.f; cudaError_t e = ensure_ws_locked(g, R, true); cudaStream_t st = g->stream;
     for (int it = 0; it < 2 && !e; ++it) { if (!(e = cudaMemcpyAsync(g->ws_pool, h_re, nf * 4, cudaMemcpyHostToDevice, st)) && !(e = cudaEventRecord(g->ws_ev0, st)))
         if (!(e = mg_vcycle_dev_locked(mg, R, coarse_iters, smooth_deg, g->ws_pool, g->ws_pool + nf)) && !(e = cudaEventRecord(g->ws_ev1, st)) && !(e = cudaEventSynchronize(g->ws_ev1))) e = cudaEventElapsedTime(&ms, g->ws_ev0, g->ws_ev1); }
     if (!e && !(e = cudaMemcpyAsync(h_ze, g->ws_pool + nf, nf * 4, cudaMemcpyDeviceToHost, st))) e = cudaStreamSynchronize(st);
@@ -240,11 +240,12 @@ int dirac_gpu_mg_apply_vcycle_test(DiracMgCtx *mg, int R, int coarse_iters, int 
 int dirac_gpu_mg_solve_schur_f64(DiracMgCtx *mg, int R, int coarse_iters, int smooth_deg, double tol, int max_iters,
     const double *h_bt_f64, double *h_xe_f64, int *out_iters, int *out_restarts, double *out_ms, double *out_max_res) {
     if (!mg || !h_bt_f64 || !h_xe_f64 || R < 1 || R > 32 || coarse_iters < 0 || smooth_deg < 0 || !(tol > 0.0) || !std::isfinite(tol) || max_iters < 1) return -1;
+    if (!on_device(mg->g)) return BISMUTH_GPU_WRONG_DEVICE;
     DiracGpuCtx *g = mg->g; std::lock_guard<std::mutex> lk(g->mtx); cudaStream_t st = g->stream; const cudaMemcpyKind H2D = cudaMemcpyHostToDevice, D2H = cudaMemcpyDeviceToHost;
     int hv = g->half_vol, n12 = hv * 12, rt = R <= 8 ? 8 : (R <= 16 ? 16 : 32), grd = (int)(((size_t)hv * rt + 127) / 128), grd_red = hv >= 65536 ? 336 : 84, iters = 0, restarts = 0;
     size_t nf = (size_t)hv * 24 * R; unsigned gv = (unsigned)((nf + 255) / 256), go = (unsigned)(((size_t)n12 * R + 255) / 256), gs = (unsigned)std::min(1024, (n12 + 256 / rt - 1) / (256 / rt));
     double bn[32], rn2[32], hs[32], his[32], rps[32], rips[32], h[192], max_rel = INFINITY; uint8_t act[32]; bool conv = false, updated = false, checked = false; int rsc = 0; float ms = 0.f;
-    cudaError_t e = ensure_ws_locked(g, R, true); if (!e) e = mg_ensure_cws(mg, R); if (e) return -2;
+    (void)cudaGetLastError(); cudaError_t e = ensure_ws_locked(g, R, true); if (!e) e = mg_ensure_cws(mg, R); if (e) return -2;
     float *pool = g->ws_pool, *d_r = pool, *d_dx = pool + nf, *p[3] = {pool + 2 * nf, pool + 3 * nf, pool + 4 * nf}, *cs[3] = {pool + 5 * nf, pool + 6 * nf, pool + 7 * nf};
     double *sc = (double*)(mg->c_ws + 8 * (size_t)mg->cvol * 32 * mg->c_cap_R); // V-cycle scalars (352): reused after each V-cycle, {<r,c> | ||c||^2 | ||r||^2 | h1 | h2} at 0/64/128/192/256
     auto run = [&](auto tag) -> cudaError_t { constexpr int RT = decltype(tag)::value; cudaError_t f;

@@ -13,14 +13,13 @@
 #include <cuda_runtime.h>
 #include <cuda_fp16.h>
 #include <cublas_v2.h>
+#include "bismuth_gpu.h"
 
-struct Clover32 { float d[2][6]; float u[2][15][2]; };
-struct Clover64 { double d[2][6]; double u[2][15][2]; };
 struct Clover16 { float sc; __half d[2][6]; __half u[2][15][2]; };
 static_assert(sizeof(Clover16) == 148 && offsetof(Clover16, d) == 4 && offsetof(Clover16, u) == 28, "Clover16 half2 alignment");
 
 struct DiracGpuCtx {
-    int lt, lx, ly, lz, vol, half_vol;
+    int lt, lx, ly, lz, vol, half_vol, device; // device: current at create; the memory, streams and handles live there
     float  *d_links12;    // [vol * 4 * 12]
     double *d_links12_64; // [vol * 4 * 12]
     __half *d_links12_h;  // [vol * 4 * 12]
@@ -38,6 +37,8 @@ struct DiracGpuCtx {
     cudaStream_t stream_xfer; double *ws_be64, *ws_bo64, *ws_xo64, *ws_stage64; cudaEvent_t ws_ev_h2d, ws_ev_d2h; // full solve + copy stream
     cublasHandle_t cublas; // lazily created by dirac_gpu_distill_slice, bound to `stream`
 };
+
+static bool on_device(const DiracGpuCtx *ctx) { int now; return cudaGetDevice(&now) == cudaSuccess && now == ctx->device; }
 
 #define CK_FAIL(x) do { cudaError_t e = (x); if (e != cudaSuccess) { \
     fprintf(stderr, "CUDA error %s at %s:%d\n", cudaGetErrorString(e), __FILE__, __LINE__); \
@@ -824,10 +825,12 @@ DiracGpuCtx* dirac_gpu_create(
     size_t v_sz = (size_t)lt * (size_t)lx * (size_t)ly * (size_t)lz;
     if (v_sz == 0 || v_sz > 16000000ULL) return nullptr;
 
+    (void)cudaGetLastError(); // an earlier call's error must not fail this one
     DiracGpuCtx *ctx = new DiracGpuCtx{};
     ctx->lt = lt; ctx->lx = lx; ctx->ly = ly; ctx->lz = lz;
     ctx->vol = (int)v_sz; ctx->half_vol = (int)(v_sz / 2);
     size_t l_n = v_sz * 4 * 12;
+    CK_FAIL(cudaGetDevice(&ctx->device));
     CK_FAIL(cudaStreamCreate(&ctx->stream));
     CK_FAIL(cudaStreamCreateWithFlags(&ctx->stream_xfer, cudaStreamNonBlocking));
     CK_FAIL(cudaMalloc(&ctx->d_links12, l_n * sizeof(float)));
@@ -865,7 +868,9 @@ int dirac_gpu_bench_schur(
     const float *h_x, float *h_y, double *out_ms_per_op
 ) {
     if (!ctx || !h_x || R < 1 || R > 32 || iters <= 0 || prec_mode < 0 || prec_mode > 2 || (prec_mode == 2 && R != 1)) return -1;
+    if (!on_device(ctx)) return BISMUTH_GPU_WRONG_DEVICE;
     std::lock_guard<std::mutex> lk(ctx->mtx);
+    (void)cudaGetLastError();
     int rc = 0;
     size_t n_f = (size_t)ctx->half_vol * 24 * R;
     float *d_x = nullptr, *d_y = nullptr, *d_t = nullptr;
@@ -970,9 +975,11 @@ int dirac_gpu_solve_schur_f64(
         || (prec_mode == 2 && R != 1) || !std::isfinite(tol) || tol < 0.0 || max_iters < 0) {
         return -1;
     }
+    if (!on_device(ctx)) return BISMUTH_GPU_WRONG_DEVICE;
     int rc = 0;
     size_t nf = (size_t)ctx->half_vol * 24 * R;
     std::lock_guard<std::mutex> lk(ctx->mtx);
+    (void)cudaGetLastError();
     CK_CLEAN(ensure_ws_locked(ctx, R, prec_mode == 1 || prec_mode == 3 || prec_mode == 4));
     CK_CLEAN(cudaStreamSynchronize(ctx->stream)); // pinned staging may still feed an aborted earlier call
     memcpy(ctx->ws_h_pin, h_bt64, nf*8);
@@ -1130,7 +1137,7 @@ static int solve_schur_dev_locked(DiracGpuCtx *ctx, int R, int prec_mode, double
 
     CK_CLEAN(launch_sub_n2(rn2)); // d_r64 == 0 -> computes norm2(bt64) and r64 = bt64!
     double rps[32], rips[32]; int rsc = 0;
-    for (int r = 0; r < R; ++r) if (rn2[r] == 0.0 || !std::isfinite(rn2[r])) { rsc = f64_check_rescale_locked(ctx, R, rtile, d_bt64, nullptr, rps, rips); break; }
+    rsc = f64_check_rescale_locked(ctx, R, rtile, d_bt64, nullptr, rps, rips); // always: norm^2 can be nonzero and r's squares still vanish
     if (rsc == -2) { rc = -2; goto cleanup; } else if (rsc == -3) has_nan = true;
     else if (rsc == 1) { CK_CLEAN(cudaMemsetAsync(d_r64, 0, nf * 8, ctx->stream)); CK_CLEAN(launch_sub_n2(rn2)); }
     for (int r = 0; r < R; ++r) {
@@ -1268,7 +1275,8 @@ static int solve_schur_dev_locked(DiracGpuCtx *ctx, int R, int prec_mode, double
         }
     }
 
-    if (rsc == 1) { CK_CLEAN(cudaMemcpyAsync(d_sc, rips, R * 8, cudaMemcpyHostToDevice, ctx->stream)); f64_scale_rhs_k<<<grd_vec24, 256, 0, ctx->stream>>>(ctx->half_vol, R, is_soa1, d_xe64, d_sc); }
+    if (rsc == 1) { CK_CLEAN(cudaMemcpyAsync(d_sc, rips, R * 8, cudaMemcpyHostToDevice, ctx->stream)); f64_scale_rhs_k<<<grd_vec24, 256, 0, ctx->stream>>>(ctx->half_vol, R, is_soa1, d_xe64, d_sc);
+        f64_scale_rhs_k<<<grd_vec24, 256, 0, ctx->stream>>>(ctx->half_vol, R, is_soa1, d_to64, d_sc); } // solve_full subtracts to64 = A_oo^-1 D_oe x_e, so scale it back too
     CK_CLEAN(cudaEventRecord(ev1, ctx->stream));
     CK_CLEAN(cudaEventSynchronize(ev1));
     CK_CLEAN(cudaEventElapsedTime(&ms, ev0, ev1));
@@ -1289,7 +1297,11 @@ static int solve_full_dev_locked(DiracGpuCtx *ctx, int R, int prec_mode, double 
     int hv = ctx->half_vol, rt = (prec_mode == 2) ? 1 : ((R <= 8) ? 8 : (R <= 16 ? 16 : 32)), grd = (int)(((size_t)hv * rt + 127) / 128), grd_red = (hv >= 65536) ? 336 : 84, rc = 0;
     double *to64 = (double*)ctx->ws_pool, rn2[32], bn2[32], rps[32], rips[32], mx = 0.0; bool bad = false, conv = true; cudaStream_t st = ctx->stream;
     int rsc = f64_check_rescale_locked(ctx, R, rt, ctx->ws_be64, ctx->ws_bo64, rps, rips);
-    if (rsc < 0) { if (rsc == -3 && out_max_res) *out_max_res = NAN; return rsc; }
+    if (rsc == -3) { // NaN or Inf in b: hand back zeros like the other solvers, not the previous call's solution
+        size_t nb = (size_t)hv * 24 * R * 8; if (out_max_res) *out_max_res = NAN;
+        return (cudaMemsetAsync(ctx->ws_xe64, 0, nb, st) || cudaMemsetAsync(ctx->ws_xo64, 0, nb, st)) ? -2 : -3;
+    }
+    if (rsc < 0) return rsc;
     auto by_rt = [&](auto f) { if (rt == 1) f(std::integral_constant<int, 1>{}); else if (rt == 8) f(std::integral_constant<int, 8>{}); else if (rt == 16) f(std::integral_constant<int, 16>{}); else f(std::integral_constant<int, 32>{}); };
     by_rt([&](auto tag) { constexpr int RT = decltype(tag)::value;
         auto hop = [&](int par, int mode, const Clover64 *cl, const double *xin, const double *xd, double *y) { hop_fused_mrhs_k<double, Clover64, RT><<<grd, 128, 0, st>>>(hv, par, mode, ctx->d_links12_64, cl, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, xin, xd, y, R); };
@@ -1317,7 +1329,9 @@ void dirac_gpu_free_pinned(void *p) { if (p) cudaFreeHost(p); }
 int dirac_gpu_solve_full_f64(DiracGpuCtx *ctx, int R, int prec_mode, double tol, int max_iters, const double *h_be64, const double *h_bo64, double *h_xe64,
                              double *h_xo64, double *out_max_res, int *out_matvecs, int *out_restarts, double *out_gpu_ms) {
     if (!ctx || !h_be64 || !h_bo64 || !h_xe64 || !h_xo64 || !solve_args_ok(R, prec_mode, tol, max_iters)) return -1;
+    if (!on_device(ctx)) return BISMUTH_GPU_WRONG_DEVICE;
     int rc = 0; size_t nb = (size_t)ctx->half_vol * 24 * R * 8; std::lock_guard<std::mutex> lk(ctx->mtx);
+    (void)cudaGetLastError();
     CK_CLEAN(ensure_full_ws_locked(ctx, R, prec_mode == 1 || prec_mode >= 3, false));
     CK_CLEAN(cudaMemcpyAsync(ctx->ws_be64, h_be64, nb, cudaMemcpyHostToDevice, ctx->stream)); CK_CLEAN(cudaMemcpyAsync(ctx->ws_bo64, h_bo64, nb, cudaMemcpyHostToDevice, ctx->stream));
     rc = solve_full_dev_locked(ctx, R, prec_mode, tol, max_iters, out_max_res, out_matvecs, out_restarts, out_gpu_ms);
@@ -1330,8 +1344,9 @@ cleanup: return (cudaStreamSynchronize(ctx->stream) != cudaSuccess) ? -2 : rc; /
 int dirac_gpu_solve_stream_f64(DiracGpuCtx *ctx, int n_batches, int R, int prec_mode, double tol, int max_iters,
                                const double *const *h_b_batches, double *const *h_x_batches, double *out_max_res, double *out_total_ms) {
     if (!ctx || n_batches < 1 || !h_b_batches || !h_x_batches || !solve_args_ok(R, prec_mode, tol, max_iters)) return -1; for (int k = 0; k < n_batches; ++k) if (!h_b_batches[k] || !h_x_batches[k]) return -1;
+    if (!on_device(ctx)) return BISMUTH_GPU_WRONG_DEVICE;
     int rc = 0, rk = 0; size_t nf = (size_t)ctx->half_vol * 24 * R, nb = nf * 8; double worst = 0.0, mr = 0.0; cudaStream_t st = ctx->stream, xf = ctx->stream_xfer;
-    std::lock_guard<std::mutex> lk(ctx->mtx); auto t0 = std::chrono::steady_clock::now();
+    std::lock_guard<std::mutex> lk(ctx->mtx); auto t0 = std::chrono::steady_clock::now(); (void)cudaGetLastError();
     CK_CLEAN(ensure_full_ws_locked(ctx, R, prec_mode == 1 || prec_mode >= 3, n_batches > 1));
     CK_CLEAN(cudaMemcpyAsync(ctx->ws_be64, h_b_batches[0], nb, cudaMemcpyHostToDevice, xf)); CK_CLEAN(cudaMemcpyAsync(ctx->ws_bo64, h_b_batches[0] + nf, nb, cudaMemcpyHostToDevice, xf));
     CK_CLEAN(cudaEventRecord(ctx->ws_ev_h2d, xf)); CK_CLEAN(cudaStreamWaitEvent(st, ctx->ws_ev_h2d, 0)); // binds batch 0 before the re-record
