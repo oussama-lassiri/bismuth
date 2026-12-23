@@ -1133,7 +1133,7 @@ static int solve_schur_dev_locked(DiracGpuCtx *ctx, int R, int prec_mode, double
 
     CK_CLEAN(launch_sub_n2(rn2)); // d_r64 == 0 -> computes norm2(bt64) and r64 = bt64!
     double rps[32], rips[32]; int rsc = 0;
-    for (int r = 0; r < R; ++r) if (rn2[r] == 0.0 || !std::isfinite(rn2[r])) { rsc = f64_check_rescale_locked(ctx, R, rtile, d_bt64, nullptr, rps, rips); break; }
+    rsc = f64_check_rescale_locked(ctx, R, rtile, d_bt64, nullptr, rps, rips); // always: norm^2 can be nonzero and r's squares still vanish
     if (rsc == -2) { rc = -2; goto cleanup; } else if (rsc == -3) has_nan = true;
     else if (rsc == 1) { CK_CLEAN(cudaMemsetAsync(d_r64, 0, nf * 8, ctx->stream)); CK_CLEAN(launch_sub_n2(rn2)); }
     for (int r = 0; r < R; ++r) {
@@ -1271,7 +1271,8 @@ static int solve_schur_dev_locked(DiracGpuCtx *ctx, int R, int prec_mode, double
         }
     }
 
-    if (rsc == 1) { CK_CLEAN(cudaMemcpyAsync(d_sc, rips, R * 8, cudaMemcpyHostToDevice, ctx->stream)); f64_scale_rhs_k<<<grd_vec24, 256, 0, ctx->stream>>>(ctx->half_vol, R, is_soa1, d_xe64, d_sc); }
+    if (rsc == 1) { CK_CLEAN(cudaMemcpyAsync(d_sc, rips, R * 8, cudaMemcpyHostToDevice, ctx->stream)); f64_scale_rhs_k<<<grd_vec24, 256, 0, ctx->stream>>>(ctx->half_vol, R, is_soa1, d_xe64, d_sc);
+        f64_scale_rhs_k<<<grd_vec24, 256, 0, ctx->stream>>>(ctx->half_vol, R, is_soa1, d_to64, d_sc); } // solve_full subtracts to64 = A_oo^-1 D_oe x_e, so scale it back too
     CK_CLEAN(cudaEventRecord(ev1, ctx->stream));
     CK_CLEAN(cudaEventSynchronize(ev1));
     CK_CLEAN(cudaEventElapsedTime(&ms, ev0, ev1));
