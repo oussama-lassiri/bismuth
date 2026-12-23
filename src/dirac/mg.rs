@@ -125,7 +125,8 @@ impl TwoGridMg {
     pub fn setup(op: &DiracOp, bdims: [usize; 4], nvec: usize, setup_sweeps: usize, seed: u64) -> Self {
         let _timer = crate::monitor::enter("mg.setup");
         let d = op.lat.dims;
-        let cdims = core::array::from_fn(|mu| { assert_eq!(d[mu] % bdims[mu], 0); d[mu] / bdims[mu] });
+        assert!(bdims.iter().zip(d).all(|(&b, d)| b > 0 && d % b == 0), "TwoGridMg::setup: each block size must be positive and divide the lattice");
+        let cdims = core::array::from_fn(|mu| d[mu] / bdims[mu]);
         let cvol = cdims[0] * cdims[1] * cdims[2] * cdims[3];
         let bvol = bdims[0] * bdims[1] * bdims[2] * bdims[3];
         let mut blk_sites = vec![Vec::with_capacity(bvol); cvol];

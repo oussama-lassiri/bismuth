@@ -489,3 +489,14 @@ fn perambulators_name_a_failed_solve() {
     let op = DiracOp::new(&GaugeField::unit(lat.clone()), 0.1, 1.0);
     build_perambulator_slice(&op, &DistillationBasis::random_orthonormal(&lat, 2, 1), 0, 8, |_| Vec::new());
 }
+
+#[test]
+fn two_grid_setup_names_a_bad_block_size() {
+    use bismuth::dirac::mg::TwoGridMg;
+    let op = DiracOp::new(&GaugeField::unit(Lattice::new([4, 4, 4, 4])), 0.1, 1.0);
+    for bad in [[3, 2, 2, 2], [2, 0, 2, 2]] {
+        let err = std::panic::catch_unwind(|| TwoGridMg::setup(&op, bad, 2, 1, 1)).err().expect("accepted");
+        let message = err.downcast_ref::<&str>().copied().unwrap_or_default();
+        assert!(message.contains("block size"), "{bad:?}: {message}");
+    }
+}
