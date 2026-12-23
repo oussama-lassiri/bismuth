@@ -178,6 +178,7 @@ fn a_close_answer_is_corrected_instead_of_thrown_away() {
     assert_eq!(info.fallback, 2, "{:?}", info);
     if duet_runs() {
         check(&op, &x, &b, &info, TOL);
+        assert!(info.stats.max_true_rel_res > 1e-3 * TOL, "the correction went further than needed: {:?}", info);
     }
 }
 
@@ -205,8 +206,10 @@ fn a_failed_solve_returns_the_best_answer_of_all() {
 fn a_tiny_tolerance_does_not_shorten_the_corrections() {
     let _serial = serial();
     let (op, b) = free(1.0);
-    let (_, info) = solve_mrhs_fast(&op, &[b], 1e-320, 20);
-    assert!(!info.stats.converged && info.stats.max_true_rel_res < 1e-15, "{:?}", info);
+    let (_, info) = solve_mrhs_fast(&op, &[b.clone()], 1e-320, 20);
+    let (_, reference) = solve_mrhs_bicgstab(&op, &[b], 1e-320, 20);
+    let bound = if duet_runs() { 1e-15 } else { reference.max_true_rel_res };
+    assert!(!info.stats.converged && info.stats.max_true_rel_res <= bound, "{:?}", info);
 }
 
 /// What the correction leaves of the residual is just below the tolerance, however far off the answer was.
@@ -226,15 +229,31 @@ fn a_hard_column_does_not_spoil_an_easy_one() {
     for site in (0..lat.vol).filter(|&i| lat.t_of(i) == 7) {
         (0..2).for_each(|c| gauge.links[4 * site][c][c][0] = -1.0);
     }
-    let op = DiracOp::new(&gauge, 0.15, 0.0);
     let mut b = vec![vec![Spinor::default(); lat.vol]; 2];
     for (i, &lex) in lat.lex_of_eo[..lat.half].iter().enumerate() {
         b[0][i][0][0][0] = if lex >= 8 { 0.0 } else if lex % 2 == 0 { 1.0 } else { -1.0 };
         b[1][i][0][0][0] = 1.0;
     }
-    let (x, info) = solve_mrhs_fast(&op, &b, TOL, 4);
+    // With the second mass the group diverges and has one application left for a second attempt.
+    for &m0 in &[0.15, -0.01] {
+        let op = DiracOp::new(&gauge, m0, 0.0);
+        let (x, info) = solve_mrhs_fast(&op, &b, TOL, 4);
+        if duet_runs() {
+            check(&op, &x, &b, &info, TOL);
+        }
+    }
+}
+
+/// Rounding this close to zero makes the correction of Duet's answer worse than the answer itself.
+#[test]
+fn a_correction_that_makes_an_answer_worse_is_dropped() {
+    let _serial = serial();
+    let (op, mut b) = free(-0.01);
+    b[0][0][0][0] = f64::from_bits(4000);
+    let (x, info) = solve_mrhs_fast(&op, &[b.clone()], 1e-14, 128);
+    assert_eq!(info.stats.max_true_rel_res, true_rel_residual(&op, &x[0], &b));
     if duet_runs() {
-        check(&op, &x, &b, &info, TOL);
+        assert!(info.stats.max_true_rel_res < 0.0036, "{:?}", info);
     }
 }
 

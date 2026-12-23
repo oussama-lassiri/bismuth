@@ -837,8 +837,9 @@ unsafe fn dirac_solve(
         let dop = &(*op).0;
         let (vol, nr) = (dop.lat.vol, nrhs as usize);
         // Above the measured peaks: 1300 bytes per site and column, more while two solvers hold an answer, and 700 per
-        // site; rc stays -1.
-        if !dirac_fits(nr.checked_mul(if fast { 1700 } else { 1300 }).and_then(|b| (b + 700).checked_mul(vol))) { return; }
+        // site. The work of the fast call takes no less for one or two columns than for three; rc stays -1.
+        let columns = if fast { nr.max(3).checked_mul(1700) } else { nr.checked_mul(1300) };
+        if !dirac_fits(columns.and_then(|b| (b + 700).checked_mul(vol))) { return; }
         let mut bs = vec![vec![[[[0.0; 2]; 3]; 4]; vol]; nr];
         for r in 0..nr {
             let r_base = r * vol * 24;

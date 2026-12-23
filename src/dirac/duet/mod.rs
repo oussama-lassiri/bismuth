@@ -645,6 +645,10 @@ impl<'a> Solver<'a> {
         for (attempt, policy) in [usual, usual.careful()].iter().enumerate() {
             // The second attempt goes on from where the first one stopped, unless that is NaN or worse than nothing.
             if attempt > 0 && !(error <= tol || error < 1.0) {
+                // Too few steps are left for a correction from zero. Some columns may have a good answer already.
+                if max_steps - group.steps < 3 {
+                    break;
+                }
                 self.begin(b, &scale);
                 error = start;
                 fresh = true;

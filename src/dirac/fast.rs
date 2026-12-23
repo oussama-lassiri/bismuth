@@ -20,14 +20,14 @@ pub struct FastStats {
 /// this returns. Every answer is checked with [`true_rel_residual`]. What misses `tol` goes to `solve_mrhs_bicgstab`,
 /// from Duet's answer if that came close; so do all other lattices, processors and systems, and right-hand sides
 /// with NaN or Inf. The fallback count says how often that happened. A column that nothing brings to `tol` gets the
-/// best answer found on the way.
+/// best of the answers that these solvers ended with.
 ///
 /// `max_iters` bounds Duet to `2 * max_iters` operator applications per group of eight, and to a limit of its own, and
 /// then applies to each call of `solve_mrhs_bicgstab` in full (two calls at most per right-hand side).
 /// `inner_matvecs` adds up the applications of all groups and calls, `outer_restarts` the corrections and restarts.
 ///
-/// Duet needs about 5 KB of memory per site besides `op`, for any number of right-hand sides. Without it, the
-/// fallback answers.
+/// Duet needs about 5 KB of memory per site besides `op`, the right-hand sides and the answers, for any number of
+/// them. Without it, the fallback answers.
 pub fn solve_mrhs_fast(op: &DiracOp, bs: &[Vec<Spinor>], tol: f64, max_iters: usize) -> (Vec<Vec<Spinor>>, FastStats) {
     let _timer = crate::monitor::enter("solver.solve_mrhs_fast");
     let (x, info, _) = solve_within(op, bs, tol, max_iters, crate::pool::threads());

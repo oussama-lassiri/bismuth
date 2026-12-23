@@ -123,8 +123,10 @@ int bismuth_dirac_solve_mrhs(const BismuthDirac *op, int nrhs, const double *rhs
    Duet uses at most as many threads as the library may, and they have ended when the call returns. max_iters bounds
    Duet to 2*max_iters operator applications per group of eight, and to a limit of its own, and then BiCGStab in full,
    which may run twice for a column. out_iters adds up the applications of all of these, so it can exceed 2*max_iters.
-   Duet needs about 5000 bytes per site besides the operator; if the system refuses them, BiCGStab solves. While
-   BiCGStab corrects or replaces an answer, the call takes up to 1700 bytes per site and column. */
+   A column that misses tol holds the best of the answers that these solvers ended with, never one worse than x = 0.
+   Duet needs about 5000 bytes per site besides the operator and the columns; if the system refuses them, BiCGStab
+   solves. While BiCGStab corrects or replaces an answer, the call takes up to 1700 bytes per site and column, and as
+   much for one or two columns as for three. */
 int bismuth_dirac_solve_mrhs_fast(const BismuthDirac *op, int nrhs, const double *rhs_lex, double *sol_lex, double tol, int max_iters, int *out_iters, double *out_max_res);
 void bismuth_dirac_destroy(BismuthDirac *op);
 size_t bismuth_trim_scratch(void);
