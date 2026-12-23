@@ -1,4 +1,4 @@
-// D21a: on-GPU two-grid MG setup (included at the end of dirac_gpu.cu). bdims[mu] = 4 if dims[mu] % 4 == 0 && dims[mu] >= 8, else 2; n_vec = 8 chiral-split test
+// D21a: on-GPU two-grid MG setup (included at the end of dirac_gpu.cu). bdims[mu] = 2 in every direction; n_vec = 8 chiral-split test
 // vectors -> nc = 16 coarse DOFs per block (DOF k < 8: sp 0,1 of vector k; DOF 8+k: sp 2,3). FP16 P with FP32 scales; FP32 D_c = P^H D P built from that stored P.
 #include <vector>
 struct DiracMgCtx {
@@ -130,9 +130,9 @@ __global__ void __launch_bounds__(256) mg_c_upd_k(int n_c16, int R, int mode, co
 static cudaError_t mg_ensure_cws(DiracMgCtx *mg, int R) {
     if (R <= mg->c_cap_R) return cudaSuccess; cudaFree(mg->c_ws); mg->c_ws = nullptr; mg->c_cap_R = 0;
     cudaError_t e = cudaMalloc(&mg->c_ws, ((size_t)8 * mg->cvol * 32 * R + 704) * 4); if (!e) mg->c_cap_R = R; return e; }
-// re_e (FP32 [s][24][R]) -> ze_e ~ S^{-1} re_e: z = (P D_c^{-1} P^H (re, 0))_e with D_c^{-1} = coarse BiCGStab (<= coarse_iters matvecs, per-RHS stop at
-// ||r_c|| <= 0.12 ||b_c||), then smooth_deg Horner terms z += sum_{j<deg} K^j A_ee^{-1} (re - S z). Caller: mg->g->mtx held, ensure_ws_locked(g, R, true),
-// 1 <= R <= 32, ws_r64 dead (2 nf floats: d_tmp, d_res), re/ze disjoint from ws_r64 and from each other. Non-finite coarse scalars -> cudaErrorUnknown.
+// re_e (FP32 [s][24][R]) -> ze_e ~ S^{-1} re_e: z = (P D_c^{-1} P^H (re, 0))_e with D_c^{-1} = coarse BiCGStab (coarse_iters matvecs, rounded down to even;
+// no stop test), then smooth_deg Horner terms z += sum_{j<deg} K^j A_ee^{-1} (re - S z). Caller: mg->g->mtx held, ensure_ws_locked(g, R, true),
+// 1 <= R <= 32, ws_r64 dead (2 nf floats: d_tmp, d_res), re/ze disjoint from ws_r64 and from each other. No finiteness check here (a zero or NaN denominator gives 0): the callers test.
 static cudaError_t mg_vcycle_dev_locked(DiracMgCtx *mg, int R, int coarse_iters, int smooth_deg, const float *d_re_in, float *d_ze_out) {
     DiracGpuCtx *g = mg->g; cudaStream_t st = g->stream; int hv = g->half_vol, cv = mg->cvol, n16 = cv * 16, rt = R <= 8 ? 8 : (R <= 16 ? 16 : 32), grd = (int)(((size_t)hv * rt + 127) / 128);
     cudaError_t e = mg_ensure_cws(mg, R); if (e) return e;
