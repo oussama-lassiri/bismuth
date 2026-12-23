@@ -38,13 +38,14 @@ pub(super) unsafe fn matrix_vector<T: Scalar>(
         let start = within.start.max(k.saturating_sub(before));
         start..within.end.min(k.saturating_add(after).saturating_add(1)).max(start)
     };
-    // SAFETY, for this and the next: only live elements of A, X and Y are addressed.
+    // SAFETY: only live elements of A and X are addressed.
     let row = |i: usize| unsafe {
         let part = near(i, down, right, 0..vx.len);
         let (a, x) = ((element(i, part.start), cs as isize), (x.wrapping_offset(part.start as isize * sx), sx));
         if conjugate { sum(zero, part.len(), a, x, |a, x| a.conj().mul(x)) } else { sum(zero, part.len(), a, x, T::mul) }
     };
     // Each loop runs along the adjacent elements of A.
+    // SAFETY: only live elements of A, X and Y are addressed, and `sums` holds one number for each row of a part.
     let rows = |rows: Range<usize>| unsafe {
         if cs == 1 {
             for i in rows {
