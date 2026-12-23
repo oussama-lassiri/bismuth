@@ -51,7 +51,8 @@ fn condition<T: Copy, W: Number>(kind: Factor, n: usize, a: &[T], lda: usize, an
     // Keep the relative identity scale small enough for a subnormal rcond,
     // but normalize a tiny A first so the identity itself retains precision.
     let anorm = rescale_tiny(kind, n, &mut factor, anorm);
-    let seed = (anorm * 2f64.powi(-512)).max(f64::from_bits(1));
+    // A power of two adds no rounding, which would decide between equal columns in `estimate`.
+    let seed = 2f64.powi(anorm.log2().floor() as i32 - 512).max(f64::from_bits(1));
     // Applies the inverse or its adjoint, and returns the largest column sum. Right multiplication by the original LU
     // pivot permutation only permutes columns of the inverse and therefore preserves both supported norms. The infinity
     // norm is the one-norm of the adjoint.
@@ -129,4 +130,14 @@ fn tiny_lu_norm_preserves_unit_triangular_solve() {
     let small = f64::from_bits(1);
     let upper = 2f64.powi(-550);
     assert_eq!(dgecon(norm, 2, &[small, 0., upper, small], 2, upper), f64::from_bits(1 << 26));
+}
+
+/// Two columns of the inverse look alike to the search. Rounding must not make it take the wrong one.
+#[test]
+fn equal_columns_do_not_mislead_the_estimate() {
+    let mut u: Vec<f64> = (0..17 * 17).map(|i| if i % 18 == 0 { 1. } else { 0. }).collect();
+    for (j, column) in [[3., 0., 0., 0.], [2., 4., 0., 0.], [0., 3., 3., 0.], [2., 3., 1., 1.]].iter().enumerate() {
+        u[17 * j..17 * j + 4].copy_from_slice(column);
+    }
+    assert!((dgecon(ConditionNorm::One, 17, &u, 17, 7.) - 6. / 91.).abs() < 1e-15);
 }
