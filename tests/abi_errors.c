@@ -29,7 +29,15 @@ static void expect(const char *name, bismuth_int info) {
     calls = 0;
 }
 
+/* Written for the names in cblas.h. */
+static CBLAS_INDEX largest(const enum CBLAS_ORDER order, const enum CBLAS_TRANSPOSE trans, blasint n) {
+    double a[] = {1, 0, 0, 1}, x[] = {1, 2}, y[2];
+    cblas_dgemv(order, trans, n, n, 1, a, n, x, 1, 0, y, 1);
+    return cblas_idamax(n, y, 1);
+}
+
 int main(void) {
+    assert(largest(CblasRowMajor, CblasNoTrans, 2) == 1);
     openblas_xerbla_handler initial = openblas_set_xerbla(record);
     assert(initial && initial != record);
     bismuth_int large_info = sizeof(bismuth_int) == 8 ? INT64_C(0x100000005) : 5;

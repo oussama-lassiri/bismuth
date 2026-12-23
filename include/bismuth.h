@@ -1,16 +1,24 @@
 #ifndef BISMUTH_H
 #define BISMUTH_H
+/* Takes the place of cblas.h: programs written for that header compile with this one alone, and a cblas.h or f77blas.h
+ * included later is skipped. A vendor's lapacke.h declares more than Bismuth has; include it before this header. */
+#ifdef OPENBLAS_F77BLAS_H
+#error "bismuth.h declares the Fortran BLAS itself: leave out f77blas.h or include it after bismuth.h"
+#endif
 #include <stddef.h>
 #include "bismuth_int.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
 #ifndef CBLAS_H
-typedef enum { CblasRowMajor = 101, CblasColMajor = 102 } CBLAS_LAYOUT;
-typedef enum { CblasNoTrans = 111, CblasTrans = 112, CblasConjTrans = 113, CblasConjNoTrans = 114 } CBLAS_TRANSPOSE;
-typedef enum { CblasUpper = 121, CblasLower = 122 } CBLAS_UPLO;
-typedef enum { CblasNonUnit = 131, CblasUnit = 132 } CBLAS_DIAG;
-typedef enum { CblasLeft = 141, CblasRight = 142 } CBLAS_SIDE;
+#define CBLAS_INDEX size_t
+typedef bismuth_int blasint;
+typedef enum CBLAS_ORDER { CblasRowMajor = 101, CblasColMajor = 102 } CBLAS_ORDER;
+typedef CBLAS_ORDER CBLAS_LAYOUT;
+typedef enum CBLAS_TRANSPOSE { CblasNoTrans = 111, CblasTrans = 112, CblasConjTrans = 113, CblasConjNoTrans = 114 } CBLAS_TRANSPOSE;
+typedef enum CBLAS_UPLO { CblasUpper = 121, CblasLower = 122 } CBLAS_UPLO;
+typedef enum CBLAS_DIAG { CblasNonUnit = 131, CblasUnit = 132 } CBLAS_DIAG;
+typedef enum CBLAS_SIDE { CblasLeft = 141, CblasRight = 142 } CBLAS_SIDE;
 void cblas_dgemm(int order, int ta, int tb, bismuth_int m, bismuth_int n, bismuth_int k, double alpha, const double *a, bismuth_int lda, const double *b, bismuth_int ldb, double beta, double *c, bismuth_int ldc);
 void cblas_sgemm(int order, int ta, int tb, bismuth_int m, bismuth_int n, bismuth_int k, float alpha, const float *a, bismuth_int lda, const float *b, bismuth_int ldb, float beta, float *c, bismuth_int ldc);
 void cblas_zgemm(int order, int ta, int tb, bismuth_int m, bismuth_int n, bismuth_int k, const void *alpha, const void *a, bismuth_int lda, const void *b, bismuth_int ldb, const void *beta, void *c, bismuth_int ldc);
@@ -121,4 +129,8 @@ int bismuth_zsparse_solve(bismuth_int n, bismuth_int nrhs, const bismuth_int *st
 #ifndef LAPACK_H
 #include "bismuth_orthogonal.h"
 #endif
+#ifndef CBLAS_H
+#define CBLAS_H
+#endif
+#define OPENBLAS_F77BLAS_H
 #endif
