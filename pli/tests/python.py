@@ -425,4 +425,13 @@ for empty in ((0, 5), (5, 0)):
     except ValueError:
         continue
     raise AssertionError(f"an image of {empty} was taken")
+
+# The inclination of `section` is in degrees. The functions that take radians say so, and only then.
+level = np.zeros(found["mask"].shape, np.float32)
+for call in (pli.colours, pli.unit_vectors, pli.histogram, lambda d, i, mask: pli.distributions(d[None], i[None], (1, 16, 16), mask=mask[None])):
+    for steep, warned in ((found["inclination"], 1), (np.radians(found["inclination"]), 0)):
+        with warnings.catch_warnings(record=True) as told:
+            warnings.simplefilter("always")
+            call(level, steep, mask=found["mask"])
+        assert len(told) == warned, (call, warned, len(told))
 print("pli_python: all passed")

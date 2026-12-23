@@ -98,6 +98,16 @@ def _kinds(mask):
         return np.where((mask >= 0) & (mask <= 255) & (mask == np.floor(mask)), mask, mask != 0).astype(np.uint8)
 
 
+def _in_radians(inclination, mask=None):
+    """Warns if an inclination is clearly in degrees, as `section` returns it. Looks at some pixels only, to cost no time."""
+    step = inclination.size // 10000 | 1
+    some = inclination.ravel()[::step]
+    if mask is not None:
+        some = some[mask.ravel()[::step] != 0]
+    if (np.isfinite(some) & (np.abs(some) > np.pi)).any():
+        warnings.warn("the inclination looks like degrees, as `section` returns it, but radians are expected: use np.radians", stacklevel=3)
+
+
 def _matrices(a, *shape):
     """Affine matrices, checked: the library reads as many numbers as it expects."""
     a = np.asarray(a, np.float64)
@@ -225,6 +235,7 @@ def distributions(direction, inclination, block, bands=6, mask=None):
     shape, block = _array(direction.shape, np.uintp), _array(block, np.uintp)
     out = np.empty([-(-int(s) // int(b)) for s, b in zip(shape, block)] + [(bands // 2 + 1) * (bands + 1)], np.float32)
     mask = None if mask is None else _array(_kinds(mask), np.uint8)
+    _in_radians(inclination, mask)
     _check(_lib.bismuth_pli_odf(shape.ctypes.data, block.ctypes.data, direction.ctypes.data, inclination.ctypes.data,
                                 None if mask is None else mask.ctypes.data, bands, out.ctypes.data))
     return out
@@ -400,6 +411,7 @@ def colours(direction, inclination, mask=None, kind="hsv"):
     """Colour image [...pixels, 3] of the orientations. "hsv": the hue shows the direction, steep fibres are dark.
     "rgb": red, green and blue show the parts along x, y and z."""
     (direction, inclination), mask, address = _images(direction, inclination, mask=mask)
+    _in_radians(inclination, mask)
     out = np.empty(direction.shape + (3,), np.uint8)
     _check(_lib.bismuth_pli_orientation(direction.size, direction.ctypes.data, inclination.ctypes.data, address, ("hsv", "rgb").index(kind), out.ctypes.data))
     return out
@@ -416,6 +428,7 @@ def colour_sphere(size=128, kind="hsv"):
 def unit_vectors(direction, inclination, mask=None, out=None):
     """Parts of the fibre axes along x, y and z; 0 where the mask is. out: float32 array [3, ...pixels] that takes them."""
     (direction, inclination), mask, _ = _images(direction, inclination, mask=mask)
+    _in_radians(inclination, mask)
     out = _three(direction.shape, out, direction, inclination)
     _check(_lib.bismuth_pli_orientation(direction.size, direction.ctypes.data, inclination.ctypes.data, None, 2, out.ctypes.data))
     if mask is not None:
@@ -427,6 +440,7 @@ def histogram(direction, inclination, mask=None, around=100, steep=50, density=F
     """Counts of the fibre axes [azimuth, angle to the normal] and the edges of both. An axis is counted where it points up.
     density: divide by the number of axes and by the solid angle of each bin."""
     (direction, inclination), mask, address = _images(direction, inclination, mask=mask)
+    _in_radians(inclination, mask)
     out = np.empty((around, steep), np.uint64)
     _check(_lib.bismuth_pli_histogram(direction.size, direction.ctypes.data, inclination.ctypes.data, address, around, steep, out.ctypes.data))
     azimuth, angle = np.linspace(0, 2 * np.pi, around + 1), np.linspace(0, np.pi / 2, steep + 1)
