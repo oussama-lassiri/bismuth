@@ -5896,6 +5896,112 @@ No historical +3% Complexity Tax approval, merge or default change.
 | `3483559` | 2 | Say that a live peer's long task also runs into peer_timeout |
 | `fb17904` | 41 | Answer a request that cannot run without failing those gathered with it |
 
+### Row 281 — 2026-12-23 · Repairs after the reviews of the audit repairs
+
+- Branch `audit-fixes` (`6e78556`), the second part of row 280. GPT Astra reviewed the branch twice and named 21 and 17 points. Nine more came up in three reviews of the branches `speed`, `race-cpu` and `race-gpu`, which stand on this one. Three of the nine were defects of the repairs themselves: a sparse solve could report an undefined residual as 0, the GPU residual gave a tiny error the wrong size, and one projection in the SVD lost an exact cancellation. A Claude Sonnet agent read the `unsafe` blocks and the threads, because OpenAI's filter stopped that part. All points are repaired, or named as limits in HANDOFF.
+- **Complexity Tax.** 34 commits with code, +1148/-435 lines. Three have more than 50 net lines: `338d1b4` (+67), `19b68fd` (+61), `5ba9667` (+105). The first makes products work without memory for their packed operands, the second takes the remaining arrays at any address, and the third reports the arguments of `LAPACKE_*`, mostly tests. None was meant to gain speed, so they do not meet the +3% that section 4 asks for. As in row 280, whether repairs may be merged in this form is for the owner to judge.
+- `scripts/gate.sh`: GATE PASS, 3920 changed lines with those of row 280, all kernels without spills, six frozen files unchanged, load 7.5 before and after. The machine was quieter than for row 280. Bismuth is ahead of OpenBLAS in 24 of the 26 rows; the two others are single precision on 8 cores:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 43.01 | 56.44 |
+| Small (1T) | 16x16x16 | f32 | 1 | 69.68 | 102.40 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.32 | 68.47 |
+| Small (1T) | 32x32x32 | f32 | 1 | 110.78 | 141.44 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.94 | 74.12 |
+| Small (1T) | 64x64x64 | f32 | 1 | 132.33 | 153.95 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.44 | 58.82 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.12 | 126.53 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 34.86 | 44.44 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.17 | 147.26 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 54.29 | 58.06 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 108.20 | 118.20 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.78 | 81.89 |
+| Large (1T) | 512x512x512 | f32 | 1 | 165.14 | 167.98 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.49 | 85.31 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 165.69 | 171.56 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.18 | 85.61 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 167.10 | 174.69 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 533.30 | 814.49 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1112.16 | 1243.21 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 578.98 | 848.28 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1143.40 | 1778.31 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 533.39 | 541.88 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1131.42 | 972.26 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 500.82 | 565.90 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1174.84 | 1156.98 |
+
+- **Products are as fast as before.** `338d1b4` changed how much a product packs at a time, so `bench_openblas` of `main` (`3109527`) and of the branch (`44407cb`; later commits do not touch products) ran in turn, six rounds, order swapped each round, load 2 to 7. Bismuth in GFLOP/s, medians, then branch over main for the medians and for the best rounds. Geometric mean of the best 1.006, of the medians 1.004.
+
+| Suite | Size | Type | main | branch | median | best |
+|---|---|---|--:|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 56.2 | 56.3 | 1.002 | 0.998 |
+| Small (1T) | 16x16x16 | f32 | 100.4 | 102.0 | 1.016 | 1.012 |
+| Small (1T) | 32x32x32 | f64 | 68.1 | 68.0 | 0.998 | 0.998 |
+| Small (1T) | 32x32x32 | f32 | 140.6 | 140.5 | 0.999 | 0.995 |
+| Small (1T) | 64x64x64 | f64 | 74.2 | 74.1 | 0.999 | 0.999 |
+| Small (1T) | 64x64x64 | f32 | 152.7 | 154.4 | 1.012 | 1.010 |
+| Skinny (1T) | 4096x16x64 | f64 | 59.0 | 59.0 | 0.999 | 1.003 |
+| Skinny (1T) | 4096x16x64 | f32 | 127.2 | 127.7 | 1.004 | 1.010 |
+| Skinny (1T) | 16x4096x64 | f64 | 44.7 | 45.3 | 1.013 | 1.010 |
+| Skinny (1T) | 16x4096x64 | f32 | 147.6 | 148.5 | 1.006 | 1.117 |
+| Skinny (1T) | 1024x32x1024 | f64 | 58.0 | 58.0 | 1.000 | 0.999 |
+| Skinny (1T) | 1024x32x1024 | f32 | 117.4 | 118.8 | 1.011 | 1.016 |
+| Large (1T) | 512x512x512 | f64 | 81.6 | 81.7 | 1.002 | 1.008 |
+| Large (1T) | 512x512x512 | f32 | 166.8 | 167.6 | 1.005 | 1.004 |
+| Large (1T) | 1024x1024x1024 | f64 | 85.5 | 85.4 | 1.000 | 1.000 |
+| Large (1T) | 1024x1024x1024 | f32 | 171.8 | 171.6 | 0.999 | 0.999 |
+| Large (1T) | 2048x2048x2048 | f64 | 85.9 | 85.6 | 0.996 | 1.000 |
+| Large (1T) | 2048x2048x2048 | f32 | 174.2 | 174.3 | 1.000 | 1.001 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 817.5 | 811.5 | 0.993 | 0.994 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 1616.2 | 1632.5 | 1.010 | 0.999 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 837.0 | 837.9 | 1.001 | 1.000 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 1768.1 | 1751.4 | 0.991 | 0.993 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 537.0 | 537.0 | 1.000 | 0.997 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 1094.1 | 1109.7 | 1.014 | 0.999 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 548.7 | 553.7 | 1.009 | 0.998 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 1121.3 | 1150.1 | 1.026 | 0.996 |
+
+- Correctness: `core` with the C interface and the supervisor under the address sanitizer 182 passed; Rust 1.88 143 passed; 34 programs of the C interface; `scripts/build_gpu.sh --run` on an RTX 5080. `scripts/gate_all.sh`: GATE ALL PASS (C interface, misaligned arrays, `core`, `campaign`, `pli`, the build without Cargo, ARM, macOS and Windows compiled, CUDA compiled). About 3,000 random 2 × 2 matrices over the whole number range through SVD: no wrong small singular value, OpenBLAS 681.
+- Each new test was run against the code before its repair and failed there.
+
+| Commit | Net lines | Change |
+|---|--:|---|
+| `338d1b4` | 67 | Limit the packed operands of a product to 128 MiB and do without them if memory is missing |
+| `8b68a15` | 42 | Ask first for medium-sized arrays, and halve complex products that lack memory |
+| `5c22e70` | 39 | Let a child forked during the first call find its own settings |
+| `27410e5` | 4 | Keep singular values down to 1e-290 of the largest |
+| `a4416e9` | 10 | Scale a matrix with huge entries no further than its eigenvalues need |
+| `50ccde0` | 9 | Read group sizes at any address, and refuse misaligned arrays in the sparse solver |
+| `1a58d71` | 29 | Keep every number finite while balancing a matrix for its eigenvalues |
+| `8487419` | 39 | Count the steps of a second BiCGStab attempt, and repeat only the columns that failed |
+| `144df0c` | 27 | Scale the columns of a least squares problem on their own and only as far as needed |
+| `e58ae50` | 2 | Refuse an output of unit_vectors that lies in the memory of its mask |
+| `db746d4` | 9 | Read the sign of LAPACKE_NANCHECK, and call no xerbla_ for an infinite norm |
+| `19b68fd` | 61 | Take LAPACK, sparse and lattice arrays at any address as well |
+| `3600702` | 7 | Test that a failing lattice solve keeps the best of its restarts |
+| `22d6d58` | 42 | Add a script that runs the gate and the tests that it leaves out |
+| `a2e251c` | 19 | Do not report an answer that overflows on scaling back as solved |
+| `f1af72e` | 4 | Solve a right-hand side as small as 2^-1024 on the GPU |
+| `85c2cc3` | 3 | Read the diagonals of symmetric products at any address |
+| `6cf37da` | 3 | Notice every fork, and use no more threads than a child may |
+| `e577664` | -1 | Count whole tiles in the limit for packed operands |
+| `a45c8c0` | 28 | Keep least-squares results that are in range |
+| `5cda8b6` | 26 | Balance a matrix before making it smaller |
+| `3cd7bc6` | -6 | Keep the tiny singular values of structured matrices |
+| `7e3f3a3` | 32 | Check A x itself where the right-hand side is zero |
+| `95e0362` | 12 | Judge the GPU solution after its scaling is undone |
+| `7efbc70` | 4 | Keep runs of gate_all.sh apart and let none skip its checks |
+| `5ba9667` | 105 | Report illegal arguments of LAPACKE functions to xerbla_ |
+| `27b1ced` | 14 | Give eigenvectors the length one next to the smallest complex numbers |
+| `44407cb` | 7 | Compile for ARM, macOS and Windows in gate_all.sh |
+| `62ae147` | 19 | Count errors of a lattice solve whose squares vanish |
+| `96b1ad1` | 9 | Give an unknown that is not finite no residual, and one that cancels exactly the residual 0 |
+| `c4b4a1d` | 9 | Keep small singular values and eigenvalues next to huge entries |
+| `331a4f6` | 20 | Give errors of a GPU solve their real size where squares vanish |
+| `b31a438` | 15 | Let no undefined or tiny residual of a sparse solve pass for zero |
+| `6c04511` | 4 | Keep exact cancellation when projecting a small column of a decomposition |
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
