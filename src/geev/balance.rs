@@ -1,14 +1,29 @@
-use super::Z;
+use super::{Z, ZERO};
 use crate::svd::norm;
+
+/// Moves eigenvalues that can be read off to the ends: rows without other entries last, such columns first.
+/// Returns the original position of each row and the range that is left.
+pub(super) fn isolate(n: usize, h: &mut [Z]) -> (Vec<usize>, std::ops::Range<usize>) {
+    let (mut order, mut lo, mut hi) = ((0..n).collect::<Vec<_>>(), 0, n);
+    loop {
+        let alone = |i: usize, row: bool| (lo..hi).all(|k| k == i || h[if row { i + k * n } else { k + i * n }] == ZERO);
+        let (from, to) = if let Some(i) = (lo..hi).rev().find(|&i| alone(i, true)) { hi -= 1; (i, hi) }
+            else if let Some(i) = (lo..hi).find(|&i| alone(i, false)) { lo += 1; (i, lo - 1) }
+            else { return (order, lo..hi) };
+        order.swap(from, to);
+        for k in 0..n { h.swap(from + k * n, to + k * n); }
+        for k in 0..n { h.swap(k + from * n, k + to * n); }
+    }
+}
 
 /// Replaces `H` by `D^-1 H D` with powers of two in `D`, so that each row and its column have similar lengths, and
 /// returns `D`. Otherwise the rounding errors of the large entries bury the small eigenvalues (LAPACK's GEBAL).
-pub(super) fn balance(n: usize, h: &mut [Z]) -> Vec<f64> {
+pub(super) fn balance(n: usize, h: &mut [Z], part: std::ops::Range<usize>) -> Vec<f64> {
     let mut d = vec![1.0; n];
     loop {
         let mut done = true;
-        for i in 0..n {
-            let others = (0..n).filter(|&k| k != i);
+        for i in part.clone() {
+            let others = part.clone().filter(|&k| k != i);
             let mut c = norm(&others.clone().map(|k| h[k + i * n]).collect::<Vec<_>>());
             let mut r = norm(&others.map(|k| h[i + k * n]).collect::<Vec<_>>());
             if c == 0.0 || r == 0.0 { continue }
@@ -40,4 +55,15 @@ fn unknowns_in_different_units() {
             assert!((terms.iter().sum::<f64>() - w * v[i]).abs() < 1e-13 * terms.iter().map(|t| t.abs()).sum::<f64>());
         }
     }
+}
+
+#[test]
+fn isolated_values_are_exact() {
+    // A triangular matrix with huge couplings, its rows and columns in another order.
+    let (n, order) = (6, [3, 0, 5, 1, 4, 2]);
+    let t = |i: usize, j: usize| if i == j { i as f64 + 1. } else if i < j { 10f64.powi((7 * i + 5 * j) as i32 % 30) } else { 0. };
+    let a: Vec<f64> = (0..n * n).map(|q| t(order[q % n], order[q / n])).collect();
+    let mut values = super::dgeev(n, &a, n, true, true).unwrap().wr;
+    values.sort_by(f64::total_cmp);
+    assert_eq!(values, [1., 2., 3., 4., 5., 6.]);
 }

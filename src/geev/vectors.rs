@@ -40,7 +40,10 @@ impl Schur {
             }
             // Undo the balancing. The first division keeps the largest scales from overflowing.
             let peak = col.iter().map(|&v| abs(v)).fold(0.0, f64::max);
-            for (v, d) in col.iter_mut().zip(&self.d) { *v = v.map(|v| if left { v / peak / d } else { v / peak * d }); }
+            for ((&v, &d), &row) in col.iter().zip(&self.d).zip(&self.order) {
+                x[row] = v.map(|v| if left { v / peak / d } else { v / peak * d });
+            }
+            col.copy_from_slice(&x);
             let pivot = (0..n).max_by(|&i, &j| abs(col[i]).total_cmp(&abs(col[j]))).unwrap();
             let peak = abs(col[pivot]);
             for v in col.iter_mut().flatten() { *v /= peak; }
