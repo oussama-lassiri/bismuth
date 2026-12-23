@@ -100,6 +100,10 @@ impl Basis {
         let mut data = vec![[0.; 2]; vol * 12 * n];
         let mut sample = vec![ZERO; vol];
         let mut r = vec![ZERO; vol];
+        // A lane that had no source is zero everywhere and would be dropped: it keeps its own probe.
+        let live: [bool; 4] = std::array::from_fn(|l| {
+            seed.is_some_and(|old| old.iter().flatten().any(|x| x[2 * l] != 0.))
+        });
         for start in (0..n).step_by(8) {
             make(p, start, &mut sample, &mut r);
             parallel(
@@ -112,7 +116,7 @@ impl Basis {
                                 // Even lanes from both spin groups seed at most
                                 // four columns; keep independent probes as well.
                                 let (src, k) = match seed {
-                                    Some(old) if start == 0 && l < 4 => (&old[i], 2 * l),
+                                    Some(old) if start == 0 && l < 4 && live[l] => (&old[i], 2 * l),
                                     _ => (&sample[i], l),
                                 };
                                 *x = [src[2 * a][k], src[2 * a + 1][k]];

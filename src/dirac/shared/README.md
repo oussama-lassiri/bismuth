@@ -95,7 +95,8 @@ additional pair may cost 972 MiB per team at 48×24³. Enabling a grid
 does not change the local pass cap or the window. An unsupported request
 returns false and leaves existing setup intact. With recycling enabled,
 after a verified solve `enable_two_grid(12, true)` can seed four of the
-probes with late corrections; this is a separate experiment. Successful
+probes with late corrections; this is a separate experiment. A probe whose
+lane had no source in that solve keeps its random start. Successful
 setup clears previous answers. `reset()` clears history but retains the
 grid. Construct a new solver to change the operator or disable the grid.
 
