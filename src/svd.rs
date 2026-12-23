@@ -101,7 +101,7 @@ define_svd!(cgesvd, [f32; 2], f32, |x| x.map(f64::from), |x| x.map(|q| q as f32)
 define_svd!(zgesvd, Z, f64, |x| x, |x| x, |x| x);
 
 #[test]
-fn dependent_columns() {
+fn dependent_and_subnormal_columns() {
     let check = |m: usize, n: usize, a: &[f64], rank: usize| {
         let k = m.min(n);
         let s = dgesvd(m, n, a, m, SvdVectors::Thin, SvdVectors::Thin).unwrap_or_else(|_| panic!("{m} x {n}: no convergence"));
@@ -128,5 +128,9 @@ fn dependent_columns() {
             for i in m * own..m * n { a.push(a[i % (m * own)]) }
             check(m, n, &a, own);
         }
+    }
+    for tiny in [1e-300, 1e-310, 1e-318, 1e-322] {
+        let a: Vec<f64> = (0..12 * 9).map(|q| draw() * if q < 12 * 5 { 1. } else { tiny }).collect();
+        check(12, 9, &a, 5);
     }
 }

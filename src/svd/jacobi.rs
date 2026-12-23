@@ -36,6 +36,8 @@ fn pair(a: &mut [Z], m: usize, i: usize, j: usize) -> (&mut [Z], &mut [Z]) {
 
 pub(super) fn sweep(m: usize, n: usize, a: &mut [Z], v: &mut [Z]) -> Result<(), usize> {
     let tolerance = 2.0 * f64::EPSILON * (m as f64).sqrt();
+    // Near underflow each entry is only known to the smallest subnormal number: no finer angle can be reached.
+    let coarse = 4.0 * (m as f64).sqrt() * f64::from_bits(1);
     let sweeps = 35 + 6 * n.ilog2();
     let mut reach = vec![0.0f64; n];
     for _ in 0..sweeps {
@@ -54,7 +56,7 @@ pub(super) fn sweep(m: usize, n: usize, a: &mut [Z], v: &mut [Z]) -> Result<(), 
                 if a == 0.0 || b == 0.0 { continue }
                 let dot = correlation(x, y, a, b);
                 let abs = dot[0].hypot(dot[1]);
-                if abs <= tolerance { continue }
+                if abs <= tolerance || abs * a.min(b) <= coarse { continue }
                 changed = true;
                 let r = a.min(b) / a.max(b);
                 let gap = (1.0 - r) * (1.0 + r);
