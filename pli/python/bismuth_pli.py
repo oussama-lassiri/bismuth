@@ -447,6 +447,8 @@ def transform(images, matrix, mode="linear"):
     images, back = _array(images), _array(np.linalg.inv(_matrices(matrix, 3, 3))[:2], np.float64)
     out = np.empty_like(images)
     rows, columns = images.shape[-2:]
+    if not rows * columns:
+        raise ValueError("images of at least one row and one column needed")
     _check(_lib.bismuth_pli_transform(images.size // (rows * columns), rows, columns, images.ctypes.data, back.ctypes.data,
                                       ("nearest", "linear", "cubic").index(mode), out.ctypes.data))
     return out

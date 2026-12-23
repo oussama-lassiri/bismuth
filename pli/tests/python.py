@@ -417,4 +417,12 @@ else:
         assert "--gain" in str(stop)
     else:
         raise AssertionError("a gain was measured from three angles")
+
+# Images without rows or columns are refused as the other functions refuse them.
+for empty in ((0, 5), (5, 0)):
+    try:
+        pli.transform(np.ones(empty, np.float32), np.eye(3))
+    except ValueError:
+        continue
+    raise AssertionError(f"an image of {empty} was taken")
 print("pli_python: all passed")
