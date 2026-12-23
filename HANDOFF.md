@@ -5,6 +5,14 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-23 · The race solvers are timed, and the processor one leaves room for other programs — see BENCHLOG row 285
+
+The branch `race-timing` adds `bench_dirac --fast`, which times both optional solvers against the present ones on the same systems. On an i9-14900KF `solve_mrhs_fast` took 28 to 52% of the time of `solve_mrhs_bicgstab`, with all processors. On an RTX 5080 `dirac_gpu_solve_duet_f64` took 53 to 91% of the time of `dirac_gpu_solve_full_f64` with its defaults, and 45 to 75% with the policies of the race. All of this is for 16 right-hand sides on generated fields. Nothing was timed on an A100.
+
+**The timing found a defect**, which is in `f148fc7` and repaired here. `solve_mrhs_fast` tied a worker to every hardware thread. The workers wait for each other, so another program on one of these stopped them all: a small solve took 12 times as long as with BiCGStab, with right answers. There is now one worker per core. On nodes without hyperthreading nothing changes, so there the cores must still be free.
+
+Next: the largest gaps to OpenBLAS (symmetric eigenvalues, and vector and matrix-vector routines on many threads), and a run of both solvers on a cluster node.
+
 ## 2026-12-23 · The work of the full audit is in `main`
 
 The owner approved the merge on 23 December: `audit-fixes`, `speed`, `race-cpu`, `race-gpu` and `report-corrections` are merged. The entries below were written on those branches and still call them separate or unapproved; that is settled. The owner approved in particular:
@@ -15,8 +23,6 @@ The owner approved the merge on 23 December: `audit-fixes`, `speed`, `race-cpu`,
 - the research report, which the gate cannot check because it contains a PDF.
 
 `scripts/gate.sh` and `scripts/gate_all.sh` passed on each code branch and again on all four merged together. GPT Astra's three reviews are used up. It has not seen the repairs of its last findings; the tests and the comparison with exact fractions cover those.
-
-Next: time the two solvers, bring the website to this version, and look at the largest gaps to OpenBLAS (symmetric eigenvalues, and vector and matrix-vector routines on many threads).
 
 ## 2026-12-23 · The GPU solver of the race is an optional function of the CUDA library
 

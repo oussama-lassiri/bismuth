@@ -6,7 +6,7 @@ use bismuth::dirac::gauge::Rng;
 use bismuth::dirac::mg::TwoGridMg;
 use bismuth::dirac::mrhs::MrhsHalf;
 use bismuth::dirac::op::{DiracOp, Spinor};
-use bismuth::dirac::solver::{solve_fgmres_precond, solve_mrhs_bicgstab, solve_single_bicgstab, true_rel_residual};
+use bismuth::dirac::solver::{solve_fgmres_precond, solve_mrhs_bicgstab, solve_mrhs_fast, solve_single_bicgstab, true_rel_residual};
 use bismuth::dirac::{GaugeField, Lattice};
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::time::Instant;
@@ -24,12 +24,19 @@ type FnSolve = unsafe extern "C" fn(*mut c_void, c_int, c_int, f64, c_int, *cons
 type FnAllocPin = unsafe extern "C" fn(usize) -> *mut c_void;
 type FnFreePin = unsafe extern "C" fn(*mut c_void);
 type FnStream = unsafe extern "C" fn(*mut c_void, c_int, c_int, c_int, f64, c_int, *const *const f64, *const *mut f64, *mut f64, *mut f64) -> c_int;
+type FnFull = unsafe extern "C" fn(*mut c_void, c_int, c_int, f64, c_int, *const f64, *const f64, *mut f64, *mut f64, *mut f64, *mut c_int, *mut c_int, *mut f64) -> c_int;
+type FnDuet = unsafe extern "C" fn(*mut c_void, c_int, c_int, f64, c_int, *const f64, *const f64, *mut f64, *mut f64, *mut f64, *mut c_int, *mut c_int, *mut f64, *const Policy, *mut c_int) -> c_int;
 type FnDistill = unsafe extern "C" fn(*mut c_void, c_int, c_int, c_int, c_int, f64, c_int, *const f64, *mut f64, *mut f64, *mut f64) -> c_int;
+
+/// `DiracDuetPolicy` of gpu/bismuth_gpu.h.
+#[repr(C)]
+struct Policy { a: f64, cap: c_int, rate: f64 }
 
 struct GpuLib {
     create: FnCreate, destroy: FnDestroy, bench: FnBench, solve: FnSolve,
     release_ws: Option<FnDestroy>, alloc_pin: Option<FnAllocPin>, free_pin: Option<FnFreePin>,
     solve_stream: Option<FnStream>, distill_slice: Option<FnDistill>,
+    full: Option<FnFull>, duet: Option<FnDuet>,
 }
 
 impl GpuLib {
@@ -60,6 +67,8 @@ impl GpuLib {
             free_pin: opt("dirac_gpu_free_pinned").map(|p| core::mem::transmute(p)),
             solve_stream: opt("dirac_gpu_solve_stream_f64").map(|p| core::mem::transmute(p)),
             distill_slice: opt("dirac_gpu_distill_slice").map(|p| core::mem::transmute(p)),
+            full: opt("dirac_gpu_solve_full_f64").map(|p| core::mem::transmute(p)),
+            duet: opt("dirac_gpu_solve_duet_f64").map(|p| core::mem::transmute(p)),
         } })
     }
     unsafe fn make_ctx(&self, op: &DiracOp) -> *mut c_void {
@@ -176,6 +185,58 @@ fn bench_solvers(dims: [usize; 4], m0: f64, regime: &str, tol: f64, run_mg: bool
         }
         unsafe { (gpu.destroy)(ctx) }; // SAFETY: ctx came from create and is not used again.
     }
+}
+
+/// The optional solvers of the race against the present ones: 16 right-hand sides, host time of the whole call.
+/// The order turns around in every round, and the first round does not count.
+fn bench_fast(dims: [usize; 4], (regime, m0, policy): (&str, f64, Policy), tol: f64, rounds: usize, cpu: bool, gpu: Option<&GpuLib>) {
+    let op = DiracOp::new(&GaugeField::thermalized(Lattice::new(dims), 5.8, 12, 0x5017), m0, 1.769);
+    let (h, n, mut rng) = (op.lat.half, 16, Rng(0x9999));
+    let bs: Vec<Vec<Spinor>> = (0..n).map(|_| (0..op.lat.vol).map(|_| core::array::from_fn(|_| core::array::from_fn(|_| [rng.sym(), rng.sym()]))).collect()).collect();
+    println!("\n=== {regime} {dims:?} m0={m0:+.2} tol={tol:.0e}, {n} right-hand sides, {rounds} rounds ===");
+    let race = |names: &[&str], call: &mut dyn FnMut(usize) -> (f64, usize, usize)| {
+        let mut runs = vec![Vec::new(); names.len()];
+        for round in 0..=rounds {
+            for i in 0..names.len() {
+                let i = if round % 2 == 0 { i } else { names.len() - 1 - i };
+                let t = Instant::now();
+                let (res, matvecs, fallback) = call(i);
+                let ms = t.elapsed().as_secs_f64() * 1e3 / n as f64;
+                assert!(res <= tol, "{}: residual {res:.2e}", names[i]);
+                if round > 0 { runs[i].push((ms, res, matvecs, fallback)); }
+            }
+        }
+        for r in &mut runs { r.sort_by(|a, b| a.0.total_cmp(&b.0)); }
+        for (name, r) in names.iter().zip(&runs) {
+            let (ms, res, matvecs, fallback) = r[rounds / 2];
+            println!("  {name:<28} {ms:9.3} ms/RHS median ({:.3} to {:.3}) | {:5.2}x | matvecs={matvecs} fallback={fallback} res={res:.2e}", r[0].0, r[rounds - 1].0, runs[0][rounds / 2].0 / ms);
+        }
+    };
+    if cpu { race(&["CPU solve_mrhs_bicgstab", "CPU solve_mrhs_fast"], &mut |i| if i == 0 {
+        let (_, s) = solve_mrhs_bicgstab(&op, &bs, tol, 1500);
+        (s.max_true_rel_res, s.inner_matvecs, 0)
+    } else {
+        let (_, s) = solve_mrhs_fast(&op, &bs, tol, 1500);
+        (s.stats.max_true_rel_res, s.stats.inner_matvecs, s.fallback)
+    }) }
+    let Some((gpu, full, duet)) = gpu.and_then(|g| Some((g, g.full?, g.duet?))) else { return };
+    let half = |from: usize| -> Vec<f64> { (0..h * 24 * n).map(|k| { let (r, c) = (k % n, k / n % 24); bs[r][from + k / n / 24][c / 6][c / 2 % 3][c % 2] }).collect() };
+    let (be, bo) = (half(0), half(h));
+    let (mut xe, mut xo) = (vec![0.0f64; be.len()], vec![0.0f64; be.len()]);
+    let ctx = unsafe { gpu.make_ctx(&op) }; // SAFETY: the library is loaded, and create copies the arrays of op before it returns.
+    race(&["GPU full, Poly8", "GPU duet, default policy", "GPU duet, policy of the race"], &mut |i| {
+        let (mut res, mut matvecs, mut restarts, mut ms, mut fallback) = (f64::NAN, 0, 0, 0.0, 0);
+        let (r, b, c, x, y) = (n as c_int, be.as_ptr(), bo.as_ptr(), xe.as_mut_ptr(), xo.as_mut_ptr());
+        let policy = if i == 2 { &policy as *const Policy } else { core::ptr::null() };
+        // SAFETY: ctx is alive, every array holds 24 * h numbers per right-hand side, and policy is null or a live Policy.
+        let rc = unsafe {
+            if i == 0 { full(ctx, r, 4, tol, 1500, b, c, x, y, &mut res, &mut matvecs, &mut restarts, &mut ms) }
+            else { duet(ctx, r, 4, tol, 1500, b, c, x, y, &mut res, &mut matvecs, &mut restarts, &mut ms, policy, &mut fallback) }
+        };
+        assert_eq!(rc, 0, "GPU solve failed");
+        (res, matvecs as usize, fallback as usize)
+    });
+    unsafe { (gpu.destroy)(ctx) }; // SAFETY: ctx came from create and is not used again.
 }
 
 fn verify_gpu_vs_cpu(gpu: &GpuLib) {
@@ -438,6 +499,19 @@ fn main() {
     if args.iter().any(|a| a == "--distill") {
         bench_distill([16, 8, 8, 8], 16, 0.15, true, gpu.as_ref());
         bench_distill([32, 16, 16, 16], 16, 0.15, true, gpu.as_ref());
+        return;
+    }
+    if args.iter().any(|a| a == "--fast") {
+        // The three cases of the race of 20 December 2026 with the policies of its GPU solver, but on generated fields.
+        let cases = || [("CHARM", 0.15, Policy { a: 1.9, cap: 6, rate: 1.0 }), ("EM1", -0.23, Policy { a: 2.3, cap: 20, rate: 0.32 }), ("LIGHT", -0.33, Policy { a: 2.625, cap: 40, rate: 0.14 })];
+        let has = |flag: &str| args.iter().any(|a| a == flag);
+        let sizes: &[_] = if has("--em1") { &[([48, 24, 24, 24], 3)] } else { &[([16, 8, 8, 8], 9), ([32, 16, 16, 16], 3)] };
+        for &(dims, rounds) in sizes {
+            for case in cases() {
+                let named = ["CHARM", "EM1", "LIGHT"].iter().any(|c| has(c));
+                if !named || has(case.0) { bench_fast(dims, case, 1e-10, rounds, !has("--gpu"), if has("--cpu") { None } else { gpu.as_ref() }); }
+            }
+        }
         return;
     }
     if args.iter().any(|a| a == "--solvers") {

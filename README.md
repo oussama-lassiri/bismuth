@@ -195,11 +195,12 @@ Complex values use interleaved `[real, imaginary]` pairs. Floating-point reducti
 
 [`dirac`](src/dirac) builds the Wilson-Clover operator. `dirac::solver::solve_mrhs_bicgstab` solves it for many
 right-hand sides. `solve_mrhs_fast` (C: `bismuth_dirac_solve_mrhs_fast`) takes the same arguments and is an option that
-is meant to be faster. On x86-64 Linux with AVX2 and FMA and at least 8 time slices it uses the Duet solver from the
+is usually faster. On x86-64 Linux with AVX2 and FMA and at least 8 time slices it uses the Duet solver from the
 CPU race, checks every answer with the operator in double precision and hands what misses the tolerance, and everything
 it does not support, to BiCGStab; `FastStats::fallback` says how many right-hand sides that were. Very light quarks
-can take the fallback. The library build of it has not been timed, so measure on your own lattice before relying on
-it for speed.
+can take the fallback. For 16 right-hand sides on generated fields it took 28 to 52% of the time of
+`solve_mrhs_bicgstab` on an i9-14900KF ([BENCHLOG](BENCHLOG.md) row 285). Measure on your own lattice before relying on
+it for speed, and leave it the cores: its workers wait for each other.
 
 ### C, Fortran and LAPACKE ABI
 
