@@ -80,7 +80,11 @@ pub(crate) fn measure(n: usize, nrhs: usize, parts: usize, a: &Rows<f64>, whole:
         let scale: Vec<f64> = scale.iter().zip(x.chunks(n * parts)).map(|(&s, x)| if s == 0.0 { for_zero(x) } else { s }).collect();
         sys.interleave(x, &scale, &mut inner);
         let now = sys.residual(&inner, &rhs, &mut r, &sums);
-        (0..scale.len()).map(move |l| (l * parts, scale[l])).map(move |(l, s)| if now[l] == 0.0 && !s.is_nan() { 0.0 } else { (now[l] / norm[l]).sqrt() })
+        (0..scale.len()).map(move |l| (l * parts, scale[l])).map(move |(l, s)| {
+            // The square of a tiny number is 0 as well, which matters where there is nothing to compare it with.
+            let nothing = || r.chunks_exact(sys.width()).all(|r| r[l..l + parts].iter().all(|&v| v == 0.0));
+            if now[l] == 0.0 && !s.is_nan() { if norm[l] > 0.0 || nothing() { 0.0 } else { f64::INFINITY } } else { (now[l] / norm[l]).sqrt() }
+        })
     }).collect()
 }
 

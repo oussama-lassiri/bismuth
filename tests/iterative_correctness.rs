@@ -122,6 +122,8 @@ fn a_zero_right_hand_side_has_a_residual() {
     let b = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.0, 2.0];
     let got = residuals(2, 5, &twice, &b, &x);
     assert!(got[0] == 0.0 && got[1] == f64::INFINITY && got[2].is_nan() && got[3] == f64::INFINITY && got[4] == 0.0, "{got:?}");
+    let tiny = |_: core::ops::Range<usize>, _: usize, x: &[f64], y: &mut [f64]| y.iter_mut().zip(x).for_each(|(y, x)| *y = 1e-200 * x);
+    assert_eq!(residuals(1, 2, &tiny, &[0.0; 2], &[1.0, 0.0]), [f64::INFINITY, 0.0]);
 }
 
 #[test]
@@ -137,5 +139,28 @@ fn the_scale_of_the_operator_does_not_matter() {
             for (i, y) in rows.clone().zip(y.chunks_mut(k)) { for (y, x) in y.iter_mut().zip(&x[i * k..]) { *y = x.map(|x| s * (1.0 + i as f64 / 100.0) * x) } }
         };
         assert!(zbicgstab(100, 1, &z, &vec![[1.0, 0.5]; 100], &SET).1.converged, "{s:e}");
+    }
+}
+
+#[test]
+fn a_second_attempt_counts_its_steps_and_keeps_what_was_solved() {
+    use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    // Three blocks of 60 unknowns whose sizes no single factor can bring into range together, one right-hand side in each.
+    let (n, size, calls) = (180, [1e-200, 1.0, 1e200], AtomicUsize::new(0));
+    let a = |rows: core::ops::Range<usize>, k: usize, x: &[f64], y: &mut [f64]| {
+        calls.fetch_add(1, Relaxed);
+        for (i, y) in rows.clone().zip(y.chunks_mut(k)) { for (y, x) in y.iter_mut().zip(&x[i * k..]) { *y = size[i / 60] * (1.0 + (i % 60) as f64 / 30.0) * x } }
+    };
+    let b: Vec<f64> = (0..3 * n).map(|i| f64::from(u8::from(i % n / 60 == i / n))).collect();
+    let set = Settings { whole: true, ..SET };
+    let (x, all) = bicgstab(n, 3, &a, &b, &set);
+    assert!(all.converged && all.residuals == residuals(n, 3, &a, &b, &x), "{all:?}");
+    for max_steps in [1, 5, 12] {
+        for column in b.chunks(n) {
+            calls.store(0, Relaxed);
+            let (_, report) = bicgstab(n, 1, &a, column, &Settings { max_steps, ..set });
+            // Two products a step, and a few to measure residuals.
+            assert!(report.steps <= max_steps && calls.load(Relaxed) <= 2 * report.steps + 12, "{report:?}: {calls:?} products");
+        }
     }
 }
