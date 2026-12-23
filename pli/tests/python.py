@@ -443,4 +443,8 @@ for factor, warned in ((3000, 1), (1, 0)):
                 warnings.simplefilter("always")
                 call(light * factor, delay, mask=mask)
             assert len(told) == warned, (factor, len(told))
+
+# The wheel carries Bismuth's own licence beside PLImig's.
+package = Path(__file__).resolve().parents[1]
+assert (package / "LICENSE").read_bytes() == (package.parent / "LICENSE").read_bytes() and '"LICENSE",' in (package / "pyproject.toml").read_text()
 print("pli_python: all passed")
