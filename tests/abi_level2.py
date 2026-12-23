@@ -35,8 +35,23 @@ def dense(prefix, dtype, real, tol, abi, row):
         matrix_vector(prefix + "gemv", abi, lambda t: flags(abi, row, t), [m, n], a, row, dtype, real, tol, (m, n))
 
 
+def rank_one(prefix, dtype, real, tol, abi, row):
+    for (m, n), (ix, iy), al in itertools.product(SHAPES, STRIDES, (0, 1, -0.75 + 0.4j)):
+        al = al if dtype.kind == "c" else al.real
+        a = padded(m, n, dtype, row)
+        a[:m, :n] = random((m, n), dtype)
+        x, y = vector(dtype, m, ix), vector(dtype, n, iy)
+        if not al:
+            x, y = np.full_like(x, np.nan), np.full_like(y, np.nan)
+        bound = tol * (size(a) + abs(al) * size(x) * size(y))
+        for kind in ("geru", "gerc") if dtype.kind == "c" else ("ger",):
+            args = [*flags(abi, row), m, n, scalar(dtype, real, al), x, ix, y, iy, a, ld(a, row)]
+            same(prefix + kind, abi, args, bound)
+
+
 if __name__ == "__main__":
     LIBS.extend(load_libraries(sys.argv[1:]))
     for types, (abi, row) in itertools.product(TYPES, ABIS):
         dense(*types, abi, row)
+        rank_one(*types, abi, row)
     print("Level-2 CBLAS and Fortran symbols match OpenBLAS")
