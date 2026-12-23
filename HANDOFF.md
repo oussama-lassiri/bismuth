@@ -5,6 +5,14 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-23 · The processor solver of the race is an optional function of the library
+
+The branch `race-cpu` stands on `audit-fixes`. It adds `dirac::solver::solve_mrhs_fast` (C: `bismuth_dirac_solve_mrhs_fast`), a new operation that needs the owner's approval. It takes the arguments of the present solver and runs Duet from the processor race of 20 December first. Every answer is checked in double precision, and BiCGStab solves what Duet does not bring to the tolerance. Nothing that existed before calls it.
+
+GPT Astra reviewed it twice. What it found is repaired: long lattices whose sites fell on each other, good columns that were thrown away when the steps ran out, and too low an estimate of the memory. A Claude Sonnet agent read the threads and the `unsafe` blocks.
+
+**Its speed in the library is not known.** The race figures belong to the raced program. Timing it needs `bench_dirac`, which the owner has to approve. With very light quarks most columns can end up in BiCGStab, and then the call takes longer than the present solver alone.
+
 ## 2026-12-23 · The defects of the full audit are repaired — see BENCHLOG rows 280 and 281
 
 The owner asked to fix everything a full audit of the library had found on 23 December. The branch `audit-fixes` repairs the defects, adds the tests that would have caught them and corrects wrong statements in the documents. Row 280 lists every change with its size. GPT Astra then reviewed the branch twice and named 21 and 17 further points, and nine more while it reviewed the branches that stand on this one; row 281 has their repairs.

@@ -116,8 +116,8 @@ BismuthDirac *bismuth_dirac_setup(int lt, int lx, int ly, int lz, double m0, dou
    out_iters and out_max_res may be NULL. Memory per site: setup about 3100 bytes (2500 stay with the operator), solve about 1000 to 1300 per
    column (1900 for a single column). Setup returns NULL and the solve -1 when the system refuses slightly more at once. */
 int bismuth_dirac_solve_mrhs(const BismuthDirac *op, int nrhs, const double *rhs_lex, double *sol_lex, double tol, int max_iters, int *out_iters, double *out_max_res);
-/* bismuth_dirac_solve_mrhs, usually faster for many columns: the same arguments, arrays and return codes, and every
-   returned column is checked the same way. On x86-64 Linux with AVX2 and FMA, lattices with lt >= 8 are solved eight
+/* bismuth_dirac_solve_mrhs with a solver that is meant to be faster for many columns, which has not been measured here:
+   the same arguments, arrays and return codes, and every returned column is checked the same way. On x86-64 Linux with AVX2 and FMA, lattices with lt >= 8 are solved eight
    columns at a time by the Duet solver. What it cannot bring to tol goes on to BiCGStab, as do all other lattices and
    processors and columns holding NaN or Inf; how many columns did is not reported here (in Rust: solve_mrhs_fast).
    Duet uses at most as many threads as the library may, and they have ended when the call returns. max_iters bounds
