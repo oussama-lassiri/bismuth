@@ -466,3 +466,17 @@ fn failed_solves_keep_their_best_iterate_and_never_do_worse_than_zero() {
     assert!(got[got.len() - 1].1.max_true_rel_res < 1.0);
     for (x, st) in &got { assert!(!st.converged && st.max_true_rel_res <= 1.0 && true_rel_residual(&op, x, &b) <= 1.0, "{st:?}"); }
 }
+
+#[test]
+fn perambulators_refuse_a_basis_built_for_another_lattice() {
+    use bismuth::dirac::distill::{build_perambulator_slice, stream_columns, DistillationBasis};
+    let op = DiracOp::new(&GaugeField::unit(Lattice::new([4, 4, 4, 4])), 0.1, 1.0);
+    let basis = |dims| DistillationBasis::random_orthonormal(&Lattice::new(dims), 2, 1);
+    for wrong in [basis([4, 6, 6, 6]), basis([8, 4, 4, 4])] {
+        assert!(std::panic::catch_unwind(|| build_perambulator_slice(&op, &wrong, 0, 8, |b| b.to_vec())).is_err());
+    }
+    let larger = basis([4, 6, 6, 6]);
+    assert!(std::panic::catch_unwind(|| {
+        stream_columns(&op, 2, |t| &larger.vecs[t][..], 0, 0..8, 8, false, |b| Ok::<_, ()>(b.to_vec()))
+    }).is_err());
+}

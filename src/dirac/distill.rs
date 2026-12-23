@@ -81,6 +81,8 @@ pub(crate) fn stream_slice<E>(
     solve_batch: impl FnMut(&[Vec<Spinor>]) -> Result<Vec<Vec<Spinor>>, E>,
 ) -> Result<Vec<Vec<C64>>, E> {
     let _timer = crate::monitor::enter("distill.stream_slice");
+    let (lt, v3) = (op.lat.dims[0], op.lat.vol / op.lat.dims[0]);
+    assert!(basis.lt == lt && basis.v3 == v3, "perambulator: the basis was built for another lattice");
     stream_columns(
         op,
         basis.n_ev,
@@ -120,6 +122,7 @@ pub fn stream_columns<'a, E>(
         }
     };
     let nrow = 3 * v3;
+    assert!((0..lt).all(|t| basis(t).len() == nrow * n_ev), "perambulator: a basis slice needs 3 * V3 * n_ev entries");
     let dim = 4 * n_ev;
     let mut taus = vec![vec![[0.0; 2]; dim * total_rhs]; lt];
     let mut x_slice = vec![[0.0; 2]; nrow * batch_size];
