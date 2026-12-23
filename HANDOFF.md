@@ -5,6 +5,12 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-23 · bismuth-pli's `upright` is 7 times faster — see BENCHLOG row 279
+
+`pli-share` is merged and pushed. The branch `pli-fast` finds the slope for `upright` from the differences of opposite views instead of fitting every pixel again in each round. One tile of 2048 × 2048 pixels with five views takes 5.4 seconds on 4 cores for the whole tilted analysis instead of 19.2, with the same mean error (2.7 degrees on simulated tissue). `limit` is gone from `upright`, and `down` has to be named in Python.
+
+Known limits: a few more pixels of very thin sheets slope the wrong way, and parts of an image should overlap by 40 pixels. Next: real tilted images from the group.
+
 ## 2026-12-23 · bismuth-pli learns direction and slope from the neighbours one after the other — see BENCHLOG row 277
 
 `pli-welcome` is merged and pushed. The branch `pli-share` builds in the idea of step 11 of the owner's lab notebook as `fit_shared`: neighbours help with the slope even if their fibres run in another direction. On simulated tissue with the noise of a measured section the mean error falls from 4.4 to 2.7 degrees. The notebook's depth map is left out, because it harms crossing bundles. The owner approved the merge and the new picture of the front page on 23 December.

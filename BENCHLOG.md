@@ -5661,6 +5661,47 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 573.27 | 565.49 | 98.6% |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1178.45 | 1162.95 | 98.7% |
 
+### Row 279 — 2026-12-23 · `upright` of bismuth-pli is 7 times faster
+
+- Branch `pli-fast` (`57b2c48`), approved by the owner as "make upright faster". `slant::upright` no longer fits all views to every pixel between its rounds. The part of the fibre in the plane comes from the delays, averaged over the neighbours, and the slope from the differences of opposite views, by least squares with the change that the shift causes taken off. The changes of the images are solved for eight numbers at a time in bands of 32 rows, with 60, 20 and 20 steps in three rounds, and the images are written once at the end. The option `limit` is gone in Rust, C and Python, and `down` has to be named in Python.
+- Speed, `time_tilted.py`, the version of `main` and this one directly after each other (medians, runs repeated if others use 2 CPUs or more). One tile of 2048 × 2048 pixels, 5 views, 9 filter angles, 4 cores, three runs: `upright` 13.36 to 1.98 s (6.8 times), `fit_shared` 4.48 to 2.08 s, all three steps 19.2 to 5.4 s, peak memory 4.5 to 3.7 GB. One core, five runs, per million pixels: `upright` 7.31 to 1.03 s (7.1 times), `fit_shared` 3.45 to 1.68 s, `fit` with a radius of 5 7.68 to 6.21 s. `fit_shared` gains because it shares code with `upright`: the views of a row now lie next to each other in memory, and averages run on all threads. `align` was not changed: 1.39 and 1.30 s, 0.93 and 0.94 s. The 2.3 s measured for it earlier that day came from other programs on its cores.
+- The times on one core come from two runs of the script. In the first run of the new version `align` too was a third slower than usual, so its numbers were dropped and the version timed again on an undisturbed core.
+- Accuracy on the six simulated tissues of row 277, all / strong uneven / weak even / weak uneven / share off by more than 20 degrees, with `fit_shared` and a radius of 7: 2.7 / 1.8 / 3.2 / 8.4 / 0.2% before, 2.7 / 1.7 / 3.1 / 8.4 / 0.2% now, and with the stronger noise 2.6 to 2.5 for all. Measured maps: 2.7, 7.6, 6.1 and 3.5 before, 2.7, 7.6, 6.2 and 3.5 now. Six other tissues that did not serve to choose anything: 2.78 to 2.77 and 2.58 to 2.55, steep pixels 6.96 to 6.71 and 7.02 to 6.59.
+- What became worse: in strong tissue some more pixels of thin sheets slope the wrong way (retardation 0.50, two and three pixels wide: 1 to 2% and 1 to 3%), although their mean error falls from 12.6 to 10.6 and from 7.7 to 6.8. With `upright(radius=0)` it is 71 to 76% in the thinnest sheets at 0.08. With one view at 4% of the light the error in strong uneven tissue is 2.9 instead of 2.6. In even tissue with a section's noise, retardation 0.10, it is 2.70 instead of 2.63. The influence of a cut reaches further: 32 pixels inside, the mean difference is 0.14 instead of 0.09 degrees, so parts of an image should now overlap by 40 pixels (0.06).
+- A hostile review by GPT (Astra) of the first version (`52fadcb`) found that steep fibres in weak tissue had become worse (80 degrees, thickness 0.1), that an old call with `limit` in its place would silently have turned `down` on, that setups that make no sense were accepted, and too much memory for tiny images. All are fixed with tests. The new test for steep fibres takes the mean over four samples: over eight of them the error was 4.99 degrees with the old `upright`, 6.27 with the first version and 4.92 now, and the test fails with the first version. The review could not break the arithmetic, the order of rows and columns, panics in threads, or the equality of results between thread numbers.
+- Verification: package tests in debug and release, `pli/tests/python.py` in four setups, `tests/example.py` (15.2 to 2.5 degrees, as in the picture), clippy, a build with Rust 1.88, `scripts/check_rust_core.sh`, `scripts/check_abi.sh`. Same bits with 1, 3, 4 and 8 threads and without AVX2. `fit` and `fit_together` give the same bits as before.
+- Everything about tilted views is still simulated.
+- `scripts/gate.sh`: GATE PASS, 744 changed lines, load 6.08 to 5.14. No GEMM code changed:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 42.93 | 55.94 |
+| Small (1T) | 16x16x16 | f32 | 1 | 70.40 | 101.12 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.30 | 77.96 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.84 | 142.38 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.23 | 73.88 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.31 | 153.84 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.37 | 58.66 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.82 | 125.16 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 35.34 | 44.03 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.38 | 146.96 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 53.92 | 58.49 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 107.97 | 117.76 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.80 | 81.30 |
+| Large (1T) | 512x512x512 | f32 | 1 | 166.09 | 167.01 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.33 | 85.31 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 158.28 | 171.35 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.17 | 85.17 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 165.98 | 174.22 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 532.72 | 804.92 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1087.14 | 1625.49 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 445.76 | 823.06 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1140.06 | 1711.85 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 513.21 | 512.77 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 852.86 | 1057.51 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 281.28 | 492.10 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1175.31 | 1155.24 |
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
@@ -6144,3 +6185,6 @@ Median of 3 runs on 24 (24c), with maximum independently checked Bismuth residua
 - (bismuth-pli, row 277) A map of one depth per place, as in step 11 of the lab notebook, before or instead of `upright`: better where all fibres of a place lie at one depth (thin fibres 7.7 to 6.2 and 10.0 to 7.6 degrees), no change with two or four layers, worse where bundles cross (strong uneven 3.1 to 6.4, all 2.9 to 3.7). Left out.
 - (bismuth-pli, row 277) Pooling the slope alone with a fixed neighbourhood: erased thin sheets. Replaced by neighbourhoods that grow and test again.
 - (bismuth-pli, row 277) `fit_shared` instead of `fit_together` inside `upright`: small gains and losses in turn. Left as it was.
+- (bismuth-pli, row 279) Making `upright` faster by fewer steps (30, then 10): worse for all tissues. More steps in the later rounds: a slope that the estimate misses looks like an even shift and grows from round to round, steep fibres became much worse.
+- (bismuth-pli, row 279) The slope for `upright` from single pixels without averaging the part in the plane first: weak steep fibres 4.99 to 6.27 degrees. Replaced by the average over the neighbours.
+- (bismuth-pli, row 279) A weaker prior for the slope (0.0001), shrinking it afterwards, a radius of 2 for it, a radius of 2 to 5 for the delays, other scales for the noise (0.3 to 10), four to eight rounds: none better on all tissues.
