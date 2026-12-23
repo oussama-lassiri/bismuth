@@ -6002,6 +6002,56 @@ No historical +3% Complexity Tax approval, merge or default change.
 | `b31a438` | 15 | Let no undefined or tiny residual of a sparse solve pass for zero |
 | `6c04511` | 4 | Keep exact cancellation when projecting a small column of a decomposition |
 
+### Row 283 — 2026-12-23 · The processor solver of the race as an optional function
+
+- Branch `race-cpu` (`225f2ff`), on top of `audit-fixes`: `solve_mrhs_fast` and `bismuth_dirac_solve_mrhs_fast`. This is a new operation (section 4 of AGENTS.md), so it has no earlier row to compare with. It needs passing conformance tests and the owner's approval. 10 commits with code, +2192/-78 lines.
+- **Not timed in the library.** That needs `bench_dirac` and the owner's word.
+- `scripts/gate.sh` on `225f2ff`: `GATE PASS` with 6042 changed lines, those of `audit-fixes` included, at load 20.5 before and 15.1 after; the tests of another branch had just ended. Bismuth is ahead of OpenBLAS in 24 of the 26 rows; the two others are single precision on 8 cores. `scripts/gate_all.sh`: `GATE ALL PASS`. The products of the table run code that this branch does not change:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 42.92 | 56.28 |
+| Small (1T) | 16x16x16 | f32 | 1 | 68.20 | 102.43 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.14 | 68.27 |
+| Small (1T) | 32x32x32 | f32 | 1 | 110.72 | 140.75 |
+| Small (1T) | 64x64x64 | f64 | 1 | 63.00 | 74.12 |
+| Small (1T) | 64x64x64 | f32 | 1 | 132.36 | 153.75 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.07 | 59.05 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.47 | 128.50 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 34.39 | 44.81 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.38 | 148.32 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 54.20 | 57.98 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 108.20 | 118.64 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.78 | 81.52 |
+| Large (1T) | 512x512x512 | f32 | 1 | 165.72 | 167.64 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.41 | 84.97 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 164.50 | 171.59 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.13 | 85.92 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 166.86 | 174.56 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 534.43 | 801.77 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1103.08 | 1246.95 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 457.62 | 847.01 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1136.87 | 1766.64 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 527.44 | 534.06 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1114.63 | 988.61 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 500.76 | 562.17 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1172.74 | 1021.11 |
+
+- Conformance: 39 tests of the lattice solvers, among them every answer against the present solver column by column, lattices that Duet does not support, columns with NaN, limits on the steps, corrections that make an answer worse, and memory. Three deliberate errors (no reserve of steps, always taking the corrected answer, too strict a correction) each fail a test, as does a wrong reach of the last correction. `core` under the address sanitizer 204 passed, Rust 1.88 165 passed, 34 programs of the C interface passed.
+
+| Commit | Net lines | Change |
+|---|--:|---|
+| `b843f39` | 1525 | Offer the raced CPU solver as solve_mrhs_fast, with every answer checked |
+| `652cfb0` | 366 | Test the fast Dirac solver against the present one, column by column |
+| `2fd146d` | 77 | Add bismuth_dirac_solve_mrhs_fast to the C library |
+| `d176816` | 1 | Expect zero columns to need no solver where Duet does not run either |
+| `f70bc87` | 12 | Keep the sites of lattices longer than 65535 apart |
+| `c0b2895` | 95 | Return the best answer per column when the fast lattice solve fails |
+| `d55c35f` | 10 | Ask for the memory that the fast lattice solve needs for its fallback |
+| `457e2f1` | 26 | Keep good columns when the fast lattice solve runs out of steps, and ask for enough memory |
+| `3aa91da` | 0 | Record the fast lattice solve in HANDOFF, and promise no speed in the header |
+| `041fb16` | 2 | Count the fixed part of the memory of the fast lattice solve |
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
