@@ -50,7 +50,8 @@ def dots(prefix, dtype, real, tol, n, ix, iy, abi):
         if prefix == "s":
             # OpenBLAS's AVX2 dsdot sums partly in single precision, so only a short exact case is held to double.
             same("dsdot", abi, args, tol * terms, ct.c_double)
-            same("dsdot", abi, [3, np.array([1e8, 1, -1e8], dtype), 1, np.ones(3, dtype), 1], 0, ct.c_double)
+            x3, y3 = np.array([4097, 1, 4096], dtype), np.array([4097, 1, -4096], dtype)  # 4097**2 needs double
+            same("dsdot", abi, [3, x3, 1, y3, 1], 0, ct.c_double)
             same("sdsdot", abi, [n, real(0.75), *args[1:]], tol * (terms + 1), real)
         return
     for name in (prefix + "dotu", prefix + "dotc"):
