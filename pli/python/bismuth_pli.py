@@ -700,6 +700,15 @@ def _height(rows, columns, memory):
     return height
 
 
+def _result_name(transmittance):
+    """The name of the mask file that goes with a transmittance file, without its ending."""
+    name = Path(transmittance).name
+    for end in (".gz", ".nii", ".h5", ".hdf5", ".tiff", ".tif", ".npy"):
+        name = name.removesuffix(end)
+    name = re.sub("NTransmittance|Transmittance|(?<![a-z])n?transmittance", "Mask", name)
+    return name if "Mask" in name else name + "_Mask"
+
+
 def _main():
     import argparse
     parser = argparse.ArgumentParser(description="Masks, myelin map and inclination of brain sections from 3D-PLI.")
@@ -720,12 +729,16 @@ def _main():
     if args.mask and len(args.mask) != len(args.itra):
         parser.error("as many masks as transmittance files needed")
     args.output.mkdir(parents=True, exist_ok=True)
+    taken = {Path(given).resolve() for given in (*args.itra, *args.iret, *(args.mask or []))}
+    taken |= {given.with_suffix(".h5") for given in taken if given.suffix == ".hdf5"}  # they share the JSON file
+    for name in map(_result_name, args.itra):
+        for kind in ["median5NTransmittance", "Mask", "Inclination"] + ["Saturation"] * args.detailed:
+            path = (args.output / (name.replace("Mask", kind) + ".h5")).resolve()
+            if path in taken:
+                parser.error(f"{path} would overwrite an input or another result: choose another folder or other names")
+            taken.add(path)
     for transmittance, retardation, mask in zip(args.itra, args.iret, args.mask or [None] * len(args.itra)):
-        name = Path(transmittance).name
-        for end in (".gz", ".nii", ".h5", ".hdf5", ".tiff", ".tif", ".npy"):
-            name = name.removesuffix(end)
-        name = re.sub("NTransmittance|Transmittance|(?<![a-z])n?transmittance", "Mask", name)
-        name = name if "Mask" in name else name + "_Mask"
+        name = _result_name(transmittance)
         # The files with their datasets and what they show.
         files = {"median5NTransmittance": {"Image": "median"}, "Mask": {"Image": "mask", "Probability": "probability"}, "Inclination": {"Image": "inclination"}}
         if args.detailed:

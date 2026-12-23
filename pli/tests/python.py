@@ -372,4 +372,18 @@ for value in (np.nan, np.inf):
     assert abs(other["levels"]["usual"] - found["levels"]["usual"]) < 1e-4, (value, other["levels"]["usual"])
     assert np.count_nonzero(other["fibreless"] != found["fibreless"]) < 10
     assert pli.strips(light, hole, height=64) == other["levels"]
+
+# The program refuses to write over an input or two results to one file, before it opens any.
+with tempfile.TemporaryDirectory() as folder:
+    folder = Path(folder)
+    for name in ("a/S_NTransmittance.npy", "a/S_Retardation.npy", "b/S_NTransmittance.npy", "out/S_Mask.h5"):
+        (folder / name).parent.mkdir(exist_ok=True)
+        with open(folder / name, "wb") as file:
+            np.save(file, np.ones((8, 8), np.float32))
+    one, two, delayed = folder / "a/S_NTransmittance.npy", folder / "b/S_NTransmittance.npy", folder / "a/S_Retardation.npy"
+    drawn = (folder / "out/S_Mask.h5").read_bytes()
+    for given in (["--itra", one, "--iret", delayed, "--mask", folder / "out/S_Mask.h5"], ["--itra", one, two, "--iret", delayed, delayed]):
+        done = subprocess.run([sys.executable, pli.__file__, *given, "-o", folder / "out"], capture_output=True, text=True)
+        assert done.returncode == 2 and "would overwrite" in done.stderr, done.stderr
+    assert (folder / "out/S_Mask.h5").read_bytes() == drawn
 print("pli_python: all passed")
