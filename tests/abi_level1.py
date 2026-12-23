@@ -36,8 +36,10 @@ def same(name, abi, args, bound=0, ret=None):
         value = fn(*(ptr(a) if isinstance(a, np.ndarray) else a if abi else ct.byref(a) for a in own))
         value = complex(value.re, value.im) if isinstance(value, ct.Structure) else value
         results.append([0 if value is None else value, *(a for a in own if isinstance(a, np.ndarray))])
-    for got, want in zip(*results):
-        np.testing.assert_allclose(got, want, rtol=0, atol=bound, err_msg=f"{name}: {abi=} {[getattr(a, 'value', a) for a in args if not isinstance(a, np.ndarray)]}")
+    case = f"{abi=} {[getattr(a, 'value', a) for a in args if not isinstance(a, np.ndarray)]}"
+    for got, want, given in zip(*results, (0, *(a for a in args if isinstance(a, np.ndarray)))):
+        assert np.isnan(want).sum() <= np.isnan(given).sum(), f"{name}: the reference read a NaN cell, {case}"
+        np.testing.assert_allclose(got, want, rtol=0, atol=bound, err_msg=f"{name}: {case}")
 
 
 def dots(prefix, dtype, real, tol, n, ix, iy, abi):

@@ -20,11 +20,12 @@ def matrix_vector(name, abi, opts, dims, a, stored, dtype, real, tol, shape):
         al, be = (al, be) if dtype.kind == "c" else (al.real, be)
         x, y = vector(dtype, cols, ix), vector(dtype, rows, iy)
         if not al:
-            a, x = np.full_like(a, np.nan), np.full_like(x, np.nan)
+            x = np.full_like(x, np.nan)
+        read = a if al else np.full_like(a, np.nan)  # alpha 0 must not read the matrix
         if not be:
             y = np.full_like(y, np.nan)
         bound = tol * (abs(be) * size(y) + abs(al) * cols * size(a) * size(x))
-        args = [*opts(trans), *dims, scalar(dtype, real, al), a, ld(a, stored), x, ix, scalar(dtype, real, be), y, iy]
+        args = [*opts(trans), *dims, scalar(dtype, real, al), read, ld(a, stored), x, ix, scalar(dtype, real, be), y, iy]
         same(name, abi, args, bound)
 
 
