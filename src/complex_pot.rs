@@ -19,18 +19,22 @@ macro_rules! complex_pot {
         /// index, leaving the factor of the part before it and the failed real pivot.
         pub fn $rf(uplo: Uplo, n: usize, a: &mut [[$f; 2]], lda: usize) -> Result<(), usize> {
             check(a.len(), lda, n, n);
-            $part(uplo, &mut crate::gather(n, (0..n).map(|j| f64::from(a[j * (lda + 1)][0]))), a, lda)
+            let mut left = crate::gather(n, (0..n).map(|j| f64::from(a[j * (lda + 1)][0])));
+            // Below this, products in the precision of the matrix lose digits that the loop in double precision keeps.
+            let small = f64::from(<$f>::MIN_POSITIVE / <$f>::EPSILON);
+            let block = if left.iter().any(|&d| d > 0.0 && d < small) { n } else { 48 };
+            $part(uplo, block, &mut left, a, lda)
         }
 
         /// The diagonal is in `left`. Its squares are subtracted there, one by one and in double precision: next to a
         /// matrix that is not positive definite, their rounded sum could hide a pivot below zero.
-        fn $part(uplo: Uplo, left: &mut [f64], a: &mut [[$f; 2]], lda: usize) -> Result<(), usize> {
+        fn $part(uplo: Uplo, block: usize, left: &mut [f64], a: &mut [[$f; 2]], lda: usize) -> Result<(), usize> {
             let (n, lower) = (left.len(), uplo == Uplo::Lower);
             let square = |x: [$f; 2]| { let [re, im] = x.map(f64::from); re * re + im * im };
-            if n > 48 {
+            if n > block {
                 let (half, one) = ((n / 2).next_multiple_of(16), [1.0, 0.0]);
                 let (first, left) = left.split_at_mut(half);
-                $part(uplo, first, a, lda)?;
+                $part(uplo, block, first, a, lda)?;
                 let rest = n - half;
                 let (side, trans, start, rows, cols) = if lower { (Side::Right, NoTrans, half, rest, half) }
                     else { (Side::Left, ConjTrans, half * lda, half, rest) };
@@ -48,7 +52,7 @@ macro_rules! complex_pot {
                 }
                 let corner = &mut a[half * (lda + 1)..];
                 $herk(Layout::ColMajor, uplo, trans, rest, half, -1.0, &panel, rows, 1.0, corner, lda);
-                return $part(uplo, left, corner, lda).map_err(|j| half + j);
+                return $part(uplo, block, left, corner, lda).map_err(|j| half + j);
             }
             // Treat the stored triangle as L, conjugating the upper view of U.
             let at = |i, j| if lower { i + j * lda } else { j + i * lda };

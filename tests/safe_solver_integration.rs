@@ -170,6 +170,22 @@ fn large_hermitian_updates_and_factors() {
     }
 }
 
+/// Squares and products of these entries are no numbers of the type of the matrix, but decide the last two pivots.
+#[test]
+fn pivots_among_the_smallest_numbers() {
+    for n in [48, 49, 131] {
+        for (upper, corner, want) in [(false, 2, Ok(())), (true, 2, Ok(())), (false, -1, Err(n - 1)), (true, -1, Err(n - 1))] {
+            let (u, h) = (f32::from_bits(1), 2f32.powi(-75));
+            let mut a = vec![[0f32; 2]; n * n];
+            for j in 0..n { a[j * (n + 1)][0] = 1. }
+            let mut set = |i: usize, j: usize, v: f32| a[if upper { j + i * n } else { i + j * n }] = [v, 0.];
+            for k in 0..3 { set(n - 2, k, h); set(n - 1, k, h) }
+            set(n - 2, n - 2, 3. * u); set(n - 1, n - 1, 3. * u); set(n - 1, n - 2, corner as f32 * u);
+            assert_eq!(bismuth::cpotrf(if upper { bismuth::Uplo::Upper } else { Lower }, n, &mut a, n), want, "{n} {upper}");
+        }
+    }
+}
+
 /// The last pivot is slightly below zero, which the rounded sum of the small squares in its row would hide.
 #[test]
 fn hidden_negative_pivots_of_hermitian_matrices() {
@@ -179,7 +195,7 @@ fn hidden_negative_pivots_of_hermitian_matrices() {
             let mut a = vec![[0.; 2]; n * n];
             for j in 0..n { a[j * (n + 1)][0] = 1. }
             a[n * n - 1][0] = 1. + 2f64.powi(-2 * gap);
-            for k in 0..32 { a[if upper { k + (n - 1) * n } else { n - 1 + k * n }] = if k == 0 { [0., 1.] } else { [2f64.powi(-gap - 1), 0.] } }
+            for k in 0..32 { a[if upper { k + (n - 1) * n } else { n - 1 + k * n }] = if k == 0 { [1., 0.] } else { [2f64.powi(-gap - 1), 0.] } }
             let uplo = if upper { bismuth::Uplo::Upper } else { Lower };
             if gap == 11 {
                 let mut a: Vec<_> = a.iter().map(|x| x.map(|v| v as f32)).collect();
