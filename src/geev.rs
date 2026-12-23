@@ -1,6 +1,7 @@
-//! Dense nonsymmetric complex eigenproblems: Hessenberg reduction, implicit
-//! shifted QR to Schur form, then left/right triangular eigenvector solves.
+//! Dense nonsymmetric complex eigenproblems: balancing, Hessenberg reduction,
+//! implicit shifted QR to Schur form, then left/right triangular eigenvector solves.
 
+mod balance;
 mod schur;
 mod vectors;
 mod real;
@@ -28,6 +29,8 @@ struct Schur {
     n: usize,
     h: Vec<Z>,
     q: Vec<Z>,
+    /// The matrix was scaled to `D^-1 A D` by this diagonal.
+    d: Vec<f64>,
 }
 
 impl Schur {
@@ -53,9 +56,10 @@ fn compute<T: Copy, R>(n: usize, a: &[T], lda: usize, left: bool, right: bool, r
     }
     let scale = if peak != 0.0 && !(1e-120..=1e120).contains(&peak) { peak } else { 1.0 };
     if scale != 1.0 { for v in h.iter_mut().flatten() { *v /= scale; } }
+    let d = balance::balance(n, &mut h);
     let mut q = if left || right { vec![ZERO; n * n] } else { Vec::new() };
     for (j, col) in q.chunks_exact_mut(n).enumerate() { col[j] = ONE; }
-    let mut schur = Schur { n, h, q };
+    let mut schur = Schur { n, h, q, d };
     let unconverged = schur.reduce(real);
     let values = (0..n).map(|i| put(schur.at(i, i).map(|v| v * scale))).collect();
     let vectors = |wanted, adjoint| -> Vec<R> {

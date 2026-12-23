@@ -21,7 +21,7 @@ pub struct Svd<T, R> {
 fn conj([re, im]: Z) -> Z { [re, -im] }
 fn mul([a, b]: Z, [c, d]: Z) -> Z { [a * c - b * d, a * d + b * c] }
 
-fn norm(x: &[Z]) -> f64 {
+pub(crate) fn norm(x: &[Z]) -> f64 {
     let peak = x.iter().flatten().map(|q| q.abs()).fold(0.0, f64::max);
     if peak == 0.0 { return 0.0 }
     peak * x.iter().flatten().map(|q| (q / peak).powi(2)).sum::<f64>().sqrt()
