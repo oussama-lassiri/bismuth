@@ -84,11 +84,42 @@ def triangular(prefix, dtype, real, tol, abi, row):
             same(prefix + family + kind, abi, args, tol * 8 * size(x))
 
 
+def long_vectors(prefix, dtype, real, tol):
+    """Longer than the parts in which a product is formed; the band crosses their borders."""
+    for m, n, kl, ku in ((5000, 3, None, None), (5000, 4999, 2, 3), (4097, 4200, 100, 0)):
+        dense = kl is None
+        a = random((m if dense else kl + ku + 1, n), dtype).copy(order="F")
+        dims, name = ([m, n], "gemv") if dense else ([m, n, kl, ku], "gbmv")
+        matrix_vector(prefix + name, True, lambda t: flags(True, False, t), dims, a, False, dtype, real, tol, (m, n))
+
+
 def range_limits():
     """1e308 - 1e308 - 1e308 stays in the range, 1e308 + 1e308 does not."""
     a, x = np.array([[1., 0, 0], [0, 1, 0], [1, 1, 1]]), np.full(3, 1e308)
     LIBS[0].cblas_dtrsv(101, 122, 111, 131, 3, ptr(a), 3, ptr(x), 1)
     assert (x == [1e308, 1e308, -1e308]).all()
+    # The factor of a column or a partial sum can leave the range although the result does not.
+    for f in 1e200, 1e-200:
+        a, x, y = np.array([1 / f, 1 / f]), np.array([f]), np.zeros(2)
+        LIBS[0].cblas_dgemv(102, 111, 2, 1, ct.c_double(f), ptr(a), 2, ptr(x), 1, ct.c_double(1), ptr(y), 1)
+        np.testing.assert_allclose(y, f, rtol=1e-15)
+    a, x, y = np.ones(4), np.array([1e308, -1e308]), np.full(2, 1e308)
+    LIBS[0].cblas_dgemv(102, 111, 2, 2, ct.c_double(1), ptr(a), 2, ptr(x), 1, ct.c_double(1), ptr(y), 1)
+    assert (y == 1e308).all()
+    for order, half in itertools.product((101, 102), (121, 122)):
+        a, x, y = np.array([[-1., 1, 1], [1, 0, 0], [1, 0, 0]]), np.full(3, 1e308), np.zeros(3)
+        LIBS[0].cblas_dsymv(order, half, 3, ct.c_double(1), ptr(a), 3, ptr(x), 1, ct.c_double(0), ptr(y), 1)
+        assert (y == 1e308).all()
+    # The retry reads the right triangle, conjugates the other one, and takes no imaginary part from the diagonal.
+    a = np.array([[-1. + 9j, 1j, 1j], [-1j, 9j, 0], [-1j, 0, 9j]])
+    want = np.array([1e308, -1e308j, -1e308j])
+    for order, half in itertools.product((101, 102), (121, 122)):
+        stored = a.copy()
+        stored[np.triu_indices(3, 1) if half == 122 else np.tril_indices(3, -1)] = np.nan
+        flat, one, no = np.array(stored, order="C" if order == 101 else "F"), np.ones(1, complex), np.zeros(1, complex)
+        x, y = np.array([1e308, -1e308j, -1e308j]), np.zeros(3, complex)
+        LIBS[0].cblas_zhemv(order, half, 3, ptr(one), ptr(flat), 3, ptr(x), 1, ptr(no), ptr(y), 1)
+        np.testing.assert_allclose(y, want)
 
 
 if __name__ == "__main__":
@@ -98,5 +129,7 @@ if __name__ == "__main__":
         rank_one(*types, abi, row)
         band(*types, abi, row)
         triangular(*types, abi, row)
+    for types in TYPES:
+        long_vectors(*types)
     range_limits()
     print("Level-2 CBLAS and Fortran symbols match OpenBLAS")

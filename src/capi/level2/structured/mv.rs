@@ -34,6 +34,19 @@ unsafe fn apply<T: Scalar>(tri: Triangle, n: BlasInt, alpha: T, a: *const T, x: 
                 product[j] = product[j].add(across).add(T::read_real(a.add(start + j)).mul(xj));
             }
         }
+        for i in 0..tri.n {
+            if product[i].add(product[i].neg()) == zero { continue }
+            // Terms that cancel can leave the range of the numbers on the way. Added in their order, they may not.
+            product[i] = (0..tri.n).fold(zero, |sum, j| {
+                let own = i == j || tri.line(i).0.contains(&j);
+                let (line, k) = if own { (i, j) } else { (j, i) };
+                let (off, start) = tri.line(line);
+                if i != j && !off.contains(&k) { return sum }
+                // SAFETY: as above.
+                let (v, x) = unsafe { (if i == j { T::read_real(a.add(start + k)) } else { a.add(start + k).read_unaligned() }, x.offset(j as isize * sx).read_unaligned()) };
+                sum.add(if own == tri.row_major { v } else { v.conj() }.mul(x))
+            });
+        }
     }
     for (i, yi) in vy.indices().enumerate() {
         // SAFETY: output cells are writable at validated offsets; only read when beta is nonzero.

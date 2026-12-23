@@ -38,21 +38,34 @@ pub(super) unsafe fn matrix_vector<T: Scalar>(
         let start = within.start.max(k.saturating_sub(before));
         start..within.end.min(k.saturating_add(after).saturating_add(1)).max(start)
     };
-    // SAFETY: only live elements of A, X and Y are addressed. Each loop runs along the adjacent elements of A.
+    // SAFETY, for this and the next: only live elements of A, X and Y are addressed.
+    let row = |i: usize| unsafe {
+        let part = near(i, down, right, 0..vx.len);
+        let (a, x) = ((element(i, part.start), cs as isize), (x.wrapping_offset(part.start as isize * sx), sx));
+        if conjugate { sum(zero, part.len(), a, x, |a, x| a.conj().mul(x)) } else { sum(zero, part.len(), a, x, T::mul) }
+    };
+    // Each loop runs along the adjacent elements of A.
     let rows = |rows: Range<usize>| unsafe {
         if cs == 1 {
             for i in rows {
-                let part = near(i, down, right, 0..vx.len);
-                let (row, x, p) = ((element(i, part.start), 1), (x.wrapping_offset(part.start as isize * sx), sx), y.offset(i as isize * sy));
-                let ax = if conjugate { sum(T::default(), part.len(), row, x, |a, x| a.conj().mul(x)) } else { sum(T::default(), part.len(), row, x, T::mul) };
-                p.write_unaligned(p.read_unaligned().add(alpha.mul(ax)));
+                let p = y.offset(i as isize * sy);
+                p.write_unaligned(p.read_unaligned().add(alpha.mul(row(i))));
             }
-        } else {
-            for j in 0..vx.len {
+            return
+        }
+        // The products are added up on their own, as in a row: with `alpha` and y they could leave the range of the numbers.
+        let mut sums = vec![zero; rows.len().min(2048)];
+        for start in rows.clone().step_by(2048) {
+            let rows = start..rows.end.min(start + 2048);
+            let sums = &mut sums[..rows.len()];
+            sums.fill(zero);
+            for j in rows.start.saturating_sub(down)..vx.len.min(rows.end.saturating_add(right)) {
                 let part = near(j, right, down, rows.clone());
-                let f = alpha.mul(x.offset(j as isize * sx).read_unaligned());
-                add_scaled(part.len(), f, conjugate, (element(part.start, j), 1), (y.wrapping_offset(part.start as isize * sy), sy));
+                let to = sums[part.start - rows.start..].as_mut_ptr();
+                add_scaled(part.len(), x.offset(j as isize * sx).read_unaligned(), conjugate, (element(part.start, j), 1), (to, 1));
             }
+            for (i, sum) in rows.zip(&mut *sums) { if sum.add(sum.neg()) != zero { *sum = row(i) } }
+            add_scaled(sums.len(), alpha, false, (sums.as_ptr(), 1), (y.wrapping_offset(start as isize * sy), sy));
         }
     };
     // Threads take whole rows, of which each has the same result in any split, but not parts of short columns.
