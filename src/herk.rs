@@ -1,7 +1,7 @@
 //! Complex Hermitian rank-k updates: products of blocks, of which only the selected triangle is used.
 #![allow(clippy::too_many_arguments)]
 
-use crate::{CTranspose::{self, ConjTrans, NoTrans}, Layout::{self, ColMajor}, Uplo};
+use crate::{CTranspose, CTranspose::{ConjTrans, NoTrans}, Layout, Layout::ColMajor, Uplo};
 
 /// Double-complex HERK: update the selected triangle of `C` with
 /// `alpha * op(A) * op(A)^H + beta * C` on interleaved `[re, im]` pairs.
