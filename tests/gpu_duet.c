@@ -1,6 +1,7 @@
 /* On-request test of dirac_gpu_solve_duet_f64 against dirac_gpu_solve_full_f64 and against the operator written out on
    the CPU. scripts/build_gpu.sh compiles it; with --run it uses the GPU. */
 #include <complex.h>
+#include <limits.h>
 #include <math.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -110,15 +111,18 @@ static Block block(const Field *f, int R) {
 static void done(Block *k) { free(k->b); free(k->x); free(k->old); }
 static void scale_lane(Block *k, int r, double by) { for (size_t i = r; i < 2 * k->n; i += k->R) k->b[i] *= by; }
 
+/* The larger one, and NaN if there is one, which fmax would hide. */
+static double worse(double a, double b) { return isnan(a) || b <= a ? a : b; }
 /* Largest entry and 2-norm of lane r of v after division by `unit`. */
-static double top(const Block *k, const double *v, int r) { double m = 0.0; for (size_t i = r; i < 2 * k->n; i += k->R) m = fmax(m, fabs(v[i])); return m; }
+static double top(const Block *k, const double *v, int r) { double m = 0.0; for (size_t i = r; i < 2 * k->n; i += k->R) m = worse(m, fabs(v[i])); return m; }
 static double norm(const Block *k, const double *v, const double *w, int r, double unit) {
     double s = 0.0;
     for (size_t i = r; i < 2 * k->n; i += k->R) { double d = v[i] / unit - (w ? w[i] / unit : 0.0); s += d * d; }
     return sqrt(s);
 }
 
-/* Largest ||b - D x|| / ||b|| over the lanes, with the hop written out from the projection tables of the kernels. */
+/* Largest ||b - D x|| / ||b|| over the lanes, with the hop written out from the projection tables of the kernels.
+   Infinity for an answer other than zero to a zero right-hand side. */
 static double cpu_residual(const Field *f, const Block *k) {
     static const int Q[2][4] = {{2, 3, 3, 2}, {3, 2, 2, 3}};
     static const int PM[4][2][2] = {{{0,0},{1,1}}, {{2,2},{3,3}}, {{0,1},{1,0}}, {{2,3},{3,2}}};
@@ -173,7 +177,7 @@ static double cpu_residual(const Field *f, const Block *k) {
     }
     for (int r = 0; r < R; ++r) {
         double m = top(k, k->b, r);
-        if (m > 0.0) worst = fmax(worst, norm(k, k->b, dx, r, m) / norm(k, k->b, NULL, r, m));
+        worst = worse(worst, m > 0.0 ? norm(k, k->b, dx, r, m) / norm(k, k->b, NULL, r, m) : top(k, k->x, r) == 0.0 ? 0.0 : (double)INFINITY);
     }
     free(dx);
     return worst;
@@ -192,7 +196,7 @@ static double distance(const Block *k) {
     for (int r = 0; r < k->R; ++r) {
         double m = top(k, k->old, r);
         if (top(k, k->b, r) == 0.0) { CHECK(top(k, k->x, r) == 0.0); continue; }
-        worst = fmax(worst, m > 0.0 ? norm(k, k->x, k->old, r, m) / norm(k, k->old, NULL, r, m) : (double)INFINITY);
+        worst = worse(worst, m > 0.0 ? norm(k, k->x, k->old, r, m) / norm(k, k->old, NULL, r, m) : (double)INFINITY);
     }
     return worst;
 }
@@ -237,6 +241,16 @@ static void lanes(const Field *a, const Field *b) {
     Result o = duet(a, &k, 0, 2000, NULL);
     CHECK(o.rc == 0 && o.res == 0.0 && o.fallbacks == 0 && o.matvecs == 0);
     for (int r = 0; r < 3; ++r) CHECK(top(&k, k.x, r) == 0.0);
+    done(&k);
+    /* the checks of this file see a single NaN, also in the answer to a zero right-hand side */
+    k = block(a, 2);
+    compare("before a NaN", a, &k, 0, NULL, 0);
+    double kept = k.x[1];
+    k.x[1] = NAN;
+    CHECK(isnan(cpu_residual(a, &k)) && isnan(distance(&k)));
+    k.x[1] = kept; k.x[0] = NAN;
+    scale_lane(&k, 0, 0.0);
+    CHECK(cpu_residual(a, &k) == INFINITY);
     done(&k);
     /* each right-hand side is scaled by itself */
     k = block(b, 4);
@@ -310,6 +324,23 @@ static void limits(void) {
     k.b[k.n] = 0x1p-1024;
     o = duet(&f, &k, 0, 500, NULL);
     CHECK(o.rc == 0 && o.fallbacks == 0 && k.x[k.n] == 0x1p-1023);
+    /* the largest limit is a limit like any other, and an odd one is exceeded by one application at most */
+    k.b[k.n] = 1.0;
+    o = duet(&f, &k, 0, INT_MAX, NULL);
+    CHECK(o.rc == 0 && o.fallbacks == 0 && k.x[k.n] == 2.0);
+    done(&k); drop(&f);
+    f = field(4, 4, 4, 4, 4.5, 0.4, 1, 0);
+    k = block(&f, 1);
+    o = duet(&f, &k, 0, 1, NULL);
+    CHECK(o.rc == 1 && o.fallbacks == 1 && o.matvecs <= 3 && fabs(o.res / cpu_residual(&f, &k) - 1.0) < 1e-6);
+    done(&k); drop(&f);
+    /* clover 2: half of the smallest number rounds to zero. Only the last right-hand side fails, and that is reported. */
+    f = field(4, 4, 4, 4, 2.0, 0.0, 7, 1);
+    k = block(&f, 18);
+    memset(k.b, 0, 2 * k.n * sizeof(double));
+    for (int r = 0; r < 18; ++r) k.b[r] = r < 17 ? 1.0 : 0x1p-1074;
+    o = duet(&f, &k, 0, 10, NULL);
+    CHECK(o.rc == 1 && o.res == 1.0 && cpu_residual(&f, &k) == 1.0 && k.x[0] == 0.5 && k.x[17] == 0.0);
     done(&k); drop(&f);
 }
 

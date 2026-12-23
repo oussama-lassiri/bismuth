@@ -50,14 +50,16 @@ int dirac_gpu_solve_full_f64(struct DiracGpuCtx *ctx, int R, int prec_mode, doub
    sides wide, double precision defects. A right-hand side it does not bring within tol goes to the solver of
    dirac_gpu_solve_full_f64, from the iterate reached if that is better than zero; *fallbacks counts those. max_res and the
    return value come from the double precision residual of the full equation at the x handed back. prec_mode selects the
-   arithmetic of the fallback and, as above, the layout. max_iters bounds each of the two solvers, and *matvecs adds up what
-   both applied to blocks of up to 16 (Duet2) or R (fallback) right-hand sides. The first call builds tables that the
-   context keeps, and the workspace holds at least 16 right-hand sides. After BISMUTH_GPU_CUDA_ERROR the outputs hold nothing;
+   arithmetic of the fallback and, as above, the layout. max_iters bounds the applications of each of the two
+   solvers; the second one makes them in pairs and can exceed an odd limit by one. *matvecs adds up what both applied to
+   blocks of up to 16 (Duet2) or R (fallback) right-hand sides. The first call builds tables that the context keeps, the
+   workspace holds at least 16 right-hand sides, and the first fallback allocates room for one more solution. After BISMUTH_GPU_CUDA_ERROR the outputs hold nothing;
    the context can be used again unless CUDA itself cannot, in which case every further call returns that error too.
-   Policy: with K = (A_ee^-1 D_eo)(A_oo^-1 D_oe) one correction repeats S = b' + K (a K S + (1 - a) S) in at most cap pairs.
-   rate is the drop of the residual expected per pair, as a natural logarithm. A larger a converges faster on light quarks
-   and diverges beyond a limit that depends on the field and mass. A correction gaining less than half of what the policy
-   promises ends Duet2. Values <= 0, or a NULL policy, mean the library's defaults, which are not tuned to any field. */
+   Policy: with K = (A_ee^-1 D_eo)(A_oo^-1 D_oe) one correction starts from S = b', repeats S = b' + K (a K S + (1 - a) S)
+   and adds (1 + a K) S to x. These are pairs of applications: at most cap, and never more than 1000. rate is the drop of the
+   residual expected per pair, as a natural logarithm. A larger a converges faster on light quarks and diverges beyond a
+   limit that depends on the field and mass. Duet2 ends after a first correction that gains less than half of what the
+   policy promises, of which no more than 6.6 counts, after any later one that gains nothing, and after 20. Values <= 0, or a NULL policy, mean the library's defaults, which are not tuned to any field. */
 struct DiracDuetPolicy { double a; int cap; double rate; };
 int dirac_gpu_solve_duet_f64(struct DiracGpuCtx *ctx, int R, int prec_mode, double tol, int max_iters, const double *be,
     const double *bo, double *xe, double *xo, double *max_res, int *matvecs, int *restarts, double *gpu_ms,

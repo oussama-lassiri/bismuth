@@ -457,7 +457,8 @@ static int duet_tile(DiracGpuCtx *ctx, DiracDuetPolicy p, DuetView view, const d
         last = rel;
         double want = !(rel > 0.0) ? 1.0 : stop > 0.0 ? ceil(log(rel / stop) / p.rate) : (double)p.cap;
         int pairs = want >= p.cap ? p.cap : want > 1.0 ? (int)want : 1;
-        if (pairs > (limit - used + 1) / 2) pairs = (limit - used + 1) / 2; // 2 pairs - 1 applications
+        int room = limit - used;
+        pairs = std::min(pairs, room / 2 + room % 2); // 2 pairs - 1 applications
         if (pairs < 1) break;
         if (!cycle) expected = pairs * p.rate;
         int hops = 2*pairs - 1;
@@ -554,20 +555,17 @@ static int duet_solve_locked(DiracGpuCtx *ctx, DiracDuetPolicy p, int R, int pre
             loosest = fmax(loosest, rel < 1.0 ? rel : 1.0);
         }
         if (*fallbacks) {
-            // The stream solver's staging buffer holds the iterate. Without it every lane is solved again from zero.
-            size_t nb = (size_t)hv * 24 * ctx->ws_R * 8;
-            if (!ctx->ws_stage64 && cudaMalloc(&ctx->ws_stage64, 2 * nb) != cudaSuccess) { ctx->ws_stage64 = nullptr; (void)cudaGetLastError(); }
+            // The stream solver's staging buffer holds the iterate, also that of the lanes that are done.
+            if (!ctx->ws_stage64) CK_CLEAN(cudaMalloc(&ctx->ws_stage64, (size_t)hv * 24 * ctx->ws_R * 8 * 2));
             double *x0 = ctx->ws_stage64;
-            if (x0) {
-                duet_handoff_k<<<gv, 256, 0, st>>>(nf, R, lanes, xe, ctx->ws_r64, be, x0);
-                duet_handoff_k<<<gv, 256, 0, st>>>(nf, R, lanes, xo, to64, bo, x0 + nf);
-                CK_CLEAN(cudaGetLastError());
-            }
+            duet_handoff_k<<<gv, 256, 0, st>>>(nf, R, lanes, xe, ctx->ws_r64, be, x0);
+            duet_handoff_k<<<gv, 256, 0, st>>>(nf, R, lanes, xo, to64, bo, x0 + nf);
+            CK_CLEAN(cudaGetLastError());
             int lm = 0, lr = 0;
-            int f = solve_full_dev_locked(ctx, R, prec_mode, x0 ? tol / loosest : tol, max_iters, nullptr, &lm, &lr, nullptr);
+            int f = solve_full_dev_locked(ctx, R, prec_mode, tol / loosest, max_iters, nullptr, &lm, &lr, nullptr);
             if (f == -1 || f == -2) return -2;
             *matvecs += lm; *restarts += lr;
-            if (x0) { duet_add_k<<<gv, 256, 0, st>>>(nf, xe, x0); duet_add_k<<<gv, 256, 0, st>>>(nf, xo, x0 + nf); }
+            duet_add_k<<<gv, 256, 0, st>>>(nf, xe, x0); duet_add_k<<<gv, 256, 0, st>>>(nf, xo, x0 + nf);
             CK_CLEAN(cudaGetLastError());
             CK_CLEAN(load()); // ws_be64/bo64 hold what the fallback was asked to solve
             CK_CLEAN(scale(sc, be, bo));
