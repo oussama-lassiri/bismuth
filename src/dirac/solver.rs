@@ -362,7 +362,7 @@ fn solve_mrhs_impl<const W: usize>(
     let (mut bmaxs, mut bns) = (vec![0.0f64; nrhs], vec![1.0f64; nrhs]);
     par_rhs(nrhs, bs.iter().zip(&mut bmaxs).zip(&mut bns).zip(&mut xes).zip(&mut bts).zip(&mut re64), |(((((b, bm), bn), xe), bt), w)| {
         *bm = spinor_max_abs(b);
-        if *bm == 0.0 { return; }
+        if !(*bm > 0.0) { return; } // zero, or NaN for a nonfinite source
         // As `eo_prepare_rhs` on b / bm, with the still unused `w` and `xe` as scratch.
         scale_to(&b[h..], 1.0 / *bm, w);
         op.apply_clover(1, true, w, xe);
@@ -372,8 +372,8 @@ fn solve_mrhs_impl<const W: usize>(
         xe.fill([[[0.0; 2]; 3]; 4]);
         *bn = fmax_nan(scaled_norm(bt), 1e-300);
     });
-    if bmaxs.iter().chain(&bns).any(|z| !z.is_finite()) { return failed(); }
-    let mut active: Vec<bool> = bmaxs.iter().map(|&bm| bm > 0.0).collect();
+    // A nonfinite source fails alone: it stays inactive, returns x = 0 and makes the reported residual NaN.
+    let mut active: Vec<bool> = bmaxs.iter().zip(&bns).map(|(&bm, bn)| bm > 0.0 && bn.is_finite()).collect();
 
     let mk = || -> Vec<MrhsHalf<f32, W>> { (0..nb).map(|_| MrhsHalf::<f32, W>::zeros(h)).collect() };
     let (mut r_v, mut r0_v, mut p_v, mut vv_v, mut s_v, mut t_v, mut dx_v, mut to_v) = (mk(), mk(), mk(), mk(), mk(), mk(), mk(), mk());
@@ -796,5 +796,6 @@ fn subnormal_sources_are_solved_or_honestly_rejected() {
         }
     }
     let (xs, st) = solve_mrhs_bicgstab(&op, &[src(1.0), src(f64::NAN)], 1e-10, 500);
-    assert!(!st.converged && st.max_true_rel_res.is_nan() && xs == [zero.clone(), zero]);
+    assert!(!st.converged && st.max_true_rel_res.is_nan() && xs[1] == zero);
+    assert!(true_rel_residual(&op, &xs[0], &src(1.0)) <= 1e-10, "the finite source must still be solved");
 }
