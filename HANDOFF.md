@@ -5,6 +5,26 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-23 · The defects of the full audit are repaired — see BENCHLOG row 280
+
+The owner asked to fix everything a full audit of the library had found on 23 December. The branch `audit-fixes` repairs the defects, adds the tests that would have caught them and corrects wrong statements in the documents. Row 280 lists every change with its size.
+
+What a user notices:
+
+- SVD and eigenvalue routines finish on matrices with copied, dependent or tiny columns and on repeated eigenvalues, and are right for matrices with very uneven scales. This replaces the statements in older entries that `gesvd` and `geev` can fail on such matrices.
+- `dpotri` accepts factors with a negative diagonal, and singular matrices no longer get a "verified" inverse.
+- Calls work in a forked child, in exit handlers and from a thread tied to one CPU. The library calls its own routines even if another BLAS was loaded first, reports to the program's own `xerbla_`, and accepts arrays at any address.
+- Missing memory for a large matrix is reported as a status, and a call without a status stops the program instead of returning a wrong result. The packing buffers of large products are not covered: they still end the program.
+- The Dirac setup refuses links that are more than 1e-5 off SU(3), and `max_iters` limits a solve. `bismuth-pli` keeps the classes of all masks and warns where it used to give a doubtful result.
+
+Not done, and why:
+
+- **Nothing ran on the GPU.** The repairs in `gpu/` compile without register spills. `scripts/build_gpu.sh --run` runs their test and needs the owner's word.
+- **No speed work.** Vector and matrix-vector routines, QR, SVD, eigenvalues and `herk` are as slow as before; README now says so. Large products still keep packing memory of up to twice an operand until `bismuth_trim_scratch`.
+- **The race solvers are not in the library.** The patch of CPU278 no longer applies.
+- **`scripts/gate.sh` still does not run the C interface, `core`, `pli` or `campaign`.** It is frozen, so adding them is the owner's decision. Until then run `scripts/check_abi.sh` and the tests of these packages by hand.
+- The ready-built library of 21 December (`90802a4`) has all these defects. Build a new one before giving it to anyone.
+
 ## 2026-12-23 · The branch `astra-interim` is gone
 
 The owner decided that work merges straight into `main`, and approved the new wording in `AGENTS.md` (sections 1 and 3). Each piece of work gets a branch of its own and passes `scripts/gate.sh` there: the gate compares with the point where the branch left `main`, so on `main` itself it sees no changes. `astra-interim` ended at `f7c9c48`, the same commit as `main`, and was deleted here and on GitHub. Older entries still name it.

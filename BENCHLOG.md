@@ -5705,6 +5705,197 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 281.28 | 492.10 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1175.31 | 1155.24 |
 
+### Row 280 — 2026-12-23 · Repairs after the full audit
+
+- Branch `audit-fixes` (`d2c38c3`), asked for by the owner as "fix all" after a full audit of `36b50ec`. It repairs the defects that the audit found, adds tests that fail without the repairs, and corrects documents. It adds no feature and was not meant to change any speed.
+- **Complexity Tax.** The branch holds many independent repairs, each a commit of its own with at most 50 net lines, the form of row 230 (ADOPT1–6). That row had six commits and this one is far larger, so whether the form still fits is for the owner to judge. Together they are +2247/-586 lines in 89 commits with code. Three subjects took more than one commit because separate defects lay behind them: SVD (54 net lines in two), eigenvalues (122 in three) and calls after a fork (65 in two).
+- `scripts/gate.sh`: GATE PASS, 2709 changed lines, 195 tests passed, 1 ignored, all kernels without spills, six frozen files unchanged, load 4.89 before and 10.43 after. Other projects used the host, so the gate's own table is noisy:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 43.14 | 56.39 |
+| Small (1T) | 16x16x16 | f32 | 1 | 69.77 | 104.08 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.37 | 68.38 |
+| Small (1T) | 32x32x32 | f32 | 1 | 110.63 | 141.50 |
+| Small (1T) | 64x64x64 | f64 | 1 | 63.00 | 74.15 |
+| Small (1T) | 64x64x64 | f32 | 1 | 132.50 | 153.47 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 39.33 | 29.79 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 89.46 | 106.14 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 31.83 | 40.60 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 102.77 | 144.86 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 53.18 | 56.43 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 105.43 | 116.43 |
+| Large (1T) | 512x512x512 | f64 | 1 | 65.87 | 74.67 |
+| Large (1T) | 512x512x512 | f32 | 1 | 146.22 | 151.18 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 74.94 | 77.17 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 152.59 | 155.49 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 71.26 | 67.22 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 155.59 | 157.36 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 71.58 | 393.61 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 79.54 | 951.44 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 220.28 | 549.71 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 381.77 | 1205.53 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 374.24 | 349.80 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 642.11 | 958.23 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 286.33 | 445.52 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 714.35 | 450.31 |
+
+- **Speed is unchanged.** `bench_openblas` of `main` (`3109527`) and of this branch ran in turn, six rounds, order swapped each round, load 7 to 11. Bismuth in GFLOP/s, medians, then branch over main for the medians and for the best rounds. Geometric mean of the best: 1.002. The medians with 8 and 24 threads scatter with the load in both directions.
+
+| Suite | Size | Type | main | branch | median | best |
+|---|---|---|--:|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 56.3 | 56.3 | 1.000 | 1.000 |
+| Small (1T) | 16x16x16 | f32 | 100.6 | 103.5 | 1.028 | 1.027 |
+| Small (1T) | 32x32x32 | f64 | 67.9 | 67.9 | 1.000 | 0.998 |
+| Small (1T) | 32x32x32 | f32 | 140.7 | 141.2 | 1.004 | 0.998 |
+| Small (1T) | 64x64x64 | f64 | 74.2 | 74.1 | 0.999 | 0.999 |
+| Small (1T) | 64x64x64 | f32 | 152.4 | 154.4 | 1.013 | 1.010 |
+| Skinny (1T) | 4096x16x64 | f64 | 58.9 | 58.5 | 0.994 | 1.000 |
+| Skinny (1T) | 4096x16x64 | f32 | 127.6 | 127.5 | 0.999 | 1.001 |
+| Skinny (1T) | 16x4096x64 | f64 | 44.7 | 43.5 | 0.973 | 1.008 |
+| Skinny (1T) | 16x4096x64 | f32 | 147.6 | 147.1 | 0.996 | 1.001 |
+| Skinny (1T) | 1024x32x1024 | f64 | 57.9 | 57.3 | 0.988 | 0.997 |
+| Skinny (1T) | 1024x32x1024 | f32 | 117.1 | 118.3 | 1.010 | 1.011 |
+| Large (1T) | 512x512x512 | f64 | 81.4 | 81.5 | 1.001 | 1.006 |
+| Large (1T) | 512x512x512 | f32 | 167.0 | 167.3 | 1.002 | 1.002 |
+| Large (1T) | 1024x1024x1024 | f64 | 85.3 | 84.6 | 0.991 | 1.001 |
+| Large (1T) | 1024x1024x1024 | f32 | 171.8 | 171.3 | 0.997 | 1.000 |
+| Large (1T) | 2048x2048x2048 | f64 | 85.7 | 85.6 | 0.998 | 1.001 |
+| Large (1T) | 2048x2048x2048 | f32 | 174.1 | 174.2 | 1.001 | 0.998 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 812.8 | 809.1 | 0.996 | 0.998 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 1469.5 | 1555.3 | 1.058 | 1.003 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 794.1 | 832.4 | 1.048 | 0.996 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 1593.1 | 1758.5 | 1.104 | 0.999 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 530.4 | 534.7 | 1.008 | 1.003 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 1088.0 | 978.2 | 0.899 | 1.001 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 517.3 | 550.6 | 1.064 | 1.004 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 1051.5 | 1139.4 | 1.084 | 0.989 |
+
+- `bench_dominance`, two complete rounds each at load 18 to 23, best of two: all 110 cases 1.04 for the branch and 1.03 for OpenBLAS in the same runs. With one thread every group lies between 0.99 and 1.04. `potri` 4096 with 24 threads looked slower (0.79). The Cholesky group alone, three more runs each, gave 91.6 against 92.7 ms.
+- Correctness: `core` with the C interface and the supervisor 176 passed, 1 ignored, also under the address sanitizer; `campaign`, `pli` with its Python tests and example; 34 programs of the C interface against OpenBLAS 0.3.34, the ILP64 programs, `check_rust_core.sh` with Rust 1.100.1 and 1.88. Random matrices through SVD and GEEV in all four types: the old library failed on up to 100 per seed, the new one on one, a matrix of subnormal numbers that OpenBLAS misses by the same bound. 799,486 numbers of complex products with NaN and infinity: the same class as OpenBLAS each time.
+- The new comparisons catch the deliberate errors that passed all interface tests before: a dot product without its last term, a wrong negative stride in `gemv`, a wrong sign in `ger`, `idamax` without the last entry, singular values off by 1e-6, and `dsdot` with single-precision products.
+- One repair of this branch had a defect of its own: workers widened their CPUs after they had started and could undo `openblas_setaffinity`. `tests/abi_threads.c` failed 19 times in 60 and now passes 150 of 150.
+- Compiled only, never run: everything in `gpu/`. Not covered: packing buffers of large products still end the program when memory runs out.
+
+**Dense and sparse library, C interface**
+
+| Commit | Net lines | Change |
+|---|--:|---|
+| `846f9bc` | 25 | Invert Cholesky factors with negative diagonals |
+| `9e8fa43` | 21 | Accept a verified inverse only when the residual proves it |
+| `f1685d8` | 39 | Let the singular value decomposition finish on dependent columns |
+| `f4ec6d4` | 15 | Let the singular value decomposition finish on subnormal columns |
+| `27047fd` | 17 | Document the lattice Dirac C interface |
+| `9f332d2` | 41 | Keep real matrices real in dgeev and sgeev |
+| `fe08b42` | 50 | Balance a matrix before computing its eigenvalues |
+| `5fe5238` | 31 | Read isolated eigenvalues off before computing the others |
+| `8b3038d` | 39 | Give right results in exit handlers and static destructors |
+| `69abe3a` | 16 | Stop the program when a C call without a status fails inside |
+| `051192e` | 50 | Give a forked child its own worker threads |
+| `b871ebb` | 15 | Give a forked child its own packing buffers |
+| `32f835a` | 49 | Do not let a thread tied to one CPU limit the whole process |
+| `fd4291d` | 18 | Return least-squares residual rows on the scale of the right-hand side |
+| `e36cb7f` | 49 | Compute with arrays at any address in the C interface |
+| `6900ec0` | 21 | Report illegal arguments to the program's own xerbla_ |
+| `b8ebc63` | 20 | Read LAPACKE_NANCHECK from the environment |
+| `4888c8c` | 17 | Report the arguments OpenBLAS reports, and a column without an answer |
+| `d6a2244` | 0 | Check Dirac memory above the measured peaks and tidy the header |
+| `9240158` | 20 | Let bismuth.h take the place of cblas.h |
+| `61d8a68` | 38 | Report missing memory from solvers instead of ending the program |
+| `9c4e7f1` | 1 | Share the range-safe complex sums among the threads |
+| `0318aa6` | 12 | Measure the residual of a zero right-hand side |
+| `d0650d0` | 37 | Solve operators of any scale with BiCGStab |
+| `b7976ca` | 3 | Correct the comments of the complex and meson products |
+| `1c906d6` | 21 | Let the C library call its own functions |
+| `d2c38c3` | 2 | Give the workers their CPUs before they start |
+
+**Tests, bench and scripts**
+
+| Commit | Net lines | Change |
+|---|--:|---|
+| `da15256` | 50 | Compare the real dot products with OpenBLAS over sizes and strides |
+| `126b130` | 14 | Compare the complex and mixed-precision dot products with OpenBLAS |
+| `b9a11d9` | 12 | Compare axpy and scal with OpenBLAS over sizes and strides |
+| `c4b69de` | 7 | Compare copy and swap with OpenBLAS over sizes and strides |
+| `0de949d` | 12 | Compare nrm2, asum and i?amax with OpenBLAS over sizes and strides |
+| `af4568d` | 42 | Compare gemv with OpenBLAS over sizes, strides, orders and flags |
+| `ab42de2` | 15 | Compare the rank-one updates with OpenBLAS over sizes, strides and orders |
+| `c1c6fe3` | 17 | Compare gbmv with OpenBLAS over bands, strides and orders |
+| `e5151c1` | 15 | Compare trmv and trsv with OpenBLAS over sizes, strides and flags |
+| `0c4988f` | 4 | Compare the band and packed triangular routines with OpenBLAS |
+| `c803ba7` | 5 | Hold double precision to 1e-11 in the differential LAPACK tests |
+| `676addc` | 17 | Call ?posv and dgetrs, zgetrs by name and run the LU checks in all four types |
+| `f072736` | 13 | Compare getrf pivots with the reference |
+| `b6297dd` | 17 | Compare GEMM by both names, so that sgemm_ is checked too |
+| `7143ca9` | 5 | Refuse a Bismuth library as the reference of the Python comparisons |
+| `70e4a9e` | 7 | Let the throughput bench control and print Bismuth's thread count |
+| `2c4124e` | 28 | Compare every timed GEMM shape with OpenBLAS in the throughput bench |
+| `4b66e44` | 3 | Keep the gemv and gbmv cases from comparing NaN with NaN |
+| `467751e` | 1 | Give dsdot a case that single-precision products get wrong |
+| `c4b29df` | 0 | Correct the race record and the sparse comparison |
+
+**bismuth-pli**
+
+| Commit | Net lines | Change |
+|---|--:|---|
+| `7449379` | 13 | Keep the classes of masks that are not bytes in bismuth-pli |
+| `8138053` | 15 | Warn when align states more than a quarter pixel, and state its reach |
+| `165705c` | 10 | Leave retardations without a number out of the usual retardation |
+| `259a6a4` | 6 | Read NIfTI images unscaled where the slope is 0 or not a number |
+| `80f3f5c` | 27 | Refuse results that would replace an input or each other in bismuth-pli |
+| `96cb4ea` | 11 | Fail when BISMUTH_LIB names a library that does not exist |
+| `c387ae9` | 13 | Check that the bismuth-pli library has the interface of the module |
+| `c2054b1` | 5 | Give a pixel without a number no direction in modalities |
+| `c4ec98a` | 17 | Ask for the camera gain in the example where three angles cannot show it |
+| `bd7c418` | 0 | Say that bismuth-pli finds the free memory on Linux only |
+| `b5f4b31` | 10 | Refuse empty images in transform with a ValueError |
+| `8778735` | 23 | Warn when an inclination in degrees is given where radians are meant |
+| `2b91783` | 18 | Warn when the transmittance of a section is not normalised |
+| `4d6120a` | 25 | Put Bismuth's licence into the bismuth-pli wheel beside PLImig's |
+
+**Dirac solver on the CPU**
+
+| Commit | Net lines | Change |
+|---|--:|---|
+| `2832362` | 35 | Refuse Dirac links that are not SU(3) instead of replacing them |
+| `447cfad` | 27 | Let max_iters limit the Dirac solves instead of a hidden restart count |
+| `22215e6` | 50 | Return the best iterate from a failed Dirac solve, never one worse than zero |
+| `add8e26` | 2 | Solve the other right-hand sides when one of them is not finite |
+| `1fec22e` | 23 | Return NULL or -1 when a Dirac lattice or batch does not fit in memory |
+| `08205ab` | 17 | Refuse a distillation basis that was built for another lattice |
+| `09a175c` | 11 | Say that the solve failed when it gives a perambulator no solutions |
+| `db3e56f` | 20 | Keep the random probe where the seeding solve had no source |
+| `8936767` | 5 | Make the multigrid block lists private |
+| `eb581bc` | 12 | Name a bad block size in the two-grid setup |
+| `2717ece` | 3 | Correct the distillation comments and say what the two-grid setup is tied to |
+| `65c6120` | 0 | Name the invariant of the remaining unsafe blocks |
+
+**GPU libraries (compiled only)**
+
+| Commit | Net lines | Change |
+|---|--:|---|
+| `fae9f3c` | 40 | Return a status from the GPU meson call instead of ending the process |
+| `b37a962` | 5 | Clear the thread's old CUDA error at the start of each GPU call |
+| `2cb8835` | 4 | Hand back zeros from the full GPU solvers when the right-hand side is not finite |
+| `1ad190b` | 1 | Check the scale of every right-hand side in the GPU Schur solve |
+| `602c199` | 21 | Refuse a GPU call while another device is current than the context's |
+| `4dddb13` | 0 | Correct two comments of the multigrid code to what it does |
+| `a470b12` | 34 | Declare every GPU function in gpu/bismuth_gpu.h |
+| `a8abb5c` | 15 | Add a build script for the two CUDA libraries |
+| `7a02161` | 41 | Add an on-request smoke test of the GPU meson call |
+| `241e23c` | 42 | Test the GPU Dirac solvers in the on-request smoke test |
+
+**Supervisor and campaign**
+
+| Commit | Net lines | Change |
+|---|--:|---|
+| `a96992f` | 17 | Keep a finished run when its timing hints cannot be written |
+| `32c013f` | 6 | Say what a stored supervisor result does not depend on |
+| `92e35ec` | 42 | Name the claim and its owner when a peer's work never appears |
+| `1c02284` | 1 | Name the claim of a strip that the checkpoint verifier misses |
+| `3483559` | 2 | Say that a live peer's long task also runs into peer_timeout |
+| `fb17904` | 41 | Answer a request that cannot run without failing those gathered with it |
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
