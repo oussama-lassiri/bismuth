@@ -22,10 +22,10 @@ fn rotate(x: &mut [Z], y: &mut [Z], c: f64, s: Z) {
 /// For extreme norm ratios the stored rotation can underflow even though
 /// its correction to the small column is representable. Apply the limiting
 /// projection from normalized columns rather than multiplying tiny sine by x.
+/// Entries that it does not touch keep their digits, which dividing by the length could cost them.
 fn project(large: &[Z], small: &mut [Z], a: f64, b: f64, dot: Z) {
     for (&x, y) in large.iter().zip(small) {
-        let correction = mul(dot, x.map(|v| v / a));
-        *y = [y[0] - correction[0] * b, y[1] - correction[1] * b];
+        for (y, t) in y.iter_mut().zip(mul(dot, x.map(|v| v / a))) { if t != 0.0 { *y = (*y / b - t) * b } }
     }
 }
 
