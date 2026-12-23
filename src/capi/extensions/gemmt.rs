@@ -9,9 +9,12 @@ fn bad_gemmt(name: Routine, order: c_int, up: c_int, ta: c_int, tb: c_int, n: Bl
     let b_trans = matches!(tb, 112 | 113);
     let ar = if a_trans == (order == 101) { n } else { k };
     let br = if b_trans == (order == 101) { k } else { n };
+    // OpenBLAS swaps the operands of a row-major call and therefore looks at B first.
+    let (mut first, mut second) = ((8, lda < ar.max(1)), (10, ldb < br.max(1)));
+    if order == 101 { std::mem::swap(&mut first, &mut second); }
     invalid(name, &[(0, layout(order).is_none()), (1, uplo(up).is_none()),
         (2, transpose_flags(ta).is_none()), (3, transpose_flags(tb).is_none()), (4, n < 0), (5, k < 0),
-        (8, lda < ar.max(1)), (10, ldb < br.max(1)), (13, ldc < n.max(1))])
+        first, second, (13, ldc < n.max(1))])
 }
 
 unsafe fn gemmt<T: Copy + Default + PartialEq>(

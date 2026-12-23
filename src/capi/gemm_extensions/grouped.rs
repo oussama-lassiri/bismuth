@@ -23,8 +23,11 @@ unsafe fn run<T: Copy + Default + PartialEq>(
     if !data.dimensions.into_iter().chain(data.ld).chain([data.sizes]).all(|p| array_ok(p, count)) { return }
     // SAFETY: ABI caller provides one initialized size per group, with validated array extent.
     let sizes = unsafe { std::slice::from_raw_parts(data.sizes, count) };
-    let Some(total) = sizes.iter().try_fold(0usize, |sum, &size| sum.checked_add(usize::try_from(size).ok()?)) else { return };
-    if total > isize::MAX as usize / size_of::<*const T>() { return }
+    let Some(total) = sizes.iter().try_fold(0usize, |sum, &size| sum.checked_add(usize::try_from(size).ok()?))
+        .filter(|&total| total <= isize::MAX as usize / size_of::<*const T>()) else {
+        report(name, 15); // a negative or impossible group size
+        return;
+    };
     let shape = |group| {
         // SAFETY: each dimension and leading dimension table has one initialized entry per group.
         let (size, ld) = unsafe { (data.dimensions.map(|p| p.add(group).read_unaligned()), data.ld.map(|p| p.add(group).read_unaligned())) };

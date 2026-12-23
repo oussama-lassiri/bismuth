@@ -60,6 +60,9 @@ int main(void) {
     for (int i = 0; i < N; i++) x[i] = b[i]; /* in place */
     CHECK(bismuth_dsparse_solve(N, 1, start, col, val, x, N, x, N, 1e-10, 1000, NULL, NULL) == 0 && worst(1, 1, 0) <= 1.01e-10);
     CHECK(bismuth_dsparse_solve(0, 1, start, col, val, b, 1, x, 1, 1e-10, 10, &steps, &res) == 0 && res == 0);
+    b[0] = NAN; /* a column without an answer shows, also before one that has an answer */
+    CHECK(bismuth_dsparse_solve(N, K, start, col, val, b, LD, x, LD, 1e-10, 1000, NULL, &res) == 1 && isnan(res));
+    b[0] = 0;
 #define BAD(want, ...) CHECK(bismuth_dsparse_solve(__VA_ARGS__, NULL, NULL) == -(want))
     BAD(1, -1, 1, start, col, val, b, N, x, N, 1e-10, 10);
     BAD(2, N, -1, start, col, val, b, N, x, N, 1e-10, 10);

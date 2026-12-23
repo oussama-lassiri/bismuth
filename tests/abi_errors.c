@@ -72,6 +72,10 @@ int main(void) {
     expect("DIMATCOPY", 8);
     cblas_dgemmt(101, 121, 111, 999, 1, 1, 0.0, NULL, 1, NULL, 1, 0.0, &output, 1);
     expect("DGEMMT ", 3);
+    cblas_dgemmt(101, 121, 111, 111, 3, 2, 0.0, NULL, 1, NULL, 1, 0.0, &output, 3);
+    expect("DGEMMT ", 10);
+    cblas_dgemmt(102, 121, 111, 111, 3, 2, 0.0, NULL, 1, NULL, 1, 0.0, &output, 3);
+    expect("DGEMMT ", 8);
     dgemmtr_("?", "N", "N", &one, &one, &alpha, NULL, &one, NULL, &one, &beta, &output, &one);
     expect("DGEMMTR", 1);
     cblas_zgemm3m(102, 111, 111, -1, 1, 0, NULL, NULL, 0, NULL, 0, NULL, NULL, 0);
@@ -87,6 +91,10 @@ int main(void) {
     cblas_dgemm_batch(102, ops, ops, dims, strides, strides, factors, input, strides,
                      input, strides, factors, outputs, strides, 2, strides);
     expect("DGEMM_BATCH ", 3);
+    dims[1] = 1;
+    cblas_dgemm_batch(102, ops, ops, dims, strides, strides, factors, input, strides,
+                     input, strides, factors, outputs, strides, 2, (bismuth_int[]){1, -1});
+    expect("DGEMM_BATCH ", 15);
     assert(output == 7.0);
 
     bismuth_int info = 0;

@@ -48,7 +48,7 @@ pub unsafe extern "C" fn $name(
         // SAFETY: both are null or point to one number.
         unsafe {
             if !out_steps.is_null() { out_steps.write(report.steps as BlasInt) }
-            if !out_max_res.is_null() { out_max_res.write(report.residuals.iter().fold(0.0, |m, &r| if r <= m { m } else { r })) }
+            if !out_max_res.is_null() { out_max_res.write(report.residuals.iter().fold(0.0, |m, &r| if r <= m || m.is_nan() { m } else { r })) }
         }
         code = if report.converged { 0 } else { 1 };
     });
