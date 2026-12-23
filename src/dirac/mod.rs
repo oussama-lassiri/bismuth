@@ -6,6 +6,9 @@ pub mod clover;
 pub mod op;
 pub mod mrhs;
 pub mod solver;
+mod fast;
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+mod duet;
 pub mod mg;
 pub mod distill;
 

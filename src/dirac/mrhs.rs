@@ -226,7 +226,7 @@ define_avx2_kernels!(
     _mm256_fmadd_pd, _mm256_fnmadd_pd
 );
 
-fn check_op_invariants(op: &DiracOp) {
+pub(super) fn check_op_invariants(op: &DiracOp) {
     let (v, h) = (op.lat.vol, op.lat.half);
     assert_eq!(v, h * 2);
     assert!(op.lat.fwd.len() == v && op.lat.bwd.len() == v && op.t_wrap.len() == v);

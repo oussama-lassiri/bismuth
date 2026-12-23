@@ -9,6 +9,7 @@ use super::{cadd, cconj, cmul, csub, C64};
 use crate::pool;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
+pub use super::fast::{solve_mrhs_fast, FastStats};
 
 #[derive(Clone, Copy)] struct SyncPtr<T>(*mut T);
 impl<T> SyncPtr<T> { #[inline(always)] fn ptr(self) -> *mut T { self.0 } }
@@ -33,7 +34,7 @@ fn cdiv(a: C64, b: C64) -> C64 {
 }
 
 #[inline(always)]
-fn fmax_nan(a: f64, b: f64) -> f64 {
+pub(super) fn fmax_nan(a: f64, b: f64) -> f64 {
     if a.is_nan() || b.is_nan() { f64::NAN } else { a.max(b) }
 }
 
@@ -329,7 +330,7 @@ fn par_mrhs_sites<F: Fn(usize, usize) + Sync>(h: usize, f: F) {
 }
 
 /// Run `f` once per item on the pool, one item (RHS) at a time per participant.
-fn par_rhs<I: Iterator + Send>(n: usize, items: I, f: impl Fn(I::Item) + Sync) {
+pub(super) fn par_rhs<I: Iterator + Send>(n: usize, items: I, f: impl Fn(I::Item) + Sync) {
     let items = Mutex::new(items);
     pool::run(pool::threads().min(n), &|| loop {
         let Some(it) = items.lock().unwrap().next() else { break }; // the guard drops here, before the work
