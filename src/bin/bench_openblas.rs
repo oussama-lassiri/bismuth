@@ -222,6 +222,10 @@ fn run_suite(suite: &Suite) {
         "[{}] openblas_get_corename() = {} | openblas_get_num_threads() = {} | cpus = {:?}",
         suite.name, ob::corename(), got, suite.cpus
     );
+    // What Bismuth's pool really runs on: every participant of a team enters the closure once.
+    let team = std::sync::atomic::AtomicUsize::new(0);
+    bismuth::parallel_team(usize::MAX, &|| { team.fetch_add(1, std::sync::atomic::Ordering::Relaxed); });
+    println!("[{}] Bismuth threads = {}", suite.name, team.into_inner());
 
     // A NaN peak is reported as N/A.
     let (peak, l3) = if suite.name == ALLOCATED {
@@ -397,6 +401,9 @@ fn main() {
         let out = Command::new(&exe)
             .args(["--suite", suite.name])
             .env("OPENBLAS_NUM_THREADS", suite.threads.to_string())
+            // Either would cap Bismuth's pool but not OpenBLAS's explicit count.
+            .env_remove("BISMUTH_NUM_THREADS")
+            .env_remove("OMP_NUM_THREADS")
             .stderr(Stdio::inherit())
             .output()
             .expect("spawn suite child");
