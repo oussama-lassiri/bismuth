@@ -173,10 +173,10 @@ for wrong in (lambda: pli.strips(light, Broken()), lambda: pli.strips(light, del
     raise AssertionError("an error was lost")
 
 
-def nifti(path, image, order):
+def nifti(path, image, order, slope=1, start=0):
     head = bytearray(352)
     np.array([348], order + "i4").tofile(path)
-    for kind, at, values in (("i4", 0, [348]), ("i2", 40, [2, *image.shape[::-1], 1, 1, 1, 1, 1]), ("i2", 70, [16, 32]), ("f4", 108, [352, 1, 0])):
+    for kind, at, values in (("i4", 0, [348]), ("i2", 40, [2, *image.shape[::-1], 1, 1, 1, 1, 1]), ("i2", 70, [16, 32]), ("f4", 108, [352, slope, start])):
         data = np.array(values, order + kind).tobytes()
         head[at:at + len(data)] = data
     path.write_bytes(bytes(head) + image.astype(order + "f4").tobytes())
@@ -187,6 +187,11 @@ with tempfile.TemporaryDirectory() as folder:
     for order in "<>":
         nifti(folder / "image.nii", light, order)
         assert np.array_equal(pli.read(folder / "image.nii")[0], light)
+    for slope, start in ((0, 5), (np.nan, np.nan), (np.inf, 0)):  # no scaling
+        nifti(folder / "image.nii", light, "<", slope, start)
+        assert np.array_equal(pli.read(folder / "image.nii")[0], light), (slope, start)
+    nifti(folder / "image.nii", light, "<", 2, 1)
+    assert np.array_equal(pli.read(folder / "image.nii")[0], light * 2 + 1)
     try:
         import h5py
     except ImportError:

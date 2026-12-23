@@ -544,7 +544,8 @@ def _nifti(path):
     image = head(kinds[int(head("i2", 70)[0])], int(head("f4", 108)[0]), int(np.prod(shape[1:1 + shape[0]], dtype=np.int64)))
     slope, start = head("f4", 112, 2)
     image = image.reshape(shape[1:1 + shape[0]][::-1]).squeeze()
-    return image if slope in (0, 1) and start == 0 else image * slope + start
+    unscaled = slope == 0 or not np.isfinite(slope) or (slope == 1 and start == 0)  # NIfTI-1: a slope of 0 means no scaling
+    return image if unscaled else image * slope + start
 
 
 def _open(image, dataset="/Image"):
