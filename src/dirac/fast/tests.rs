@@ -92,7 +92,8 @@ fn zero_huge_tiny_and_broken_columns_do_not_spoil_the_others() {
     let b: Vec<_> = plain.iter().zip(&factors).map(|(b, &f)| scaled(b, f)).collect();
     let (x, info) = solve_mrhs_fast(&op, &b, TOL, 2000);
     check(&op, &x, &b, &info, TOL);
-    assert_eq!(info.fallback, expect(0, 9), "{:?}", info);
+    // The two zero columns are answered without a solver.
+    assert_eq!(info.fallback, expect(0, 7), "{:?}", info);
     for ((x, want), &f) in x.iter().zip(&want).zip(&factors) {
         if f == 0.0 {
             assert!(x.iter().flatten().flatten().flatten().all(|&v| v == 0.0));
