@@ -64,6 +64,22 @@ def multiply(prefix, dtype, real, abi, row):
         verify(prefix + family, abi, args, c, live, row, 2e-5 if prefix in "sc" else 4e-13)
 
 
+def general(prefix, dtype, real, abi, row):
+    """GEMM by both names; no other suite compares the results of the Fortran sgemm_."""
+    complex_ = dtype.kind == "c"
+    for (m, n, k), ta, tb in itertools.product(((1, 1, 1), (5, 3, 4), (17, 9, 23), (65, 31, 40)), "NTC", "NTC"):
+        a, b = (padded(*shape, dtype, row) for shape in (((m, k) if ta == "N" else (k, m)), ((k, n) if tb == "N" else (n, k))))
+        for operand in (a, b):
+            operand[:-3, :-4] = random((operand.shape[0] - 3, operand.shape[1] - 4), dtype)
+        c = padded(m, n, dtype, row)
+        live = np.zeros(c.shape, bool)
+        live[:m, :n] = True
+        c[live] = random(m * n, dtype)
+        args = [*flags(abi, row, ta, tb), ct.c_int(m), ct.c_int(n), ct.c_int(k), scalar(real, complex_, 0.6 - 0.2j),
+                ptr(a), ct.c_int(ld(a, row)), ptr(b), ct.c_int(ld(b, row)), scalar(real, complex_, 0.4 + 0.3j)]
+        verify(prefix + "gemm", abi, args, c, live, row, 2e-5 if prefix in "sc" else 4e-13)
+
+
 def rank(prefix, dtype, real, abi, row):
     n = 5
     complex_ = dtype.kind == "c"
@@ -98,5 +114,6 @@ if __name__ == "__main__":
                                     (ct.c_float, ct.c_double, ct.c_float, ct.c_double)):
         for abi, row in ((False, False), (True, False), (True, True)):
             multiply(prefix, np.dtype(dtype), real, abi, row)
+            general(prefix, np.dtype(dtype), real, abi, row)
             rank(prefix, np.dtype(dtype), real, abi, row)
     print("Remaining level-3 symbols match OpenBLAS for both layouts and ABIs")

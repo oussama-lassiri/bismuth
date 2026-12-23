@@ -222,6 +222,10 @@ fn run_suite(suite: &Suite) {
         "[{}] openblas_get_corename() = {} | openblas_get_num_threads() = {} | cpus = {:?}",
         suite.name, ob::corename(), got, suite.cpus
     );
+    // What Bismuth's pool really runs on: every participant of a team enters the closure once.
+    let team = std::sync::atomic::AtomicUsize::new(0);
+    bismuth::parallel_team(usize::MAX, &|| { team.fetch_add(1, std::sync::atomic::Ordering::Relaxed); });
+    println!("[{}] Bismuth threads = {}", suite.name, team.into_inner());
 
     // A NaN peak is reported as N/A.
     let (peak, l3) = if suite.name == ALLOCATED {
@@ -264,8 +268,21 @@ fn run_suite(suite: &Suite) {
         println!("ROW\t{}\t{m}x{n}x{k}\tf32\t{}\t{}\t{}\t{}",
             suite.title, suite.threads, flops / t_ob / 1e9, flops / t_bi / 1e9, 2.0 * peak);
     }
+    // After every row is timed, so that no timing moves: one product per shape and type against OpenBLAS.
+    for &(m, n, k) in suite.shapes {
+        let s = make_sets::<f64>((m, n, k), 0, |x| x);
+        check::same(&format!("{} {m}x{n}x{k} f64", suite.title), k, 1e-12, &vec![1.0; m * n],
+            |c| ob::dgemm(false, false, false, m, n, k, 1.0, &s.a[0], m, &s.b[0], k, 1.0, c, m),
+            |c| gemm_f64(cm, nt, nt, m, n, k, 1.0, &s.a[0], m, &s.b[0], k, 1.0, c, m));
+        let s = make_sets::<f32>((m, n, k), 0, |x| x as f32);
+        check::same(&format!("{} {m}x{n}x{k} f32", suite.title), k, 1e-4, &vec![1.0; m * n],
+            |c| ob::sgemm(false, false, false, m, n, k, 1.0, &s.a[0], m, &s.b[0], k, 1.0, c, m),
+            |c| gemm_f32(cm, nt, nt, m, n, k, 1.0, &s.a[0], m, &s.b[0], k, 1.0, c, m));
+    }
 }
 
+#[path = "bench/check.rs"]
+mod check;
 #[path = "bench/sparse.rs"]
 mod sparse;
 /// `sparse` (explicit only, needs `BISMUTH_MKL_LIB`): one pinned child per thread count, see `bench/sparse.rs`.
@@ -397,6 +414,9 @@ fn main() {
         let out = Command::new(&exe)
             .args(["--suite", suite.name])
             .env("OPENBLAS_NUM_THREADS", suite.threads.to_string())
+            // Either would cap Bismuth's pool but not OpenBLAS's explicit count.
+            .env_remove("BISMUTH_NUM_THREADS")
+            .env_remove("OMP_NUM_THREADS")
             .stderr(Stdio::inherit())
             .output()
             .expect("spawn suite child");

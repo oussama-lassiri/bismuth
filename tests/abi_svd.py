@@ -98,7 +98,7 @@ if __name__ == "__main__":
                     scale = max(float(np.max(reference[0])), 1e-300)
                     for layout, mode in [(102, "fortran"), (101, "high"), (101, "work"), (102, "high"), (102, "work")]:
                         result = svd(libraries[0], prefix, a, ju, jv, layout, mode)
-                        close(result[0].astype(np.float64) / scale, reference[0].astype(np.float64) / scale)
+                        close(result[0].astype(np.float64) / scale, reference[0].astype(np.float64) / scale, a.dtype)
                         validate(a, *result)
                 assert a.shape == (m, n) and k > 0
     edges(libraries[0])
