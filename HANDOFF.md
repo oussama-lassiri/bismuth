@@ -37,7 +37,7 @@ Not done, and why:
 - The website is unchanged. Its page on products has no word on speed, and its page on decompositions does not say that a solve can fail.
 - `core` has a build script now, `core/build.rs`. It only passes one option to the linker, on Linux and with the C interface.
 - The kit `comparisons/em1/buw5` calls the GPU meson function without its new status. It is tied to the library of `4c86b70`; do not run it with a newer one.
-- The ready-built library of 21 December (`90802a4`) has all these defects. Build a new one before giving it to anyone.
+- The ready-built library of 21 December (`87ffb6e`) has all these defects. A new one is built from `speed`. Give it to anyone only after that branch is on GitHub, because its README names the commit.
 
 ## 2026-12-23 · The branch `astra-interim` is gone
 
