@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+"""Compare level-1 CBLAS and Fortran symbols with OpenBLAS; NaN fills the cells between the strides."""
+from abi_level3 import ct, itertools, np, sys, load_libraries, ptr
+
+rng = np.random.default_rng(11)
+TYPES = (("s", np.dtype("f4"), ct.c_float, 1e-5), ("d", np.dtype("f8"), ct.c_double, 1e-12),
+         ("c", np.dtype("c8"), ct.c_float, 1e-5), ("z", np.dtype("c16"), ct.c_double, 1e-12))
+SIZES = (*range(41), 63, 64, 65, 127, 1000)
+STRIDES = ((1, 1), (2, 3), (-1, 1), (1, -2), (-3, -2), (0, 1), (1, 0), (0, 0))
+
+
+def random(shape, dtype):
+    a = rng.normal(size=shape)
+    return (a + 1j * rng.normal(size=shape) if dtype.kind == "c" else a).astype(dtype)
+
+
+def vector(dtype, n, inc):
+    x = np.full(max(n - 1, 0) * abs(inc) + 3, np.nan, dtype)
+    x[np.arange(n) * abs(inc)] = random(n, dtype)
+    return x
+
+
+def size(a):
+    return np.abs(np.nan_to_num(a)).max()
+
+
+def same(name, abi, args, bound=0, ret=None):
+    """Both libraries on private copies of the arrays: the same return value and arrays, within bound."""
+    results = []
+    for lib in (bismuth, reference):
+        own = [a.copy() if isinstance(a, np.ndarray) else ct.c_int(a) if isinstance(a, int) else a for a in args]
+        fn = getattr(lib, f"cblas_{name}" if abi else f"{name}_")
+        fn.restype = ret
+        value = fn(*(ptr(a) if isinstance(a, np.ndarray) else a if abi else ct.byref(a) for a in own))
+        results.append([0 if value is None else value, *(a for a in own if isinstance(a, np.ndarray))])
+    for got, want in zip(*results):
+        np.testing.assert_allclose(got, want, rtol=0, atol=bound, err_msg=f"{name}: {abi=} {args}")
+
+
+def dots(prefix, dtype, real, tol, n, ix, iy, abi):
+    x, y = vector(dtype, n, ix), vector(dtype, n, iy)
+    same(prefix + "dot", abi, [n, x, ix, y, iy], tol * n * size(x) * size(y), real)
+
+
+if __name__ == "__main__":
+    bismuth, reference = load_libraries(sys.argv[1:])
+    assert bismuth._handle != reference._handle and reference.openblas_get_config
+    for types, n, (ix, iy), abi in itertools.product(TYPES[:2], SIZES, STRIDES, (True, False)):
+        dots(*types, n, ix, iy, abi)
+    print("Level-1 CBLAS and Fortran symbols match OpenBLAS")
