@@ -101,9 +101,10 @@ fn repeated_values_of_real_matrices() {
     // Defective double zero, a nilpotent chain, a cycle, a graph with repeated values, and a tiny genuine pair.
     let cycle: Vec<f64> = (0..49).map(|q| f64::from(u8::from(q % 7 == (q / 7 + 1) % 7))).collect();
     let chain: Vec<f64> = (0..36).map(|q| f64::from(u8::from(q % 6 + 1 == q / 6))).collect();
-    let graph: Vec<f64> = (0..400).map(|q| f64::from(u8::from((q * q + 7 * q) % 23 == 1))).collect();
+    let graph: Vec<f64> = (0..400).map(|q| f64::from(u8::from((q * q + 6 * q) % 23 < 2))).collect();
     for (n, a) in [(3, vec![1., 1., 0., 1., 0., 1., 1., 0., 1.]), (6, chain), (7, cycle), (20, graph), (2, vec![1., 1e-25, -1e-25, 1.])] {
         let e = dgeev(n, &a, n, true, true).unwrap_or_else(|_| panic!("n = {n}: no result"));
+        if n == 2 { assert_eq!(e.wi, [1e-25, -1e-25]) }
         let mut j = 0;
         while j < n {
             let (re, im) = (e.wr[j], e.wi[j]);

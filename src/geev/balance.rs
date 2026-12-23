@@ -27,10 +27,15 @@ pub(super) fn balance(n: usize, h: &mut [Z], part: std::ops::Range<usize>) -> Ve
             let mut c = norm(&others.clone().map(|k| h[k + i * n]).collect::<Vec<_>>());
             let mut r = norm(&others.map(|k| h[i + k * n]).collect::<Vec<_>>());
             if c == 0.0 || r == 0.0 { continue }
+            // The whole row and column change, not only the part that is balanced, and must stay in range.
+            let peak = |row: bool| (0..n).filter(|&k| k != i).map(|k| h[if row { i + k * n } else { k + i * n }]).map(super::abs).fold(0.0, f64::max);
+            let (column, row) = (peak(false), peak(true));
+            let up = |f: f64| column * f <= 1e150 && row / f >= 1e-150 && d[i] * f <= 1e290;
+            let down = |f: f64| column * f >= 1e-150 && row / f <= 1e150 && d[i] * f >= 1e-290;
             let (mut f, before) = (1.0, c + r);
-            while c < 0.5 * r { (c, r, f) = (2.0 * c, 0.5 * r, 2.0 * f); }
-            while r < 0.5 * c { (c, r, f) = (0.5 * c, 2.0 * r, 0.5 * f); }
-            if c + r >= 0.95 * before || !(1e-290..=1e290).contains(&(d[i] * f)) { continue }
+            while c < 0.5 * r && up(2.0 * f) { (c, r, f) = (2.0 * c, 0.5 * r, 2.0 * f); }
+            while r < 0.5 * c && down(0.5 * f) { (c, r, f) = (0.5 * c, 2.0 * r, 0.5 * f); }
+            if c + r >= 0.95 * before { continue }
             done = false;
             d[i] *= f;
             for k in (0..n).filter(|&k| k != i) {
@@ -48,8 +53,10 @@ fn unknowns_in_different_units() {
     let (m, d) = ([2., 1., 0., 1., 3., 1., 0., 1., 4.], [1., 1e8, 1e16]);
     let a: Vec<f64> = (0..9).map(|q| m[q] * d[q % 3] / d[q / 3]).collect();
     let e = super::dgeev(3, &a, 3, false, true).unwrap();
+    let mut values = e.wr.clone();
+    values.sort_by(f64::total_cmp);
+    assert!(e.wi == [0.; 3] && (0..3).all(|i| (values[i] - 3. - (i as f64 - 1.) * 3f64.sqrt()).abs() < 1e-14), "{values:?}");
     for (v, w) in e.right.chunks_exact(3).zip(&e.wr) {
-        assert!([0., 3f64.sqrt(), -3f64.sqrt()].iter().any(|x| (w - 3. - x).abs() < 1e-14), "{w}");
         for i in 0..3 { // small in every row, also in those of the small unknowns
             let terms = [0, 1, 2].map(|k| a[i + 3 * k] * v[k]);
             assert!((terms.iter().sum::<f64>() - w * v[i]).abs() < 1e-13 * terms.iter().map(|t| t.abs()).sum::<f64>());
@@ -63,6 +70,27 @@ fn entries_far_apart() {
         let e = super::dgeev(2, &[0., q, p, 0.], 2, false, false).unwrap();
         let want = f64::sqrt(p) * f64::sqrt(q);
         assert!(e.wr.iter().all(|v| (v.abs() / want - 1.).abs() < 1e-14) && e.wr[0] * e.wr[1] < 0., "{p:e} {q:e}: {:?}", e.wr);
+    }
+}
+
+#[test]
+fn huge_couplings() {
+    // Values and residuals of small matrices whose balancing or solution can leave the range of f64.
+    let (p, q) = (1e180, 1e-180);
+    for (n, a, want) in [(2, vec![2., q, p, 2.], [[1., 0.], [3., 0.], [0.; 2]]), (2, vec![0., -q, p, 0.], [[0., -1.], [0., 1.], [0.; 2]]),
+                         (3, vec![2., 0., 0., 1e120, 1., 1e-280, 0., 1e120, 3.], [[1., 0.], [2., 0.], [3., 0.]])] {
+        let e = super::dgeev(n, &a, n, true, true).unwrap();
+        let mut got: Vec<_> = e.wr.iter().zip(&e.wi).map(|(&re, &im)| [re, im]).collect();
+        got.sort_by(|x, y| x[0].total_cmp(&y[0]).then(x[1].total_cmp(&y[1])));
+        assert!(got.iter().flatten().zip(want.iter().flatten()).all(|(x, y)| (x - y).abs() < 1e-14), "{got:?}");
+        for v in e.left.chunks_exact(n).chain(e.right.chunks_exact(n)) { assert!(v.iter().all(|x| x.is_finite()), "{v:?}"); }
+        for (j, v) in e.right.chunks_exact(n).enumerate().filter(|_| e.wi[0] == 0.) {
+            for i in 0..n {
+                let terms: Vec<_> = (0..n).map(|k| a[i + k * n] * v[k]).collect();
+                let size = terms.iter().fold((e.wr[j] * v[i]).abs(), |m, t| m.max(t.abs()));
+                assert!((terms.iter().sum::<f64>() - e.wr[j] * v[i]).abs() <= 1e-13 * size.max(1e-200), "{j}: {v:?}");
+            }
+        }
     }
 }
 
