@@ -427,3 +427,20 @@ fn open_bc_g5_hermiticity_mrhs_and_openqcd_io_roundtrip() {
         assert!((gf2.openqcd_plaq(open_bc) - gf.openqcd_plaq(open_bc)).abs() < 1e-14);
     }
 }
+
+/// Light quarks on a smooth field need over 20 restart cycles; a stagnating solve must still end.
+#[test]
+fn restart_count_does_not_cut_off_a_converging_solve() {
+    use bismuth::dirac::gauge::su3_near_id;
+    use bismuth::dirac::solver::{solve_fgmres_precond, solve_mrhs_bicgstab, solve_single_bicgstab};
+    let lat = Lattice::new([4, 4, 4, 4]);
+    let (mut rng, mut gf) = (Rng(5), GaugeField::unit(lat.clone()));
+    for u in &mut gf.links { *u = su3_near_id(&mut rng, 0.3); }
+    let (op, b) = (DiracOp::new(&gf, -1.2, 1.769), rand_spinors(lat.vol, 3));
+    let single = solve_single_bicgstab(&op, &b, 1e-10, 100_000).1;
+    let multi = solve_mrhs_bicgstab(&op, &[b.clone(), b.clone()], 1e-10, 100_000).1;
+    let gmres = solve_fgmres_precond(&op, &b, 8, 1e-10, 100_000, |r, z| z.copy_from_slice(r)).1;
+    for st in [single, multi, gmres] { assert!(st.converged, "{st:?}"); }
+    let diverging = solve_single_bicgstab(&DiracOp::new(&gf, -2.0, 1.769), &b, 1e-10, usize::MAX).1;
+    assert!(!diverging.converged && diverging.inner_matvecs <= 10_400, "{diverging:?}");
+}

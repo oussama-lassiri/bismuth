@@ -101,7 +101,8 @@ BismuthDirac *bismuth_dirac_setup(int lt, int lx, int ly, int lz, double m0, dou
    Returns 0 if every column has |D x - b| <= tol |b| (checked in double precision), 1 if not, -1 on an internal failure
    and -2 for a bad argument (NULL, nrhs <= 0, max_iters <= 0, tol not positive and finite). -1 and -2 write nothing.
    max_iters bounds BiCGStab iterations of up to two operator applications each. out_iters counts applications (one covers
-   the whole batch): at most 2*max_iters and below max_iters+200. out_max_res is the worst column's relative residual.
+   the whole batch): at most 2*max_iters and below max_iters+200. A solve also stops when 10000 applications have halved no
+   column's residual. out_max_res is the worst column's relative residual.
    Both may be NULL. Memory per site: operator about 2620 bytes, solve about 860 per column (1450 for a single column). */
 int bismuth_dirac_solve_mrhs(const BismuthDirac *op, int nrhs, const double *rhs_lex, double *sol_lex, double tol, int max_iters, int *out_iters, double *out_max_res);
 void bismuth_dirac_destroy(BismuthDirac *op);

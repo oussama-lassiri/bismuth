@@ -15,6 +15,9 @@ impl<T> SyncPtr<T> { #[inline(always)] fn ptr(self) -> *mut T { self.0 } }
 unsafe impl<T> Send for SyncPtr<T> {}
 unsafe impl<T> Sync for SyncPtr<T> {}
 
+/// Operator applications without halving a residual after which a solve counts as stagnant and stops.
+const STALL: usize = 10_000;
+
 #[derive(Clone, Debug)]
 pub struct SolveStats {
     pub outer_restarts: usize,
@@ -140,8 +143,9 @@ pub fn solve_single_bicgstab(op: &DiracOp, b: &[Spinor], tol: f64, max_iters: us
         vec![[0.0f32; 24]; h], vec![[0.0f32; 24]; h], vec![[0.0f32; 24]; h], vec![[0.0f32; 24]; h],
     );
     let (mut matvecs, mut restarts) = (0usize, 0usize);
+    let (mut mark, mut marked_at) = (f64::INFINITY, 0usize);
 
-    while matvecs < max_iters && restarts < 12 {
+    while matvecs < max_iters {
         restarts += 1;
         op.apply_schur_ee(&xe, &mut re64, &mut tmp_o, &mut tmp_o2);
         for i in 0..h { for sp in 0..4 { for co in 0..3 {
@@ -150,6 +154,7 @@ pub fn solve_single_bicgstab(op: &DiracOp, b: &[Spinor], tol: f64, max_iters: us
         let scale = scaled_norm(&re64);
         let rel = scale / bn_den;
         if !rel.is_finite() || rel <= tol * 0.5 || scale == 0.0 { break; }
+        if rel < 0.5 * mark { (mark, marked_at) = (rel, matvecs); } else if matvecs - marked_at >= STALL { break; }
         let inv_sc = 1.0 / scale;
         for i in 0..h { for k in 0..24 {
             let z = re64[i][k/6][(k%6)/2][k%2] * inv_sc;
@@ -355,8 +360,9 @@ fn solve_mrhs_impl<const W: usize>(
     let (mut r_v, mut r0_v, mut p_v, mut vv_v, mut s_v, mut t_v, mut dx_v, mut to_v) = (mk(), mk(), mk(), mk(), mk(), mk(), mk(), mk());
     let (mut x64, mut y64, mut o64) = (MrhsHalf::<f64, 4>::zeros(h), MrhsHalf::<f64, 4>::zeros(h), MrhsHalf::<f64, 4>::zeros(h));
     let (mut matvecs, mut restarts) = (0usize, 0usize);
+    let (mut marks, mut marked_at) = (vec![f64::INFINITY; nrhs], 0usize);
 
-    while matvecs < max_iters && restarts < 12 && active.iter().any(|&a| a) {
+    while matvecs < max_iters && active.iter().any(|&a| a) {
         restarts += 1;
         let mut scales = vec![1.0; nrhs];
         let mut max_rel = 0.0f64;
@@ -394,9 +400,10 @@ fn solve_mrhs_impl<const W: usize>(
                 let rel = scales[r] / bns[r];
                 active[r] = rel > tol * 0.5;
                 max_rel = fmax_nan(max_rel, rel);
+                if rel < 0.5 * marks[r] { (marks[r], marked_at) = (rel, matvecs); }
             }
         }
-        if !max_rel.is_finite() || !active.contains(&true) {
+        if !max_rel.is_finite() || !active.contains(&true) || matvecs - marked_at >= STALL {
             break;
         }
 
@@ -655,12 +662,14 @@ where
 
     let (mut matvecs, mut restarts) = (0usize, 0usize);
     let mut r = vec![[[[0.0; 2]; 3]; 4]; h];
-    while matvecs < max_outer && restarts < 30 {
+    let (mut mark, mut marked_at) = (f64::INFINITY, 0usize);
+    while matvecs < max_outer {
         restarts += 1;
         op.apply_schur_ee(&xe, &mut r, &mut tmp_o, &mut tmp_o2);
         for i in 0..h { for sp in 0..4 { for co in 0..3 { r[i][sp][co] = csub(bt[i][sp][co], r[i][sp][co]); } } }
         let beta0 = scaled_norm(&r);
         if !beta0.is_finite() || beta0 / bn_den <= tol * 0.5 || beta0 == 0.0 { break; }
+        if beta0 / bn_den < 0.5 * mark { (mark, marked_at) = (beta0 / bn_den, matvecs); } else if matvecs - marked_at >= STALL { break; }
 
         let mut v_basis = vec![vec![[[[0.0; 2]; 3]; 4]; h]; m + 1];
         let mut z_basis = vec![vec![[[[0.0; 2]; 3]; 4]; h]; m];
