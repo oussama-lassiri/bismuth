@@ -481,6 +481,21 @@ fn counts_are_drawn_like_pixels() {
 }
 
 #[test]
+fn steep_fibres_in_weak_tissue_survive_upright() {
+    // They show little of their part in the plane. A slope read from single pixels is lost, and passes for a shift.
+    let (setup, n, fibre) = (Setup::five(3.9f64.to_radians(), 9, 1.6), 96, (0.8, 80f64.to_radians(), 0.1));
+    let inner = |i: &usize| (16..n - 16).contains(&(i / n)) && (16..n - 16).contains(&(i % n));
+    let error = |images: &[f32]| { let found = fit_shared(&setup, images, n, 7); (0..n * n).filter(inner).map(|i| between(&found[i], axis(fibre.0, fibre.1))).sum::<f64>().to_degrees() };
+    let (mut before, mut after) = (0.0, 0.0);
+    for seed in 5..9 {
+        let mut random = Random(seed);
+        let images = turned(&(0..n * n).map(|_| noisy(&setup, 1000.0, fibre, &mut random)).collect::<Vec<_>>());
+        (before, after) = (before + error(&images), after + error(&upright(&setup, &images, n, false, 1)));
+    }
+    assert!(after < 0.7 * before, "{after} is not below 0.7 * {before}");
+}
+
+#[test]
 fn wrong_input_is_refused() {
     let refused = |f: &dyn Fn()| assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).is_err());
     let setup = Setup::five(0.1, 9, 3.0);
@@ -495,6 +510,8 @@ fn wrong_input_is_refused() {
     for radius in [0, 51] { refused(&|| { fit_shared(&setup, &[1.0f32; 45], 1, radius); }) }
     refused(&|| { upright(&setup, &[1.0f32; 45 * 6], 4, false, 1); });
     refused(&|| { upright(&setup, &[1.0f32; 45], 1, false, 51); });
+    for offset in [f64::NAN, f64::INFINITY] { refused(&|| { upright(&Setup { offset, ..setup.clone() }, &[1.0f32; 45], 1, false, 1); }) }
+    refused(&|| { upright(&Setup::five(3.9, 9, 3.0), &[1.0f32; 45], 1, false, 1); }); // degrees instead of radians
     refused(&|| { upright(&Setup { tilts: vec![(0.0, 0.0), (0.1, 0.0), (0.1, PI)], ..setup.clone() }, &[1.0f32; 27 * 4], 2, false, 1); });
     refused(&|| { align(&[1.0; 5 * 64 * 64], 64, [STAY; 5], false); });
     refused(&|| { align(&[1.0; 5 * 128 * 128], 128, [[[f64::NAN; 3]; 2]; 5], false); });

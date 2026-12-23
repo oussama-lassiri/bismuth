@@ -164,7 +164,7 @@ def align(images, start=None, down=False):
     return np.stack([images[0]] + [transform(i, m, "cubic") for i, m in zip(images[1:], moves[1:])]), moves, float(error[0])
 
 
-def upright(images, tilts, gain, offset=0.0, radius=1, down=False):
+def upright(images, tilts, gain, offset=0.0, radius=1, *, down=False):
     """The images without the sideways way that slanted light takes through the tissue, for `fit_shared` or `fit`.
 
     Tilted by 3.9 degrees, light moves sideways by two pixels of the LMP-3D on its way through 60 micrometres. `fit` reads

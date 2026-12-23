@@ -64,7 +64,7 @@ fn collect<T: Copy + Send>(count: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T
 /// Copies what the images say about `count` pixels from `first` on, and returns how far apart the images are in `out`. Images
 /// of 2048 x 2048 pixels lie a power of two apart, where the numbers of a pixel push each other out of the cache.
 fn excerpt<T: Copy>(images: &[T], pixels: usize, first: usize, count: usize, out: &mut Vec<T>) -> usize {
-    let apart = count.next_multiple_of(16) + 16;
+    let apart = if count < 64 { count } else { count.next_multiple_of(16) + 16 };
     out.clear();
     for image in images.chunks(pixels) {
         out.extend_from_slice(&image[first..][..count]);

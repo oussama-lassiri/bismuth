@@ -91,12 +91,7 @@ pub fn fit_shared<T: Copy + Into<f64> + Sync>(setup: &Setup, images: &[T], colum
         for (c, noise) in out[2 * columns..].iter_mut().enumerate().filter(|&(c, _)| lit(row, c)) { *noise *= worse(row, c) }
     });
     let flat = learn::<2>(&flat, &flat, common, radius);
-    // From here on the part in the plane is `w`, the root of the delay.
-    let plane = Lines::new(3, columns, pixels).fill(|row, out| for c in 0..columns {
-        let [a, b, noise] = [0, 1, 2].map(|k: usize| flat.line(row, k)[c]);
-        let [x, y] = root(a, b);
-        for (k, v) in [x, y, noise / (4.0 * a.hypot(b).max(noise.sqrt()))].into_iter().enumerate() { out[k * columns + c] = v }
-    });
+    let plane = roots(&flat);
     let steep = Lines::new(2, columns, pixels).fill(|row, out| {
         let mut forms = vec![Form::default(); tilts];
         for from in (0..columns).step_by(L) {
@@ -135,11 +130,21 @@ pub fn fit_shared<T: Copy + Into<f64> + Sync>(setup: &Setup, images: &[T], colum
 
 /// The part in the plane whose square is the delay `a + i b`: one of the two roots, that with a positive first part.
 #[inline(always)]
-pub(super) fn root(a: f32, b: f32) -> [f32; 2] {
+fn root(a: f32, b: f32) -> [f32; 2] {
     let large = ((a.hypot(b) + a.abs()) / 2.0).sqrt();
     let small = if large > 0.0 { b.abs() / (2.0 * large) } else { 0.0 };
     let (x, y) = if a < 0.0 { (small, large) } else { (large, small) };
     [x, if b < 0.0 { -y } else { y }]
+}
+
+/// The part in the plane `w` and its variance, from the delays `q = w²` and theirs.
+pub(super) fn roots(flat: &Lines) -> Lines {
+    let columns = flat.columns;
+    Lines::new(3, columns, flat.of.len() / 3).fill(|row, out| for c in 0..columns {
+        let [a, b, noise] = [0, 1, 2].map(|k: usize| flat.line(row, k)[c]);
+        let [x, y] = root(a, b);
+        for (k, v) in [x, y, noise / (4.0 * a.hypot(b).max(noise.sqrt()))].into_iter().enumerate() { out[k * columns + c] = v }
+    })
 }
 
 wide! {

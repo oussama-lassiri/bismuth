@@ -4,11 +4,11 @@
 //! Fibres at the bottom and at the top of a section therefore shift against each other from view to view. A fit that takes
 //! the views as images of the same tissue reads this shift as inclination wherever the tissue changes from pixel to pixel.
 //!
-//! Views from opposite sides tell the two apart. Let `D` be the delay of a view times `exp(2 i direction)`, `w` the part
-//! of the fibre axis in the plane as a complex number and `Z` the part out of it. Half the difference of the views tilted
-//! towards 0 and 180 degrees is, to first order, `A = 2 t Z w + dm/dx`, and that of 90 and 270 degrees
-//! `B = 2 i t Z w + dm/dy`. Here `t` is the tilt, and `m` the first moment of the signal over the depth, times `t`. The
-//! inclination cancels in `A + i B = dm/dx + i dm/dy`: this sum shows the shift alone. It gives the changes of `m`
+//! Views from opposite sides tell the two apart. Let `D` be the delay of a view times `exp(2 i direction)`, in units of a
+//! quarter wave, `w` the part of `sqrt(thickness) * axis` in the plane as a complex number and `Z` the part out of it. Seen
+//! from above, `D = w²`. Half the difference of the views tilted towards 0 and 180 degrees is, to first order,
+//! `A = 2 t Z w + dm/dx`, and that of 90 and 270 degrees `B = 2 i t Z w + dm/dy`. Here `t` is the tilt, and `m` the first
+//! moment of the signal over the depth, times `t`. The inclination cancels in `A + i B = dm/dx + i dm/dy`: this sum shows the shift alone. It gives the changes of `m`
 //! without knowing how far the light moves, how thick the section is or how strongly it refracts. Subtracting them from
 //! the views leaves the inclination.
 //!
@@ -16,18 +16,19 @@
 //! sign of `m`.
 //!
 //! The first round takes `m` from `A + i B`. The next ones subtract the inclination from `A` and `B` and use both. For that
-//! they need `Z`, which follows from what the last `m` leaves of `A` and `B`, because the mean of all views shows `w`. The
-//! neighbours help with it as in [`super::shared`]. Every round solves for `m` by least squares, with a prior that its changes
+//! they need `Z`, which follows from what the last `m` leaves of `A` and `B`, because the mean of all views shows `w²`. The
+//! neighbours help with both as in [`super::shared`]: steep fibres show so little of `w` that a pixel alone would not do.
+//! Every round solves for `m` by least squares, with a prior that its changes
 //! are about as large as those seen nearby. That keeps noise out of calm tissue.
 use super::math::{asin, sin_cos};
-use super::shared::{learn, root, UNKNOWN};
-use super::tilt::Setup;
+use super::shared::{learn, roots, UNKNOWN};
+use super::tilt::{prepare, Setup};
 use super::{collect, each, excerpt, lane, load, Lane, Lines, CHUNK, L};
 use core::f64::consts::{FRAC_PI_2, PI};
 
-const ROUNDS: usize = 3;
-/// Steps of the solver in every round.
-const STEPS: usize = 30;
+/// Steps of the solver in every round. What the estimate of `Z` misses looks like a shift that is the same everywhere. The
+/// solver finds such wide shifts last, so the rounds that depend on `Z` stop early: with more steps steep fibres get worse.
+const STEPS: [usize; 3] = [60, 20, 20];
 /// Width of the Gaussian that says what is nearby, in pixels.
 const NEARBY: f64 = 2.0;
 /// The smallest changes that the prior expects: their square as a multiple of the noise.
@@ -60,16 +61,14 @@ pub(super) fn upright_into<T: Copy + Into<f64> + Sync>(setup: &Setup, images: &[
     let five = Setup::five(setup.tilts.last().map_or(0.0, |t| t.0), setup.angles, setup.gain);
     let same = setup.tilts.iter().zip(&five.tilts).all(|(a, b)| (a.0 - b.0).abs() < 1e-6 && (a.1 - b.1).abs() < 1e-6);
     assert!(setup.tilts.len() == 5 && same && setup.tilts[1].0 > 0.0, "bismuth::pli: a flat view and four tilted by one angle towards 0, 90, 180 and 270 degrees needed");
-    assert!((3..=100_000).contains(&setup.angles) && setup.gain > 0.0 && setup.gain < f64::INFINITY, "bismuth::pli: 3 to 100000 angles and a positive gain needed");
-    let pixels = images.len() / (5 * setup.angles);
-    assert!(columns > 0 && pixels % columns == 0 && images.len() == 5 * setup.angles * pixels, "bismuth::pli: the images must consist of full rows");
+    let (_, waves, pixels) = prepare(setup, images);
+    assert!(columns > 0 && pixels % columns == 0, "bismuth::pli: the images must consist of full rows");
     assert!(radius <= 50, "bismuth::pli: a radius of up to 50 needed");
-    let waves: Vec<[f64; 2]> = (0..setup.angles).map(|i| 2.0 * (PI * i as f64 / setup.angles as f64 + setup.offset)).map(|a| [a.sin(), -a.cos()]).collect();
     let sign = if down { -1.0 } else { 1.0 };
-    // Besides the differences of the views, the part of the fibres in the plane and its variance, from the mean of all views.
-    let (mut seen, mut plane) = (collect(pixels, |_| Seen::default()), Lines::new(3, columns, pixels));
-    each(seen.chunks_mut(columns).zip(plane.rows()).enumerate(), |(row, (seen, plane))| {
-        plane[2 * columns..].fill(UNKNOWN);
+    // Besides the differences of the views, the delay `w²` and its variance.
+    let (mut seen, mut flat) = (collect(pixels, |_| Seen::default()), Lines::new(3, columns, pixels));
+    each(seen.chunks_mut(columns).zip(flat.rows()).enumerate(), |(row, (seen, square))| {
+        square[2 * columns..].fill(UNKNOWN);
         let mut part = Vec::new();
         let apart = excerpt(images, pixels, row * columns, columns, &mut part);
         for (g, seen) in seen.chunks_mut(L).enumerate() {
@@ -80,19 +79,20 @@ pub(super) fn upright_into<T: Copy + Into<f64> + Sync>(setup: &Setup, images: &[
                     let half = |q: usize, sign: f64| [0, 1].map(|k: usize| (sign * (views[q].1[k] - views[q + 2].1[k]) / 2.0) as f32);
                     let noise = |(mean, d): (f64, [f64; 2])| setup.gain / (setup.angles as f64 * mean * d[0].hypot(d[1]).cos().powi(2));
                     *s = Seen { a: half(0, 1.0), b: half(1, sign), noise: [0, 1].map(|q| (noise(views[q]) + noise(views[q + 2])) as f32) };
-                    let sum = |f: &dyn Fn((f64, [f64; 2])) -> f64| f(flat) + views.iter().map(|&v| f(v)).sum::<f64>();
-                    let ([p, q], vague) = ([0, 1].map(|k: usize| (sum(&|v| v.1[k]) / 5.0 / FRAC_PI_2) as f32), (2.0 * sum(&noise) / (5.0 * FRAC_PI_2).powi(2)) as f32);
-                    let [x, y] = root(p, q);
-                    for (k, v) in [x, y, vague / (4.0 * p.hypot(q).max(vague.sqrt()))].into_iter().enumerate() { plane[k * columns + g * L + l] = v }
+                    // The flat view shows it, and so does the mean of the others, where the tilts cancel. The surer one counts more.
+                    let (one, four) = (noise(flat), views.map(noise).iter().sum::<f64>() / 16.0);
+                    for k in 0..2 { square[k * columns + g * L + l] = ((four * flat.1[k] + one * views.iter().map(|v| v.1[k]).sum::<f64>() / 4.0) / (one + four) / FRAC_PI_2) as f32 }
+                    square[2 * columns + g * L + l] = (2.0 * one * four / (one + four) / FRAC_PI_2.powi(2)) as f32;
                 }
             }
         }
     });
+    let plane = roots(&if radius == 0 { flat } else { learn::<2>(&flat, &flat, 1.0, radius) });
     let mut moment = Lines::new(2, columns, pixels);
-    improve(&seen, columns, true, sign as f32, &mut moment);
-    for _ in 1..ROUNDS {
+    improve(&seen, columns, STEPS[0], true, sign as f32, &mut moment);
+    for steps in &STEPS[1..] {
         let rest = without_slope(setup.tilts[1].0, sign, &seen, &plane, &moment, radius);
-        improve(&rest, columns, false, sign as f32, &mut moment);
+        improve(&rest, columns, *steps, false, sign as f32, &mut moment);
     }
     let (flat, tilted) = out.split_at_mut(setup.angles * pixels);
     each(flat.chunks_mut(CHUNK).zip(images.chunks(CHUNK)), |(out, images)| for (o, &i) in out.iter_mut().zip(images) { *o = i.into() as f32 });
@@ -296,7 +296,7 @@ pub(super) fn nearby(mut values: Lines, width: f64) -> Lines {
 
 /// Moves `m` towards the one whose changes explain the data and stay about as large as the prior expects, by conjugate
 /// gradients. The `first` round uses only `A + i B`, the others `A` and `B`.
-fn improve(seen: &[Seen], columns: usize, first: bool, sign: f32, m: &mut Lines) {
+fn improve(seen: &[Seen], columns: usize, steps: usize, first: bool, sign: f32, m: &mut Lines) {
     let (pixels, rows) = (seen.len(), seen.len() / columns);
     let near = nearby(Lines::new(4, columns, pixels).fill(|row, out| for (c, Seen { a, b, noise }) in seen[row * columns..][..columns].iter().enumerate() {
         // What `A + i B` shows, or all.
@@ -339,7 +339,7 @@ fn improve(seen: &[Seen], columns: usize, first: bool, sign: f32, m: &mut Lines)
     // Every pixel adds about 1 to this if its data are pure noise. Far below that, only rounding errors are left.
     let done = 1e-8 * now.max(pixels as f64);
     let mut keep = 0.0;
-    for _ in 0..STEPS {
+    for _ in 0..steps {
         if !(now > done) { break }
         each(step.rows().zip(left.rows()).enumerate(), |(row, (step, left))| onward(step, left, turn.line(row, 0), keep));
         back(|row, flow| { changes(&step, row, flow); weigh(&firm, row, flow) }, &mut bent, &mut sums, |row, bent| dot(&step.of[2 * row * columns..][..2 * columns], bent));

@@ -114,6 +114,12 @@ for wrong in (lambda: pli.fit(images[:4], tilts, GAIN), lambda: pli.fit(images[:
     except ValueError:
         continue
     raise AssertionError("wrong input was accepted")
+try:
+    pli.upright(images, tilts, GAIN, 0.0, 1, 20)  # `limit` in versions before 23 December 2026
+except TypeError:
+    pass
+else:
+    raise AssertionError("an old argument was taken for `down`")
 
 # A disc of white matter in gray matter on glass. The program and the function give the same images, whatever the number of
 # threads, and all ways of reading agree.
