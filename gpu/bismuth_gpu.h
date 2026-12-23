@@ -2,9 +2,15 @@
 #ifndef BISMUTH_GPU_H
 #define BISMUTH_GPU_H
 
+#include <stddef.h>
+#include <stdint.h>
+#include "distill_series.h" /* DistillStats, dirac_gpu_distill_series and _strip */
+
 #define BISMUTH_GPU_OK 0
+#define BISMUTH_GPU_NOT_CONVERGED 1
 #define BISMUTH_GPU_BAD_ARGUMENT (-1)
 #define BISMUTH_GPU_CUDA_ERROR (-2)
+#define BISMUTH_GPU_NOT_FINITE (-3) /* NaN or Inf; the GPU solvers then deliver zeros or a partial result */
 #define BISMUTH_GPU_NO_MEMORY (-4) /* meson only; the Dirac calls report it as BISMUTH_GPU_CUDA_ERROR */
 /* A context (and the meson cache) belongs to the CUDA device that was current when it was made. Calls that compute
    return this when another device is current; call the release and destroy functions with that device current too. */
@@ -19,6 +25,38 @@ extern "C" {
 int bismuth_gpu_meson(int N, const double *f, const double *r, const double *const *ds, const double *const *hs, double *out);
 /* Frees the cached device memory, stream and cuBLAS handle. 0, or the CUDA or cuBLAS code of the first failure. */
 int meson_gpu_release(void);
+
+/* Dirac solver. Sites are ordered even first: id = parity * half_vol + s. links12: [vol][4][12], the first two rows of
+   each link. A Clover holds the two Hermitian 6 x 6 blocks of a site: real diagonals and the upper triangle by rows.
+   fwd, bwd: [vol][4], s of the neighbour. twrap: [vol], bits 1, 2 flip the forward, backward time hop, 4 removes every
+   hop, 8, 16 the forward, backward time hop. A spinor is 24 reals, spin x colour x (re, im); a block of R <= 32 of them
+   is [half_vol][24][R], except [24][half_vol] with prec_mode 2 (R = 1). Solvers return 0, 1, -1, -2, -3 or -5. */
+struct Clover32 { float d[2][6]; float u[2][15][2]; };
+struct Clover64 { double d[2][6]; double u[2][15][2]; };
+struct DiracMgCtx;
+struct DiracGpuCtx *dirac_gpu_create(int lt, int lx, int ly, int lz, const float *links12_f32, const struct Clover32 *cl_f32,
+    const struct Clover32 *cl_inv_f32, const double *links12_f64, const struct Clover64 *cl_f64, const struct Clover64 *cl_inv_f64,
+    const int *fwd, const int *bwd, const uint8_t *twrap); /* NULL on failure */
+void dirac_gpu_destroy(struct DiracGpuCtx *ctx);
+void dirac_gpu_release_workspace(struct DiracGpuCtx *ctx);
+void *dirac_gpu_alloc_pinned(size_t bytes);
+void dirac_gpu_free_pinned(void *p);
+int dirac_gpu_bench_schur(struct DiracGpuCtx *ctx, int R, int prec_mode, int iters, const float *x, float *y, double *ms_per_op);
+int dirac_gpu_solve_schur_f64(struct DiracGpuCtx *ctx, int R, int prec_mode, double tol, int max_iters, const double *bt,
+    double *xe, int *matvecs, int *restarts, double *gpu_ms);
+int dirac_gpu_solve_full_f64(struct DiracGpuCtx *ctx, int R, int prec_mode, double tol, int max_iters, const double *be,
+    const double *bo, double *xe, double *xo, double *max_res, int *matvecs, int *restarts, double *gpu_ms);
+/* batches[k] = even half then odd half, for b and for x. */
+int dirac_gpu_solve_stream_f64(struct DiracGpuCtx *ctx, int n_batches, int R, int prec_mode, double tol, int max_iters,
+    const double *const *b_batches, double *const *x_batches, double *max_res, double *total_ms);
+int dirac_gpu_distill_slice(struct DiracGpuCtx *ctx, int start, int nev, int batch, int precision, double tol, int iters,
+    const double *basis, double *output, double *max_res, double *total_ms);
+struct DiracMgCtx *dirac_gpu_mg_setup(struct DiracGpuCtx *ctx, int setup_iters, uint64_t seed, double *ms); /* NULL on failure */
+void dirac_gpu_mg_destroy(struct DiracMgCtx *mg);
+double dirac_gpu_mg_check_g5(struct DiracMgCtx *mg); /* NaN on failure */
+int dirac_gpu_mg_apply_vcycle_test(struct DiracMgCtx *mg, int R, int coarse_iters, int smooth_deg, const float *re, float *ze, double *ms);
+int dirac_gpu_mg_solve_schur_f64(struct DiracMgCtx *mg, int R, int coarse_iters, int smooth_deg, double tol, int max_iters,
+    const double *bt, double *xe, int *iters, int *restarts, double *ms, double *max_res);
 #ifdef __cplusplus
 }
 #endif

@@ -15,8 +15,6 @@
 #include <cublas_v2.h>
 #include "bismuth_gpu.h"
 
-struct Clover32 { float d[2][6]; float u[2][15][2]; };
-struct Clover64 { double d[2][6]; double u[2][15][2]; };
 struct Clover16 { float sc; __half d[2][6]; __half u[2][15][2]; };
 static_assert(sizeof(Clover16) == 148 && offsetof(Clover16, d) == 4 && offsetof(Clover16, u) == 28, "Clover16 half2 alignment");
 
