@@ -44,7 +44,7 @@ macro_rules! lu_entries {
 
         #[no_mangle]
         pub unsafe extern "C" fn $getri(layout: c_int, n: BlasInt, a: *mut $t, lda: BlasInt, piv: *const BlasInt) -> BlasInt {
-            run(|| {
+            run(const { routine(stringify!($ri)) }, || {
                 let order = checked_layout(layout)?;
                 nonnegative(&[(n, -2)])?;
                 let matrix = Matrix::new(a, order, (n, n), lda, -4)?;
@@ -61,7 +61,7 @@ macro_rules! lu_entries {
         #[no_mangle]
         pub unsafe extern "C" fn $getri_work(layout: c_int, n: BlasInt, a: *mut $t, lda: BlasInt, piv: *const BlasInt,
                                              work: *mut $t, lwork: BlasInt) -> BlasInt {
-            run(|| {
+            run(const { routine(stringify!($ri)) }, || {
                 let layout = checked_layout(layout)?;
                 nonnegative(&[(n, -2)])?;
                 let a = Matrix::new(a, layout, (n, n), lda, -4)?;
@@ -105,9 +105,9 @@ macro_rules! lu_entries {
 macro_rules! lapacke_entry {
     ($high_fn:ident, $work_fn:ident, |$high:ident, $layout:ident, $($arg:ident: $t:ty),+| $body:block) => {
         #[no_mangle]
-        pub unsafe extern "C" fn $high_fn($layout: c_int, $($arg: $t),+) -> BlasInt { let $high = true; run(|| $body) }
+        pub unsafe extern "C" fn $high_fn($layout: c_int, $($arg: $t),+) -> BlasInt { let $high = true; run(const { routine(stringify!($high_fn)) }, || $body) }
         #[no_mangle]
-        pub unsafe extern "C" fn $work_fn($layout: c_int, $($arg: $t),+) -> BlasInt { let $high = false; run(|| $body) }
+        pub unsafe extern "C" fn $work_fn($layout: c_int, $($arg: $t),+) -> BlasInt { let $high = false; run(const { routine(stringify!($high_fn)) }, || $body) }
     };
 }
 

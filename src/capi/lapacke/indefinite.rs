@@ -5,11 +5,11 @@ use super::super::indefinite::{factor_matrix, solve_matrix};
 use crate::indefinite::Cell;
 
 unsafe fn run_indefinite<T: Copy + Default>(
-    high: bool, factor: bool, order: c_int, up: c_char, n: BlasInt, a: *const T, lda: BlasInt, ipiv: *const BlasInt,
+    name: Routine, high: bool, factor: bool, order: c_int, up: c_char, n: BlasInt, a: *const T, lda: BlasInt, ipiv: *const BlasInt,
     rhs: Option<(*mut T, BlasInt, BlasInt)>, work: Option<(*mut T, BlasInt)>, one: T,
     read: unsafe fn(*const T, bool) -> Cell, write: fn(Cell) -> T,
 ) -> BlasInt {
-    run(|| {
+    run(name, || {
         let order = checked_layout(order)?;
         let up = f_up((up as u8).to_ascii_uppercase()).ok_or(-2)?;
         let nrhs = rhs.map_or(0, |(_, nrhs, _)| nrhs);
@@ -54,38 +54,38 @@ macro_rules! lapacke_indefinite {
             order: c_int, up: c_char, n: BlasInt, a: *mut $t, ld: BlasInt, ipiv: *mut BlasInt,
         ) -> BlasInt {
             // SAFETY: the ABI caller supplies the input/output factor storage and writable pivots.
-            unsafe { run_indefinite(true,true,order,up,n,a,ld,ipiv,None,None,$one,$read,$write) }
+            unsafe { run_indefinite(const { routine(stringify!($rf)) }, true,true,order,up,n,a,ld,ipiv,None,None,$one,$read,$write) }
         }
         #[no_mangle] pub unsafe extern "C" fn $rfw(
             order: c_int, up: c_char, n: BlasInt, a: *mut $t, ld: BlasInt, ipiv: *mut BlasInt, work: *mut $t, lwork: BlasInt,
         ) -> BlasInt {
             // SAFETY: same contract as the high-level entry plus writable WORK(1).
-            unsafe { run_indefinite(false,true,order,up,n,a,ld,ipiv,None,Some((work,lwork)),$one,$read,$write) }
+            unsafe { run_indefinite(const { routine(stringify!($rf)) }, false,true,order,up,n,a,ld,ipiv,None,Some((work,lwork)),$one,$read,$write) }
         }
         #[no_mangle] pub unsafe extern "C" fn $rs(
             order: c_int, up: c_char, n: BlasInt, nrhs: BlasInt, a: *const $t, ld: BlasInt, ipiv: *const BlasInt, b: *mut $t, ldb: BlasInt,
         ) -> BlasInt {
             // SAFETY: the ABI caller supplies the factors and pivot array plus initialized writable RHS.
-            unsafe { run_indefinite(true,false,order,up,n,a,ld,ipiv,Some((b,nrhs,ldb)),None,$one,$read,$write) }
+            unsafe { run_indefinite(const { routine(stringify!($rs)) }, true,false,order,up,n,a,ld,ipiv,Some((b,nrhs,ldb)),None,$one,$read,$write) }
         }
         #[no_mangle] pub unsafe extern "C" fn $rsw(
             order: c_int, up: c_char, n: BlasInt, nrhs: BlasInt, a: *const $t, ld: BlasInt, ipiv: *const BlasInt, b: *mut $t, ldb: BlasInt,
         ) -> BlasInt {
             // SAFETY: same factor/pivot/RHS requirements as the high-level solve.
-            unsafe { run_indefinite(false,false,order,up,n,a,ld,ipiv,Some((b,nrhs,ldb)),None,$one,$read,$write) }
+            unsafe { run_indefinite(const { routine(stringify!($rs)) }, false,false,order,up,n,a,ld,ipiv,Some((b,nrhs,ldb)),None,$one,$read,$write) }
         }
         #[no_mangle] pub unsafe extern "C" fn $sv(
             order: c_int, up: c_char, n: BlasInt, nrhs: BlasInt, a: *mut $t, ld: BlasInt, ipiv: *mut BlasInt, b: *mut $t, ldb: BlasInt,
         ) -> BlasInt {
             // SAFETY: caller supplies selected A and the writable RHS and pivots.
-            unsafe { run_indefinite(true,true,order,up,n,a,ld,ipiv,Some((b,nrhs,ldb)),None,$one,$read,$write) }
+            unsafe { run_indefinite(const { routine(stringify!($sv)) }, true,true,order,up,n,a,ld,ipiv,Some((b,nrhs,ldb)),None,$one,$read,$write) }
         }
         #[no_mangle] pub unsafe extern "C" fn $svw(
             order: c_int, up: c_char, n: BlasInt, nrhs: BlasInt, a: *mut $t, ld: BlasInt, ipiv: *mut BlasInt, b: *mut $t, ldb: BlasInt,
             work: *mut $t, lwork: BlasInt,
         ) -> BlasInt {
             // SAFETY: same A/RHS/pivot requirements as the high-level driver plus writable WORK(1).
-            unsafe { run_indefinite(false,true,order,up,n,a,ld,ipiv,Some((b,nrhs,ldb)),Some((work,lwork)),$one,$read,$write) }
+            unsafe { run_indefinite(const { routine(stringify!($sv)) }, false,true,order,up,n,a,ld,ipiv,Some((b,nrhs,ldb)),Some((work,lwork)),$one,$read,$write) }
         }
     };
 }

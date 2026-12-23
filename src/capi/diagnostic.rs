@@ -56,7 +56,7 @@ static ENTRY: unsafe extern "C" fn(*const c_char, *const BlasInt, BlasInt) -> c_
 
 pub(super) const fn routine(symbol: &str) -> Routine {
     let source = symbol.as_bytes();
-    let start = if source[0] == b'c' && source[1] == b'b' { 6 } else { 0 };
+    let start = if source[0] == b'c' && source[1] == b'b' { 6 } else if source[0] == b'L' { 8 } else { 0 }; // cblas_, LAPACKE_
     let mut bytes = [b' '; 24];
     let mut end = 0;
     let stop = if source[source.len() - 1] == b'_' { source.len() - 1 } else { source.len() };

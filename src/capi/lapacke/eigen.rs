@@ -10,18 +10,18 @@ pub(super) unsafe fn check_nan<T: Copy + Default>(
         for i in live_rows(part, a.m, j) {
             // SAFETY: caller provides the selected cells. Triangular diagonal readers skip imaginary storage.
             let x = unsafe { read(a.p.add(a.offset(i, j)), part.is_some() && i == j) };
-            if x.iter().any(|v| v.is_nan()) { return Err(a.arg) }
+            if x.iter().any(|v| v.is_nan()) { return Err(UNREPORTED + a.arg) }
         }
     }
     Ok(())
 }
 
 unsafe fn solve<T: Copy + Default, R: Copy>(
-    order: c_int, jobz: c_char, up: c_char, n: BlasInt, a: *mut T, ld: BlasInt, w: *mut R,
+    name: Routine, order: c_int, jobz: c_char, up: c_char, n: BlasInt, a: *mut T, ld: BlasInt, w: *mut R,
     work: Option<(*mut T, BlasInt)>, factor: BlasInt, make_work: fn(usize) -> T,
     read: unsafe fn(*const T, bool) -> Complex, write: fn(Complex) -> T, real: fn(f64) -> R,
 ) -> BlasInt {
-    run(|| {
+    run(name, || {
         let order = checked_layout(order)?;
         let vectors = job(jobz as u8).ok_or(-2)?;
         let up = f_up((up as u8).to_ascii_uppercase()).ok_or(-3)?;
@@ -54,14 +54,14 @@ macro_rules! lapacke_eigen {
             order: c_int, jobz: c_char, up: c_char, n: BlasInt, a: *mut $t, ld: BlasInt, w: *mut $r,
         ) -> BlasInt {
             // SAFETY: ABI caller provides selected input cells and writable output cells.
-            unsafe { solve(order, jobz, up, n, a, ld, w, None, $factor, $make_work, $read, $write, |x| x as $r) }
+            unsafe { solve(const { routine(stringify!($high)) }, order, jobz, up, n, a, ld, w, None, $factor, $make_work, $read, $write, |x| x as $r) }
         }
         #[no_mangle] pub unsafe extern "C" fn $entry(
             order: c_int, jobz: c_char, up: c_char, n: BlasInt, a: *mut $t, ld: BlasInt, w: *mut $r,
             work: *mut $t, lwork: BlasInt $(, $rwork: *mut $r)?,
         ) -> BlasInt {
             // SAFETY: same input/output contract as high-level, plus a writable WORK(1).
-            unsafe { solve(order, jobz, up, n, a, ld, w, Some((work, lwork)), $factor, $make_work, $read, $write, |x| x as $r) }
+            unsafe { solve(const { routine(stringify!($high)) }, order, jobz, up, n, a, ld, w, Some((work, lwork)), $factor, $make_work, $read, $write, |x| x as $r) }
         }
     };
 }

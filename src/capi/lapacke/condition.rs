@@ -19,7 +19,7 @@ macro_rules! lapacke_condition {
 
         unsafe fn $impl(high: bool, layout: c_int, flag: c_char, n: BlasInt, a: *const $t, lda: BlasInt,
                         anorm: $r, rcond: *mut $r, work: *mut $t, aux: *mut $w) -> BlasInt {
-            run(|| {
+            run(const { routine(stringify!($f77)) }, || {
                 let layout = checked_layout(layout)?;
                 let part = ($part)((flag as u8).to_ascii_uppercase()).ok_or(-2)?;
                 nonnegative(&[(n, -3)])?;
@@ -29,7 +29,7 @@ macro_rules! lapacke_condition {
                 unsafe {
                     if high {
                         a.check_nan(part, None, $nan)?;
-                        if anorm.is_nan() { return Err(-6) }
+                        if anorm.is_nan() { return Err(UNREPORTED - 6) }
                     }
                     if n == 0 || anorm <= 0.0 || !anorm.is_finite() {
                         $f77(&flag, &n, a.p, &a.col_ld(), &anorm, rcond, work, aux, &mut info);

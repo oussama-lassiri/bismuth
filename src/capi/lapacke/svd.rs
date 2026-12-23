@@ -26,7 +26,7 @@ macro_rules! lapacke_svd {
         unsafe fn $call(high: bool, layout: c_int, ju: c_char, jv: c_char, m: BlasInt, n: BlasInt, a: *mut $t, lda: BlasInt,
             s: *mut $r, u: *mut $t, ldu: BlasInt, vt: *mut $t, ldvt: BlasInt, work: *mut $t, lwork: BlasInt, superb: *mut $r
             $(, $rwork: *mut $r)?) -> BlasInt {
-            run(|| {
+            run(const { routine(stringify!($f77)) }, || {
                 let layout = checked_layout(layout)?;
                 let left = svd_job((ju as u8).to_ascii_uppercase()).ok_or(-2)?;
                 let right = svd_job((jv as u8).to_ascii_uppercase()).filter(|x| !(left.1 && x.1)).ok_or(-3)?;

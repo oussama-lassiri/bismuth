@@ -30,12 +30,12 @@ macro_rules! orth_form {
                         let rows = if $lq { 0..j.min(klen) } else if j < klen { j + 1..a.m } else { 0..0 };
                         for i in rows {
                             let cell = a.read(i, j, None);
-                            if check && is_nan(cell) { return Err(-5) }
+                            if check && is_nan(cell) { return Err(UNREPORTED - 5) }
                             if row { copy[j * a.m + i] = cell; }
                         }
                     }
                 }
-                if check && (0..klen).any(|j| is_nan(tau.add(j).read_unaligned())) { return Err(-7) }
+                if check && (0..klen).any(|j| is_nan(tau.add(j).read_unaligned())) { return Err(UNREPORTED - 7) }
                 let ptr = if row { copy.as_mut_ptr() } else { a.p };
                 $form(&m, &n, &k, ptr, &a.col_ld(), tau, work, &lwork, &mut info);
                 if info == 0 { a.store(&copy, None, None); }

@@ -33,7 +33,7 @@ impl<T: Copy + Default> BandMatrix<T> {
             for j in 0..self.geometry.n {
                 for i in self.geometry.rows(j, factored) {
                     // SAFETY: the geometry describes initialized elements of the band supplied by the caller.
-                    if nan(unsafe { self.ptr.add(self.offset(i, j)).read_unaligned() }) { return Err(self.arg) }
+                    if nan(unsafe { self.ptr.add(self.offset(i, j)).read_unaligned() }) { return Err(UNREPORTED + self.arg) }
                 }
             }
         }

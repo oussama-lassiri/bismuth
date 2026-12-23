@@ -16,7 +16,7 @@ macro_rules! condition_abi {
         pub unsafe extern "C" fn $name(opt: *const c_char, n: *const BlasInt, a: *const $t, lda: *const BlasInt,
             anorm: *const $r, rcond: *mut $r, _work: *mut $t, _aux: *mut $w, info: *mut BlasInt) {
             // SAFETY: Fortran supplies readable input scalars and live factor cells, and writable RCOND/INFO outputs.
-            unsafe { let mut unusable = false; lapack_info(const { routine(stringify!($name)) }, info, || {
+            unsafe { lapack_info(const { routine(stringify!($name)) }, info, || {
                 let kind = $flag(rd_ch(opt)).ok_or(-1)?;
                 let n = argument(n, 0, 2)?;
                 let lda = argument(lda, (n as BlasInt).max(1), 4)?;
@@ -29,7 +29,6 @@ macro_rules! condition_abi {
                 }
                 if !anorm.is_finite() {
                     rcond.write_unaligned(if anorm.is_nan() { <$r>::NAN } else { 0.0 });
-                    unusable = $lu;
                     return Ok(0);
                 }
                 extent(a, n, n, lda, 3)?;
@@ -43,9 +42,7 @@ macro_rules! condition_abi {
                 };
                 rcond.write_unaligned(value);
                 Ok(if $lu && !value.is_finite() { 1 } else { 0 })
-            });
-            // LAPACK has this status for a norm of NaN or infinity as well, but does not call XERBLA for it.
-            if unusable { set_info(info, -5) } };
+            }) };
         }
     };
 }

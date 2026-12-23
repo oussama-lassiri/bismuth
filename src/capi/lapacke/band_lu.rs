@@ -21,7 +21,7 @@ macro_rules! band_lu {
         const _: () = {
             unsafe fn factor(high: bool, layout: c_int, m: BlasInt, n: BlasInt, kl: BlasInt, ku: BlasInt,
                 ab: *mut $t, ldab: BlasInt, piv: *mut BlasInt) -> BlasInt {
-                run(|| {
+                run(const { routine(stringify!($trf)) }, || {
                     let layout = checked_layout(layout)?;
                     nonnegative(&[(m, -2), (n, -3), (kl, -4), (ku, -5)])?;
                     let a = BandMatrix::new(ab, layout, [m, n, kl, ku], ldab, -6)?;
@@ -39,7 +39,7 @@ macro_rules! band_lu {
 
             unsafe fn solve(high: bool, layout: c_int, trans: c_char, n: BlasInt, kl: BlasInt, ku: BlasInt, nrhs: BlasInt,
                 ab: *const $t, ldab: BlasInt, piv: *const BlasInt, b: *mut $t, ldb: BlasInt) -> BlasInt {
-                run(|| {
+                run(const { routine(stringify!($trs)) }, || {
                     let layout = checked_layout(layout)?;
                     nonnegative(&[(n, -3), (kl, -4), (ku, -5), (nrhs, -6)])?;
                     let a = BandMatrix::new(ab, layout, [n, n, kl, ku], ldab, -7)?;
@@ -59,7 +59,7 @@ macro_rules! band_lu {
 
             unsafe fn driver(high: bool, layout: c_int, n: BlasInt, kl: BlasInt, ku: BlasInt, nrhs: BlasInt,
                 ab: *mut $t, ldab: BlasInt, piv: *mut BlasInt, b: *mut $t, ldb: BlasInt) -> BlasInt {
-                run(|| {
+                run(const { routine(stringify!($sv)) }, || {
                     let layout = checked_layout(layout)?;
                     nonnegative(&[(n, -2), (kl, -3), (ku, -4), (nrhs, -5)])?;
                     let a = BandMatrix::new(ab, layout, [n, n, kl, ku], ldab, -6)?;

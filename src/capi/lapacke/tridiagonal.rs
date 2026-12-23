@@ -7,7 +7,7 @@ unsafe fn scan<T: Copy>(p: *const T, n: usize, arg: BlasInt, is_nan: fn(T) -> bo
     if n == 0 { return Ok(()) }
     if p.is_null() || n > isize::MAX as usize / size_of::<T>() { return Err(arg) }
     // SAFETY: ABI caller provides the initialized diagonal at its validated extent.
-    if (0..n).any(|i| is_nan(unsafe { p.add(i).read_unaligned() })) { Err(arg) } else { Ok(()) }
+    if (0..n).any(|i| is_nan(unsafe { p.add(i).read_unaligned() })) { Err(UNREPORTED + arg) } else { Ok(()) }
 }
 
 /// Separate native and row-major views of the RHS; only live cells are staged.
@@ -46,9 +46,8 @@ macro_rules! tridiagonal {
         $trf_high:ident, $trf_work:ident, $trs_high:ident, $trs_work:ident, $sv_high:ident, $sv_work:ident) => {
         const _: () = {
             unsafe fn factor(high: bool, n: BlasInt, dl: *mut $t, d: *mut $t, du: *mut $t, du2: *mut $t, ipiv: *mut BlasInt) -> BlasInt {
-                run(|| {
-                    nonnegative(&[(n, -1)])?;
-                    // SAFETY: Fortran validates pointer arguments; high-level scans only initialized inputs.
+                run(const { routine(stringify!($trf)) }, || {
+                    // SAFETY: Fortran validates the arguments; high-level scans only initialized inputs.
                     unsafe {
                         if high && nan_check() {
                             for (p, trim, arg) in [(d, 0, -3), (dl, 1, -2), (du, 1, -4)] { scan(p, length(n, trim), arg, $nan)? }
@@ -63,7 +62,7 @@ macro_rules! tridiagonal {
             unsafe fn solve(high: bool, layout: c_int, trans: c_char, n: BlasInt, nrhs: BlasInt,
                 dl: *const $t, d: *const $t, du: *const $t, du2: *const $t, ipiv: *const BlasInt, b: *mut $t, ldb: BlasInt) -> BlasInt {
                 // SAFETY: rhs storage and extents are checked, and the callback scans only initialized factors.
-                run(|| unsafe { solve_rhs(high, layout, (n, nrhs), -3, b, ldb, -10, $nan, |b, ldb| {
+                run(const { routine(stringify!($trs)) }, || unsafe { solve_rhs(high, layout, (n, nrhs), -3, b, ldb, -10, $nan, |b, ldb| {
                     if high && nan_check() {
                         for (p, trim, arg) in [(d, 0, -6), (dl, 1, -5), (du, 1, -7), (du2, 2, -8)] { scan(p, length(n, trim), arg, $nan)? }
                     }
@@ -76,7 +75,7 @@ macro_rules! tridiagonal {
             unsafe fn driver(high: bool, layout: c_int, n: BlasInt, nrhs: BlasInt,
                 dl: *mut $t, d: *mut $t, du: *mut $t, b: *mut $t, ldb: BlasInt) -> BlasInt {
                 // SAFETY: rhs storage and extents are checked, and the callback scans only initialized diagonals.
-                run(|| unsafe { solve_rhs(high, layout, (n, nrhs), -2, b, ldb, -7, $nan, |b, ldb| {
+                run(const { routine(stringify!($sv)) }, || unsafe { solve_rhs(high, layout, (n, nrhs), -2, b, ldb, -7, $nan, |b, ldb| {
                     if high && nan_check() {
                         for (p, trim, arg) in [(d, 0, -5), (dl, 1, -4), (du, 1, -6)] { scan(p, length(n, trim), arg, $nan)? }
                     }

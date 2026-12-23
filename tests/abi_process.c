@@ -70,6 +70,19 @@ static void *first(void *tied) {
     works();
     _exit(threads > 1 && (openblas_getaffinity(0, sizeof set, &set) != 0 || CPU_COUNT(&set) == 1) ? 0 : threads);
 }
+/* A child that may use one CPU has one thread, whatever its parent had or asked for. */
+static int one_cpu(void) {
+    int status = 1;
+    pid_t child = fork();
+    if (child == 0) {
+        cpu_set_t set;
+        CPU_ZERO(&set);
+        CPU_SET(sched_getcpu(), &set);
+        sched_setaffinity(0, sizeof set, &set);
+        _exit(openblas_get_num_threads() != 1 || openblas_set_num_threads_local(3) != 1 || openblas_get_num_threads() != 1 || !works());
+    }
+    return child > 0 && waitpid(child, &status, 0) == child && status == 0;
+}
 static int threads_of(void *tied) {
     int status = 0;
     pthread_t caller;
@@ -79,13 +92,22 @@ static int threads_of(void *tied) {
     return waitpid(child, &status, 0) == child && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
 
-/* A thread that the library starts waits here while hold is 2, so that a fork can catch the first call halfway. */
-static atomic_int hold;
+/* The library's first call waits here while hold is 2, before it starts a thread or, if early is set, before it asks to
+ * be told of forks (pthread_atfork calls __register_atfork in glibc). So a fork can catch it halfway. */
+static atomic_int hold, early;
+static void halfway(int registers) { if (hold == 1 && early == registers) for (hold = 2; hold == 2;) usleep(50); }
 int pthread_create(pthread_t *thread, const pthread_attr_t *attributes, void *(*run)(void *), void *data) {
     static int (*real)(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *);
     if (!real) *(void **)&real = dlsym(RTLD_NEXT, "pthread_create");
-    if (hold == 1) for (hold = 2; hold == 2;) usleep(50);
+    halfway(0);
     return real(thread, attributes, run, data);
+}
+typedef void (*handler)(void);
+int __register_atfork(handler prepare, handler parent, handler child, void *object) {
+    int (*real)(handler, handler, handler, void *);
+    *(void **)&real = dlsym(RTLD_NEXT, "__register_atfork");
+    halfway(1);
+    return real(prepare, parent, child, object);
 }
 static void *begin(void *unused) {
     cpu_set_t set;
@@ -97,32 +119,69 @@ static void *begin(void *unused) {
     hold = 0;
     return unused;
 }
-static int forks_during_first_call(void) {
+static int forks_during_first_call(int registers) {
     pthread_t caller;
+    early = registers;
     if (pthread_create(&caller, NULL, begin, NULL) != 0) return 0;
     while (hold != 2 && pthread_tryjoin_np(caller, NULL) != 0) usleep(50);
-    int held = hold == 2, good = forks(1);
+    int held = hold == 2, good = works() && forks(1);
     hold = 0;
     return good && (!held || pthread_join(caller, NULL) == 0);
 }
 
-/* The library may use this many more MiB. Products do without their fast paths, solvers may say that they cannot work. */
+/* From now on the library may use this many more KiB. */
+static int leave(int kibibytes) {
+    long pages = 0;
+    FILE *used = fopen("/proc/self/statm", "r");
+    if (!used || fscanf(used, "%ld", &pages) != 1) return 0;
+    fclose(used);
+    struct rlimit limit = {(rlim_t)pages * (rlim_t)sysconf(_SC_PAGESIZE) + ((rlim_t)kibibytes << 10), RLIM_INFINITY};
+    return setrlimit(RLIMIT_AS, &limit) == 0;
+}
+/* A wide product, whose last rows are finished in a store of their own of 7.4 MiB, besides 15 MiB of copies. */
+static int wide(int room) {
+    enum { ROWS = 9, COLUMNS = 60000, INNER = 16 };
+    static double a[ROWS * INNER], b[INNER * COLUMNS], c[ROWS * COLUMNS];
+    a[0] = 2, b[0] = 3, a[ROWS * INNER - 1] = 4, b[INNER * COLUMNS - 1] = 5;
+    openblas_set_num_threads(2);
+    if (!works() || !leave(room << 10)) return 0;
+    cblas_dgemm(CblasColMajor, CblasNoTrans, CblasNoTrans, ROWS, COLUMNS, INNER, 1, a, ROWS, b, INNER, 0, c, ROWS);
+    return c[0] == 6 && c[ROWS * COLUMNS - 1] == 20;
+}
+/* The copies of the operands that stay behind take at most 128 MiB, also when rounding up to whole tiles exceeds it. */
+static int bounded(int rows) {
+    enum { COLUMNS = 6, INNER = 384 };
+    double *a = calloc((size_t)rows * INNER, sizeof *a), *b = calloc(COLUMNS * INNER, sizeof *b), *c = malloc(sizeof(double[COLUMNS]) * rows);
+    if (!a || !b || !c) return 0;
+    a[0] = 2, b[0] = 3;
+    cblas_dgemm(CblasColMajor, CblasNoTrans, CblasNoTrans, rows, COLUMNS, INNER, 1, a, rows, b, INNER, 0, c, rows);
+    size_t kept = bismuth_trim_scratch();
+    return c[0] == 6 && (openblas_get_num_threads() == 1 || kept > 32 << 20) && kept <= 128 << 20;
+}
+/* Products do without their fast paths, solvers may say that they cannot work. */
 static int answered(int info) { return info == 0 || info == LAPACK_WORK_MEMORY_ERROR || info == LAPACK_TRANSPOSE_MEMORY_ERROR; }
+/* One equation for many right-hand sides, so that the lists with a number for each of them count. */
+static int many(int kibibytes) {
+    enum { SIDES = 1 << 17 };
+    static double b[SIDES], w[SIDES + 1];
+    int one = 1, sides = SIDES, room = SIDES + 1, info = 1;
+    double a = 2;
+    b[SIDES - 1] = 6;
+    openblas_set_num_threads(1);
+    if (!leave(kibibytes)) return 0;
+    dgels_("N", &one, &one, &sides, &a, &one, b, &one, w, &room, &info);
+    return answered(info) && (info != 0 || (b[0] == 0 && b[SIDES - 1] == 3));
+}
 static int survives_lack_of_memory(int room) {
     enum { LARGE = 1500, SMALL = 300, HALF = 700 };
     size_t bytes = sizeof(double[LARGE * LARGE]);
     double *a = calloc(1, bytes), *b = malloc(bytes), *c = malloc(bytes), *w = malloc(bytes), two[2] = {2, 0};
-    long pages = 0;
     openblas_set_num_threads(2); /* each thread keeps a few hundred KiB of its own */
     if (!a || !b || !c || !w || !works()) return 0;
     for (int i = 0; i < LARGE * LARGE; i++) b[i] = i % 1009;
     for (int i = 0; i < LARGE; i++) a[i * (LARGE + 1)] = 1;
     memset(c, 0, bytes), memset(w, 0, bytes);
-    FILE *used = fopen("/proc/self/statm", "r");
-    if (!used || fscanf(used, "%ld", &pages) != 1) return 0;
-    fclose(used);
-    struct rlimit limit = {(rlim_t)pages * (rlim_t)sysconf(_SC_PAGESIZE) + ((rlim_t)room << 20), RLIM_INFINITY};
-    if (setrlimit(RLIMIT_AS, &limit) != 0) return 0;
+    if (!leave(room << 10)) return 0;
     int n = SMALL, good = 1, info = 0;
     good &= answered(LAPACKE_dsyev(LAPACK_COL_MAJOR, 'V', 'L', n, a, LARGE, w));
     good &= answered(LAPACKE_dgeev(LAPACK_COL_MAJOR, 'V', 'V', n, a, LARGE, w, w + n, c, n, c + n * n, n));
@@ -146,47 +205,88 @@ int xerbla_(char *name, int *info, int length) {
     return 0;
 }
 
+/* LAPACKE functions report a wrong argument as the Fortran routine does, which counts without the layout. */
+static int reports(int status, const char *name, int argument) {
+    char want[64];
+    snprintf(want, sizeof want, "%s%d;", name, argument);
+    int good = status == -argument - 1 && strcmp(reported, want) == 0;
+    if (!good) fprintf(stderr, "%s: status %d, xerbla_ got \"%s\", not \"%s\"\n", name, status, reported, want);
+    reported[0] = 0;
+    return good;
+}
+static int lapacke_reports(void) {
+    double a[16] = {1, 0, 0, 0, 0, 1}, b[8] = {0}, w[8], rcond, nan = NAN;
+    int p[4], good = 1;
+    reported[0] = 0;
+    for (int order = LAPACK_ROW_MAJOR; order <= LAPACK_COL_MAJOR; order++) {
+        good &= reports(LAPACKE_dgetrf(order, -1, 1, a, 1, p), "DGETRF", 1);
+        good &= reports(LAPACKE_dgetri(order, -1, a, 2, p), "DGETRI", 1);
+        good &= reports(LAPACKE_dgetri(order, 2, a, 1, p), "DGETRI", 3);
+        good &= reports(LAPACKE_dgesv_work(order, 2, -1, a, 2, p, b, 2), "DGESV ", 2);
+        good &= reports(LAPACKE_dpotrf(order, 'X', 2, a, 2), "DPOTRF", 1);
+        good &= reports(LAPACKE_dgeqrf(order, 2, 2, a, 1, w), "DGEQRF", 4);
+        good &= reports(LAPACKE_dorgqr(order, 2, 2, 3, a, 2, w), "DORGQR", 3);
+        good &= reports(LAPACKE_dgels(order, 'X', 2, 2, 1, a, 2, b, 2), "DGELS ", 1);
+        good &= reports(LAPACKE_dsyev(order, 'V', 'U', -2, a, 2, w), "DSYEV ", 3);
+        good &= reports(LAPACKE_dsygv(order, 4, 'V', 'U', 2, a, 2, b, 2, w), "DSYGV ", 1);
+        good &= reports(LAPACKE_dgeev(order, 'V', 'V', 2, a, 1, w, w + 2, b, 2, b + 4, 2), "DGEEV ", 5);
+        good &= reports(LAPACKE_dgesvd(order, 'X', 'A', 2, 2, a, 2, w, b, 2, b + 4, 2, w + 2), "DGESVD", 1);
+        good &= reports(LAPACKE_dgecon(order, '1', 2, a, 2, -1, &rcond), "DGECON", 5);
+        good &= reports(LAPACKE_dsytrf(order, 'U', -2, a, 2, p), "DSYTRF", 2);
+        good &= reports(LAPACKE_dgbtrf(order, 4, 4, 1, 1, a, 1, p), "DGBTRF", 6);
+        good &= reports(LAPACKE_dgtsv(order, 2, -1, w, w, w, b, 2), "DGTSV ", 2);
+        good &= LAPACKE_dgetrf(order, 1, 1, &nan, 1, p) == -4 && LAPACKE_dgecon(order, '1', 2, a, 2, NAN, &rcond) == -6 && !reported[0];
+    }
+    return good && LAPACKE_dgetrf(7, 1, 1, a, 1, p) == -1 && !reported[0] && LAPACKE_dgttrf(-1, w, w, w, w, p) == -1 && strcmp(reported, "DGTTRF1;") == 0;
+}
+
 /* The library calls its own dgesv_, not this one, as if another BLAS were loaded. */
 void dgesv_(const int *n, const int *nrhs, double *a, const int *lda, int *ipiv, double *b, const int *ldb, int *info) {
     (void)n, (void)nrhs, (void)a, (void)lda, (void)ipiv, (void)b, (void)ldb;
     *info = 77;
 }
 
+static int in_child(int (*test)(int), int with) {
+    int status = 1;
+    pid_t child = fork();
+    if (child == 0) _exit(test(with) ? 0 : 1);
+    return child > 0 && waitpid(child, &status, 0) == child ? status : -1;
+}
+
 int main(void) {
     mallopt(M_ARENA_MAX, 1), mallopt(M_MMAP_THRESHOLD, 1 << 17); /* no reserves that hide a lack of memory */
     pthread_t other;
-    int early = 1;
-    pid_t child = fork();
-    if (child == 0) _exit(forks_during_first_call() ? 0 : 1);
-    if (child < 0 || waitpid(child, &early, 0) != child || early != 0) return fputs("no result in a child forked during the first call\n", stderr), 1;
+    for (int registers = 0; registers < 2; registers++)
+        if (in_child(forks_during_first_call, registers) != 0) return fputs("no result in a child forked during the first call\n", stderr), 1;
     int bad = -1, one = 1, info;
     double x = 0;
     cblas_dgemm(CblasColMajor, CblasNoTrans, CblasNoTrans, bad, 1, 1, 1, &x, 1, &x, 1, 0, &x, 1);
     dgetrf_(&bad, &one, &x, &one, &one, &info);
     if (strcmp(reported, "DGEMM 3;DGETRF1;") != 0) return fprintf(stderr, "xerbla_ got \"%s\"\n", reported), 1;
-    /* An infinite norm is no illegal argument in LAPACK, although the status is the same; LAPACKE returns its numbers. */
+    /* An infinite norm is no illegal argument: the estimate is 0. */
     double norm = INFINITY, rcond = 7, work[8];
     int iwork[2];
     dgecon_("1", &one, &x, &one, &norm, &rcond, work, iwork, &info);
-    if (info != -5 || rcond != 0 || LAPACKE_dgetrf(LAPACK_COL_MAJOR, bad, 1, &x, 1, &info) != -2 || strcmp(reported, "DGEMM 3;DGETRF1;") != 0)
+    if (info != 0 || rcond != 0 || strcmp(reported, "DGEMM 3;DGETRF1;") != 0)
         return fprintf(stderr, "status %d, rcond %g, xerbla_ got \"%s\"\n", info, rcond, reported), 1;
+    if (!lapacke_reports()) return fputs("wrong report of an illegal argument\n", stderr), 1;
     double two = 2;
     if (LAPACKE_dgesv(LAPACK_COL_MAJOR, 1, 1, &two, 1, &info, &x, 1) != 0) return fputs("calls a foreign dgesv_\n", stderr), 1;
     int all = threads_of(NULL), tied = threads_of(&other);
     if (all < 1 || tied != all) return fprintf(stderr, "%d threads, but %d after a call from a tied one\n", all, tied), 1;
+    for (int rows = 21839; rows < 21841; rows++) if (in_child(bounded, rows) != 0) return fprintf(stderr, "wrong product with %d rows, or too much memory kept\n", rows), 1;
     if (atexit(late) != 0 || !works()) return 1;
     if (!forks(2)) return fputs("no result in a forked child\n", stderr), 1;
+    if (!one_cpu()) return fputs("a child tied to one CPU has more threads\n", stderr), 1;
     if (pthread_create(&other, NULL, busy, NULL) != 0) return 1;
-    int good = forks(20), status = 1;
+    int good = forks(20), status;
     stop = 1;
     pthread_join(other, NULL);
     if (!good) return fputs("no result in a child forked during a call\n", stderr), 1;
-    for (int room = 1; room <= 16; room += room < 8 ? 1 : 8) {
-        pid_t child = fork();
-        if (child == 0) _exit(survives_lack_of_memory(room) ? 0 : 1);
-        if (child < 0 || waitpid(child, &status, 0) != child || status != 0)
+    for (int room = 1; room <= 28; room += room < 8 ? 1 : 2)
+        if (((room <= 8 || room == 16) && (status = in_child(survives_lack_of_memory, room)) != 0) || (room > 8 && (status = in_child(wide, room)) != 0))
             return fprintf(stderr, "no answer with %d MiB: status %x\n", room, status), 1;
-    }
+    for (int room = 1000; room <= 8000; room += 200) if (in_child(many, room) != 0) return fprintf(stderr, "no status with %d KiB\n", room), 1;
     puts("Process edge checks passed");
     return 0;
 }

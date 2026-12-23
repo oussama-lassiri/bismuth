@@ -14,6 +14,7 @@ mod indefinite;
 mod generalized_eigen;
 mod matrix;
 use matrix::Matrix;
+use super::diagnostic::report;
 
 const WORK_MEMORY_ERROR: BlasInt = -1010;
 const TRANSPOSE_MEMORY_ERROR: BlasInt = -1011;
@@ -31,10 +32,18 @@ fn nan_check() -> bool {
 pub extern "C" fn LAPACKE_set_nancheck(flag: c_int) { NAN_CHECK.store((flag != 0).into(), Relaxed); }
 #[no_mangle]
 pub extern "C" fn LAPACKE_get_nancheck() -> c_int { nan_check().into() }
-fn run(action: impl FnOnce() -> Result<BlasInt, BlasInt>) -> BlasInt {
-    catch_unwind(AssertUnwindSafe(action))
-        .map_or(TRANSPOSE_MEMORY_ERROR, |result| result.unwrap_or_else(|arg| arg))
+/// Runs the body of a function that ends in the number of an illegal argument, and reports that number like the Fortran
+/// routine of the given name, whose arguments begin after the layout.
+fn run(name: Routine, action: impl FnOnce() -> Result<BlasInt, BlasInt>) -> BlasInt {
+    match catch_unwind(AssertUnwindSafe(action)) {
+        Ok(Ok(status)) => status,
+        Ok(Err(arg)) if arg < UNREPORTED => arg - UNREPORTED,
+        Ok(Err(arg)) => { if (-99..-1).contains(&arg) { report(name, -arg - 1) } arg }
+        Err(_) => TRANSPOSE_MEMORY_ERROR,
+    }
 }
+/// Added to the number of an argument that holds a NaN. LAPACKE only returns that number.
+const UNREPORTED: BlasInt = -10_000;
 
 fn checked_layout(code: c_int) -> Result<Layout, BlasInt> { layout(code).ok_or(-1) }
 fn nonnegative(args: &[(BlasInt, BlasInt)]) -> Result<(), BlasInt> {

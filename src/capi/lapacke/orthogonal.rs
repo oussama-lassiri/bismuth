@@ -7,14 +7,14 @@ macro_rules! orth_entry {
         #[no_mangle]
         pub unsafe extern "C" fn $entry($layout: c_int, $($arg: $t),+) -> BlasInt {
             let ($high, $work, $lwork) = (true, core::ptr::null_mut::<$scalar>(), 0);
-            run(|| $body)
+            run(const { routine(stringify!($entry)) }, || $body)
         }
 
         #[no_mangle]
         pub unsafe extern "C" fn $work_entry($layout: c_int, $($arg: $t),+,
                                               $work: *mut $scalar, $lwork: BlasInt) -> BlasInt {
             let $high = false;
-            run(|| $body)
+            run(const { routine(stringify!($entry)) }, || $body)
         }
     };
 }

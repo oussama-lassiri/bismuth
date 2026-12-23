@@ -202,8 +202,8 @@ OpenBLAS and GotoBLAS environment variables.
 
 Where a program can notice that it runs on Bismuth:
 
-- An illegal argument of a BLAS or LAPACK routine is reported to `xerbla_`, also to the program's own one, and the call
-  returns. A LAPACKE function returns the number of the argument, but does not report every one.
+- An illegal argument is reported to `xerbla_`, also to the program's own one, and the call returns. LAPACKE functions
+  report the name and argument number of the Fortran routine; an unknown layout or a NaN only shows in their status.
 - A LAPACK or LAPACKE solver that gets no memory for a large matrix returns the status -1010 (LAPACKE: -1010 or -1011)
   after a message on standard error. A routine without a status that needs a copy of a matrix, such as `cblas_dtrmm`,
   stops the program instead of returning a wrong result. A product, such as `cblas_dgemm`, works in smaller parts.

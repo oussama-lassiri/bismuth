@@ -25,7 +25,7 @@ macro_rules! lapacke_geev {
         unsafe fn $impl(high: bool, layout: c_int, jl: c_char, jr: c_char, n: BlasInt, a: *mut $t, lda: BlasInt, w: *mut $t,
             $($wi: *mut $r,)? vl: *mut $t, ldvl: BlasInt, vr: *mut $t, ldvr: BlasInt, work: *mut $t, lwork: BlasInt
             $(, $rwork: *mut $r)?) -> BlasInt {
-            run(|| {
+            run(const { routine(stringify!($f77)) }, || {
                 let layout = checked_layout(layout)?;
                 let left = super::super::eigen::job(jl as u8).ok_or(-2)?;
                 let right = super::super::eigen::job(jr as u8).ok_or(-3)?;

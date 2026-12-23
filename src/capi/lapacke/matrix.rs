@@ -1,4 +1,4 @@
-use super::{dims, live_rows, nan_check, zeros, BlasInt, Layout, Uplo, TRANSPOSE_MEMORY_ERROR};
+use super::{dims, live_rows, nan_check, zeros, BlasInt, Layout, Uplo, TRANSPOSE_MEMORY_ERROR, UNREPORTED};
 
 type ReadCell<T> = unsafe fn(*const T) -> T;
 
@@ -45,7 +45,7 @@ impl<T: Copy + Default> Matrix<T> {
             for i in live_rows(part, self.m, j) {
                 // SAFETY: this is a selected cell; the caller's diagonal reader may inspect only its real field.
                 let v = unsafe { self.read(i, j, diag) };
-                if is_nan(v) { return Err(self.arg) }
+                if is_nan(v) { return Err(UNREPORTED + self.arg) }
             }
         }
         Ok(())
