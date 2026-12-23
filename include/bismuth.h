@@ -84,8 +84,25 @@ void zgetrs_(const char *trans, const bismuth_int *n, const bismuth_int *nrhs, c
 void zgetri_(const bismuth_int *n, void *a, const bismuth_int *lda, const bismuth_int *ipiv, void *work, const bismuth_int *lwork, bismuth_int *info);
 void zgesv_(const bismuth_int *n, const bismuth_int *nrhs, void *a, const bismuth_int *lda, bismuth_int *ipiv, void *b, const bismuth_int *ldb, bismuth_int *info);
 #endif
+/* Lattice Dirac solver: D x = b for the Wilson-Clover operator (openQCD chiral basis) on lt*lx*ly*lz sites, each even and >= 2.
+   D psi(x) = (4+m0) psi(x) - c_sw/2 sum_{mu<nu} [gamma_mu,gamma_nu]/2 F_munu(x) psi(x)
+              - 1/2 sum_mu [(1-gamma_mu) U_mu(x) psi(x+mu) + (1+gamma_mu) U_mu(x-mu)^H psi(x-mu)]
+   F_munu is the clover average (Q - Q^H)/8 of the four plaquettes Q; mu = 0,1,2,3 means t,x,y,z.
+   gamma_mu = [[0, e_mu], [e_mu^H, 0]] in 2x2 spin blocks, e_0 = -1 and e_k = -i sigma_k.
+   Sites are in the order site = ((t*lx + x)*ly + y)*lz + z, so t is slowest and z fastest. Complex numbers are (re, im) pairs.
+   links18_lex: lt*lx*ly*lz*4*18 doubles, U_mu(site)[row][col] at ((site*4 + mu)*9 + row*3 + col)*2. The array is copied.
+   The library applies the antiperiodic time boundary itself (space is periodic): do not put that sign into the links.
+   NULL links mean unit links, the free field. Links must be SU(3): an entry off by at most 1e-5 (single precision or six
+   printed digits) is projected away; setup returns NULL for anything further off, or NaN. It also returns NULL for an odd
+   or small dimension, a non-finite m0 or c_sw, and a singular clover block. */
 typedef struct BismuthDirac BismuthDirac;
 BismuthDirac *bismuth_dirac_setup(int lt, int lx, int ly, int lz, double m0, double c_sw, const double *links18_lex);
+/* rhs_lex, sol_lex: nrhs*lt*lx*ly*lz*24 doubles, [column][site][spin 4][colour 3][re, im]; they may be the same array.
+   Returns 0 if every column has |D x - b| <= tol |b| (checked in double precision), 1 if not, -1 on an internal failure
+   and -2 for a bad argument (NULL, nrhs <= 0, max_iters <= 0, tol not positive and finite). -1 and -2 write nothing.
+   max_iters bounds BiCGStab iterations of up to two operator applications each. out_iters counts applications (one covers
+   the whole batch): at most 2*max_iters and below max_iters+200. out_max_res is the worst column's relative residual.
+   Both may be NULL. Memory per site: operator about 2620 bytes, solve about 860 per column (1450 for a single column). */
 int bismuth_dirac_solve_mrhs(const BismuthDirac *op, int nrhs, const double *rhs_lex, double *sol_lex, double tol, int max_iters, int *out_iters, double *out_max_res);
 void bismuth_dirac_destroy(BismuthDirac *op);
 size_t bismuth_trim_scratch(void);
