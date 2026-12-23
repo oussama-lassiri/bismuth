@@ -39,28 +39,28 @@ def close(got, expected, dtype=None):
 def unchanged(a, before, where):
     np.testing.assert_array_equal(a[where], before[where])
 
-def lu(libs, a, b):
+def lu(libs, prefix, a, b):
     n, nrhs = b.shape
     for lib in libs:
         f, rhs = guarded(a), guarded(b)
         lda, ldb = f.shape[0], rhs.shape[0]
         piv = np.zeros(n, dtype=np.int32)
-        assert call(lib, "cgetrf", n, n, f, lda, piv) == 0
+        assert call(lib, prefix + "getrf", n, n, f, lda, piv) == 0
         assert piv[0] != 1 and np.isnan(f[n:]).all()
         for mode, op in [(b"N", a), (b"T", a.T), (b"C", a.conj().T)]:
             rhs[:n] = b
-            assert call(lib, "cgetrs", mode, n, nrhs, f, lda, piv, rhs, ldb) == 0
+            assert call(lib, prefix + "getrs", mode, n, nrhs, f, lda, piv, rhs, ldb) == 0
             close(op @ rhs[:n], b)
         before = f.copy()
         q = np.full(1, -999, dtype=a.dtype)
-        assert call(lib, "cgetri", n, f, lda, piv, q, -1) == 0
+        assert call(lib, prefix + "getri", n, f, lda, piv, q, -1) == 0
         assert q[0].imag == 0 and q[0].real >= n
         unchanged(f, before, np.s_[:])
         work = np.empty(int(q[0].real), dtype=a.dtype)
-        assert call(lib, "cgetri", n, f, lda, piv, work, work.size) == 0
+        assert call(lib, prefix + "getri", n, f, lda, piv, work, work.size) == 0
         close(a @ f[:n], np.eye(n))
         f[:n], rhs[:n] = a, b
-        assert call(lib, "cgesv", n, nrhs, f, lda, piv, rhs, ldb) == 0
+        assert call(lib, prefix + "gesv", n, nrhs, f, lda, piv, rhs, ldb) == 0
         close(a @ rhs[:n], b)
         assert np.isnan(f[n:]).all() and np.isnan(rhs[n:]).all()
 
@@ -100,6 +100,20 @@ def cholesky(libs, prefix, a, b):
             close(bad.diagonal(), [2, -1])
 
 
+def posv(libs, prefix, a, b):
+    """?posv against the reference's factor and solution; the other triangle holds NaN and stays so."""
+    n, nrhs = b.shape
+    for flag, selected in ((b"L", np.tri(n, dtype=bool)), (b"U", np.tri(n, dtype=bool).T)):
+        results = []
+        for lib in libs:
+            fact, rhs = guarded(np.where(selected, a, np.nan).astype(a.dtype)), guarded(b)
+            assert call(lib, prefix + "posv", flag, n, nrhs, fact, fact.shape[0], rhs, rhs.shape[0]) == 0
+            assert np.isnan(fact[n:]).all() and np.isnan(fact[:n][~selected]).all() and np.isnan(rhs[n:]).all()
+            results.append((fact[:n][selected], rhs[:n]))
+        for got, expected in zip(*results):
+            close(got, expected)
+
+
 def load_pair(bismuth, reference):
     if os.path.samefile(bismuth, reference):
         raise ValueError("Bismuth and reference must be distinct files")
@@ -117,8 +131,11 @@ if __name__ == "__main__":
         b = rng.normal(size=(n, 3)) + 1j * rng.normal(size=(n, 3))
         general = x + n * np.eye(n)
         general[[0, n - 1]] = general[[n - 1, 0]]
-        lu(libraries, general.astype(np.complex64), b.astype(np.complex64))
         spd = x @ x.conj().T + n * np.eye(n)
-        for prefix, dtype in [("c", np.complex64), ("z", np.complex128)]:
-            cholesky(libraries, prefix, spd.astype(dtype), b.astype(dtype))
+        for prefix, dtype in [("s", np.float32), ("d", np.float64), ("c", np.complex64), ("z", np.complex128)]:
+            a, h, r = (m.astype(dtype) if prefix in "cz" else m.real.astype(dtype) for m in (general, spd, b))
+            lu(libraries, prefix, a, r)
+            posv(libraries, prefix, h, r)
+            if prefix in "cz":
+                cholesky(libraries, prefix, h, r)
     print("Bismuth and reference LAPACK ABI checks passed")
