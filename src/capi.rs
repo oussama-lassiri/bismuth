@@ -749,7 +749,7 @@ pub unsafe extern "C" fn bismuth_dirac_setup(
         // SAFETY: validated even dims >= 2; if links18_lex is non-null it holds vol*4*18 f64s.
         if [lt, lx, ly, lz].iter().any(|&d| d < 2 || d % 2 != 0) || !m0.is_finite() || !c_sw.is_finite() { return; }
         let dims = [lt as usize, lx as usize, ly as usize, lz as usize];
-        if !dirac_fits(dims.iter().try_fold(3100usize, |a, &d| a.checked_mul(d))) { return; } // bytes per site
+        if !dirac_fits(dims.iter().try_fold(3300usize, |a, &d| a.checked_mul(d))) { return; } // bytes per site
         let lat = crate::dirac::Lattice::new(dims);
         let mut gf = crate::dirac::GaugeField::unit(lat.clone());
         if !links18_lex.is_null() {
@@ -798,8 +798,8 @@ pub unsafe extern "C" fn bismuth_dirac_solve_mrhs(
         if op.is_null() || rhs_lex.is_null() || sol_lex.is_null() || nrhs <= 0 || max_iters <= 0 || !(tol > 0.0 && tol.is_finite()) { rc = -2; return; }
         let dop = &(*op).0;
         let (vol, nr) = (dop.lat.vol, nrhs as usize);
-        // About 1000 bytes per site and column and 700 per site; rc stays -1.
-        if !dirac_fits(nr.checked_mul(1000).and_then(|b| (b + 700).checked_mul(vol))) { return; }
+        // Above the measured peaks: 1300 bytes per site and column and 700 per site; rc stays -1.
+        if !dirac_fits(nr.checked_mul(1300).and_then(|b| (b + 700).checked_mul(vol))) { return; }
         let mut bs = vec![vec![[[[0.0; 2]; 3]; 4]; vol]; nr];
         for r in 0..nr {
             let r_base = r * vol * 24;
