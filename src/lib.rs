@@ -25,13 +25,21 @@ macro_rules! vec {
 #[inline]
 pub(crate) fn filled<T: Clone>(value: T, count: usize) -> Vec<T> {
     // Asking first, and only for large arrays, keeps the untouched zero pages that the standard macro gets from the system.
-    if count.saturating_mul(std::mem::size_of::<T>()) >= 1 << 20 {
-        let mut trial = Vec::<T>::new();
-        let enough = trial.try_reserve_exact(count).is_ok();
-        std::hint::black_box(&trial); // or the compiler takes the request for useless and its success for granted
-        assert!(enough, "bismuth: not enough memory for {} numbers", count);
-    }
+    let large = count.saturating_mul(std::mem::size_of::<T>()) >= 1 << 20;
+    assert!(!large || room::<T>(count), "bismuth: not enough memory for {} numbers", count);
     ::std::vec![value; count]
+}
+/// Whether there is memory for `count` numbers.
+pub(crate) fn room<T>(count: usize) -> bool {
+    let mut trial = Vec::<T>::new();
+    let enough = trial.try_reserve_exact(count).is_ok();
+    std::hint::black_box(&trial); // or the compiler takes the request for useless and its success for granted
+    enough
+}
+/// `resize` to a larger `count` that panics if the memory is missing.
+pub(crate) fn extend<T: Clone>(v: &mut Vec<T>, count: usize, value: T) {
+    assert!(v.try_reserve(count - v.len()).is_ok(), "bismuth: not enough memory for {} numbers", count);
+    v.resize(count, value);
 }
 
 pub mod reference;

@@ -32,6 +32,13 @@ use std::sync::{atomic::{AtomicUsize, Ordering::Relaxed}, TryLockError};
 const MC: usize = 288;
 #[cfg(target_arch = "x86_64")]
 const NC: usize = 4080;
+/// Bytes that the shared copies of both operands may take. They stay allocated between calls.
+#[cfg(all(target_arch = "x86_64", not(test)))]
+fn packed_limit() -> usize { 128 << 20 }
+#[cfg(test)]
+thread_local!(static LIMIT: std::cell::Cell<usize> = const { std::cell::Cell::new(128 << 20) });
+#[cfg(all(target_arch = "x86_64", test))]
+fn packed_limit() -> usize { LIMIT.get() }
 thread_local!(static BUF64: RefCell<(Vec<f64>, Vec<f64>)> = const { RefCell::new((Vec::new(), Vec::new())) };
               static BUF32: RefCell<(Vec<f32>, Vec<f32>)> = const { RefCell::new((Vec::new(), Vec::new())) });
 static SHB64: PerProcess<Mutex<(Vec<f64>, Vec<f64>)>> = PerProcess::new(); // shared packed (A, B), parallel path, grow-only
@@ -71,7 +78,7 @@ fn run(threads: usize, f: impl Fn() + Sync) {
 #[cfg(target_arch = "x86_64")]
 fn pack<T: Copy + From<i8> + 'static, const W: usize>(dst: &mut Vec<T>, src: &[T], rows: usize, kc: usize, rs: usize, cs: usize) -> usize {
     let len = rows.div_ceil(W) * W * kc; // grow-only: dst.len() >= whole panels for this block
-    if dst.len() < len + 64 / size_of::<T>() { dst.resize(len + 64 / size_of::<T>(), T::from(0)); }
+    if dst.len() < len + 64 / size_of::<T>() { crate::extend(dst, len + 64 / size_of::<T>(), T::from(0)); }
     let off = dst.as_ptr().align_offset(64); // off < 64 / size_of::<T>()
     // Use the same groups of eight packed panels as a worker. A partial
     // last group still pads only the lanes beyond the live row count.
@@ -219,8 +226,10 @@ fn ops() -> &'static ArchOps {
 }
 /// Demand-zero growth (`calloc`) so parallel workers first-touch packed panels onto their local NUMA node.
 #[cfg(target_arch = "x86_64")]
-fn numa_grow<T: Copy + From<i8>>(v: &mut Vec<T>, need: usize) {
-    if v.len() < need { *v = Vec::new(); *v = vec![T::from(0); need]; }
+fn numa_grow<T: Copy + From<i8>>(v: &mut Vec<T>, need: usize) -> bool {
+    if v.len() >= need { return true }
+    *v = Vec::new();
+    crate::room::<T>(need) && { *v = vec![T::from(0); need]; true }
 }
 /// Column-major C <- alpha*op(A)*op(B) + beta*C. Arguments are already validated by lib.rs.
 #[allow(clippy::too_many_arguments)]
@@ -611,6 +620,22 @@ fn drive<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T
     static ACTIVE: PerProcess<AtomicUsize> = PerProcess::new();
     struct Active(bool); impl Drop for Active { fn drop(&mut self) { if self.0 { ACTIVE.fetch_sub(1, Relaxed); } } }
     let par_ok = crate::pool::threads() > 1 && work >= 1 << 18 && m * n >= 2 * MR * NR;
+    // Split a product whose packed operands would be too large, on whole tiles.
+    if par_ok && cut.is_none() && m.saturating_add(n).saturating_mul(2 * kb * size_of::<T>()) > packed_limit() {
+        let mut part = |tri, i: usize, j: usize, m, n| drive::<T, MR, NR, KC>(fma, ukr, dir, dirp, dir6, buf, shb, tri, None, ta, tb,
+            m, n, k, alpha, &a[i * rsa..], lda, &b[j * csb..], ldb, beta, &mut c[i + j * ldc..], ldc);
+        let half = (m.max(n) / 2).next_multiple_of(48);
+        match tri {
+            None if m >= n => { part(None, 0, 0, half, n); part(None, half, 0, m - half, n) }
+            None => { part(None, 0, 0, m, half); part(None, 0, half, m, n - half) }
+            Some(lower) => {
+                part(tri, 0, 0, half, half);
+                if lower { part(None, half, 0, n - half, half) } else { part(None, 0, half, half, n - half) }
+                part(tri, half, half, n - half, n - half);
+            }
+        }
+        return;
+    }
     let (_act, contended) = (Active(par_ok), par_ok && ACTIVE.fetch_add(1, Relaxed) > 0);
     // One-barrier lock-free column strips when A fits in private L2 (<= 160 KiB): pack A once per worker, claim strips atomically.
     if par_ok && !contended && tri.is_none() && cut.is_none() && k <= kb && work < 1 << 23
@@ -703,7 +728,17 @@ fn drive<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T
     let right = if n % NR == 0 { 0 } else { m.div_ceil(MR) };
     let bottom = if m % MR == 0 { 0 } else { n / NR };
     let fringe = right + bottom + if tri.is_some() { 2 * (n / NR) } else { 0 };
-    if (guard.is_some() || custom) && fringe <= (8 << 20) / size_of::<Mutex<[T;96]>>() {
+    let (mp, np, al) = (m.div_ceil(MR), n.div_ceil(NR), 64 / size_of::<T>());
+    // Two buffer sets per Vec (set 1 starts sa / sb after set 0, both 64-byte aligned): block r is packed into set r % 2.
+    let (sa, sb, blocks) = ((mp * MR * kb).next_multiple_of(al), (np * NR * kb).next_multiple_of(al), k.div_ceil(kb));
+    let mut local = (Vec::new(), Vec::new());
+    let shared = (guard.is_some() || custom) && fringe <= (8 << 20) / size_of::<Mutex<[T;96]>>() && {
+        let (va, vb) = guard.as_deref_mut().unwrap_or(&mut local);
+        let fits = numa_grow(va, 2 * sa + al) && numa_grow(vb, 2 * sb + al);
+        if !fits { *va = Vec::new(); } // the serial path below needs little, but not nothing
+        fits
+    };
+    if shared {
         let seen = if probe { conflicts.load(Relaxed) } else { 0 };
         // Per k block: pack A (m x kc, MR-row panels) and B (kc x n, NR-column panels) once, shared by all participants,
         // then compute mt x nt tiles of C (48x48 on large matrices; halved to MR/NR multiples to feed all workers on smaller shapes).
@@ -711,13 +746,7 @@ fn drive<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T
         while mt > MR && m.div_ceil(mt) * n.div_ceil(nt) < 3 * threads { mt = (mt / 2).max(MR) / MR * MR; }
         while nt > NR && m.div_ceil(mt) * n.div_ceil(nt) < 3 * threads { nt = (nt / 2).max(NR) / NR * NR; }
         assert!(mt % MR == 0 && nt % NR == 0, "tiles hold whole micro-tiles except at the m/n edges");
-        let (mp, np, al) = (m.div_ceil(MR), n.div_ceil(NR), 64 / size_of::<T>());
-        let mut local = (Vec::new(), Vec::new());
         let (va, vb) = guard.as_deref_mut().unwrap_or(&mut local);
-        // Two buffer sets per Vec (set 1 starts sa / sb after set 0, both 64-byte aligned): block r is packed into set r % 2.
-        let (sa, sb, blocks) = ((mp * MR * kb).next_multiple_of(al), (np * NR * kb).next_multiple_of(al), k.div_ceil(kb));
-        numa_grow(va, 2 * sa + al);
-        numa_grow(vb, 2 * sb + al);
         assert!(MR >= NR);
         let edge = |i: usize, j: usize| {
             if j + NR > n { Some(i / MR) }
@@ -1224,5 +1253,35 @@ fn partial_tiles_fuse_alpha_like_the_interior() {
         for (u,&x) in c.iter().enumerate() {
             assert_eq!(x, if active(u%ld,u/ld) { f64::MAX/2. } else { -7. });
         }
+    }
+}
+/// Products too large for the packing limit are split, and give the same numbers.
+#[test]
+#[cfg(target_arch = "x86_64")]
+fn large_operands_are_split() {
+    use crate::{Layout::ColMajor, Transpose::{NoTrans, Trans}};
+    if !crate::avx2_fma() || crate::pool::threads() < 2 { return }
+    let (k, at) = (300, |i: usize| (i * 7919 % 1009) as f64 - 500.);
+    for (m, n) in [(1003, 130), (131, 1002), (701, 701)] {
+        let (lda, ldb, ldc) = (m + 3, k + 1, m + 2);
+        let (a, b): (Vec<_>, Vec<_>) = ((0..lda * k).map(at).collect(), (0..ldb * n).map(at).collect());
+        let mut want: Vec<_> = (0..ldc * n).map(at).collect();
+        let (first, mut got) = (want.clone(), want.clone());
+        crate::gemm_f64(ColMajor, NoTrans, NoTrans, m, n, k, 2., &a, lda, &b, ldb, 3., &mut want, ldc);
+        LIMIT.set(1 << 20); // these operands take 5.4 to 6.8 MB
+        crate::gemm_f64(ColMajor, NoTrans, NoTrans, m, n, k, 2., &a, lda, &b, ldb, 3., &mut got, ldc);
+        assert!(got == want, "{m} x {n}");
+        for lower in [true, false].into_iter().filter(|_| m == n) {
+            for (t, ld) in [(false, lda), (true, ldb)] {
+                let (x, mut full, mut half) = (if t { &b } else { &a }, first.clone(), first.clone());
+                crate::gemm_f64(ColMajor, if t { Trans } else { NoTrans }, if t { NoTrans } else { Trans }, n, n, k, 2., x, ld, x, ld, 3., &mut full, ldc);
+                assert!(syrk_f64(lower, t, n, k, 2., x, ld, 3., &mut half, ldc));
+                for (i, (&h, (&f, &old))) in half.iter().zip(full.iter().zip(&first)).enumerate() {
+                    let inside = i % ldc < n && if lower { i % ldc >= i / ldc } else { i % ldc <= i / ldc };
+                    assert!(h == if inside { f } else { old }, "{lower} {t} {i}");
+                }
+            }
+        }
+        LIMIT.set(128 << 20);
     }
 }

@@ -77,14 +77,14 @@ static int threads_of(void *tied) {
     return waitpid(child, &status, 0) == child && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
 
-/* A solver that cannot get its memory says so, and the program goes on. */
+/* Without memory for their fast paths products use slower ones. A solver says so, and the program goes on. */
 static int survives_lack_of_memory(void) {
     enum { LARGE = 1500 };
-    double *a = calloc(LARGE * LARGE, sizeof *a), w[LARGE];
+    double *a = calloc(LARGE * LARGE, sizeof *a), *b = calloc(LARGE * LARGE, sizeof *b), w[LARGE];
     long pages = 0;
     works();
     FILE *used = fopen("/proc/self/statm", "r");
-    if (!a || !used || fscanf(used, "%ld", &pages) != 1) return 0;
+    if (!a || !b || !used || fscanf(used, "%ld", &pages) != 1) return 0;
     fclose(used);
     struct rlimit limit = {(rlim_t)pages * (rlim_t)sysconf(_SC_PAGESIZE) + (16 << 20), RLIM_INFINITY};
     if (setrlimit(RLIMIT_AS, &limit) != 0) return 0;
