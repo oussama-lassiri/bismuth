@@ -20,7 +20,7 @@ macro_rules! orth_form {
                 }
                 a.require_storage()?;
                 if k > 0 && tau.is_null() { return Err(-7) }
-                let check = high && NAN_CHECK.load(Relaxed);
+                let check = high && nan_check();
                 let is_nan: fn($t) -> bool = $nan;
                 let row = layout == Layout::RowMajor;
                 let klen = k as usize;

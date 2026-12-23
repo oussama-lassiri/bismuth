@@ -1,5 +1,7 @@
 """Check LAPACKE row/column work and high-level entry points against OpenBLAS."""
 import ctypes as ct
+import os
+import subprocess
 import sys
 
 import numpy as np
@@ -98,6 +100,13 @@ def check_edges(lib):
         setter(1)
 
 
+def check_nancheck_variable(lib):
+    for value, on in (("0", "0"), ("1", "1"), ("", "0"), (None, "1")):
+        env = {k: v for k, v in os.environ.items() if k != "LAPACKE_NANCHECK"} | ({} if value is None else {"LAPACKE_NANCHECK": value})
+        show = "import ctypes, sys; print(ctypes.CDLL(sys.argv[1]).LAPACKE_get_nancheck())"
+        assert subprocess.check_output([sys.executable, "-c", show, lib._name], env=env, text=True).strip() == on, value
+
+
 if __name__ == "__main__":
     libraries = load_pair(*sys.argv[1:])
     rng = np.random.default_rng(42)
@@ -114,5 +123,7 @@ if __name__ == "__main__":
                 for suffix in ("", "_work"):
                     check_lu(lib, name, layout, a, b, suffix)
                     check_pot(lib, name, layout, h, b, suffix, i == 0)
+    for lib in libraries:
+        check_nancheck_variable(lib)
     check_edges(libraries[0])
     print("Bismuth and reference LAPACKE ABI checks passed")

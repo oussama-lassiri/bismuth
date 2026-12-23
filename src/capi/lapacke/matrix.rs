@@ -1,4 +1,4 @@
-use super::{dims, live_rows, zeros, BlasInt, Layout, Relaxed, Uplo, NAN_CHECK, TRANSPOSE_MEMORY_ERROR};
+use super::{dims, live_rows, nan_check, zeros, BlasInt, Layout, Uplo, TRANSPOSE_MEMORY_ERROR};
 
 type ReadCell<T> = unsafe fn(*const T) -> T;
 
@@ -39,7 +39,7 @@ impl<T: Copy + Default> Matrix<T> {
     /// # Safety
     /// The selected cells are readable, with diag supplying a narrowed read where required.
     pub(super) unsafe fn check_nan(&self, part: Option<Uplo>, diag: Option<ReadCell<T>>, is_nan: fn(T) -> bool) -> Result<(), BlasInt> {
-        if !NAN_CHECK.load(Relaxed) || self.m == 0 { return Ok(()) }
+        if !nan_check() || self.m == 0 { return Ok(()) }
         self.require_storage()?;
         for j in 0..self.n {
             for i in live_rows(part, self.m, j) {

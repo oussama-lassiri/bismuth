@@ -29,7 +29,7 @@ impl<T: Copy + Default> BandMatrix<T> {
     }
 
     pub(super) unsafe fn scan(&self, factored: bool, nan: fn(T) -> bool) -> Result<(), BlasInt> {
-        if self.geometry.m > 0 && NAN_CHECK.load(Relaxed) {
+        if self.geometry.m > 0 && nan_check() {
             for j in 0..self.geometry.n {
                 for i in self.geometry.rows(j, factored) {
                     // SAFETY: the geometry describes initialized elements of the band supplied by the caller.

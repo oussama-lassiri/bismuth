@@ -5,7 +5,7 @@ use crate::eigen::Complex;
 pub(super) unsafe fn check_nan<T: Copy + Default>(
     a: &Matrix<T>, part: Option<Uplo>, read: unsafe fn(*const T, bool) -> Complex,
 ) -> Result<(), BlasInt> {
-    if !NAN_CHECK.load(Relaxed) { return Ok(()) }
+    if !nan_check() { return Ok(()) }
     for j in 0..a.n {
         for i in live_rows(part, a.m, j) {
             // SAFETY: caller provides the selected cells. Triangular diagonal readers skip imaginary storage.

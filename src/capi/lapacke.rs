@@ -1,5 +1,5 @@
 use super::*;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::AtomicI32;
 mod lu;
 mod pot;
 mod orthogonal;
@@ -17,11 +17,20 @@ use matrix::Matrix;
 
 const WORK_MEMORY_ERROR: BlasInt = -1010;
 const TRANSPOSE_MEMORY_ERROR: BlasInt = -1011;
-static NAN_CHECK: AtomicBool = AtomicBool::new(true);
+static NAN_CHECK: AtomicI32 = AtomicI32::new(-1); // -1: not yet read from the environment
+/// Whether inputs are searched for NaN: as last set or, like LAPACKE, unless `LAPACKE_NANCHECK` is set to the number 0.
+fn nan_check() -> bool {
+    if NAN_CHECK.load(Relaxed) < 0 {
+        let number = |v: String| v.trim_start().chars().take_while(char::is_ascii_digit).any(|c| c != '0');
+        let on = std::env::var("LAPACKE_NANCHECK").map_or(true, number);
+        let _ = NAN_CHECK.compare_exchange(-1, on.into(), Relaxed, Relaxed);
+    }
+    NAN_CHECK.load(Relaxed) != 0
+}
 #[no_mangle]
-pub extern "C" fn LAPACKE_set_nancheck(flag: c_int) { NAN_CHECK.store(flag != 0, Relaxed); }
+pub extern "C" fn LAPACKE_set_nancheck(flag: c_int) { NAN_CHECK.store((flag != 0).into(), Relaxed); }
 #[no_mangle]
-pub extern "C" fn LAPACKE_get_nancheck() -> c_int { NAN_CHECK.load(Relaxed) as c_int }
+pub extern "C" fn LAPACKE_get_nancheck() -> c_int { nan_check().into() }
 fn run(action: impl FnOnce() -> Result<BlasInt, BlasInt>) -> BlasInt {
     catch_unwind(AssertUnwindSafe(action))
         .map_or(TRANSPOSE_MEMORY_ERROR, |result| result.unwrap_or_else(|arg| arg))
