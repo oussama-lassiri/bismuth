@@ -123,3 +123,19 @@ fn a_zero_right_hand_side_has_a_residual() {
     let got = residuals(2, 5, &twice, &b, &x);
     assert!(got[0] == 0.0 && got[1] == f64::INFINITY && got[2].is_nan() && got[3] == f64::INFINITY && got[4] == 0.0, "{got:?}");
 }
+
+#[test]
+fn the_scale_of_the_operator_does_not_matter() {
+    for s in [1.0, 1e-150, 1e150, 1e-160, 1e160, 1e-170, 1e-290, 1e290] {
+        let a = |rows: core::ops::Range<usize>, k: usize, x: &[f64], y: &mut [f64]| {
+            for (i, y) in rows.clone().zip(y.chunks_mut(k)) { for (y, x) in y.iter_mut().zip(&x[i * k..]) { *y = s * (1.0 + i as f64 / 100.0) * x } }
+        };
+        let b: Vec<f64> = (0..300).map(|i| if i < 200 { 1.0 } else { 1e-9 }).collect();
+        let report = bicgstab(100, 3, &a, &b, &SET).1;
+        assert!(report.converged && report.steps < 30, "{s:e}: {report:?}");
+        let z = |rows: core::ops::Range<usize>, k: usize, x: &[Z], y: &mut [Z]| {
+            for (i, y) in rows.clone().zip(y.chunks_mut(k)) { for (y, x) in y.iter_mut().zip(&x[i * k..]) { *y = x.map(|x| s * (1.0 + i as f64 / 100.0) * x) } }
+        };
+        assert!(zbicgstab(100, 1, &z, &vec![[1.0, 0.5]; 100], &SET).1.converged, "{s:e}");
+    }
+}

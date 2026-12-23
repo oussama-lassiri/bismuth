@@ -2,15 +2,15 @@
 //! For a right preconditioner `M`, pass the operator `A M` and multiply the returned vectors by `M`.
 use super::factor::{only, over, ready, times, Factor};
 use super::loops::{finish, half, measure, turn};
-use super::{drive, each, on_course, Line, More, Refresh, Report, Rows, Settings, System, CHUNK};
-use core::{array::from_fn, cell::Cell};
+use super::{drive, each, on_course, scale_of, Inner, Line, More, Refresh, Report, Rows, Settings, System, CHUNK};
+use core::{array::from_fn, cell::Cell, ops::Range};
 type Z = [f64; 2];
 
 /// Solves `A X = B` for `nrhs` columns of length `n`, stored one after the other in `b`.
 /// The method can break down on difficult operators; the report then says that it did not converge.
 pub fn bicgstab(n: usize, nrhs: usize, a: &Rows<f64>, b: &[f64], set: &Settings) -> (Vec<f64>, Report) {
     let _timer = crate::monitor::enter("iterative.bicgstab");
-    drive(n, nrhs, 1, a, b, set, &|sys, _, r, x, goal, steps| run::<f64, false>(sys, |v| v, None, r, x, goal, &|s, _| s < steps))
+    solve(n, nrhs, 1, a, b, set, &|sys, _, r, x, goal, steps| run::<f64, false>(sys, |v| v, None, r, x, goal, &|s, _| s < steps))
 }
 
 /// [`bicgstab`] for complex operators; numbers are `[re, im]`.
@@ -18,12 +18,33 @@ pub fn zbicgstab(n: usize, nrhs: usize, a: &Rows<Z>, b: &[Z], set: &Settings) ->
     promising(n, nrhs, a, b, set, (usize::MAX, 0))
 }
 
+/// [`drive`], and once more on `A / s` if that failed and the numbers in `A b / |b|` are far from 1, about `s`: the method
+/// needs `|A r|^2`, which leaves the range of f64 long before `A r` does.
+fn solve(n: usize, nrhs: usize, parts: usize, a: &Rows<f64>, b: &[f64], set: &Settings, inner: &Inner) -> (Vec<f64>, Report) {
+    let first = drive(n, nrhs, parts, a, b, set, inner);
+    if first.1.converged || n == 0 { return first }
+    let sys = System { n, k: 1, parts, a, whole: set.whole };
+    let (mut x, mut y, zero) = (sys.zeros(), sys.zeros(), sys.zeros());
+    let worst = (0..nrhs).max_by(|&l, &m| first.1.residuals[l].total_cmp(&first.1.residuals[m])).unwrap_or(0);
+    let column = &b[worst * n * parts..][..n * parts];
+    sys.interleave(column, &[scale_of(column)], &mut x);
+    sys.residual(&x, &zero, &mut y, &sys.sums());
+    let s = scale_of(&y);
+    if !(s > 0.0) || (1e-120..=1e120).contains(&s) { return first }
+    let scaled = |rows: Range<usize>, k: usize, x: &[f64], y: &mut [f64]| { a(rows, k, x, y); y.iter_mut().for_each(|y| *y /= s) };
+    let (mut x, mut report) = drive(n, nrhs, parts, &scaled, b, set, inner);
+    x.iter_mut().for_each(|x| *x /= s);
+    report.residuals = super::measure(n, nrhs, parts, a, set.whole, b, &x);
+    report.converged = report.residuals.iter().all(|&r| r <= set.tol);
+    (x, report)
+}
+
 /// The same, but from step `limit.0` on every vector must be on course to finish within `limit.1` steps, or it gives up.
 pub(crate) fn promising(n: usize, nrhs: usize, a: &Rows<Z>, b: &[Z], set: &Settings, limit: (usize, usize)) -> (Vec<Z>, Report) {
     let _timer = crate::monitor::enter("iterative.zbicgstab");
     let real = |rows, k, x: &[f64], y: &mut [f64]| a(rows, k, x.as_chunks().0, y.as_chunks_mut().0);
     let (start, slow) = (Cell::new([0.0; 8]), Cell::new(false));
-    let (x, report) = drive(n, nrhs, 2, &real, b.as_flattened(), set, &|sys, _, r, x, goal, budget| {
+    let (x, report) = solve(n, nrhs, 2, &real, b.as_flattened(), set, &|sys, _, r, x, goal, budget| {
         let more = |steps: usize, now: &Line| {
             if steps == 0 { start.set(*now) }
             if steps >= limit.0 && !on_course(limit.1, steps, &start.get(), now, &goal) { slow.set(true) }
