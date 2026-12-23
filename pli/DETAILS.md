@@ -80,6 +80,18 @@ pli.write("direction.h5", np.degrees(direction), {**about, "image_modality": "di
 
 On two measured brain sections of 17 million pixels, PLImig needs 8.8 and 9.1 seconds with a GeForce RTX 5080. Bismuth needs 0.12 and 0.16 seconds on the processor alone, or 1.1 and 1.4 on one thread. Against ten of fastPLI's analysis functions it is 2 to 2,000 times faster. fastPLI's tilted fit is the group's public code; its own sections run through a program for graphics cards that we could not race. [The comparison](comparisons/README.md) has all numbers and conditions, and says where results differ: PLImig's median filter is not exact, which moves the borders between glass, gray and white matter in some sections.
 
+The full analysis of tilted views takes 19 seconds for one tile of 2048 × 2048 pixels, with five views, nine filter angles and 4 cores:
+
+| Step | 4 cores, whole tile | 1 core, per million pixels |
+|---|---:|---:|
+| `align` | 2.3 s | 0.9 s |
+| `upright` | 12.8 s | 7.1 s |
+| `fit_shared` | 4.1 s | 3.4 s |
+| for comparison: `fit`, each pixel alone | 0.9 s | 0.7 s |
+| for comparison: `fit` with `radius=5` | 8.9 s | 7.7 s |
+
+These are medians of three runs on simulated tissue, with the images already in memory. The tile was put together from copies of a piece of 512 × 512 pixels, and the times on one core were measured on that piece. The whole test took 4.2 GB of memory for the tile.
+
 ## Tilted views, pixel by pixel
 
 At 3.9 degrees, light moves sideways by two pixels of the LMP-3D while it crosses a section. D. Schmitz names such shifts as the likely reason why the tilted fit gives plausible bundles but unreliable single pixels. In six simulated tissues with the noise of a measured section, `align`, `upright` and `fit_shared` together lower the mean error of the fibre axis from 11.8 degrees, for the published way as we rebuilt it, to 2.7. Most of that comes from using neighbours: a plain average over 9 × 9 pixels reaches 4.3, and 3.8 after `align` and `upright`. The difference is largest in weak tissue that changes from pixel to pixel: 8.4 degrees, against 19 for that average.

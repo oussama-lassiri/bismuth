@@ -71,6 +71,8 @@ The group fits its sections with goROFL, a version of the same method for graphi
 
 The estimates are the times per pixel measured here (0.84 µs with 18 filter angles on one core, 58 ns with 9 on 32 threads) times the number of pixels. They leave out reading and writing, which the thesis may count: the large section alone is several hundred gigabytes. So they show that a processor can keep up, not by how much it wins.
 
+They are for `fit`, which fits each pixel alone as goROFL does. The whole analysis that we recommend, `align`, `upright` and `fit_shared`, does much more and is slower: 19 seconds for one tile of 2048 × 2048 pixels on 4 cores. By that rate the large section would take about 7 hours on 4 cores, without reading and writing. More cores were not timed.
+
 A faster fit would also change little. Of the 114 minutes for the large section, 60 go into aligning the tilted views and 43 into the fit.
 
 ## Neighbours fitted together
