@@ -114,3 +114,58 @@ fn least_squares_keeps_unknowns_in_different_units_apart() {
     dgels(CTranspose::NoTrans, 2, 1, 2, &mut a, 2, &mut b, 2).unwrap();
     assert_eq!(b, [1e200, 1e200, 1e-200, 1e-200]);
 }
+
+/// Sizes at which the routines split the matrix, on parts of larger ones whose other cells hold NaN and must keep it.
+#[test]
+fn large_hermitian_updates_and_factors() {
+    use bismuth::{cherk, cpotrf, zgemm, zherk, zpotrf, Layout::RowMajor, Uplo::Upper};
+    const NAN: [f64; 2] = [f64::NAN; 2];
+    let single = |x: &[[f64; 2]]| x.iter().map(|x| x.map(|v| v as f32)).collect::<Vec<_>>();
+    let gap = |x: [f64; 2], y: [f64; 2]| (x[0] - y[0]).hypot(x[1] - y[1]);
+    for (n, k) in [(48, 5), (49, 60), (131, 70)] {
+        let (ld, kn) = (n + 3, n.max(k) + 2);
+        let a: Vec<[f64; 2]> = (0..kn * kn).map(|i| [((i * 7 + 3) % 31) as f64 / 31. - 0.5, ((i * 11 + 5) % 37) as f64 / 37. - 0.4]).collect();
+        for (lay, uplo, trans) in [ColMajor, RowMajor].into_iter().flat_map(|l| [Lower, Upper].map(|u| (l, u))).flat_map(|(l, u)| [CTranspose::NoTrans, CTranspose::ConjTrans].map(|t| (l, u, t))) {
+            let inside = |i: usize, j: usize| if (uplo == Lower) == (lay == ColMajor) { i >= j && i < n } else { i <= j };
+            // C is [2, imaginary part to be ignored] on the diagonal and [1, -1] beside it, in the order of memory.
+            let start: Vec<_> = (0..ld * n).map(|at| if !inside(at % ld, at / ld) { NAN } else if at % ld == at / ld { [2., f64::NAN] } else { [1., -1.] }).collect();
+            let mut want = vec![[0.; 2]; n * n];
+            let other = if trans == CTranspose::NoTrans { CTranspose::ConjTrans } else { CTranspose::NoTrans };
+            zgemm(lay, trans, other, n, n, k, [-0.5, 0.], &a, kn, &a, kn, [0.; 2], &mut want, n);
+            let (mut c, mut s) = (start.clone(), single(&start));
+            zherk(lay, uplo, trans, n, k, -0.5, &a, kn, 3., &mut c, ld);
+            cherk(lay, uplo, trans, n, k, -0.5, &single(&a), kn, 3., &mut s, ld);
+            for (at, (c, s)) in c.iter().zip(&s).enumerate() {
+                let (i, j) = (at % ld, at / ld);
+                if !inside(i, j) { assert!(c[0].is_nan() && s[0].is_nan()); continue }
+                let w = want[i + j * n];
+                let w = if i == j { [w[0] + 6., 0.] } else { [w[0] + 3., w[1] - 3.] };
+                assert!(gap(*c, w) < 1e-13 && gap(s.map(f64::from), w) < 1e-5 && (i != j || (c[1] == 0. && s[1] == 0.)), "{lay:?} {uplo:?} {trans:?} {n} {i} {j}: {c:?} {s:?} {w:?}");
+            }
+        }
+        for uplo in [Lower, Upper] {
+            let mut h = vec![NAN; ld * n];
+            zherk(ColMajor, uplo, CTranspose::NoTrans, n, k, 1., &a, kn, 0., &mut h, ld);
+            for j in 0..n { h[j * (ld + 1)][0] += n as f64 }
+            let (mut f, mut s) = (h.clone(), single(&h));
+            zpotrf(uplo, n, &mut f, ld).unwrap();
+            cpotrf(uplo, n, &mut s, ld).unwrap();
+            let used = |i: usize, j: usize| if uplo == Lower { i >= j && i < n } else { i <= j };
+            let full = |f: &dyn Fn(usize) -> [f64; 2]| (0..n * n).map(|at| if used(at % n, at / n) { f(at % n + at / n * ld) } else { [0.; 2] }).collect::<Vec<_>>();
+            let (first, second) = if uplo == Lower { (CTranspose::NoTrans, CTranspose::ConjTrans) } else { (CTranspose::ConjTrans, CTranspose::NoTrans) };
+            for (f, bound) in [(full(&|at| f[at]), 1e-13), (full(&|at| s[at].map(f64::from)), 1e-5)] {
+                let mut back = vec![[0.; 2]; n * n];
+                zgemm(ColMajor, first, second, n, n, n, [1., 0.], &f, n, &f, n, [0.; 2], &mut back, n);
+                for at in (0..n * n).filter(|at| used(at % n, at / n)) { assert!(gap(back[at], h[at % n + at / n * ld]) < bound * n as f64, "{uplo:?} {n} {at}") }
+            }
+            assert!((0..ld * n).all(|at| used(at % ld, at / ld) || f[at][0].is_nan()));
+            // The pivot that fails is named, and everything before it is a factor.
+            for bad in [0, n / 3, n - 1] {
+                let mut g = h.clone();
+                g[bad * (ld + 1)][0] = -1.;
+                assert_eq!(zpotrf(uplo, n, &mut g, ld), Err(bad));
+                for j in 0..bad { for i in 0..bad { assert!(!used(i, j) || gap(g[i + j * ld], f[i + j * ld]) < 1e-12) } }
+            }
+        }
+    }
+}

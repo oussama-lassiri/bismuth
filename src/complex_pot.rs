@@ -2,7 +2,7 @@
 //! Only the selected triangle is accessed. Leading dimensions must be at least
 //! max(1, rows); nonempty slices need only ld * (cols - 1) + rows elements.
 
-use crate::{CTranspose::{ConjTrans, NoTrans}, Diag, Layout, Side, Uplo};
+use crate::{cherk, ctrsm, zherk, ztrsm, CTranspose::{ConjTrans, NoTrans}, Diag, Layout, Side, Uplo};
 
 fn check(len: usize, ld: usize, rows: usize, cols: usize) {
     assert!(ld >= rows.max(1), "bismuth::complex_pot: invalid leading dimension");
@@ -13,12 +13,30 @@ fn check(len: usize, ld: usize, rows: usize, cols: usize) {
 }
 
 macro_rules! complex_pot {
-    ($rf:ident, $rs:ident, $ri:ident, $trsm:ident, $f:ty) => {
+    ($rf:ident, $rs:ident, $ri:ident, $trsm:ident, $herk:ident, $f:ty) => {
         /// Factors a Hermitian positive-definite matrix in place. The imaginary
         /// input diagonal is ignored. On failure, returns the zero-based pivot
-        /// index, leaving the completed factor prefix and failed real pivot.
+        /// index, leaving the factor of the part before it and the failed real pivot.
         pub fn $rf(uplo: Uplo, n: usize, a: &mut [[$f; 2]], lda: usize) -> Result<(), usize> {
             check(a.len(), lda, n, n);
+            if n > 48 {
+                let (half, one) = ((n / 2).next_multiple_of(16), [1.0, 0.0]);
+                $rf(uplo, half, a, lda)?;
+                let rest = n - half;
+                let (side, trans, start, rows, cols) = if uplo == Uplo::Lower { (Side::Right, NoTrans, half, rest, half) }
+                    else { (Side::Left, ConjTrans, half * lda, half, rest) };
+                let copy = |a: &[[$f; 2]], rows: usize, cols: usize| {
+                    let mut copy = crate::gather(rows * cols, None);
+                    for a in a.chunks(lda).take(cols) { copy.extend_from_slice(&a[..rows]) }
+                    copy
+                };
+                let factor = copy(a, half, half);
+                $trsm(Layout::ColMajor, side, uplo, ConjTrans, Diag::NonUnit, rows, cols, one, &factor, half, &mut a[start..], lda);
+                let panel = copy(&a[start..], rows, cols);
+                let corner = &mut a[half * (lda + 1)..];
+                $herk(Layout::ColMajor, uplo, trans, rest, half, -1.0, &panel, rows, 1.0, corner, lda);
+                return $rf(uplo, rest, corner, lda).map_err(|j| half + j);
+            }
             // Treat the stored triangle as L, conjugating the upper view of U.
             let lower = uplo == Uplo::Lower;
             let at = |i, j| if lower { i + j * lda } else { j + i * lda };
@@ -59,7 +77,7 @@ macro_rules! complex_pot {
             check(b.len(), ldb, n, nrhs);
             let order = if uplo == Uplo::Lower { [NoTrans, ConjTrans] } else { [ConjTrans, NoTrans] };
             for trans in order {
-                crate::$trsm(Layout::ColMajor, Side::Left, uplo, trans, Diag::NonUnit,
+                $trsm(Layout::ColMajor, Side::Left, uplo, trans, Diag::NonUnit,
                              n, nrhs, [1.0, 0.0], a, lda, b, ldb);
             }
         }
@@ -86,5 +104,5 @@ macro_rules! complex_pot {
     };
 }
 
-complex_pot!(cpotrf, cpotrs, cpotri, ctrsm, f32);
-complex_pot!(zpotrf, zpotrs, zpotri, ztrsm, f64);
+complex_pot!(cpotrf, cpotrs, cpotri, ctrsm, cherk, f32);
+complex_pot!(zpotrf, zpotrs, zpotri, ztrsm, zherk, f64);

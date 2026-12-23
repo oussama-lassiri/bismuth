@@ -1,7 +1,7 @@
-//! Complex Hermitian rank-k updates, accumulating each selected entry in f64.
+//! Complex Hermitian rank-k updates: products of blocks, of which only the selected triangle is used.
 #![allow(clippy::too_many_arguments)]
 
-use crate::{CTranspose, Layout, Uplo};
+use crate::{CTranspose::{self, ConjTrans, NoTrans}, Layout::{self, ColMajor}, Uplo};
 
 /// Double-complex HERK: update the selected triangle of `C` with
 /// `alpha * op(A) * op(A)^H + beta * C` on interleaved `[re, im]` pairs.
@@ -14,22 +14,29 @@ use crate::{CTranspose, Layout, Uplo};
 /// On plain transpose, invalid leading dimensions, or insufficient storage for a used matrix.
 pub fn zherk(layout: Layout, uplo: Uplo, trans: CTranspose, n: usize, k: usize, alpha: f64,
              a: &[[f64; 2]], lda: usize, beta: f64, c: &mut [[f64; 2]], ldc: usize) {
-    herk(layout, uplo, trans, n, k, alpha, a, lda, beta, c, ldc, |x| x);
+    herk(layout, uplo, trans, n, k, alpha, a, lda, beta, c, ldc, crate::zgemm, |x| x);
 }
 
-/// Single-complex HERK. Same contract as [`zherk`], rounding once after accumulation in f64.
+/// Single-complex HERK. Same contract as [`zherk`].
 pub fn cherk(layout: Layout, uplo: Uplo, trans: CTranspose, n: usize, k: usize, alpha: f32,
              a: &[[f32; 2]], lda: usize, beta: f32, c: &mut [[f32; 2]], ldc: usize) {
-    herk(layout, uplo, trans, n, k, alpha.into(), a, lda, beta.into(), c, ldc, |x| x as f32);
+    herk(layout, uplo, trans, n, k, alpha.into(), a, lda, beta.into(), c, ldc, crate::cgemm, |x| x as f32);
 }
+
+type Gemm<Z> = fn(Layout, CTranspose, CTranspose, usize, usize, usize, Z, &[Z], usize, &[Z], usize, Z, &mut [Z], usize);
+/// Rows of the triangles that are cut out of a full product.
+const BLOCK: usize = 48;
 
 fn herk<F: Copy + Into<f64>>(layout: Layout, uplo: Uplo, trans: CTranspose, n: usize, k: usize,
                              alpha: f64, a: &[[F; 2]], lda: usize, beta: f64,
-                             c: &mut [[F; 2]], ldc: usize, back: fn(f64) -> F) {
+                             c: &mut [[F; 2]], ldc: usize, gemm: Gemm<[F; 2]>, back: fn(f64) -> F) {
     assert!(trans != CTranspose::Trans, "bismuth::herk: expected NoTrans or ConjTrans");
+    // Rows of a row-major matrix are columns of its transpose, and that of C is its conjugate: with B for the transpose
+    // of A, A Aᴴ becomes Bᴴ B.
     let row = layout == Layout::RowMajor;
-    let conjugate = trans == CTranspose::ConjTrans;
-    let (minor, major) = if row != conjugate { (k, n) } else { (n, k) };
+    let conjugate = (trans == ConjTrans) != row;
+    let lower = (uplo == Uplo::Lower) != row;
+    let (minor, major) = if conjugate { (k, n) } else { (n, k) };
     assert!(lda >= minor.max(1), "bismuth::herk: invalid lda");
     assert!(ldc >= n.max(1), "bismuth::herk: invalid ldc");
     let product = alpha != 0.0 && k != 0;
@@ -45,37 +52,28 @@ fn herk<F: Copy + Into<f64>>(layout: Layout, uplo: Uplo, trans: CTranspose, n: u
         assert!(a.len() >= len(minor, major, lda), "bismuth::herk: short A");
     }
 
-    // Iterate in storage order. In row-major storage the minor index is the
-    // logical column; reversing the two factors reverses the imaginary sign.
-    let lower = (uplo == Uplo::Lower) != row;
-    let (is, ps) = if row != conjugate { (lda, 1) } else { (1, lda) };
-    for j in 0..n {
-        for i in if lower { j..n } else { 0..j + 1 } {
-            let pos = j * ldc + i;
-            let diagonal = i == j;
-            let mut real = 0.0;
-            let mut imag = 0.0;
-            if product {
-                for p in 0..k {
-                    let [xr, xi] = a[i * is + p * ps].map(Into::into);
-                    let [yr, yi] = a[j * is + p * ps].map(Into::into);
-                    real += xr * yr + xi * yi;
-                    if !diagonal {
-                        imag += xi * yr - xr * yi;
-                    }
-                }
-                real *= alpha;
-                imag *= if row != conjugate { -alpha } else { alpha };
+    let real = |x: f64| [back(x), back(0.0)];
+    let (first, second) = if conjugate { (ConjTrans, NoTrans) } else { (NoTrans, ConjTrans) };
+    let part = |i: usize| &a[if conjugate { i * lda } else { i }..];
+    let mut block = vec![real(0.0); if product { n.min(BLOCK).pow(2) } else { 0 }];
+    // The rows `at..at + n` and the columns of the same numbers: two triangles and the rectangle between them.
+    let mut todo = vec![(0, n)];
+    while let Some((at, n)) = todo.pop() {
+        if product && n > BLOCK {
+            let half = (n / 2).next_multiple_of(BLOCK);
+            let (i, j, rows, cols) = if lower { (at + half, at, n - half, half) } else { (at, at + half, half, n - half) };
+            gemm(ColMajor, first, second, rows, cols, k, real(alpha), part(i), lda, part(j), lda, real(beta), &mut c[i + j * ldc..], ldc);
+            todo.extend([(at + half, n - half), (at, half)]);
+            continue;
+        }
+        if product { gemm(ColMajor, first, second, n, n, k, real(alpha), part(at), lda, part(at), lda, real(0.0), &mut block, n); }
+        for j in 0..n {
+            for i in if lower { j..n } else { 0..j + 1 } {
+                let old = &mut c[at + i + (at + j) * ldc];
+                let mut new = if beta == 0.0 { [0.0; 2] } else { old.map(|x| beta * x.into()) };
+                if product { for (new, x) in new.iter_mut().zip(block[i + j * n]) { *new += x.into() } }
+                *old = if i == j { real(new[0]) } else { new.map(back) };
             }
-            if beta != 0.0 {
-                let old_real = beta * c[pos][0].into();
-                real = if product { real + old_real } else { old_real };
-                if !diagonal {
-                    let old_imag = beta * c[pos][1].into();
-                    imag = if product { imag + old_imag } else { old_imag };
-                }
-            }
-            c[pos] = [back(real), back(if diagonal { 0.0 } else { imag })];
         }
     }
 }
