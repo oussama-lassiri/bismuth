@@ -1,5 +1,5 @@
 use super::{given, BlasInt, Vector};
-use crate::capi::loops::add_scaled;
+use crate::loops::add_scaled;
 
 macro_rules! movement { ($ty:ty, $copy:ident, $fcopy:ident, $swap:ident, $fswap:ident) => {
     #[no_mangle] pub unsafe extern "C" fn $copy(n: BlasInt, x: *const $ty, ix: BlasInt, y: *mut $ty, iy: BlasInt) {

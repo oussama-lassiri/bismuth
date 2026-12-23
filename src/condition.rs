@@ -2,41 +2,14 @@
 //! The norm of the inverse is exact for small matrices. For larger ones it is Higham's estimate, as in LAPACK, which takes
 //! a few solves, never exceeds the norm and is rarely below a third of it.
 
-use crate::{CTranspose, Diag, Layout::ColMajor, Side::Left, Transpose, Uplo};
+use crate::number::{Number, Z};
+use crate::{Diag, Uplo};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ConditionNorm { One, Infinity }
 
 #[derive(Clone, Copy)]
 enum Factor { Lu(ConditionNorm), Cholesky(Uplo) }
-
-/// What to compute with: `f64`, or pairs for complex matrices.
-trait Number: Copy + PartialEq {
-    fn new(real: f64) -> Self;
-    fn map(self, f: impl Fn(f64) -> f64) -> Self;
-    fn size(self) -> f64;
-    /// Solves for columns of length `n` with a triangle of `a`, or with its adjoint.
-    fn solve(uplo: Uplo, adjoint: bool, diag: Diag, n: usize, a: &[Self], b: &mut [Self]);
-}
-type Z = [f64; 2];
-impl Number for f64 {
-    fn new(real: f64) -> f64 { real }
-    fn map(self, f: impl Fn(f64) -> f64) -> f64 { f(self) }
-    fn size(self) -> f64 { self.abs() }
-    fn solve(uplo: Uplo, adjoint: bool, diag: Diag, n: usize, a: &[f64], b: &mut [f64]) {
-        let trans = if adjoint { Transpose::Trans } else { Transpose::NoTrans };
-        crate::trsm_f64(ColMajor, Left, uplo, trans, diag, n, b.len() / n, 1.0, a, n, b, n);
-    }
-}
-impl Number for Z {
-    fn new(real: f64) -> Z { [real, 0.0] }
-    fn map(self, f: impl Fn(f64) -> f64) -> Z { [f(self[0]), f(self[1])] }
-    fn size(self) -> f64 { self[0].hypot(self[1]) }
-    fn solve(uplo: Uplo, adjoint: bool, diag: Diag, n: usize, a: &[Z], b: &mut [Z]) {
-        let trans = if adjoint { CTranspose::ConjTrans } else { CTranspose::NoTrans };
-        crate::ztrsm(ColMajor, Left, uplo, trans, diag, n, b.len() / n, [1.0, 0.0], a, n, b, n);
-    }
-}
 
 fn rescale_tiny<W: Number>(kind: Factor, n: usize, factor: &mut [W], anorm: f64) -> f64 {
     if anorm >= 2f64.powi(-510) { return anorm }
@@ -58,7 +31,7 @@ fn condition<T: Copy, W: Number>(kind: Factor, n: usize, a: &[T], lda: usize, an
     if anorm.is_nan() || anorm < 0.0 { return f64::NAN }
     if anorm == 0.0 || anorm.is_infinite() { return 0.0 }
 
-    let zero = W::new(0.0);
+    let zero = W::default();
     let mut factor = vec![zero; n * n];
     for j in 0..n {
         let rows = match kind {
@@ -88,12 +61,12 @@ fn condition<T: Copy, W: Number>(kind: Factor, n: usize, a: &[T], lda: usize, an
             Factor::Lu(_) => [(Uplo::Upper, true, Diag::NonUnit), (Uplo::Lower, true, Diag::Unit)],
             Factor::Cholesky(uplo) => [uplo == Uplo::Upper, uplo == Uplo::Lower].map(|adjoint| (uplo, adjoint, Diag::NonUnit)),
         };
-        for (uplo, adjoint, diag) in steps { W::solve(uplo, adjoint, diag, n, &factor, b) }
+        for (uplo, adjoint, diag) in steps { W::solve(uplo, adjoint, diag, n, &factor, n, b, n, b.len() / n) }
         b.chunks_exact(n).map(|b| b.iter().map(|x| x.size()).sum()).fold(0.0, |m: f64, sum: f64| if sum > m || sum.is_nan() { sum } else { m })
     };
     let inverse = if n <= 16 {
         let mut b = vec![zero; n * n];
-        for b in b.iter_mut().step_by(n + 1) { *b = W::new(seed) }
+        for b in b.iter_mut().step_by(n + 1) { *b = W::new([seed, 0.0]) }
         solve(false, &mut b)
     } else { estimate(n, seed, solve) };
     // Factors were finite; a nonfinite solve signals insufficient
@@ -104,21 +77,21 @@ fn condition<T: Copy, W: Number>(kind: Factor, n: usize, a: &[T], lda: usize, an
 /// Estimates the one-norm of `B` from products: `apply(adjoint, x)` replaces `x` by `B x` or `Bᴴ x` and returns the sum
 /// of its sizes. Vectors are made of numbers of the size `seed`. The steps are those of LAPACK's `lacn2`.
 fn estimate<W: Number>(n: usize, seed: f64, apply: impl Fn(bool, &mut [W]) -> f64) -> f64 {
-    let (mut x, mut best, mut last) = (vec![W::new(seed / n as f64); n], 0.0, n);
+    let (mut x, mut best, mut last) = (vec![W::new([seed / n as f64, 0.0]); n], 0.0, n);
     for _ in 0..5 {
         let sum = apply(false, &mut x);
         if !(sum > best) { if sum.is_nan() { best = sum } break }
         best = sum;
-        for x in &mut x { let s = x.size(); *x = if s > 0.0 { x.map(|v| v / s * seed) } else { W::new(seed) } }
+        for x in &mut x { let s = x.size(); *x = if s > 0.0 { x.map(|v| v / s * seed) } else { W::new([seed, 0.0]) } }
         if !apply(true, &mut x).is_finite() { return f64::INFINITY }
         let next = (0..n).fold(0, |m, i| if x[i].size() > x[m].size() { i } else { m });
         if last < n && x[next].size() <= x[last].size() { break }
         last = next;
-        x.fill(W::new(0.0));
-        x[next] = W::new(seed);
+        x.fill(W::default());
+        x[next] = W::new([seed, 0.0]);
     }
     // A vector that catches matrices on which cancellation fools the search.
-    for (i, x) in x.iter_mut().enumerate() { *x = W::new(seed * (1.0 + i as f64 / (n - 1) as f64) * if i % 2 == 0 { 1.0 } else { -1.0 }) }
+    for (i, x) in x.iter_mut().enumerate() { *x = W::new([seed * (1.0 + i as f64 / (n - 1) as f64) * if i % 2 == 0 { 1.0 } else { -1.0 }, 0.0]) }
     let sum = 2.0 / 3.0 * (apply(false, &mut x) / n as f64);
     if sum > best || sum.is_nan() { sum } else { best }
 }

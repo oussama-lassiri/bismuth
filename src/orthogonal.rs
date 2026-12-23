@@ -1,18 +1,17 @@
-//! Unblocked LAPACK-format Householder QR/LQ and full-rank least squares.
+//! LAPACK-format Householder QR/LQ and full-rank least squares.
 //! Matrices are column-major with minimal backing lengths; padding is untouched.
 
 use crate::CTranspose;
 mod reflector;
 mod least_squares;
 
-type Z = [f64; 2];
-type Codec<T> = (fn(T) -> Z, fn(Z) -> T);
-const R32: Codec<f32> = (|x| [x as f64, 0.0], |x| x[0] as f32);
-const R64: Codec<f64> = (|x| [x, 0.0], |x| x[0]);
-const C32: Codec<[f32; 2]> = (|x| x.map(f64::from), |x| x.map(|v| v as f32));
-const C64: Codec<Z> = (|x| x, |x| x);
-const ZERO: Z = [0.0, 0.0];
-const ONE: Z = [1.0, 0.0];
+use crate::number::{Number, Z};
+
+type Codec<T, W> = (fn(T) -> W, fn(W) -> T);
+const R32: Codec<f32, f64> = (f64::from, |x| x as f32);
+const R64: Codec<f64, f64> = (|x| x, |x| x);
+const C32: Codec<[f32; 2], Z> = (|x| x.map(f64::from), |x| x.map(|v| v as f32));
+const C64: Codec<Z, Z> = (|x| x, |x| x);
 
 fn check(len: usize, ld: usize, rows: usize, cols: usize) {
     assert!(ld >= rows.max(1), "bismuth::orthogonal: invalid leading dimension");
@@ -22,32 +21,30 @@ fn check(len: usize, ld: usize, rows: usize, cols: usize) {
     }
 }
 
-fn conj([re, im]: Z) -> Z { [re, -im] }
-
 /// The packed QR view of A or its adjoint (for LQ).
-struct Qr {
+struct Qr<W> {
     rows: usize,
     cols: usize,
-    data: Vec<Z>,
+    data: Vec<W>,
 }
 
-impl Qr {
-    fn new<T: Copy>(lq: bool, m: usize, n: usize, a: &[T], lda: usize, get: fn(T) -> Z) -> Self {
+impl<W: Number> Qr<W> {
+    fn new<T: Copy>(lq: bool, m: usize, n: usize, a: &[T], lda: usize, get: fn(T) -> W) -> Self {
         let (rows, cols) = if lq { (n, m) } else { (m, n) };
-        let mut data = vec![ZERO; rows * cols];
+        let mut data = vec![W::default(); rows * cols];
         for j in 0..cols {
             for i in 0..rows {
-                data[i + j * rows] = if lq { conj(get(a[j + i * lda])) } else { get(a[i + j * lda]) };
+                data[i + j * rows] = if lq { get(a[j + i * lda]).conj() } else { get(a[i + j * lda]) };
             }
         }
         Self { rows, cols, data }
     }
 
-    fn store<T>(&self, lq: bool, a: &mut [T], lda: usize, put: fn(Z) -> T) {
+    fn store<T>(&self, lq: bool, a: &mut [T], lda: usize, put: fn(W) -> T) {
         for j in 0..self.cols {
             for i in 0..self.rows {
                 let v = self.data[i + j * self.rows];
-                if lq { a[j + i * lda] = put(conj(v)); } else { a[i + j * lda] = put(v); }
+                if lq { a[j + i * lda] = put(v.conj()); } else { a[i + j * lda] = put(v); }
             }
         }
     }
@@ -85,7 +82,7 @@ macro_rules! orthogonal {
     };
 }
 
-fn factor<T: Copy>(lq: bool, m: usize, n: usize, a: &mut [T], lda: usize, tau: &mut [T], (get, put): Codec<T>) {
+fn factor<T: Copy, W: Number>(lq: bool, m: usize, n: usize, a: &mut [T], lda: usize, tau: &mut [T], (get, put): Codec<T, W>) {
     check(a.len(), lda, m, n);
     let k = m.min(n);
     assert!(tau.len() >= k);
@@ -96,7 +93,7 @@ fn factor<T: Copy>(lq: bool, m: usize, n: usize, a: &mut [T], lda: usize, tau: &
     for (dst, src) in tau.iter_mut().zip(reflectors) { *dst = put(src); }
 }
 
-fn form<T: Copy>(lq: bool, m: usize, n: usize, k: usize, a: &mut [T], lda: usize, tau: &[T], (get, put): Codec<T>) {
+fn form<T: Copy, W: Number>(lq: bool, m: usize, n: usize, k: usize, a: &mut [T], lda: usize, tau: &[T], (get, put): Codec<T, W>) {
     check(a.len(), lda, m, n);
     let (rows, cols) = if lq { (n, m) } else { (m, n) };
     assert!(rows >= cols && cols >= k && tau.len() >= k);
@@ -104,9 +101,9 @@ fn form<T: Copy>(lq: bool, m: usize, n: usize, k: usize, a: &mut [T], lda: usize
     let (m_ref, n_ref) = if lq { (k, n) } else { (m, k) };
     let qr = Qr::new(lq, m_ref, n_ref, a, lda, get);
     let tau: Vec<_> = tau[..k].iter().copied().map(get).collect();
-    let mut q = Qr { rows, cols, data: vec![ZERO; rows * cols] };
-    for j in 0..cols { q.data[j * rows + j] = ONE; }
-    qr.apply_q(false, &tau, &mut q.data, rows, cols);
+    let mut q = Qr { rows, cols, data: vec![W::default(); rows * cols] };
+    for j in 0..cols { q.data[j * rows + j] = W::ONE; }
+    qr.apply_q(false, true, &tau, &mut q.data, rows, cols);
     q.store(lq, a, lda, put);
 }
 

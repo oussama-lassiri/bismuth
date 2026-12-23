@@ -39,6 +39,13 @@ def factor_form(libs, prefix, a, lq):
         close(triangular @ q if lq else q @ triangular, a)
 
 
+def large_factor(lib, prefix, a):
+    m, n = a.shape
+    a, tau, work = np.array(a, order="F"), np.empty(n, a.dtype), np.empty(n, a.dtype)
+    assert call(lib, prefix + "geqrf", m, n, a, m, tau, work, n) == 0
+    return np.triu(a[:n])
+
+
 def least_squares(libs, prefix, a, b, mode):
     m, n = a.shape
     d = max(m, n)
@@ -92,13 +99,20 @@ if __name__ == "__main__":
     libraries = load_pair(*sys.argv[1:])
     rng = np.random.default_rng(42)
     for prefix, dtype in zip("sdcz", (np.float32, np.float64, np.complex64, np.complex128)):
-        for m, n in [(7, 4), (4, 7), (4, 4), (1, 1)]:
+        # Beyond 64 columns, blocks of reflectors are applied at once, unless the numbers are too large for that.
+        for m, n, scale in [(7, 4, 1), (4, 7, 1), (4, 4, 1), (1, 1, 1), (131, 97, 1), (97, 131, 1), (100, 80, 1e200)]:
+            if scale > 1 and prefix in "sc":
+                continue
             a = rng.normal(size=(m, n))
             b = rng.normal(size=(max(m, n), 3))
             if prefix in "cz":
                 a = a + 1j * rng.normal(size=a.shape)
                 b = b + 1j * rng.normal(size=b.shape)
             a, b = a.astype(dtype), b.astype(dtype)
+            if scale > 1:
+                huge = [large_factor(libraries[0], prefix, f * a) / f for f in (scale, 1)]
+                close(*huge)
+                continue
             for lq in (False, True):
                 factor_form(libraries, prefix, a, lq)
             least_squares(libraries, prefix, a, b[:m], b"N")

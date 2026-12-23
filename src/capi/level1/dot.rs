@@ -1,5 +1,5 @@
 use super::{given, BlasInt, Vector};
-use crate::capi::loops::{sum, Scalar};
+use crate::loops::{sum, Scalar};
 
 unsafe fn dot<T: Copy, R: Scalar>(n: BlasInt, x: *const T, ix: BlasInt, y: *const T, iy: BlasInt, term: impl Fn(T, T) -> R + Copy) -> R {
     let (Some(vx), Some(vy)) = (Vector::new(n, x, ix), Vector::new(n, y, iy)) else { return R::default() };

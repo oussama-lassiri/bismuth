@@ -857,7 +857,6 @@ pub unsafe extern "C" fn bismuth_dirac_solve_mrhs(
 
 mod complex_level3;
 mod complex_lapack;
-mod loops;
 mod level1;
 mod level3;
 mod level2;

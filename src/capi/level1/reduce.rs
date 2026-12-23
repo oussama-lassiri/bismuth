@@ -1,5 +1,5 @@
 use super::{given, BlasInt, Vector};
-use crate::capi::loops::sum;
+use crate::loops::sum;
 
 fn scaled_norm(components: impl Iterator<Item = f64>) -> f64 {
     let (mut scale, mut sum) = (0.0, 0.0);
