@@ -84,9 +84,7 @@ struct Limits {
 fn limits() -> &'static Limits {
     static LIMITS: OnceLock<Limits> = OnceLock::new();
     LIMITS.get_or_init(|| {
-        let count = || std::thread::available_parallelism().map_or(1, |n| n.get());
-        let tied = main_cpus().is_some();
-        let available = if tied { std::thread::spawn(move || { widen(); count() }).join().unwrap_or(1) } else { count() };
+        let available = untied(|| std::thread::available_parallelism().map_or(1, |n| n.get()));
         // These settings cap both worker creation and dispatch, including custom C schedulers.
         let explicit = first_env_limit(&["BISMUTH_NUM_THREADS", "OMP_NUM_THREADS"]);
         let hard = explicit.unwrap_or(available).min(available);
@@ -119,27 +117,31 @@ fn main_cpus() -> Option<[u64; 16]> {
     }
     None
 }
-fn widen() {
+/// Runs `f` on a thread with those CPUs, or on this one if it is not tied. The threads that `f` starts inherit them.
+fn untied<R: Send>(f: impl Fn() -> R + Sync) -> R {
     #[cfg(target_os = "linux")]
     if let Some(set) = main_cpus() {
         extern "C" { fn sched_setaffinity(thread: i32, size: usize, set: *const u64) -> i32; }
-        // SAFETY: the call reads the 128 bytes of `set` and only changes the current thread.
-        unsafe { sched_setaffinity(0, 128, set.as_ptr()) };
+        // SAFETY: the call reads the 128 bytes of `set` and only changes the thread that makes it.
+        let widened = || { unsafe { sched_setaffinity(0, 128, set.as_ptr()) }; f() };
+        let out = std::thread::scope(|s| std::thread::Builder::new().spawn_scoped(s, widened).ok()?.join().ok());
+        if let Some(out) = out { return out }
     }
+    f()
 }
 fn cpus() -> usize {
     limits().hard
 }
 fn workers() -> &'static [JoinHandle<()>] {
     let pool: &'static Pool = &POOL;
-    pool.workers.get_or_init(|| {
+    pool.workers.get_or_init(|| untied(|| {
         let mut workers = Vec::new();
         for i in 0..(cpus() - 1).min(65534) {
-            let Ok(handle) = std::thread::Builder::new().spawn(move || { widen(); worker(pool, i) }) else { break };
+            let Ok(handle) = std::thread::Builder::new().spawn(move || worker(pool, i)) else { break };
             workers.push(handle);
         }
         workers
-    })
+    }))
 }
 /// Threads to use for parallel work: 1 inside a job (nested calls run serially on their thread).
 pub(crate) fn threads() -> usize {
