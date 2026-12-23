@@ -370,8 +370,8 @@ pub fn potrs_f32(uplo: Uplo, n: usize, nrhs: usize, a: &[f32], lda: usize, b: &m
     let _timer = crate::monitor::enter("potrs_f32");
     potrs(&F32, uplo, n, nrhs, a, lda, b, ldb)
 }
-/// Overwrites the factor from [`potrf_f64`] with that triangle of `A^-1`; `Err(j)`, nothing written, on a bad factor
-/// diagonal. Cost: out-of-place TRTRI on triangular K panels (~n^3/6 FMA) + recursive LAUUM (~n^3/6) and n^2 scratch, vs LAPACK's n^3/3.
+/// Overwrites the factor from [`potrf_f64`] with that triangle of `A^-1`; `Err(j)`, nothing written, on a zero or
+/// non-finite diagonal. Cost: out-of-place TRTRI on triangular K panels (~n^3/6 FMA) + recursive LAUUM (~n^3/6) and n^2 scratch, vs LAPACK's n^3/3.
 pub fn potri_f64(uplo: Uplo, n: usize, a: &mut [f64], lda: usize) -> Result<(), usize> {
     let _timer = crate::monitor::enter("potri_f64");
     potri(&F64, (1e-150, 1e90, |x| x), uplo, n, a, lda)
@@ -531,7 +531,8 @@ fn potri<T: Send + Sync + Into<f64>>(o: &Ops<T>, range: (f64, f64, fn(f64) -> T)
 where T: Copy + PartialOrd + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output = T> {
     #[expect(clippy::eq_op, reason = "Subtracting the typed one gives positive zero.")]
     let zero = o.4 - o.4; check("A", a.len(), lda, n, n);
-    if let Some(j) = (0..n).find(|&j| bad(a[j + j * lda], zero)) { return Err(j) } else if n == 0 { return Ok(()) }
+    // A factor may have negative diagonals, as the R of a QR factorization does. Only zero and non-finite ones fail.
+    if let Some(j) = (0..n).find(|&j| { let d = a[j + j * lda]; d == zero || d - d != zero }) { return Err(j) } else if n == 0 { return Ok(()) }
     // A^-1 = W^T W with W = L^-1. Zero the upper triangle initially. The
     // top-level cross product can reuse its upper right on a block boundary.
     let mut w = vec![zero; n * n];
@@ -742,7 +743,8 @@ pub(crate) fn inverse_dot<T: Into<f64>>(terms: impl Iterator<Item = (T, T)>, dia
         let mut carry = 0;
         for v in &mut a { carry -= *v; *v = carry as u64 as i128; carry >>= 64; }
     }
-    let ((d, e), mut rem) = (parts(diagonal.into()), 0u128);
+    let diagonal = diagonal.into();
+    let ((d, e), mut rem) = (parts(diagonal), 0u128);
     for v in a.iter_mut().rev() {
         let x = (rem << 64) | *v as u128;
         (*v, rem) = ((x/d) as i128, x%d);
@@ -758,7 +760,7 @@ pub(crate) fn inverse_dot<T: Into<f64>>(terms: impl Iterator<Item = (T, T)>, dia
     let power = |e: i32| f64::from_bits(((e + 1023) as u64) << 52);
     let exp = (s-e) as i32 - 1074;
     let y = rounded as f64 * power(exp.clamp(-1022, 1024)) * power((exp+1022).min(0));
-    if negative { y } else { -y }
+    if negative == (diagonal > 0.) { y } else { -y }
 }
 
 #[test]

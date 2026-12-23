@@ -57,6 +57,29 @@ fn cholesky() {
     let mut s = 0x5EED;
     for n in (1..=129).step_by(2).chain([257]) { for uplo in [Lower, Upper] { chol(O64, n, uplo, &mut s); chol(O32, n, uplo, &mut s) } }
 }
+/// `L S` with a diagonal `S` of signs factors the same matrix as `L`, like the `R` of a QR factorization.
+fn signed_factor<T: Copy + Into<f64>>((.., potri, cast, _, _): Ops<T>, n: usize, uplo: Uplo, scale: f64, s: &mut u64) {
+    let mut f: Vec<T> = (0..n * n).map(|q| { let (i, j) = (q % n, q / n);
+        cast(if i == j { scale * (2.0 + unit(s)) } else if (i < j) == (uplo == Upper) { scale * unit(s) / n as f64 } else { f64::NAN }) }).collect();
+    let mut g = f.clone();
+    for k in (0..n).filter(|k| k % 3 != 1) { for i in 0..n {
+        let q = if uplo == Upper { k + i * n } else { i + k * n }; g[q] = cast(-g[q].into());
+    } }
+    for m in [&mut f, &mut g] { assert_eq!(potri(uplo, n, m, n), Ok(()), "n={n} {uplo:?} {scale:e}"); }
+    for (q, (x, y)) in f.iter().zip(&g).enumerate() {
+        let (x, y): (f64, f64) = ((*x).into(), (*y).into());
+        assert!(x == y && x.is_finite() || x.is_nan() && y.is_nan(), "n={n} {uplo:?} {scale:e} [{q}]: {x:e} {y:e}");
+    }
+    g[n * n - 1] = cast(0.0); assert_eq!(potri(uplo, n, &mut g, n), Err(n - 1));
+}
+#[test]
+fn inverse_from_signed_factors() {
+    let mut s = 0x51E5;
+    for uplo in [Lower, Upper] {
+        for n in [1, 2, 7, 33, 65, 130, 257, 600] { signed_factor(O64, n, uplo, 1.0, &mut s); signed_factor(O32, n, uplo, 1.0, &mut s) }
+        for n in [2, 7, 40, 70] { for e in [-150.0, 150.0] { signed_factor(O64, n, uplo, 10f64.powf(e), &mut s); signed_factor(O32, n, uplo, 10f64.powf(e / 8.0), &mut s) } }
+    }
+}
 /// `H1 diag(sigma) H2` with Householder reflectors and sigma geometric from 1 down to 1 / kappa.
 fn conditioned(n: usize, kappa: f64, s: &mut u64) -> Vec<f64> {
     let v: Vec<Vec<f64>> = (0..2).map(|_| (0..n).map(|_| unit(s)).collect()).collect();
