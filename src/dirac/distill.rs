@@ -1,4 +1,4 @@
-//! Streaming End-to-End Distillation Perambulator Builder unified with `bismuth::zgemm` and `meson_correlators`.
+//! Streaming End-to-End Distillation Perambulator Builder; the projection uses `bismuth::zgemm`.
 //! Projects tau(t_sink, t_src) = V^H(t_sink) D^{-1} V(t_src) in small streaming RHS blocks so full 4D
 //! propagators are never retained in memory.
 
@@ -8,7 +8,8 @@ use super::{cadd, cconj, cmul, csub, C64, Lattice};
 use crate::complex::{zgemm, CTranspose};
 use crate::Layout;
 
-/// Distillation eigenvectors `V(t)` per time slice: column-major `(3 * V3) x n_ev` orthonormal columns.
+/// Distillation vectors `V(t)` per time slice: column-major `(3 * V3) x n_ev` orthonormal columns. For
+/// physics fill `vecs` with the eigenvectors of the spatial Laplacian; `random_orthonormal` does not compute them.
 pub struct DistillationBasis {
     pub lt: usize,
     pub v3: usize,

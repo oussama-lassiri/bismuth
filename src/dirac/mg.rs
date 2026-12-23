@@ -122,6 +122,8 @@ unsafe impl<T> Sync for SyncPtr<T> {}
 
 impl TwoGridMg {
     /// Build adaptive chiral-split Two-Grid MG (DD-alphaAMG style) ONCE per gauge configuration.
+    /// The result keeps no link to `op`: pass the same operator to the later calls. With another gauge field,
+    /// mass or `c_sw` it is a weak preconditioner; `solve_fgmres_precond` still checks its answer in f64.
     pub fn setup(op: &DiracOp, bdims: [usize; 4], nvec: usize, setup_sweeps: usize, seed: u64) -> Self {
         let _timer = crate::monitor::enter("mg.setup");
         let d = op.lat.dims;
