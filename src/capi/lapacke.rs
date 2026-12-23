@@ -21,7 +21,7 @@ static NAN_CHECK: AtomicI32 = AtomicI32::new(-1); // -1: not yet read from the e
 /// Whether inputs are searched for NaN: as last set or, like LAPACKE, unless `LAPACKE_NANCHECK` is set to the number 0.
 fn nan_check() -> bool {
     if NAN_CHECK.load(Relaxed) < 0 {
-        let number = |v: String| v.trim_start().chars().take_while(char::is_ascii_digit).any(|c| c != '0');
+        let number = |v: String| v.trim_start().strip_prefix(['+', '-']).unwrap_or(v.trim_start()).chars().take_while(char::is_ascii_digit).any(|c| c != '0');
         let on = std::env::var("LAPACKE_NANCHECK").map_or(true, number);
         let _ = NAN_CHECK.compare_exchange(-1, on.into(), Relaxed, Relaxed);
     }

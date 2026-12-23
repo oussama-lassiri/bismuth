@@ -101,7 +101,7 @@ def check_edges(lib):
 
 
 def check_nancheck_variable(lib):
-    for value, on in (("0", "0"), ("1", "1"), ("", "0"), (None, "1")):
+    for value, on in (("0", "0"), ("1", "1"), ("", "0"), (None, "1"), ("+1", "1"), (" -1x", "1"), ("-0", "0"), ("--1", "0")):
         env = {k: v for k, v in os.environ.items() if k != "LAPACKE_NANCHECK"} | ({} if value is None else {"LAPACKE_NANCHECK": value})
         show = "import ctypes, sys; print(ctypes.CDLL(sys.argv[1]).LAPACKE_get_nancheck())"
         assert subprocess.check_output([sys.executable, "-c", show, lib._name], env=env, text=True).strip() == on, value

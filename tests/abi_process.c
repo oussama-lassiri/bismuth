@@ -164,6 +164,12 @@ int main(void) {
     cblas_dgemm(CblasColMajor, CblasNoTrans, CblasNoTrans, bad, 1, 1, 1, &x, 1, &x, 1, 0, &x, 1);
     dgetrf_(&bad, &one, &x, &one, &one, &info);
     if (strcmp(reported, "DGEMM 3;DGETRF1;") != 0) return fprintf(stderr, "xerbla_ got \"%s\"\n", reported), 1;
+    /* An infinite norm is no illegal argument in LAPACK, although the status is the same; LAPACKE returns its numbers. */
+    double norm = INFINITY, rcond = 7, work[8];
+    int iwork[2];
+    dgecon_("1", &one, &x, &one, &norm, &rcond, work, iwork, &info);
+    if (info != -5 || rcond != 0 || LAPACKE_dgetrf(LAPACK_COL_MAJOR, bad, 1, &x, 1, &info) != -2 || strcmp(reported, "DGEMM 3;DGETRF1;") != 0)
+        return fprintf(stderr, "status %d, rcond %g, xerbla_ got \"%s\"\n", info, rcond, reported), 1;
     double two = 2;
     if (LAPACKE_dgesv(LAPACK_COL_MAJOR, 1, 1, &two, 1, &info, &x, 1) != 0) return fputs("calls a foreign dgesv_\n", stderr), 1;
     int all = threads_of(NULL), tied = threads_of(&other);
