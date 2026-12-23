@@ -80,17 +80,17 @@ pli.write("direction.h5", np.degrees(direction), {**about, "image_modality": "di
 
 On two measured brain sections of 17 million pixels, PLImig needs 8.8 and 9.1 seconds with a GeForce RTX 5080. Bismuth needs 0.12 and 0.16 seconds on the processor alone, or 1.1 and 1.4 on one thread. Against ten of fastPLI's analysis functions it is 2 to 2,000 times faster. fastPLI's tilted fit is the group's public code; its own sections run through a program for graphics cards that we could not race. [The comparison](comparisons/README.md) has all numbers and conditions, and says where results differ: PLImig's median filter is not exact, which moves the borders between glass, gray and white matter in some sections.
 
-The full analysis of tilted views takes 19 seconds for one tile of 2048 × 2048 pixels, with five views, nine filter angles and 4 cores:
+The full analysis of tilted views takes 5.4 seconds for one tile of 2048 × 2048 pixels, with five views, nine filter angles and 4 cores:
 
 | Step | 4 cores, whole tile | 1 core, per million pixels |
 |---|---:|---:|
-| `align` | 2.3 s | 0.9 s |
-| `upright` | 12.8 s | 7.1 s |
-| `fit_shared` | 4.1 s | 3.4 s |
-| for comparison: `fit`, each pixel alone | 0.9 s | 0.7 s |
-| for comparison: `fit` with `radius=5` | 8.9 s | 7.7 s |
+| `align` | 1.3 s | 0.9 s |
+| `upright` | 2.0 s | 1.0 s |
+| `fit_shared` | 2.1 s | 1.7 s |
+| for comparison: `fit`, each pixel alone | 1.1 s | 0.8 s |
+| for comparison: `fit` with `radius=5` | 7.3 s | 6.2 s |
 
-These are medians of three runs on simulated tissue, with the images already in memory. The tile was put together from copies of a piece of 512 × 512 pixels, and the times on one core were measured on that piece. The whole test took 4.2 GB of memory for the tile.
+These are medians of three runs (five on one core) on simulated tissue, with the images already in memory. The tile was put together from copies of a piece of 512 × 512 pixels, and the times on one core were measured on that piece. The whole test took 3.7 GB of memory for the tile.
 
 ## Tilted views, pixel by pixel
 

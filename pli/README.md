@@ -84,7 +84,7 @@ Mean error of the fibre direction in space, on six simulated tissues. We took tw
 |---|---:|---:|
 | Published method, each pixel alone, as we rebuilt it from the theses | 11.8° | 17.5° |
 | Average over 9 × 9 pixels, after our alignment and correction | 3.8° | 3.6° |
-| bismuth-pli | **2.7°** | **2.6°** |
+| bismuth-pli | **2.7°** | **2.5°** |
 
 Please keep in mind:
 

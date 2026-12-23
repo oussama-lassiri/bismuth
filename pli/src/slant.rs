@@ -1,25 +1,26 @@
 //! Takes the sideways way of slanted light out of tilted measurements.
 //!
-//! Light that is tilted by 3.9 degrees moves sideways by 4 µm on its way through 60 µm of tissue, two pixels of the LMP-3D.
-//! Fibres at the bottom and at the top of a section therefore shift against each other from view to view. A fit that takes
-//! the views as images of the same tissue reads this shift as inclination wherever the tissue changes from pixel to pixel.
+//! Light that is tilted by 3.9 degrees moves sideways by 4 µm on its way through 60 µm of tissue, two pixels of the
+//! LMP-3D. Fibres at the bottom and at the top of a section therefore shift against each other from view to view. A fit
+//! that takes the views as images of the same tissue reads this shift as inclination wherever the tissue changes from
+//! pixel to pixel.
 //!
-//! Views from opposite sides tell the two apart. Let `D` be the delay of a view times `exp(2 i direction)`, in units of a
-//! quarter wave, `w` the part of `sqrt(thickness) * axis` in the plane as a complex number and `Z` the part out of it. Seen
-//! from above, `D = w²`. Half the difference of the views tilted towards 0 and 180 degrees is, to first order,
-//! `A = 2 t Z w + dm/dx`, and that of 90 and 270 degrees `B = 2 i t Z w + dm/dy`. Here `t` is the tilt, and `m` the first
-//! moment of the signal over the depth, times `t`. The inclination cancels in `A + i B = dm/dx + i dm/dy`: this sum shows the shift alone. It gives the changes of `m`
-//! without knowing how far the light moves, how thick the section is or how strongly it refracts. Subtracting them from
-//! the views leaves the inclination.
+//! Views from opposite sides tell the two apart. Let `D` be the delay of a view times `exp(2 i direction)`, in units of
+//! a quarter wave, `w` the part of `sqrt(thickness) * axis` in the plane as a complex number and `Z` the part out of
+//! it. Seen from above, `D = w²`. Half the difference of the views tilted towards 0 and 180 degrees is, to first order,
+//! `A = 2 t Z w + dm/dx`, and that of 90 and 270 degrees `B = 2 i t Z w + dm/dy`. Here `t` is the tilt, and `m` the
+//! first moment of the signal over the depth, times `t`. The inclination cancels in `A + i B = dm/dx + i dm/dy`: this
+//! sum shows the shift alone. It gives the changes of `m` without knowing how far the light moves, how thick the
+//! section is or how strongly it refracts. Subtracting them from the views leaves the inclination.
 //!
 //! That holds for smooth, small shifts of layers that turn the light little. Which way the light moves only changes the
 //! sign of `m`.
 //!
-//! The first round takes `m` from `A + i B`. The next ones subtract the inclination from `A` and `B` and use both. For that
-//! they need `Z`, which follows from what the last `m` leaves of `A` and `B`, because the mean of all views shows `w²`. The
-//! neighbours help with both as in [`super::shared`]: steep fibres show so little of `w` that a pixel alone would not do.
-//! Every round solves for `m` by least squares, with a prior that its changes
-//! are about as large as those seen nearby. That keeps noise out of calm tissue.
+//! The first round takes `m` from `A + i B`. The next ones subtract the inclination from `A` and `B` and use both. For
+//! that they need `Z`, which follows from what the last `m` leaves of `A` and `B`, because the mean of all views shows
+//! `w²`. The neighbours help with both as in [`super::shared`]: steep fibres show so little of `w` that a pixel alone
+//! would not do. Every round solves for `m` by least squares, with a prior that its changes are about as large as those
+//! seen nearby. That keeps noise out of calm tissue.
 use super::math::{asin, sin_cos};
 use super::shared::{learn, roots, UNKNOWN};
 use super::tilt::{prepare, Setup};

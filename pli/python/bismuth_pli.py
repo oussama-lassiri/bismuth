@@ -172,7 +172,7 @@ def upright(images, tilts, gain, offset=0.0, radius=1, *, down=False):
     images: aligned views of one section, [tilt, filter angle, rows, columns], with tilts from `five_tilts`. Columns must
     run towards 0 degrees and rows towards 90, or towards 270 with `down`. The wrong choice does harm, and so do views
     that lie a quarter of a pixel apart: use `align`. Pixels without light or close to saturation stay as they are. Parts
-    of an image that are computed on their own should overlap by 32 pixels.
+    of an image that are computed on their own should overlap by 40 pixels.
     radius: neighbours up to this many pixels away help to find the inclination between the rounds. A larger radius gives a
     little less noise and erases more structures of two or three pixels in weak tissue. With 0 even tissue is noisier.
     """
