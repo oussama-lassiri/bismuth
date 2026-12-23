@@ -2,8 +2,8 @@
 //! With A = Ar + i Ai, B = Br + i Bi: P1 = Ar Br, P2 = Ai Bi, P3 = (Ar + Ai)(Br + Bi), AB = (P1 - P2) + i (P3 - P1 - P2).
 //! 3M is normwise stable (error bounded by eps * k * |A| |B| like 4M) but its imaginary part is less accurate componentwise
 //! when |Re| >> |Im| (Higham, Accuracy and Stability, 23.2.4). If max(|re| + |im|) of A times that of B times k exceeds
-//! MAX / 8, 3M's planes could overflow on a finite product, so the reference sum runs instead: for range, not accuracy.
-//! That path is slow (scalar) and only taken for inputs within ~k^-1/2 of the overflow threshold.
+//! MAX / 8, or an operand holds an infinity or NaN, 3M could return a NaN where the product has a value, so the reference sum
+//! runs instead: for range, not accuracy. That path is scalar (shared among the threads) and many times slower.
 use crate::{Layout, Transpose};
 use std::cell::RefCell;
 use std::ops::{Add, Mul, Neg, Sub};
@@ -34,6 +34,9 @@ type Real<T> = fn(Layout, Transpose, Transpose, usize, usize, usize, T, &[T], us
 /// Double-complex GEMM, drop-in for `cblas_zgemm`: `C <- alpha * op(A) * op(B) + beta * C` on interleaved `[re, im]`
 /// pairs. `C` is `m x n`, `op(A)` is `m x k`, `op(B)` is `k x n`; leading dimensions count complex elements.
 /// `beta == 0` never reads `C`; `alpha == 0` or `k == 0` never reads `A` or `B`; slices need only the minimal BLAS length.
+///
+/// The 3M method adds three real products. A real or imaginary part of the result that is much smaller than
+/// `|op(A)| |op(B)|` therefore has fewer correct digits than from a library that forms it from its own four terms.
 ///
 /// # Panics
 /// Like [`crate::gemm_f64`]: on a leading dimension smaller than the stored row (or column) length, or a short slice.
@@ -233,6 +236,7 @@ fn narrow(copy: &mut Vec<[f64;2]>, m: usize, n: usize, k: usize, a: &[[f64;2]],
           lda: usize, c: &mut [[f64;2]], ldc: usize, bounded: bool) -> bool {
     if m < 64 || !(4..=32).contains(&n) || n%2 != 0 || !(1..=32).contains(&k)
         || !crate::avx2_fma() { return false }
+    assert!(a.len() >= (k-1)*lda+m);
     let size = 3*k*(n/2);
     if copy.len() < size { copy.resize(size,[0.;2]); }
     let packed = copy[..size].as_flattened_mut().as_chunks_mut::<6>().0;
@@ -753,9 +757,9 @@ fn zgemm4m(ta: bool, tb: bool, m: usize, n: usize, k: usize, alpha: f64, a: &[[f
 /// scatter pass runs over cold memory: bit for bit what two serial [`zgemm`] calls give. Returns false, `ops` unspecified, if any
 /// entry read is NaN or above 1e100 (the caller reruns MC1; only uncommitted workspace is touched early, `dst` is rewritten there).
 /// Batches never mix sides (sinks, then sources, original order kept), so each packs only its own bank into two sets of `bp`. With
-/// dense operators on one side only it returns false (general path). Caller: AVX2/FMA, h in 256..=512, h % 8 == 0, so every size here
-/// is small. The shared `bp` (at most about 5.1 MB, excluding views) is freed on return. Each job uses at most 192 KiB of A planes and
-/// a 2.3 KB tile array. The shared thread-local S64 buffer can retain more.
+/// dense operators on one side only it returns false (general path). Caller: AVX2/FMA and h >= 64; a last panel of fewer than 8 rows
+/// is filled with zeros. The shared `bp` (at most 11 MiB, excluding views) is freed on return. Each job uses at most 432 KiB of A
+/// planes and a 2.3 KB tile array. The shared thread-local S64 buffer can retain more.
 #[cfg(target_arch = "x86_64")]
 fn meson_fast(h: usize, n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], forward: &[[f64; 2]], reverse: &[[f64; 2]],
               ops: &mut [[f64; 2]]) -> bool {
@@ -989,10 +993,9 @@ fn trace_with(s: usize, t: usize, len: usize, u: &[[f64; 2]], w: &[[f64; 2]], ld
 /// source `Diagonal` operators during the trace instead of storing them, `ds + dt` fewer blocks of `n^2` can suffice. Its contents
 /// on entry and return are unspecified. Empty banks still require valid inputs and leave the output untouched.
 ///
-/// The packed path requires AVX2/FMA, `n` in 512..=1024 divisible by 16 and at least eight operators per bank.
-/// It can run with 4+ threads for compact diagonal banks and 16+ threads otherwise. Shared packed panels
-/// use at most 5.1 MB excluding output views. Each worker uses up to 192 KiB of packed operator planes and
-/// a 2.25 KiB tile buffer. Reusable worker scratch can retain more capacity.
+/// The packed path requires AVX2/FMA, 4+ threads, `n >= 128` and at least eight operators per bank.
+/// Shared packed panels use at most 11 MiB excluding output views. Each worker uses up to 432 KiB of packed
+/// operator planes and a 2.25 KiB tile buffer. Reusable worker scratch can retain more capacity.
 ///
 /// # Panics
 /// If `n` is zero or odd, `forward` or `reverse` is not exactly `n * n` long, a `Diagonal` is not `n` long, a `Paired` or
@@ -1028,7 +1031,7 @@ pub fn meson_correlators(n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>],
     grow_meson(work, need);
     let (ops, parts) = work[..need].split_at_mut(ops);
     let big = s.saturating_add(t).saturating_mul(nn) >= 1 << 14; // below this the pool costs more than it saves
-    // MC2b: 16+ threads, both banks >= 8 operators, h in 256..=512 divisible by 8: one packed schedule, any range miss reruns MC1.
+    // MC2b: 4+ threads, both banks >= 8 operators, h >= 64: one packed schedule, any range miss reruns MC1.
     #[cfg(target_arch = "x86_64")]
     let fast = wide && s >= 8 && t >= 8 && meson_fast(h, n, sink, source, forward, reverse, ops);
     #[cfg(not(target_arch = "x86_64"))]
