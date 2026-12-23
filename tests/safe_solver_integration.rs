@@ -65,3 +65,18 @@ fn complex_spectral_residuals() {
         }
     }
 }
+
+#[test]
+fn least_squares_residual_rows_keep_the_scale_of_b() {
+    // The best fit of rows 0 and 2 (8 and 4) is 6, rows 1 and 3 fit exactly: the residual norm is sqrt(8).
+    for power in [0, 700, -700, 1000, -1000] {
+        let s = 2f64.powi(power);
+        for scale_a in [1.0, 2f64.powi(600), 2f64.powi(-600)] {
+            let mut a = [1.0, 1.0, 1.0, 1.0, 1.0, -1.0, 1.0, -1.0].map(|v| v * scale_a);
+            let mut b = [8.0, 2.0, 4.0, 2.0].map(|v| v * s);
+            bismuth::orthogonal::dgels(CTranspose::NoTrans, 4, 2, 1, &mut a, 4, &mut b, 4).unwrap();
+            let norm = (b[2] / s).hypot(b[3] / s);
+            assert!((norm - 8f64.sqrt()).abs() < 1e-14, "2^{power}, {scale_a:e}: {norm}");
+        }
+    }
+}

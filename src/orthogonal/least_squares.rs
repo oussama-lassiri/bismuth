@@ -55,7 +55,10 @@ pub(super) fn gels<T: Copy>(trans: CTranspose, m: usize, n: usize, nrhs: usize, 
     if !overdetermined { qr.apply_q(false, &tau, &mut rhs, d, nrhs); }
     for j in 0..nrhs {
         let col = &mut rhs[j * d..][..d];
-        scale_by(&mut col[..out_rows], power_a - power_b);
+        // The rows below the solution hold the residual, which is on the scale of B alone.
+        let (x, residual) = col.split_at_mut(out_rows);
+        scale_by(x, power_a - power_b);
+        scale_by(residual, -power_b);
         for (dst, &src) in b[j * ldb..][..d].iter_mut().zip(col.iter()) { *dst = put(conjugate_rhs(src)); }
     }
     Ok(())
