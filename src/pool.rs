@@ -3,11 +3,43 @@
 use std::any::Any;
 use std::cell::{Cell, RefCell, UnsafeCell};
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::{Acquire, Relaxed, Release, SeqCst}};
+use std::sync::atomic::{AtomicPtr, AtomicU64, AtomicUsize, Ordering::{AcqRel, Acquire, Relaxed, Release, SeqCst}};
 use std::sync::{Condvar, Mutex, OnceLock};
 use std::thread::{JoinHandle, LocalKey};
 use std::time::{Duration, Instant};
 type Job = *const (dyn Fn() + Sync);
+/// State that the threads of one process share. A forked child has none of the other threads: workers are missing, and
+/// a lock that one of them held stays locked. So each child starts with a new value and leaves the old one alone.
+pub(crate) struct PerProcess<T>(AtomicPtr<(usize, T)>);
+static FORKS: AtomicUsize = AtomicUsize::new(0);
+impl<T> PerProcess<T> { pub(crate) const fn new() -> Self { Self(AtomicPtr::new(std::ptr::null_mut())) } }
+impl<T: Default + Sync> std::ops::Deref for PerProcess<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        loop {
+            let (seen, forks) = (self.0.load(Acquire), FORKS.load(Relaxed));
+            // SAFETY: the pointer is null or comes from a box that was published below and is never freed.
+            if let Some((_, value)) = unsafe { seen.as_ref() }.filter(|s| s.0 == forks) { return value }
+            count_forks();
+            let new = Box::into_raw(Box::new((forks, T::default())));
+            if self.0.compare_exchange(seen, new, AcqRel, Relaxed).is_err() {
+                drop(unsafe { Box::from_raw(new) }); // SAFETY: another thread was faster, so nobody else knows this box.
+            }
+        }
+    }
+}
+fn count_forks() {
+    #[cfg(unix)]
+    {
+        type Handler = Option<extern "C" fn()>;
+        extern "C" { fn pthread_atfork(prepare: Handler, parent: Handler, child: Handler) -> std::ffi::c_int; }
+        extern "C" fn child() { FORKS.fetch_add(1, Relaxed); }
+        static KNOWN: AtomicUsize = AtomicUsize::new(0);
+        // SAFETY: the handler lives as long as this library and only touches an atomic number.
+        if KNOWN.swap(1, Relaxed) == 0 { unsafe { pthread_atfork(None, None, Some(child)) }; }
+    }
+}
+#[derive(Default)]
 struct Pool {
     epoch: AtomicU64, // (job counter << 16) | participants; changed only by the caller holding `busy`
     job: UnsafeCell<Option<Job>>, // written only while every worker that reads it has finished (see `run`)
@@ -15,13 +47,12 @@ struct Pool {
     sleepers: AtomicUsize, // workers parked (or about to park) on `cv`
     busy: Mutex<()>, park: Mutex<()>, cv: Condvar,
     panics: Mutex<Vec<Box<dyn Any + Send>>>,
+    workers: OnceLock<Vec<JoinHandle<()>>>,
 }
 // SAFETY: `job` is written only by the `busy` holder before its SeqCst epoch bump and read only by workers after an
 // Acquire load of that epoch, never while a reader of the previous job is still running; all else is sync types.
 unsafe impl Sync for Pool {}
-static POOL: Pool = Pool { epoch: AtomicU64::new(0), job: UnsafeCell::new(None), done: AtomicUsize::new(0),
-    sleepers: AtomicUsize::new(0), busy: Mutex::new(()), park: Mutex::new(()), cv: Condvar::new(), panics: Mutex::new(Vec::new()) };
-static WORKERS: OnceLock<Vec<JoinHandle<()>>> = OnceLock::new();
+static POOL: PerProcess<Pool> = PerProcess::new();
 const SPIN: Duration = Duration::from_micros(100);
 thread_local!(static IN_JOB: Cell<bool> = const { Cell::new(false) }); // true while this thread runs a job closure
 struct InJob(bool); // sets IN_JOB while alive; drop (also on unwind) restores the previous value
@@ -73,10 +104,11 @@ fn cpus() -> usize {
     limits().hard
 }
 fn workers() -> &'static [JoinHandle<()>] {
-    WORKERS.get_or_init(|| {
+    let pool: &'static Pool = &POOL;
+    pool.workers.get_or_init(|| {
         let mut workers = Vec::new();
         for i in 0..(cpus() - 1).min(65534) {
-            let Ok(handle) = std::thread::Builder::new().spawn(move || worker(i)) else { break };
+            let Ok(handle) = std::thread::Builder::new().spawn(move || worker(pool, i)) else { break };
             workers.push(handle);
         }
         workers
@@ -91,30 +123,30 @@ pub(crate) fn threads() -> usize {
     { cpus() }
 }
 /// Worker `i` runs every job whose participant count exceeds `i + 1`, spinning ~100 us between jobs, then parking.
-fn worker(i: usize) {
+fn worker(pool: &Pool, i: usize) {
     let (mut seen, mut last) = (0, Instant::now()); // 0: the epoch before the first publish (spawns precede it)
     loop {
-        let e = POOL.epoch.load(Acquire);
+        let e = pool.epoch.load(Acquire);
         if e != seen {
             seen = e;
             if i + 1 < (e & 0xFFFF) as usize {
                 // SAFETY: the Acquire load saw the epoch published after `job` was set; `run` keeps `f` alive (and
                 // `job` unchanged) until `done` counts this worker, which happens only after its last use of `f`.
-                let f = unsafe { &*(*POOL.job.get()).unwrap() };
+                let f = unsafe { &*(*pool.job.get()).unwrap() };
                 let _j = InJob::enter(); // until this job's bookkeeping ends
                 // Never drop a panic payload before signaling completion. Its
                 // destructor may itself panic, stranding the waiting caller.
-                if let Err(p) = catch_unwind(AssertUnwindSafe(f)) { POOL.panics.lock().unwrap().push(p); }
-                POOL.done.fetch_add(1, Release);
+                if let Err(p) = catch_unwind(AssertUnwindSafe(f)) { pool.panics.lock().unwrap().push(p); }
+                pool.done.fetch_add(1, Release);
             }
             last = Instant::now();
         } else if last.elapsed() < SPIN {
             std::hint::spin_loop();
         } else {
-            let mut g = POOL.park.lock().unwrap();
-            POOL.sleepers.fetch_add(1, SeqCst); // then re-check: `run` bumps the epoch, then reads `sleepers` (SeqCst)
-            while POOL.epoch.load(SeqCst) == seen { g = POOL.cv.wait(g).unwrap(); }
-            POOL.sleepers.fetch_sub(1, SeqCst);
+            let mut g = pool.park.lock().unwrap();
+            pool.sleepers.fetch_add(1, SeqCst); // then re-check: `run` bumps the epoch, then reads `sleepers` (SeqCst)
+            while pool.epoch.load(SeqCst) == seen { g = pool.cv.wait(g).unwrap(); }
+            pool.sleepers.fetch_sub(1, SeqCst);
         }
     }
 }
@@ -162,22 +194,23 @@ impl Dispatch {
 }
 
 fn run_native(threads: usize, f: &(dyn Fn() + Sync)) {
+    let pool = &*POOL;
     let p = if threads > 1 { threads.min(workers().len() + 1) } else { 1 };
-    let busy = if p > 1 { POOL.busy.try_lock().ok() } else { None };
+    let busy = if p > 1 { pool.busy.try_lock().ok() } else { None };
     let Some(busy) = busy else { let _j = InJob::enter(); return f() }; // one participant, or another caller owns the pool
     // SAFETY: only the `busy` holder writes `job`, and every worker of the previous job was counted in `done`
     // before that `run` returned. Erasing the lifetime is sound because this `run` neither returns nor unwinds
     // until `done` reaches p - 1, and workers skipped by the participant count never read `job`.
-    unsafe { *POOL.job.get() = Some(std::mem::transmute::<&(dyn Fn() + Sync), &'static (dyn Fn() + Sync)>(f) as Job) };
-    POOL.done.store(0, Relaxed);
-    POOL.epoch.store(((POOL.epoch.load(Relaxed) >> 16) + 1) << 16 | p as u64, SeqCst);
-    if POOL.sleepers.load(SeqCst) > 0 { let _g = POOL.park.lock().unwrap(); POOL.cv.notify_all(); }
+    unsafe { *pool.job.get() = Some(std::mem::transmute::<&(dyn Fn() + Sync), &'static (dyn Fn() + Sync)>(f) as Job) };
+    pool.done.store(0, Relaxed);
+    pool.epoch.store(((pool.epoch.load(Relaxed) >> 16) + 1) << 16 | p as u64, SeqCst);
+    if pool.sleepers.load(SeqCst) > 0 { let _g = pool.park.lock().unwrap(); pool.cv.notify_all(); }
     let mine = { let _j = InJob::enter(); catch_unwind(AssertUnwindSafe(f)) };
     let mut spins = 0u32;
-    while POOL.done.load(Acquire) < p - 1 {
+    while pool.done.load(Acquire) < p - 1 {
         if spins < 1 << 14 { spins += 1; std::hint::spin_loop() } else { std::thread::yield_now() }
     }
-    let errors = std::mem::take(&mut *POOL.panics.lock().unwrap());
+    let errors = std::mem::take(&mut *pool.panics.lock().unwrap());
     drop(busy);
     finish_job(mine.err(), errors);
 }
@@ -195,17 +228,18 @@ fn finish_job(primary: Option<Box<dyn Any + Send>>, mut errors: Vec<Box<dyn Any 
 /// Runs `f` on the caller and every already-spawned pool worker (blocking until active work finishes).
 pub(crate) fn for_each_worker(f: &(dyn Fn() + Sync)) {
     if IN_JOB.get() { return f() }
-    let busy = POOL.busy.lock().unwrap_or_else(|e| e.into_inner());
-    let p = WORKERS.get().map_or(1, |workers| workers.len() + 1);
+    let pool = &*POOL;
+    let busy = pool.busy.lock().unwrap_or_else(|e| e.into_inner());
+    let p = pool.workers.get().map_or(1, |workers| workers.len() + 1);
     if p <= 1 { let _j = InJob::enter(); f(); return }
-    // SAFETY: `busy` is held exclusively; `job` stays alive until `POOL.done` reaches `p - 1`.
-    unsafe { *POOL.job.get() = Some(std::mem::transmute::<&(dyn Fn() + Sync), &'static (dyn Fn() + Sync)>(f) as Job) };
-    POOL.done.store(0, Relaxed);
-    POOL.epoch.store(((POOL.epoch.load(Relaxed) >> 16) + 1) << 16 | p as u64, SeqCst);
-    if POOL.sleepers.load(SeqCst) > 0 { let _g = POOL.park.lock().unwrap(); POOL.cv.notify_all(); }
+    // SAFETY: `busy` is held exclusively; `job` stays alive until `done` reaches `p - 1`.
+    unsafe { *pool.job.get() = Some(std::mem::transmute::<&(dyn Fn() + Sync), &'static (dyn Fn() + Sync)>(f) as Job) };
+    pool.done.store(0, Relaxed);
+    pool.epoch.store(((pool.epoch.load(Relaxed) >> 16) + 1) << 16 | p as u64, SeqCst);
+    if pool.sleepers.load(SeqCst) > 0 { let _g = pool.park.lock().unwrap(); pool.cv.notify_all(); }
     let mine = { let _j = InJob::enter(); catch_unwind(AssertUnwindSafe(f)) };
-    while POOL.done.load(Acquire) < p - 1 { std::thread::yield_now() }
-    let errors = std::mem::take(&mut *POOL.panics.lock().unwrap_or_else(|e| e.into_inner()));
+    while pool.done.load(Acquire) < p - 1 { std::thread::yield_now() }
+    let errors = std::mem::take(&mut *pool.panics.lock().unwrap_or_else(|e| e.into_inner()));
     drop(busy);
     if let Err(p) = mine { if let Err(n) = catch_unwind(AssertUnwindSafe(|| drop(p))) { std::mem::forget(n) } }
     for other in errors { if let Err(n) = catch_unwind(AssertUnwindSafe(|| drop(other))) { std::mem::forget(n) } }
@@ -320,7 +354,7 @@ fn thread_cap_from_environment() {
     let calls = AtomicUsize::new(0);
     run(8, &|| { calls.fetch_add(1, Relaxed); });
     assert_eq!(calls.load(Relaxed), expected);
-    assert_eq!(WORKERS.get().map_or(0, Vec::len), expected - 1);
+    assert_eq!(POOL.workers.get().map_or(0, Vec::len), expected - 1);
 }
 
 #[test]

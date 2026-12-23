@@ -1,8 +1,9 @@
-/* Calls at the edges of a process: in exit handlers. */
+/* Calls at the edges of a process: in exit handlers and after fork. */
 #include "bismuth.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 enum { N = 300 };
@@ -31,8 +32,23 @@ static void late(void) {
     }
 }
 
+/* The child has one thread. The parent's workers are missing there. */
+static int forks(void) {
+    int status = 0;
+    for (int i = 0; i < 30 && status == 0; i++) {
+        pid_t child = fork();
+        if (child == 0) {
+            alarm(20);
+            _exit(works() ? 0 : 1);
+        }
+        if (child < 0 || waitpid(child, &status, 0) != child) return 0;
+    }
+    return status == 0;
+}
+
 int main(void) {
     if (atexit(late) != 0 || !works()) return 1;
+    if (!forks()) return fputs("no result in a forked child\n", stderr), 1;
     puts("Process edge checks passed");
     return 0;
 }
