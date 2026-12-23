@@ -6006,7 +6006,7 @@ No historical +3% Complexity Tax approval, merge or default change.
 
 - Branch `race-cpu` (`225f2ff`), on top of `audit-fixes`: `solve_mrhs_fast` and `bismuth_dirac_solve_mrhs_fast`. This is a new operation (section 4 of AGENTS.md), so it has no earlier row to compare with. It needs passing conformance tests and the owner's approval. 10 commits with code, +2192/-78 lines.
 - **Not timed in the library.** That needs `bench_dirac` and the owner's word.
-- `scripts/gate.sh` on `225f2ff`: `GATE PASS` with 6042 changed lines, those of `audit-fixes` included, at load 20.5 before and 15.1 after; the tests of another branch had just ended. Bismuth is ahead of OpenBLAS in 24 of the 26 rows; the two others are single precision on 8 cores. `scripts/gate_all.sh`: `GATE ALL PASS`. The products of the table run code that this branch does not change:
+- `scripts/gate.sh` on `225f2ff`: `GATE PASS` with 6042 changed lines, those of `audit-fixes` included, at load 20.5 before and 15.1 after; the tests of another branch had just ended. Bismuth is ahead of OpenBLAS in 24 of the 26 rows; the two others are single precision on 8 cores. `scripts/gate_all.sh`: `GATE ALL PASS`. This branch does not change the products. It adds one tiny lattice solve to `bench_openblas`, outside the timing, so that the spill scan sees the new kernels:
 
 | Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
 |---|---|---|--:|--:|--:|
