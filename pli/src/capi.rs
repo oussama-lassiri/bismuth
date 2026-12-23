@@ -40,12 +40,12 @@ pub unsafe extern "C" fn bismuth_pli_fit_shared(tilts: usize, tilt: *const f64, 
 /// # Safety
 /// All pointers must be valid for the given sizes.
 #[no_mangle]
-pub unsafe extern "C" fn bismuth_pli_upright(tilts: usize, tilt: *const f64, angles: usize, offset: f64, gain: f64, pixels: usize, images: *const f32, columns: usize, down: c_int, radius: usize, limit: f64, out: *mut f32) -> c_int {
+pub unsafe extern "C" fn bismuth_pli_upright(tilts: usize, tilt: *const f64, angles: usize, offset: f64, gain: f64, pixels: usize, images: *const f32, columns: usize, down: c_int, radius: usize, out: *mut f32) -> c_int {
     guard(|| {
         // SAFETY: the caller vouches for the sizes.
         let (tilt, images, out) = unsafe { (from_raw_parts(tilt, 2 * tilts), from_raw_parts(images, tilts * angles * pixels), from_raw_parts_mut(out, tilts * angles * pixels)) };
         let setup = Setup { tilts: tilt.chunks(2).map(|t| (t[0], t[1])).collect(), angles, offset, gain };
-        out.copy_from_slice(&slant::upright(&setup, images, columns, down != 0, radius, limit));
+        slant::upright_into(&setup, images, columns, down != 0, radius, out);
     })
 }
 

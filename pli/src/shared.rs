@@ -22,7 +22,7 @@
 //! measured from the images. Both go into the error bars.
 use super::slant::nearby;
 use super::tilt::{phase, prepare, reduce, solve, Fibre, Form, Frame, Setup, DARK};
-use super::{each, lane, load, Lane, L};
+use super::{collect, each, excerpt, lane, load, Lane, Lines, L};
 use std::f32::consts::PI;
 
 /// Fibres with different directions differ in `z` as well. The square of that is about this share of their squared distance
@@ -40,22 +40,9 @@ const MISFIT: f64 = 2.0;
 /// pixels under its Gaussian, sqrt(2 / (4 pi USUAL²)). Slow bends of the fibres hide in it, so it goes into the error bars.
 const UNSURE: f32 = 0.1;
 /// Variance of what is not known. Its square root is far above any value.
-const UNKNOWN: f32 = 1e20;
+pub(super) const UNKNOWN: f32 = 1e20;
 /// Smallest variance. No camera is that good, and smaller numbers could overflow in the weights.
 const LEAST: f64 = 1e-12;
-
-/// Numbers per pixel, one line of a row after the other.
-struct Lines { of: Vec<f32>, lines: usize, columns: usize }
-impl Lines {
-    fn new(lines: usize, columns: usize, pixels: usize) -> Self { Self { of: vec![0.0; lines * pixels], lines, columns } }
-    #[inline(always)]
-    fn line(&self, row: usize, k: usize) -> &[f32] { &self.of[(row * self.lines + k) * self.columns..][..self.columns] }
-    /// Computes every row with `f`.
-    fn fill(mut self, f: impl Fn(usize, &mut [f32]) + Sync) -> Self {
-        each(self.of.chunks_mut(self.lines * self.columns).enumerate(), |(row, out)| f(row, out));
-        self
-    }
-}
 
 /// Fits every pixel with help from the neighbours up to `radius` pixels away. `images` must show a single section with rows
 /// of `columns` pixels: all rows count as neighbours of the next.
@@ -75,10 +62,11 @@ pub fn fit_shared<T: Copy + Into<f64> + Sync>(setup: &Setup, images: &[T], colum
     // Of every pixel alone: the part in the plane, its noise, the misfit of the views, the deviation, the part out of the
     // plane, and the forms of the tilts.
     let alone = Lines::new(6 + 5 * tilts, columns, pixels).fill(|row, out| {
-        let mut forms = vec![Form::default(); tilts];
+        let (mut forms, mut part) = (vec![Form::default(); tilts], Vec::new());
+        let apart = excerpt(images, pixels, row * columns, columns, &mut part);
         for from in (0..columns).step_by(L) {
             let count = L.min(columns - from);
-            let lit = reduce(images, pixels, row * columns + from, count, &waves, setup.gain, &mut forms);
+            let lit = reduce(&part, apart, from, count, &waves, setup.gain, &mut forms);
             let (v, error, _) = solve(&frames, &forms);
             let (noise, misfit) = plain(&forms, &v, &error);
             let mut put = |k: usize, part: &Lane, dark: f32| for l in 0..count { out[k * columns + from + l] = if lit[l] { part[l] as f32 } else { dark } };
@@ -94,11 +82,10 @@ pub fn fit_shared<T: Copy + Into<f64> + Sync>(setup: &Setup, images: &[T], colum
     let lit = |row: usize, column: usize| alone.line(row, 2)[column] < UNKNOWN;
     let common = in_common(images, &waves, tilts, columns, lit);
     // How much larger the errors are than the noise explains: 1 where the views suit each other.
-    let misfit = nearby((0..pixels).map(|i| {
-        let (row, column) = (i / columns, i % columns);
-        [alone.line(row, 3)[column].min(20.0), 0.0, 0.0, f32::from(lit(row, column))]
-    }).collect(), columns, MISFIT);
-    let worse = |row: usize, column: usize| misfit[row * columns + column][0].max(1.0);
+    let misfit = nearby(Lines::new(2, columns, pixels).fill(|row, out| for c in 0..columns {
+        (out[c], out[columns + c]) = (alone.line(row, 3)[c].min(20.0), f32::from(lit(row, c)));
+    }), MISFIT);
+    let worse = |row: usize, column: usize| misfit.line(row, 0)[column].max(1.0);
     let flat = Lines::new(3, columns, pixels).fill(|row, out| {
         for (k, out) in out.chunks_mut(columns).enumerate() { out.copy_from_slice(alone.line(row, k)) }
         for (c, noise) in out[2 * columns..].iter_mut().enumerate().filter(|&(c, _)| lit(row, c)) { *noise *= worse(row, c) }
@@ -128,7 +115,7 @@ pub fn fit_shared<T: Copy + Into<f64> + Sync>(setup: &Setup, images: &[T], colum
         }
     });
     let best = learn::<1>(&plane, &steep, common, radius);
-    let mut out = vec![DARK; pixels];
+    let mut out = collect(pixels, |_| DARK);
     each(out.chunks_mut(columns).enumerate(), |(row, out)| for (c, out) in out.iter_mut().enumerate().filter(|&(c, _)| lit(row, c)) {
         let ([x, y, across], [z, up]) = ([0, 1, 2].map(|k: usize| plane.line(row, k)[c]), [0, 1].map(|k: usize| best.line(row, k)[c]));
         let h = (x * x + y * y).max(1e-12);
@@ -148,7 +135,7 @@ pub fn fit_shared<T: Copy + Into<f64> + Sync>(setup: &Setup, images: &[T], colum
 
 /// The part in the plane whose square is the delay `a + i b`: one of the two roots, that with a positive first part.
 #[inline(always)]
-fn root(a: f32, b: f32) -> [f32; 2] {
+pub(super) fn root(a: f32, b: f32) -> [f32; 2] {
     let large = ((a.hypot(b) + a.abs()) / 2.0).sqrt();
     let small = if large > 0.0 { b.abs() / (2.0 * large) } else { 0.0 };
     let (x, y) = if a < 0.0 { (small, large) } else { (large, small) };
@@ -238,7 +225,7 @@ fn in_common<T: Copy + Into<f64> + Sync>(images: &[T], waves: &[[f64; 2]], tilts
 /// Moves every pixel towards what its neighbours predict, as far as that is surer than the pixel. `seen` holds `N` numbers
 /// and the variance of their noise, and so does the result. With one number, that is the part out of the plane of a fibre whose
 /// part in it is in `plane`.
-fn learn<const N: usize>(plane: &Lines, seen: &Lines, common: f32, radius: usize) -> Lines {
+pub(super) fn learn<const N: usize>(plane: &Lines, seen: &Lines, common: f32, radius: usize) -> Lines {
     let (columns, pixels) = (seen.columns, seen.of.len() / seen.lines);
     let around = |guess: &Lines, reach: usize, own: bool| Lines::new(N + 1, columns, pixels).fill(|row, out| {
         gather::<N>(plane, seen, guess, row, reach, own, out);
@@ -253,15 +240,14 @@ fn learn<const N: usize>(plane: &Lines, seen: &Lines, common: f32, radius: usize
     }
     let near = around(guess.as_ref().unwrap_or(seen), radius, false);
     // The error to expect of a prediction is what the difference to the pixels has left when their noise is taken away.
-    let usual = nearby((0..pixels).map(|i| {
-        let (row, c) = (i / columns, i % columns);
+    let usual = nearby(Lines::new(2, columns, pixels).fill(|row, out| for c in 0..columns {
         let noise = seen.line(row, N)[c] + near.line(row, N)[c];
         let apart = (0..N).map(|k| (seen.line(row, k)[c] - near.line(row, k)[c]).powi(2)).sum::<f32>() / N as f32;
-        [apart.min(16.0 * noise) - noise, 0.0, 0.0, if noise < UNKNOWN { 1.0 / (noise * noise).max(1e-24) } else { 0.0 }]
-    }).collect(), columns, USUAL);
+        (out[c], out[columns + c]) = (apart.min(16.0 * noise) - noise, if noise < UNKNOWN { 1.0 / (noise * noise).max(1e-24) } else { 0.0 });
+    }), USUAL);
     Lines::new(N + 1, columns, pixels).fill(|row, out| for c in 0..columns {
         let (noise, doubt) = (seen.line(row, N)[c], near.line(row, N)[c]);
-        let prior = usual[row * columns + c][0].max(0.0) + doubt;
+        let prior = usual.line(row, 0)[c].max(0.0) + doubt;
         let own = prior / (prior + noise);
         for k in 0..N { out[k * columns + c] = near.line(row, k)[c] + own * (seen.line(row, k)[c] - near.line(row, k)[c]) }
         out[N * columns + c] = own * noise + (1.0 - own).powi(2) * UNSURE * (noise + doubt);

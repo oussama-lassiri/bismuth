@@ -15,11 +15,14 @@
 //! That holds for smooth, small shifts of layers that turn the light little. Which way the light moves only changes the
 //! sign of `m`.
 //!
-//! The first round takes `m` from `A + i B`. The next ones subtract the inclination found so far from `A` and `B` and use
-//! both. Every round solves for `m` by least squares, with a prior that its changes are about as
-//! large as those seen nearby. That keeps noise out of calm tissue.
-use super::tilt::{self, Fibre, Setup};
-use super::{each, CHUNK};
+//! The first round takes `m` from `A + i B`. The next ones subtract the inclination from `A` and `B` and use both. For that
+//! they need `Z`, which follows from what the last `m` leaves of `A` and `B`, because the mean of all views shows `w`. The
+//! neighbours help with it as in [`super::shared`]. Every round solves for `m` by least squares, with a prior that its changes
+//! are about as large as those seen nearby. That keeps noise out of calm tissue.
+use super::math::{asin, sin_cos};
+use super::shared::{learn, root, UNKNOWN};
+use super::tilt::Setup;
+use super::{collect, each, excerpt, lane, load, Lane, Lines, CHUNK, L};
 use core::f64::consts::{FRAC_PI_2, PI};
 
 const ROUNDS: usize = 3;
@@ -29,6 +32,8 @@ const STEPS: usize = 30;
 const NEARBY: f64 = 2.0;
 /// The smallest changes that the prior expects: their square as a multiple of the noise.
 const LEAST: f32 = 3.0;
+/// Rows per task of the solver. Each task computes eight more for its neighbours.
+const BAND: usize = 32;
 
 type Pair = [f32; 2]; // a complex number
 /// `A` and `B` of a pixel, and the variances of their noise: 0 where no light was measured or a view is almost saturated.
@@ -38,91 +43,152 @@ struct Seen { a: Pair, b: Pair, noise: [f32; 2] }
 /// Delays above this are too uncertain: 1.3 of the 1.57 radians of a quarter wave.
 const MOST: f64 = 1.3;
 
-/// The images without the sideways way of the light, in the order of `images`, for [`tilt::fit`] or
-/// [`tilt::fit_together`]. The flat view stays as it is. Neighbouring pixels share a part of their noise afterwards.
+/// The images without the sideways way of the light, in the order of `images`, for [`super::shared::fit_shared`] or
+/// [`super::tilt::fit`]. The flat view stays as it is. Neighbouring pixels share a part of their noise afterwards.
 ///
 /// `setup` must be a flat view and four tilted by one angle towards 0, 90, 180 and 270 degrees, as [`Setup::five`] makes
 /// them. `images` must show a single section with rows of `columns` pixels that run towards 0 degrees. The rows follow each
 /// other towards 90 degrees, or towards 270 with `down`, as on a screen where angles count counterclockwise. The wrong
-/// choice does harm. `radius` and `limit` are those of `fit_together`, which finds the inclination between the rounds.
-pub fn upright<T: Copy + Into<f64> + Sync>(setup: &Setup, images: &[T], columns: usize, down: bool, radius: usize, limit: f64) -> Vec<f32> {
+/// choice does harm. Neighbours up to `radius` pixels away help to find the inclination between the rounds, with 0 none.
+pub fn upright<T: Copy + Into<f64> + Sync>(setup: &Setup, images: &[T], columns: usize, down: bool, radius: usize) -> Vec<f32> {
+    let mut out = vec![0.0; images.len()];
+    upright_into(setup, images, columns, down, radius, &mut out);
+    out
+}
+/// [`upright`] with a place for the result.
+pub(super) fn upright_into<T: Copy + Into<f64> + Sync>(setup: &Setup, images: &[T], columns: usize, down: bool, radius: usize, out: &mut [f32]) {
     let five = Setup::five(setup.tilts.last().map_or(0.0, |t| t.0), setup.angles, setup.gain);
     let same = setup.tilts.iter().zip(&five.tilts).all(|(a, b)| (a.0 - b.0).abs() < 1e-6 && (a.1 - b.1).abs() < 1e-6);
     assert!(setup.tilts.len() == 5 && same && setup.tilts[1].0 > 0.0, "bismuth::pli: a flat view and four tilted by one angle towards 0, 90, 180 and 270 degrees needed");
     assert!((3..=100_000).contains(&setup.angles) && setup.gain > 0.0 && setup.gain < f64::INFINITY, "bismuth::pli: 3 to 100000 angles and a positive gain needed");
     let pixels = images.len() / (5 * setup.angles);
     assert!(columns > 0 && pixels % columns == 0 && images.len() == 5 * setup.angles * pixels, "bismuth::pli: the images must consist of full rows");
+    assert!(radius <= 50, "bismuth::pli: a radius of up to 50 needed");
     let waves: Vec<[f64; 2]> = (0..setup.angles).map(|i| 2.0 * (PI * i as f64 / setup.angles as f64 + setup.offset)).map(|a| [a.sin(), -a.cos()]).collect();
     let sign = if down { -1.0 } else { 1.0 };
-    let mut seen = vec![Seen::default(); pixels];
-    each(seen.chunks_mut(CHUNK).enumerate(), |(c, seen)| for (i, s) in seen.iter_mut().enumerate() {
-        let [flat, views @ ..] = [0, 1, 2, 3, 4].map(|q| view(images, pixels, q, c * CHUNK + i, &waves));
-        if [flat].iter().chain(&views).all(|v| v.0 > 0.0 && v.0 < f64::INFINITY && v.1[0].hypot(v.1[1]) < MOST) {
-            let half = |q: usize, sign: f64| [0, 1].map(|k: usize| (sign * (views[q].1[k] - views[q + 2].1[k]) / 2.0) as f32);
-            let noise = |(mean, d): (f64, [f64; 2])| setup.gain / (setup.angles as f64 * mean * d[0].hypot(d[1]).cos().powi(2));
-            *s = Seen { a: half(0, 1.0), b: half(1, sign), noise: [0, 1].map(|q| (noise(views[q]) + noise(views[q + 2])) as f32) };
-        }
-    });
-    let (mut moment, mut out) = (vec![[0.0; 2]; pixels], Vec::new());
-    for round in 0..ROUNDS {
-        let rest = if round == 0 { seen.clone() } else { without_slope(setup, &seen, &tilt::fit_together(setup, &out, columns, radius, limit), sign) };
-        improve(&rest, columns, round == 0, sign as f32, &mut moment);
-        out = without_shift(images, &waves, &seen, &moment, columns, sign);
-    }
-    out
-}
-
-/// Mean of a view and its delay, cut where it is almost a quarter wave.
-#[inline(always)]
-fn view<T: Copy + Into<f64>>(images: &[T], pixels: usize, tilt: usize, at: usize, waves: &[[f64; 2]]) -> (f64, [f64; 2]) {
-    let (mut sum, mut u) = (0.0, [0.0; 2]);
-    for (i, w) in waves.iter().enumerate() {
-        let v: f64 = images[(tilt * waves.len() + i) * pixels + at].into();
-        (sum, u) = (sum + v, [u[0] + w[0] * v, u[1] + w[1] * v]);
-    }
-    let u = u.map(|u| 2.0 * u / sum);
-    let r = u[0].hypot(u[1]);
-    (sum / waves.len() as f64, u.map(|u| if r > 1e-6 { u * r.min(0.98).asin() / r } else { u }))
-}
-/// The signal of a delay.
-fn signal(d: [f64; 2]) -> [f64; 2] {
-    let r = d[0].hypot(d[1]);
-    d.map(|d| if r > 1e-6 { d * r.min(FRAC_PI_2).sin() / r } else { d })
-}
-
-/// What the inclination of the fibres found so far leaves of `A` and `B`.
-fn without_slope(setup: &Setup, seen: &[Seen], fibres: &[Fibre], sign: f64) -> Vec<Seen> {
-    let (s, k) = setup.tilts[1].0.sin_cos();
-    let mut out = seen.to_vec();
-    each(out.chunks_mut(CHUNK).zip(fibres.chunks(CHUNK)), |(out, fibres)| for (o, f) in out.iter_mut().zip(fibres).filter(|(_, f)| f.pixels > 0.0) {
-        let ((y, x), (z, across)) = (f64::from(f.direction).sin_cos(), f64::from(f.inclination).sin_cos());
-        let size = PI / k * f64::from(f.thickness) * s * z * across;
-        for (o, slope) in o.a.iter_mut().zip([k * x, y]) { *o -= (size * slope) as f32 }
-        for (o, slope) in o.b.iter_mut().zip([-k * y, x]) { *o -= (sign * size * slope) as f32 }
-    });
-    out
-}
-
-/// The images after the changes of `moment` were taken from the delays of the tilted views.
-fn without_shift<T: Copy + Into<f64> + Sync>(images: &[T], waves: &[[f64; 2]], seen: &[Seen], moment: &[Pair], columns: usize, sign: f64) -> Vec<f32> {
-    let (n, pixels) = (waves.len(), moment.len());
-    let mut out: Vec<f32> = images.iter().map(|&v| v.into() as f32).collect();
-    // The parts of all tilted images that belong to one row.
-    let mut rows: Vec<Vec<&mut [f32]>> = (0..pixels / columns).map(|_| Vec::with_capacity(4 * n)).collect();
-    for image in out[n * pixels..].chunks_mut(pixels.max(1)) { for (row, part) in rows.iter_mut().zip(image.chunks_mut(columns)) { row.push(part) } }
-    each(rows.iter_mut().enumerate(), |(row, parts)| for column in 0..columns {
-        if seen[row * columns + column].noise[0] == 0.0 { continue }
-        let [x, y] = changes(moment, columns, row, column);
-        for (q, (by, sign)) in [(x, -1.0), (y, -sign), (x, 1.0), (y, sign)].into_iter().enumerate() {
-            let (mean, delay) = view(images, pixels, q + 1, row * columns + column, waves);
-            let (old, new) = (signal(delay), signal([0, 1].map(|k: usize| delay[k] + sign * f64::from(by[k]))));
-            for (w, part) in waves.iter().zip(&mut parts[q * n..][..n]) {
-                part[column] = (f64::from(part[column]) + mean * (w[0] * (new[0] - old[0]) + w[1] * (new[1] - old[1]))).max(0.0) as f32;
+    // Besides the differences of the views, the part of the fibres in the plane and its variance, from the mean of all views.
+    let (mut seen, mut plane) = (collect(pixels, |_| Seen::default()), Lines::new(3, columns, pixels));
+    each(seen.chunks_mut(columns).zip(plane.rows()).enumerate(), |(row, (seen, plane))| {
+        plane[2 * columns..].fill(UNKNOWN);
+        let mut part = Vec::new();
+        let apart = excerpt(images, pixels, row * columns, columns, &mut part);
+        for (g, seen) in seen.chunks_mut(L).enumerate() {
+            let all = [0, 1, 2, 3, 4].map(|q| view(&part, apart, q, g * L, seen.len(), &waves));
+            for (l, s) in seen.iter_mut().enumerate() {
+                let [flat, views @ ..] = all.map(|(mean, d)| (mean[l], d.map(|d| d[l])));
+                if [flat].iter().chain(&views).all(|v| v.0 > 0.0 && v.0 < f64::INFINITY && v.1[0].hypot(v.1[1]) < MOST) {
+                    let half = |q: usize, sign: f64| [0, 1].map(|k: usize| (sign * (views[q].1[k] - views[q + 2].1[k]) / 2.0) as f32);
+                    let noise = |(mean, d): (f64, [f64; 2])| setup.gain / (setup.angles as f64 * mean * d[0].hypot(d[1]).cos().powi(2));
+                    *s = Seen { a: half(0, 1.0), b: half(1, sign), noise: [0, 1].map(|q| (noise(views[q]) + noise(views[q + 2])) as f32) };
+                    let sum = |f: &dyn Fn((f64, [f64; 2])) -> f64| f(flat) + views.iter().map(|&v| f(v)).sum::<f64>();
+                    let ([p, q], vague) = ([0, 1].map(|k: usize| (sum(&|v| v.1[k]) / 5.0 / FRAC_PI_2) as f32), (2.0 * sum(&noise) / (5.0 * FRAC_PI_2).powi(2)) as f32);
+                    let [x, y] = root(p, q);
+                    for (k, v) in [x, y, vague / (4.0 * p.hypot(q).max(vague.sqrt()))].into_iter().enumerate() { plane[k * columns + g * L + l] = v }
+                }
             }
         }
     });
-    out
+    let mut moment = Lines::new(2, columns, pixels);
+    improve(&seen, columns, true, sign as f32, &mut moment);
+    for _ in 1..ROUNDS {
+        let rest = without_slope(setup.tilts[1].0, sign, &seen, &plane, &moment, radius);
+        improve(&rest, columns, false, sign as f32, &mut moment);
+    }
+    let (flat, tilted) = out.split_at_mut(setup.angles * pixels);
+    each(flat.chunks_mut(CHUNK).zip(images.chunks(CHUNK)), |(out, images)| for (o, &i) in out.iter_mut().zip(images) { *o = i.into() as f32 });
+    without_shift(images, &waves, &seen, &moment, sign, tilted);
 }
+
+wide! {
+/// Means of eight pixels in a view and their delays, cut where they are almost a quarter wave.
+fn view [T: Copy + Into<f64>] [T] (images: &[T], pixels: usize, tilt: usize, first: usize, count: usize, waves: &[[f64; 2]]) -> (Lane, [Lane; 2]) {
+    let (mut sum, mut u) = ([0.0; L], [[0.0; L]; 2]);
+    for (i, w) in waves.iter().enumerate() {
+        let at = &images[(tilt * waves.len() + i) * pixels + first..][..count];
+        let v: Lane = match at.first_chunk::<L>() { Some(at) => at.map(|v| v.into()), None => lane(|l| at.get(l).map_or(1.0, |&v| v.into())) };
+        for l in 0..L { sum[l] += v[l]; u[0][l] += w[0] * v[l]; u[1][l] += w[1] * v[l] }
+    }
+    let u = u.map(|u| lane(|l| 2.0 * u[l] / sum[l]));
+    let r = lane(|l| (u[0][l] * u[0][l] + u[1][l] * u[1][l]).sqrt());
+    let delay = asin(&r.map(|r| if r < 0.98 { r } else { 0.98 }));
+    let longer = lane(|l| if r[l] > 1e-6 { delay[l] / r[l] } else { 1.0 });
+    (sum.map(|sum| sum / waves.len() as f64), u.map(|u| lane(|l| u[l] * longer[l])))
+} }
+/// The signals of eight delays.
+#[inline(always)]
+fn signal(d: &[Lane; 2]) -> [Lane; 2] {
+    let r = lane(|l| (d[0][l] * d[0][l] + d[1][l] * d[1][l]).sqrt());
+    let (s, _) = sin_cos(&r.map(|r| if r < FRAC_PI_2 { r } else { FRAC_PI_2 }));
+    let shorter = lane(|l| if r[l] > 1e-6 { s[l] / r[l] } else { 1.0 });
+    d.map(|d| lane(|l| d[l] * shorter[l]))
+}
+
+/// What the inclination of the fibres leaves of `A` and `B`.
+fn without_slope(tilt: f64, sign: f64, seen: &[Seen], plane: &Lines, moment: &Lines, radius: usize) -> Vec<Seen> {
+    let (columns, sign, p, q) = (moment.columns, sign as f32, (PI * tilt.sin()) as f32, (PI * tilt.tan()) as f32);
+    // `A` and `B` of a fibre with the same part in the plane and 1 out of it.
+    let whole = |row: usize, c: usize| { let [x, y] = [0, 1].map(|k: usize| plane.line(row, k)[c]); [[p * x, q * y], [-sign * p * y, sign * q * x]] };
+    let steep = Lines::new(2, columns, seen.len()).fill(|row, out| {
+        let mut by = vec![0.0; 4 * columns];
+        changes(moment, row, &mut by);
+        for c in 0..columns {
+            let (s, whole) = (&seen[row * columns + c], whole(row, c));
+            (out[c], out[columns + c]) = if s.noise[0] == 0.0 { (0.0, UNKNOWN) } else {
+                // Least squares, with a prior that the part out of the plane is about 1 at most.
+                let (mut sum, mut firm) = (0.0, 1.0);
+                for (d, seen) in [s.a, s.b].iter().enumerate() { for k in 0..2 {
+                    let v = 2.0 * whole[d][k] / s.noise[d];
+                    (sum, firm) = (sum + v * (seen[k] - by[(2 * d + k) * columns + c]), firm + v * whole[d][k]);
+                } }
+                (sum / firm, 1.0 / firm)
+            };
+        }
+    });
+    let steep = if radius == 0 { steep } else { learn::<1>(plane, &steep, 1.0, radius) };
+    collect(seen.len(), |i| {
+        let (mut s, [a, b], z) = (seen[i], whole(i / columns, i % columns), steep.line(i / columns, 0)[i % columns]);
+        if s.noise[0] > 0.0 { for k in 0..2 { (s.a[k], s.b[k]) = (s.a[k] - z * a[k], s.b[k] - z * b[k]) } }
+        s
+    })
+}
+
+/// The tilted images after the changes of `moment` were taken from their delays.
+fn without_shift<T: Copy + Into<f64> + Sync>(images: &[T], waves: &[[f64; 2]], seen: &[Seen], moment: &Lines, sign: f64, out: &mut [f32]) {
+    let (n, pixels, columns) = (waves.len(), seen.len(), moment.columns);
+    // The parts of all tilted images that belong to one row.
+    let mut rows: Vec<Vec<&mut [f32]>> = (0..pixels / columns).map(|_| Vec::with_capacity(4 * n)).collect();
+    for image in out.chunks_mut(pixels.max(1)) { for (row, part) in rows.iter_mut().zip(image.chunks_mut(columns)) { row.push(part) } }
+    each(rows.iter_mut().enumerate(), |(row, parts)| {
+        let (seen, mut part, mut by) = (&seen[row * columns..][..columns], Vec::new(), vec![0.0; 4 * columns]);
+        let apart = excerpt(images, pixels, row * columns, columns, &mut part);
+        changes(moment, row, &mut by);
+        // What the two waves of every tilted view gain.
+        let mut gains = vec![0.0; 8 * columns];
+        for from in (0..columns).step_by(L) { for (q, sign) in [-1.0, -sign, 1.0, sign].into_iter().enumerate() { gain(&part, apart, q, from, waves, &by, sign, &mut gains) } }
+        for (i, out) in parts.iter_mut().enumerate() {
+            let (q, w) = (i / n, waves[i % n]);
+            add_waves(&part[(n + i) * apart..][..columns], w, &gains[2 * q * columns..][..2 * columns], seen, out);
+        }
+    });
+}
+wide! {
+/// Writes what eight pixels of the tilted view `q` gain in both waves if `by` changes their delays.
+fn gain [T: Copy + Into<f64>] [T] (images: &[T], pixels: usize, q: usize, from: usize, waves: &[[f64; 2]], by: &[f32], sign: f64, gains: &mut [f64]) {
+    let columns = by.len() / 4;
+    let (mean, delay) = view(images, pixels, q + 1, from, L.min(columns - from), waves);
+    let by = [0, 1].map(|k: usize| load(&by[(q % 2 * 2 + k) * columns + from..][..L.min(columns - from)]));
+    let (old, new) = (signal(&delay), signal(&[0, 1].map(|k: usize| lane(|l| delay[k][l] + sign * by[k][l]))));
+    for k in 0..2 { for (l, g) in gains[(2 * q + k) * columns..][from..columns].iter_mut().take(L).enumerate() { *g = mean[l] * (new[k][l] - old[k][l]) } }
+} }
+wide! {
+/// A row of an image with these gains. Pixels that say nothing stay as they are.
+fn add_waves [T: Copy + Into<f64>] [T] (image: &[T], w: [f64; 2], gains: &[f64], seen: &[Seen], out: &mut [f32]) {
+    let (a, b) = gains.split_at(image.len());
+    for ((((o, &i), a), b), s) in out.iter_mut().zip(image).zip(a).zip(b).zip(seen) {
+        let v: f64 = i.into();
+        *o = if s.noise[0] == 0.0 { v } else { (v + w[0] * a + w[1] * b).max(0.0) } as f32;
+    }
+} }
 
 /// Weights of the differences between the pixels 1, 2, 3 and 4 steps to both sides that make up a slope. The last ones are
 /// exact for wide structures and within 5% for waves down to 2.7 pixels, where half the difference of the next pixels falls
@@ -131,144 +197,201 @@ fn without_shift<T: Copy + Into<f64> + Sync>(images: &[T], waves: &[[f64; 2]], s
 const SLOPE: [[f32; 4]; 5] = [[1.0, 0.0, 0.0, 0.0], [0.5, 0.0, 0.0, 0.0], [2.0 / 3.0, -1.0 / 12.0, 0.0, 0.0], [0.75, -0.15, 1.0 / 60.0, 0.0], [0.93338, -0.37513, 0.16433, -0.04403]];
 #[inline(always)]
 fn slope(i: usize, last: usize) -> &'static [f32; 4] { &SLOPE[i.min(last - i).min(4)] }
-/// Changes of `m` along the row and from row to row.
+
+/// What to compute in one direction from numbers `v`: their slopes, the transpose of that, or the transpose with the
+/// squares of all weights.
+const SLOPES: usize = 0;
+const TRANSPOSE: usize = 1;
+const SQUARES: usize = 2;
+/// That for the number `i` of a line that ends with number `last`.
 #[inline(always)]
-fn changes(m: &[Pair], columns: usize, row: usize, column: usize) -> [Pair; 2] {
-    let at = row * columns + column;
-    [(column, columns - 1, 1), (row, m.len() / columns - 1, columns)].map(|(i, last, step)| {
-        let (weights, room) = (slope(i, last), i.min(last - i).max(1));
-        let mut sum = [0.0; 2];
-        for (j, w) in weights.iter().enumerate() {
-            let far = (j + 1).min(room);
-            for k in 0..2 { sum[k] += w * (m[at + far.min(last - i) * step][k] - m[at - far.min(i) * step][k]) }
-        }
-        sum
-    })
-}
-/// The transpose of [`changes`].
-#[inline(always)]
-fn back(g: &[[Pair; 2]], columns: usize, row: usize, column: usize) -> Pair {
-    let (at, mut sum) = (row * columns + column, [0.0; 2]);
-    for (d, i, last, step) in [(0, column, columns - 1, 1), (1, row, g.len() / columns - 1, columns)] {
-        for j in 1..=4 {
-            if i >= j { let w = slope(i - j, last)[j - 1]; for k in 0..2 { sum[k] += w * g[at - j * step][d][k] } }
-            if i + j <= last { let w = slope(i + j, last)[j - 1]; for k in 0..2 { sum[k] -= w * g[at + j * step][d][k] } }
-        }
-        let end = f32::from(i == last) - f32::from(i == 0);
-        for k in 0..2 { sum[k] += end * g[at][d][k] }
+fn one<const M: usize>(i: usize, last: usize, v: impl Fn(usize) -> f32) -> f32 {
+    let mut sum = 0.0;
+    if M == SLOPES {
+        let room = i.min(last - i).max(1);
+        for (j, w) in slope(i, last).iter().enumerate() { let far = (j + 1).min(room); sum += w * (v(i + far.min(last - i)) - v(i - far.min(i))) }
+        return sum;
     }
-    sum
+    let change = |w: f32| if M == SQUARES { w * w } else { w };
+    for j in 1..=4 {
+        if i >= j { sum += change(slope(i - j, last)[j - 1]) * v(i - j) }
+        if i + j <= last { sum += change(-slope(i + j, last)[j - 1]) * v(i + j) }
+    }
+    sum + change(f32::from(i == last) - f32::from(i == 0)) * v(i)
+}
+wide! {
+/// Adds the same to `out` for a line of numbers far from the border. `after` and `before` hold the numbers 1 to 4 steps away.
+fn middle [const M: usize] [M] (out: &mut [f32], after: [&[f32]; 4], before: [&[f32]; 4]) {
+    let n = out.len();
+    let ([a, b, c, d], [e, f, g, h], w) = (after.map(|v| &v[..n]), before.map(|v| &v[..n]), &SLOPE[4]);
+    let pair = |j: usize, after: f32, before: f32| match M { SLOPES => w[j] * (after - before), TRANSPOSE => w[j] * (before - after), _ => w[j] * w[j] * (before + after) };
+    for i in 0..n { out[i] += pair(0, a[i], e[i]) + pair(1, b[i], f[i]) + pair(2, c[i], g[i]) + pair(3, d[i], h[i]) }
+} }
+/// So many numbers at both ends need [`one`].
+const fn edge(m: usize) -> usize { if m == SLOPES { 4 } else { 8 } }
+/// Adds the same to `out` in the direction of a row.
+fn along<const M: usize>(of: &[f32], out: &mut [f32]) {
+    let (n, edge) = (out.len(), edge(M));
+    let end = n.saturating_sub(edge).max(edge);
+    for i in (0..edge.min(n)).chain(end..n) { out[i] += one::<M>(i, n - 1, |i| of[i]) }
+    if end > edge { middle::<M>(&mut out[edge..end], [1, 2, 3, 4].map(|j| &of[edge + j..]), [1, 2, 3, 4].map(|j| &of[edge - j..])) }
+}
+/// Adds the same to `out` from row to row, for all numbers of row `i`.
+fn across<'a, const M: usize>(i: usize, last: usize, of: impl Fn(usize) -> &'a [f32], out: &mut [f32]) {
+    if i >= edge(M) && i + edge(M) <= last { middle::<M>(out, [1, 2, 3, 4].map(|j| of(i + j)), [1, 2, 3, 4].map(|j| of(i - j))) }
+    else { for (c, out) in out.iter_mut().enumerate() { *out += one::<M>(i, last, |i| of(i)[c]) } }
 }
 
-/// Means of the first numbers over the pixels nearby, with a Gaussian of this width. The last is the weight of the pixel, and
-/// in the result the sum of the weights.
-pub(super) fn nearby(mut values: Vec<[f32; 4]>, columns: usize, width: f64) -> Vec<[f32; 4]> {
-    let reach = (4.0 * width) as usize;
+/// Changes of `m` along a row and from row to row: a line each for the real and the imaginary parts of both.
+fn changes(m: &Lines, row: usize, out: &mut [f32]) {
+    let last = m.of.len() / m.lines / m.columns - 1;
+    out.fill(0.0);
+    let (x, y) = out.split_at_mut(2 * m.columns);
+    for (k, x) in x.chunks_mut(m.columns).enumerate() { along::<SLOPES>(m.line(row, k), x) }
+    for (k, y) in y.chunks_mut(m.columns).enumerate() { across::<SLOPES>(row, last, |i| m.line(i, k), y) }
+}
+/// The transpose of [`changes`] for what `flow` writes into its four lines for a row. `done` gets every row of the result.
+/// Its numbers end up in `sums`.
+fn back(flow: impl Fn(usize, &mut [f32]) + Sync, out: &mut Lines, sums: &mut [f64], done: impl Fn(usize, &[f32]) -> f64 + Sync) {
+    let (columns, rows) = (out.columns, sums.len());
+    each(out.of.chunks_mut(BAND * 2 * columns).zip(sums.chunks_mut(BAND)).enumerate(), |(band, (out, sums))| {
+        // The nine rows around the one that is computed. They stay in the cache.
+        let mut held = vec![0.0; 9 * 4 * columns];
+        let mut next = (band * BAND).saturating_sub(4);
+        for (row, (out, sum)) in (band * BAND..).zip(out.chunks_mut(2 * columns).zip(sums)) {
+            while next < rows.min(row + 5) { flow(next, &mut held[next % 9 * 4 * columns..][..4 * columns]); next += 1 }
+            let line = |row: usize, k: usize| &held[(row % 9 * 4 + k) * columns..][..columns];
+            out.fill(0.0);
+            for (k, out) in out.chunks_mut(columns).enumerate() {
+                along::<TRANSPOSE>(line(row, k), out);
+                across::<TRANSPOSE>(row, rows - 1, |i| line(i, 2 + k), out);
+            }
+            *sum = done(row, out);
+        }
+    });
+}
+
+/// Means over the pixels nearby, with a Gaussian of this width, for all lines but the last. That is the weight of the pixels,
+/// and in the result the sum of the weights.
+pub(super) fn nearby(mut values: Lines, width: f64) -> Lines {
+    let (lines, columns, pixels) = (values.lines, values.columns, values.of.len() / values.lines);
+    let (rows, reach) = (pixels / columns, (4.0 * width) as usize);
     let bell: Vec<f32> = (0..=reach).map(|i| (-0.5 * (i as f64 / width).powi(2)).exp() as f32).collect();
-    let (mut across, rows) = (vec![[0.0f32; 4]; values.len()], values.len() / columns);
-    each(across.chunks_mut(columns).zip(values.chunks(columns)), |(out, row)| for (i, o) in out.iter_mut().enumerate() {
-        for j in i.saturating_sub(reach)..(i + reach + 1).min(columns) {
-            let (v, w) = (row[j], bell[i.abs_diff(j)] * row[j][3]);
-            *o = [o[0] + w * v[0], o[1] + w * v[1], o[2] + w * v[2], o[3] + w];
-        }
+    each(values.rows(), |row| {
+        let (values, weight) = row.split_at_mut((lines - 1) * columns);
+        for values in values.chunks_mut(columns) { for (v, w) in values.iter_mut().zip(&*weight) { *v *= w } }
     });
-    each(values.chunks_mut(columns).enumerate(), |(i, out)| {
-        out.fill([0.0; 4]);
-        for j in i.saturating_sub(reach)..(i + reach + 1).min(rows) {
-            let w = bell[i.abs_diff(j)];
-            for (o, v) in out.iter_mut().zip(&across[j * columns..][..columns]) { for k in 0..4 { o[k] += w * v[k] } }
-        }
-        for o in out.iter_mut().filter(|o| o[3] > 0.0) { *o = [o[0] / o[3], o[1] / o[3], o[2] / o[3], o[3]] }
+    let across = Lines::new(lines, columns, pixels).fill(|row, out| for (k, out) in out.chunks_mut(columns).enumerate() {
+        let of = values.line(row, k);
+        add(out, bell[0], of);
+        for (j, &w) in bell.iter().enumerate().take(columns).skip(1) { add(&mut out[j..], w, of); add(out, w, &of[j..]) }
     });
-    values
+    values.fill(|row, out| {
+        out.fill(0.0);
+        for i in row.saturating_sub(reach)..(row + reach + 1).min(rows) { add(out, bell[i.abs_diff(row)], &across.of[i * lines * columns..][..lines * columns]) }
+        let (values, weight) = out.split_at_mut((lines - 1) * columns);
+        for values in values.chunks_mut(columns) { for (v, w) in values.iter_mut().zip(&*weight) { *v /= if *w > 0.0 { *w } else { 1.0 } } }
+    })
 }
 
 /// Moves `m` towards the one whose changes explain the data and stay about as large as the prior expects, by conjugate
 /// gradients. The `first` round uses only `A + i B`, the others `A` and `B`.
-fn improve(seen: &[Seen], columns: usize, first: bool, sign: f32, m: &mut [Pair]) {
-    // Weighs changes along x and y. `mix` leaves only what `A + i B` shows of them.
-    let weigh = |w: [f32; 2], mix: f32, [x, y]: [Pair; 2]| {
-        let mix = mix * sign;
-        [[w[0] * x[0] - mix * y[1], w[0] * x[1] + mix * y[0]], [w[1] * y[0] + mix * x[1], w[1] * y[1] - mix * x[0]]]
-    };
-    let power = |[x, y]: [Pair; 2]| x[0] * x[0] + x[1] * x[1] + y[0] * y[0] + y[1] * y[1];
-    let near = nearby(seen.iter().map(|s| {
-        let size = if first { power(weigh([1.0; 2], 1.0, [s.a, s.b])) / 2.0 } else { power([s.a, s.b]) };
-        [s.noise[0], s.noise[1], size, f32::from(s.noise[0] > 0.0)]
-    }).collect(), columns, NEARBY);
+fn improve(seen: &[Seen], columns: usize, first: bool, sign: f32, m: &mut Lines) {
+    let (pixels, rows) = (seen.len(), seen.len() / columns);
+    let near = nearby(Lines::new(4, columns, pixels).fill(|row, out| for (c, Seen { a, b, noise }) in seen[row * columns..][..columns].iter().enumerate() {
+        // What `A + i B` shows, or all.
+        let size = if first { (a[0] - sign * b[1]).powi(2) + (a[1] + sign * b[0]).powi(2) } else { a[0] * a[0] + a[1] * a[1] + b[0] * b[0] + b[1] * b[1] };
+        for (k, v) in [noise[0], noise[1], size, f32::from(noise[0] > 0.0)].into_iter().enumerate() { out[k * columns + c] = v }
+    }), NEARBY);
     // Weights of the data along x and y, and of the prior. The first round sees both together with the noise of both.
     // The noise of the better pair of views sets the smallest changes, so that a dim view cannot pass for tissue.
-    let weights: Vec<([f32; 2], f32)> = seen.iter().zip(&near).map(|(s, &[a, b, size, inside])| {
+    let weights = |row: usize, c: usize| -> ([f32; 2], f32) {
+        let ([a, b, size, inside], s) = ([0, 1, 2, 3].map(|k: usize| near.line(row, k)[c]), &seen[row * columns + c]);
         if inside == 0.0 { return ([0.0; 2], 0.0) }
         let data = if s.noise[0] == 0.0 { [0.0; 2] } else if first { [1.0 / (a + b); 2] } else { [1.0 / a, 1.0 / b] };
         let least = 2.0 * LEAST * a.min(b);
         (data, if first { 1.0 } else { 2.0 } / (size - a - b).max(least))
-    }).collect();
-    let mix = |data: [f32; 2]| if first { data[0] } else { 0.0 };
-    let all = |(data, prior): ([f32; 2], f32)| data.map(|d| d + prior);
-    let mut flow = vec![[[0.0; 2]; 2]; m.len()];
+    };
+    // How much the changes along x and y weigh, and what mixes the two in the first round.
+    let firm = Lines::new(3, columns, pixels).fill(|row, out| for c in 0..columns {
+        let (data, prior) = weights(row, c);
+        for (k, v) in [data[0] + prior, data[1] + prior, if first { sign * data[0] } else { 0.0 }].into_iter().enumerate() { out[k * columns + c] = v }
+    });
+    // The inverse of the diagonal.
+    let turn = Lines::new(1, columns, pixels).fill(|row, out| {
+        along::<SQUARES>(firm.line(row, 0), out);
+        across::<SQUARES>(row, rows - 1, |i| firm.line(i, 1), out);
+        for o in out { *o = if *o > 0.0 { 1.0 / *o } else { 0.0 } }
+    });
+    let (mut left, mut step, mut bent, mut sums) = (Lines::new(2, columns, pixels), Lines::new(2, columns, pixels), Lines::new(2, columns, pixels), vec![0.0f64; rows]);
     let now = &*m;
-    each(flow.chunks_mut(columns).enumerate(), |(row, flow)| for (column, f) in flow.iter_mut().enumerate() {
-        let (s, w) = (&seen[row * columns + column], weights[row * columns + column]);
-        let (want, have) = (weigh(w.0, mix(w.0), [s.a, s.b]), weigh(all(w), mix(w.0), changes(now, columns, row, column)));
-        *f = [0, 1].map(|d: usize| [0, 1].map(|k: usize| want[d][k] - have[d][k]));
-    });
-    // Every number of the state belongs to one pixel: what is left to explain, the step, and the inverse of the diagonal.
-    #[derive(Clone, Copy)]
-    struct State { left: Pair, turn: f32 }
-    impl State {
-        fn size(&self) -> f64 { f64::from(self.turn) * (f64::from(self.left[0]).powi(2) + f64::from(self.left[1]).powi(2)) }
-    }
-    let mut state = vec![State { left: [0.0; 2], turn: 0.0 }; m.len()];
-    let last = m.len() / columns;
-    let mut sums = vec![0.0f64; last];
-    each(state.chunks_mut(columns).zip(&mut sums).enumerate(), |(row, (state, sum))| for (column, s) in state.iter_mut().enumerate() {
-        let (at, mut around) = (row * columns + column, 0.0);
-        for (d, i, end, step) in [(0, column, columns - 1, 1), (1, row, last - 1, columns)] {
-            for j in 1..=4 {
-                if i >= j { around += slope(i - j, end)[j - 1].powi(2) * all(weights[at - j * step])[d] }
-                if i + j <= end { around += slope(i + j, end)[j - 1].powi(2) * all(weights[at + j * step])[d] }
-            }
-            if (i == 0) != (i == end) { around += all(weights[at])[d] }
+    back(|row, flow| {
+        changes(now, row, flow);
+        weigh(&firm, row, flow);
+        for c in 0..columns {
+            let (Seen { a, b, .. }, (w, _)) = (seen[row * columns + c], weights(row, c));
+            let mix = if first { sign * w[0] } else { 0.0 };
+            let want = [w[0] * a[0] - mix * b[1], w[0] * a[1] + mix * b[0], w[1] * b[0] + mix * a[1], w[1] * b[1] - mix * a[0]];
+            for (k, want) in want.into_iter().enumerate() { flow[k * columns + c] = want - flow[k * columns + c] }
         }
-        *s = State { left: back(&flow, columns, row, column), turn: if around > 0.0 { 1.0 / around } else { 0.0 } };
-        *sum += s.size();
-    });
-    let mut size: f64 = sums.iter().sum();
+    }, &mut left, &mut sums, |row, left| size(turn.line(row, 0), left));
+    let mut now: f64 = sums.iter().sum();
     // Every pixel adds about 1 to this if its data are pure noise. Far below that, only rounding errors are left.
-    let done = 1e-8 * size.max(m.len() as f64);
-    let mut step: Vec<Pair> = state.iter().map(|s| s.left.map(|v| s.turn * v)).collect();
-    let mut bent = vec![[0.0f32; 2]; m.len()];
+    let done = 1e-8 * now.max(pixels as f64);
+    let mut keep = 0.0;
     for _ in 0..STEPS {
-        if !(size > done) { break }
-        each(flow.chunks_mut(columns).enumerate(), |(row, flow)| for (column, f) in flow.iter_mut().enumerate() {
-            let w = weights[row * columns + column];
-            *f = weigh(all(w), mix(w.0), changes(&step, columns, row, column));
-        });
-        each(bent.chunks_mut(columns).zip(&mut sums).enumerate(), |(row, (bent, sum))| {
-            *sum = 0.0;
-            for (column, b) in bent.iter_mut().enumerate() {
-                *b = back(&flow, columns, row, column);
-                let p = step[row * columns + column];
-                *sum += f64::from(p[0]) * f64::from(b[0]) + f64::from(p[1]) * f64::from(b[1]);
-            }
-        });
+        if !(now > done) { break }
+        each(step.rows().zip(left.rows()).enumerate(), |(row, (step, left))| onward(step, left, turn.line(row, 0), keep));
+        back(|row, flow| { changes(&step, row, flow); weigh(&firm, row, flow) }, &mut bent, &mut sums, |row, bent| dot(&step.of[2 * row * columns..][..2 * columns], bent));
         let curve: f64 = sums.iter().sum();
         if !(curve > 0.0 && curve < f64::INFINITY) { break }
-        let far = (size / curve) as f32;
-        each(m.chunks_mut(columns).zip(state.chunks_mut(columns)).zip(step.chunks(columns).zip(bent.chunks(columns))).zip(&mut sums), |(((m, state), (step, bent)), sum)| {
-            *sum = 0.0;
-            for (((m, s), p), b) in m.iter_mut().zip(state).zip(step).zip(bent) {
-                for k in 0..2 { m[k] += far * p[k]; s.left[k] -= far * b[k] }
-                *sum += s.size();
-            }
+        let far = (now / curve) as f32;
+        each(m.rows().zip(left.rows()).zip(&mut sums).enumerate(), |(row, ((m, left), sum))| {
+            let part = |of: &Lines| 2 * row * of.columns..2 * (row + 1) * of.columns;
+            add(m, far, &step.of[part(&step)]);
+            add(left, -far, &bent.of[part(&bent)]);
+            *sum = size(turn.line(row, 0), left);
         });
         let new: f64 = sums.iter().sum();
-        let keep = (new / size) as f32;
-        size = new;
-        each(step.chunks_mut(columns).zip(state.chunks(columns)), |(step, state)| for (p, s) in step.iter_mut().zip(state) { for k in 0..2 { p[k] = s.turn * s.left[k] + keep * p[k] } });
+        keep = (new / now) as f32;
+        now = new;
     }
 }
+wide! {
+/// Weighs the changes of a row.
+fn weigh [] [] (firm: &Lines, row: usize, flow: &mut [f32]) {
+    let n = firm.columns;
+    let [a, b, mix] = [0, 1, 2].map(|k: usize| firm.line(row, k));
+    let (x, y) = flow.split_at_mut(2 * n);
+    let ((x0, x1), (y0, y1)) = (x.split_at_mut(n), y.split_at_mut(n));
+    let (x1, y0, y1) = (&mut x1[..n], &mut y0[..n], &mut y1[..n]);
+    for i in 0..n {
+        let (p, q, r, s) = (x0[i], x1[i], y0[i], y1[i]);
+        (x0[i], x1[i]) = (a[i] * p - mix[i] * s, a[i] * q + mix[i] * r);
+        (y0[i], y1[i]) = (b[i] * r + mix[i] * q, b[i] * s - mix[i] * p);
+    }
+} }
+wide! {
+fn add [] [] (to: &mut [f32], factor: f32, of: &[f32]) { for (t, o) in to.iter_mut().zip(of) { *t += factor * o } }
+}
+wide! {
+/// The next step of the solver.
+fn onward [] [] (step: &mut [f32], left: &[f32], turn: &[f32], keep: f32) {
+    for (step, left) in step.chunks_mut(turn.len()).zip(left.chunks(turn.len())) { for ((s, l), t) in step.iter_mut().zip(left).zip(turn) { *s = t * l + keep * *s } }
+} }
+wide! {
+fn dot [] [] (a: &[f32], b: &[f32]) -> f64 {
+    let mut sum = [0.0; L];
+    for (a, b) in a.chunks(L).zip(b.chunks(L)) { let (a, b) = (load(a), load(b)); for l in 0..L { sum[l] += a[l] * b[l] } }
+    sum.iter().sum()
+} }
+wide! {
+/// Sum of the squares of both lines of `left`, weighed with `turn`.
+fn size [] [] (turn: &[f32], left: &[f32]) -> f64 {
+    let mut sum = [0.0; L];
+    for left in left.chunks(turn.len()) { for (t, v) in turn.chunks(L).zip(left.chunks(L)) { let (t, v) = (load(t), load(v)); for l in 0..L { sum[l] += t[l] * v[l] * v[l] } } }
+    sum.iter().sum()
+} }
 
 #[cfg(test)]
 mod tests {
@@ -277,23 +400,20 @@ mod tests {
     fn back_is_the_transpose_of_changes() {
         let mut state = 1u32;
         let mut next = || { state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223); (state >> 16) as f32 / 65536.0 - 0.5 };
-        for (rows, columns) in [(1, 1), (1, 2), (2, 5), (7, 3), (12, 20)] {
-            let m: Vec<Pair> = (0..rows * columns).map(|_| [next(), next()]).collect();
-            let g: Vec<[Pair; 2]> = (0..rows * columns).map(|_| [[next(), next()], [next(), next()]]).collect();
-            let dot = |a: Pair, b: Pair| f64::from(a[0]) * f64::from(b[0]) + f64::from(a[1]) * f64::from(b[1]);
-            let (mut there, mut here) = (0.0, 0.0);
-            for row in 0..rows { for column in 0..columns {
-                let (c, at) = (changes(&m, columns, row, column), row * columns + column);
-                there += dot(c[0], g[at][0]) + dot(c[1], g[at][1]);
-                here += dot(m[at], back(&g, columns, row, column));
-            } }
-            assert!((there - here).abs() < 1e-5, "{rows} by {columns}: {there} {here}");
+        for (rows, columns) in [(1, 1), (1, 2), (2, 5), (7, 3), (12, 20), (70, 33)] {
+            let mut lines = |k: usize| { let mut l = Lines::new(k, columns, rows * columns); l.of.fill_with(&mut next); l };
+            let (m, g, mut turned, mut sums) = (lines(2), lines(4), lines(2), vec![0.0; rows]);
+            let slopes = Lines::new(4, columns, rows * columns).fill(|row, out| changes(&m, row, out));
+            back(|row, flow| flow.copy_from_slice(&g.of[row * 4 * columns..][..4 * columns]), &mut turned, &mut sums, |_, _| 0.0);
+            let (there, here) = (dot(&slopes.of, &g.of), dot(&m.of, &turned.of));
+            assert!((there - here).abs() < 1e-4, "{rows} by {columns}: {there} {here}");
         }
         // A plane has the same slope everywhere, up to the border.
-        let plane: Vec<Pair> = (0..12 * 20).map(|i| [0.5 * (i / 20) as f32, 0.25 * (i % 20) as f32]).collect();
-        for i in 0..12 * 20 {
-            let [x, y] = changes(&plane, 20, i / 20, i % 20);
-            assert!((x[1] - 0.25).abs() < 1e-3 && x[0].abs() < 1e-3 && (y[0] - 0.5).abs() < 1e-3 && y[1].abs() < 1e-3, "{i}: {x:?} {y:?}");
+        let plane = Lines::new(2, 20, 12 * 20).fill(|row, out| for c in 0..20 { (out[c], out[20 + c]) = (0.5 * row as f32, 0.25 * c as f32) });
+        for row in 0..12 {
+            let mut out = [0.0; 4 * 20];
+            changes(&plane, row, &mut out);
+            for (i, v) in out.iter().enumerate() { assert!((v - [0.0, 0.25, 0.5, 0.0][i / 20]).abs() < 1e-3, "row {row}, number {i}: {v}") }
         }
     }
 }

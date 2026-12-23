@@ -278,7 +278,7 @@ fn even_images_stay_even_and_still() {
     let setup = Setup::five(3.9f64.to_radians(), 9, 1.6);
     for (rows, columns) in [(1, 1), (1, 8), (9, 1), (4, 4), (20, 30)] { for light in [5.0f32, 1500.0, 60000.0, 1e22] {
         let images = vec![light; 45 * rows * columns];
-        for (i, v) in upright(&setup, &images, columns, false, 3, 7.8).iter().enumerate() { assert!((v / light - 1.0).abs() < 1e-5, "{rows} by {columns} pixels, light {light}: {v} at {i}") }
+        for (i, v) in upright(&setup, &images, columns, false, 3).iter().enumerate() { assert!((v / light - 1.0).abs() < 1e-5, "{rows} by {columns} pixels, light {light}: {v} at {i}") }
     } }
     // Views of different brightness that lie right. A black rim does not disturb them.
     let (n, mut random) = (128, Random(31));
@@ -353,20 +353,20 @@ fn slanted_light_goes_upright() {
     };
     let (straight, truth) = layers(&setup, n, 0.0, &[STAY; 5], false);
     let (slanted, _) = layers(&setup, n, 2.2, &[STAY; 5], false);
-    let (before, after, best) = (error(&slanted, &truth), error(&upright(&setup, &slanted, n, false, 1, 7.8), &truth), error(&straight, &truth));
+    let (before, after, best) = (error(&slanted, &truth), error(&upright(&setup, &slanted, n, false, 1), &truth), error(&straight, &truth));
     assert!(before > 3.0 * best && after < best + 0.3 * (before - best), "error {before} before, {after} after, {best} without the way");
-    let calm = error(&upright(&setup, &straight, n, false, 1, 7.8), &truth);
+    let calm = error(&upright(&setup, &straight, n, false, 1), &truth);
     assert!(calm < best + 0.05 * (before - best), "error {calm} instead of {best} where there is nothing to do");
     // Rows from bottom to top.
     let (turned, truth) = layers(&setup, n, 2.2, &[STAY; 5], true);
-    let (right, wrong) = (error(&upright(&setup, &turned, n, true, 1, 7.8), &truth), error(&upright(&setup, &turned, n, false, 1, 7.8), &truth));
+    let (right, wrong) = (error(&upright(&setup, &turned, n, true, 1), &truth), error(&upright(&setup, &turned, n, false, 1), &truth));
     let before = error(&turned, &truth);
     assert!(right < best + 0.4 * (before - best) && wrong > 1.5 * right, "error {before} before, {right} after, {wrong} the wrong way up");
     // Damaged pixels stay as they are and do not reach far. The flat view never changes.
     let mut damaged = slanted.clone();
     for a in 0..9 { damaged[(9 + a) * n * n + 30 * n + 30] = 0.0 }
     damaged[20 * n * n + 50 * n + 10] = f32::NAN;
-    let (clean, seen) = (upright(&setup, &slanted, n, false, 1, 7.8), upright(&setup, &damaged, n, false, 1, 7.8));
+    let (clean, seen) = (upright(&setup, &slanted, n, false, 1), upright(&setup, &damaged, n, false, 1));
     assert_eq!(seen[..9 * n * n], slanted[..9 * n * n]);
     // Farther off, less changes than a tenth of the camera noise.
     for (i, (a, b)) in clean.iter().zip(&seen).enumerate() {
@@ -376,7 +376,7 @@ fn slanted_light_goes_upright() {
     }
     let mut missing = slanted.clone();
     missing[9 * n * n..18 * n * n].fill(0.0);
-    assert_eq!(upright(&setup, &missing, n, false, 1, 7.8), missing);
+    assert_eq!(upright(&setup, &missing, n, false, 1), missing);
 }
 
 #[test]
@@ -490,11 +490,12 @@ fn wrong_input_is_refused() {
     refused(&|| { fit(&Setup { tilts: vec![(0.0, 0.0)], ..setup.clone() }, &[1.0f32; 9]); });
     refused(&|| { fit(&Setup { tilts: vec![(0.1, 0.0), (0.0, 0.0)], ..setup.clone() }, &[1.0f32; 18]); });
     refused(&|| { fit_together(&setup, &[1.0f32; 45 * 6], 4, 1, 7.8); });
-    assert!(upright::<f32>(&setup, &[], 4, false, 1, 7.8).is_empty() && fit_shared::<f32>(&setup, &[], 4, 7).is_empty());
+    assert!(upright::<f32>(&setup, &[], 4, false, 1).is_empty() && fit_shared::<f32>(&setup, &[], 4, 7).is_empty());
     refused(&|| { fit_shared(&setup, &[1.0f32; 45 * 6], 4, 7); });
     for radius in [0, 51] { refused(&|| { fit_shared(&setup, &[1.0f32; 45], 1, radius); }) }
-    refused(&|| { upright(&setup, &[1.0f32; 45 * 6], 4, false, 1, 7.8); });
-    refused(&|| { upright(&Setup { tilts: vec![(0.0, 0.0), (0.1, 0.0), (0.1, PI)], ..setup.clone() }, &[1.0f32; 27 * 4], 2, false, 1, 7.8); });
+    refused(&|| { upright(&setup, &[1.0f32; 45 * 6], 4, false, 1); });
+    refused(&|| { upright(&setup, &[1.0f32; 45], 1, false, 51); });
+    refused(&|| { upright(&Setup { tilts: vec![(0.0, 0.0), (0.1, 0.0), (0.1, PI)], ..setup.clone() }, &[1.0f32; 27 * 4], 2, false, 1); });
     refused(&|| { align(&[1.0; 5 * 64 * 64], 64, [STAY; 5], false); });
     refused(&|| { align(&[1.0; 5 * 128 * 128], 128, [[[f64::NAN; 3]; 2]; 5], false); });
     refused(&|| { fit_together(&setup, &[1.0f32; 45], 1, 51, 7.8); });

@@ -52,6 +52,42 @@ fn settle<T: Copy + Default + Send>(out: &mut [T]) {
     each(out.chunks_mut(512 * step), |area| for page in area.chunks_mut(step) { page[0] = T::default() });
 }
 
+/// `f` of every index up to `count`, computed by all threads.
+fn collect<T: Copy + Send>(count: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    let mut out = Vec::with_capacity(count);
+    each(out.spare_capacity_mut()[..count].chunks_mut(CHUNK).enumerate(), |(c, out)| for (i, o) in out.iter_mut().enumerate() { o.write(f(c * CHUNK + i)); });
+    // SAFETY: there is room for `count` numbers, and `each` has written all of them.
+    unsafe { out.set_len(count) };
+    out
+}
+
+/// Copies what the images say about `count` pixels from `first` on, and returns how far apart the images are in `out`. Images
+/// of 2048 x 2048 pixels lie a power of two apart, where the numbers of a pixel push each other out of the cache.
+fn excerpt<T: Copy>(images: &[T], pixels: usize, first: usize, count: usize, out: &mut Vec<T>) -> usize {
+    let apart = count.next_multiple_of(16) + 16;
+    out.clear();
+    for image in images.chunks(pixels) {
+        out.extend_from_slice(&image[first..][..count]);
+        out.resize(out.len() + apart - count, image[first]);
+    }
+    apart
+}
+
+/// Numbers per pixel, one line of a row after the other.
+struct Lines { of: Vec<f32>, lines: usize, columns: usize }
+impl Lines {
+    fn new(lines: usize, columns: usize, pixels: usize) -> Self { Self { of: vec![0.0; lines * pixels], lines, columns } }
+    #[inline(always)]
+    fn line(&self, row: usize, k: usize) -> &[f32] { &self.of[(row * self.lines + k) * self.columns..][..self.columns] }
+    /// All lines of every row, to change them.
+    fn rows(&mut self) -> core::slice::ChunksMut<'_, f32> { self.of.chunks_mut(self.lines * self.columns) }
+    /// Computes every row with `f`.
+    fn fill(mut self, f: impl Fn(usize, &mut [f32]) + Sync) -> Self {
+        each(self.rows().enumerate(), |(row, out)| f(row, out));
+        self
+    }
+}
+
 /// Lanes computed side by side.
 const L: usize = 8;
 type Lane = [f64; L];

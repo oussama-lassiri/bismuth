@@ -10,7 +10,7 @@
 //!    `u = s(X² + Y²) (X² - Y², 2XY)` with a smooth function `s`. Nothing is singular for steep fibres, and there are no
 //!    bounds: `v` and `-v` are the same fibre.
 use super::{lane, Lane, L};
-use super::{each, CHUNK};
+use super::{collect, each, excerpt, CHUNK};
 use core::f64::consts::{FRAC_PI_2, PI};
 
 /// How the measurement was made. The first tilt must be the flat one.
@@ -74,11 +74,12 @@ pub(super) struct Form { pub(super) a: [Lane; 3], pub(super) b: [Lane; 2], pub(s
 /// Fits every pixel. `images` holds one image after the other: all filter angles of the first tilt, then the next tilt.
 pub fn fit<T: Copy + Into<f64> + Sync>(setup: &Setup, images: &[T]) -> Vec<Fibre> {
     let (frames, waves, pixels) = prepare(setup, images);
-    let mut out = vec![DARK; pixels];
+    let mut out = collect(pixels, |_| DARK);
     each(out.chunks_mut(CHUNK / 8).enumerate(), |(c, out)| {
-        let mut forms = vec![Form::default(); frames.len()];
+        let (mut forms, mut part) = (vec![Form::default(); frames.len()], Vec::new());
+        let apart = excerpt(images, pixels, c * (CHUNK / 8), out.len(), &mut part);
         for (g, out) in out.chunks_mut(L).enumerate() {
-            let lit = reduce(images, pixels, c * (CHUNK / 8) + g * L, out.len(), &waves, setup.gain, &mut forms);
+            let lit = reduce(&part, apart, g * L, out.len(), &waves, setup.gain, &mut forms);
             let (v, e, m) = solve(&frames, &forms);
             for (l, out) in out.iter_mut().enumerate().filter(|&(l, _)| lit[l]) {
                 *out = report(v.map(|v| v[l]), e[l], m.map(|m| m[l]), frames.len() * (waves.len() - 1), 1.0);
@@ -120,13 +121,14 @@ pub fn fit_together<T: Copy + Into<f64> + Sync>(setup: &Setup, images: &[T], col
     assert!(columns > 0 && pixels % columns == 0, "bismuth::pli: the images must consist of full rows");
     assert!(radius <= 50 && !limit.is_nan(), "bismuth::pli: a radius of up to 50 and a limit needed");
     let tilts = frames.len();
-    let mut now = vec![Known { v: [0.0; 3], sure: [0.0; 6], error: f32::NAN, pixels: 0.0 }; pixels];
+    let mut now = collect(pixels, |_| Known { v: [0.0; 3], sure: [0.0; 6], error: f32::NAN, pixels: 0.0 });
     // The forms of all pixels of a row, one number after the other: 6 for every tilt.
     let mut stored = vec![0.0f32; pixels * tilts * 6];
     each(stored.chunks_mut(columns * tilts * 6).zip(now.chunks_mut(columns)).enumerate(), |(row, (stored, now))| {
-        let mut forms = vec![Form::default(); tilts];
+        let (mut forms, mut part) = (vec![Form::default(); tilts], Vec::new());
+        let apart = excerpt(images, pixels, row * columns, columns, &mut part);
         for (g, now) in now.chunks_mut(L).enumerate() {
-            let lit = reduce(images, pixels, row * columns + g * L, now.len(), &waves, setup.gain, &mut forms);
+            let lit = reduce(&part, apart, g * L, now.len(), &waves, setup.gain, &mut forms);
             let (v, e, m) = solve(&frames, &forms);
             for (l, now) in now.iter_mut().enumerate().filter(|&(l, _)| lit[l]) { *now = Known { v: v.map(|v| v[l] as f32), sure: m.map(|m| m[l] as f32), error: e[l] as f32, pixels: 1.0 } }
             for (t, f) in forms.iter().enumerate() {
@@ -136,12 +138,12 @@ pub fn fit_together<T: Copy + Into<f64> + Sync>(setup: &Setup, images: &[T], col
             }
         }
     });
-    let alone: Vec<f32> = now.iter().map(|n| n.error).collect();
-    let mut out = vec![DARK; pixels];
+    let alone = collect(pixels, |i| now[i].error);
+    let mut out = collect(pixels, |_| DARK);
     for round in 1.min(radius)..=radius {
         let reach = round as isize;
         let near: Vec<(isize, isize)> = (-reach..=reach).flat_map(|y| (-reach..=reach).map(move |x| (y, x))).filter(|&(y, x)| y * y + x * x <= reach * (reach + 1)).collect();
-        let mut next = now.clone();
+        let mut next = collect(pixels, |i| now[i]);
         each(next.chunks_mut(columns).zip(out.chunks_mut(columns)).enumerate(), |(row, (next, out))| {
             let mut sums = vec![Form::default(); tilts];
             for (g, (next, out)) in next.chunks_mut(L).zip(out.chunks_mut(L)).enumerate() {
@@ -188,8 +190,9 @@ fn gather [] [] (frames: &[Frame], stored: &[f32], alone: &[f32], now: &[Known],
     let most = lane(|l| own(l).filter(|n| n.pixels > 0.0).map_or(f64::NEG_INFINITY, |n| limit * (1.0 + 1.0 / f64::from(n.pixels))));
     let mut count = [0.0; L];
     sums.fill(Form::default());
-    let mut forms = [Form::default(); 16];
-    let forms = &mut forms[..tilts];
+    let (mut forms, mut signals) = ([Form::default(); 16], [[[0.0; L]; 2]; 16]);
+    let (forms, signals) = (&mut forms[..tilts], &mut signals[..tilts]);
+    for (s, f) in signals.iter_mut().zip(frames) { *s = expected(f, &v) }
     for &(y, x) in near {
         let Some(line) = at[0].checked_add_signed(y).filter(|&line| line * columns < now.len()) else { continue };
         let from = first as isize + x;
@@ -204,7 +207,7 @@ fn gather [] [] (frames: &[Frame], stored: &[f32], alone: &[f32], now: &[Known],
             *f = Form { a: [part(0), part(1), part(2)], b: [part(3), part(4)], c: part(5) };
         }
         let best = load(&alone[line * columns..][..columns], f32::NAN);
-        let e = error(frames, forms, &v);
+        let e = misfit(forms, signals);
         // A pixel always takes part in its own fit. Dark neighbours have no error (NaN) and never do.
         let most = if (y, x) == (0, 0) { lane(|l| if most[l] > f64::NEG_INFINITY { f64::INFINITY } else { most[l] }) } else { most };
         let other = |l: usize| usize::try_from(from + l as isize).ok().filter(|&c| c < columns).map(|c| &now[line * columns + c]);
@@ -306,19 +309,28 @@ fn slope(frames: &[Frame], forms: &[Form], v: &[Lane; 3]) -> (Lane, [Lane; 3], [
     (e, g, m)
 }
 
-/// Error alone.
+/// The signal `u` that a tilt should show for `v`.
+#[inline(always)]
+fn expected(r: &Frame, v: &[Lane; 3]) -> [Lane; 2] {
+    let x = lane(|l| r.x[0] * v[0][l] + r.x[1] * v[1][l] + r.x[2] * v[2][l]);
+    let y = lane(|l| r.y[0] * v[0][l] + r.y[1] * v[1][l] + r.y[2] * v[2][l]);
+    let (s, _) = phase(r.k, &lane(|l| x[l] * x[l] + y[l] * y[l]));
+    [lane(|l| s[l] * (x[l] * x[l] - y[l] * y[l])), lane(|l| s[l] * 2.0 * x[l] * y[l])]
+}
+/// Error of these signals.
+#[inline(always)]
+fn misfit(forms: &[Form], signals: &[[Lane; 2]]) -> Lane {
+    let mut e = [0.0; L];
+    for (u, f) in signals.iter().zip(forms) { for l in 0..L {
+        e[l] += u[0][l] * (f.a[0][l] * u[0][l] + 2.0 * (f.a[1][l] * u[1][l] - f.b[0][l])) + u[1][l] * (f.a[2][l] * u[1][l] - 2.0 * f.b[1][l]) + f.c[l];
+    } }
+    e
+}
+/// Error at `v` alone.
 #[inline(always)]
 fn error(frames: &[Frame], forms: &[Form], v: &[Lane; 3]) -> Lane {
     let mut e = [0.0; L];
-    for (r, f) in frames.iter().zip(forms) {
-        let x = lane(|l| r.x[0] * v[0][l] + r.x[1] * v[1][l] + r.x[2] * v[2][l]);
-        let y = lane(|l| r.y[0] * v[0][l] + r.y[1] * v[1][l] + r.y[2] * v[2][l]);
-        let (s, _) = phase(r.k, &lane(|l| x[l] * x[l] + y[l] * y[l]));
-        for l in 0..L {
-            let u = [s[l] * (x[l] * x[l] - y[l] * y[l]), s[l] * 2.0 * x[l] * y[l]];
-            e[l] += u[0] * (f.a[0][l] * u[0] + 2.0 * (f.a[1][l] * u[1] - f.b[0][l])) + u[1] * (f.a[2][l] * u[1] - 2.0 * f.b[1][l]) + f.c[l];
-        }
-    }
+    for (r, f) in frames.iter().zip(forms) { let part = misfit(&[*f], &[expected(r, v)]); for l in 0..L { e[l] += part[l] } }
     e
 }
 
