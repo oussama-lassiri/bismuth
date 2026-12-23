@@ -68,8 +68,11 @@ package.
 The debug failures have one cause: an index calculation at `src/dirac/mrhs.rs:210` subtracts below zero. A debug
 build stops there (14 of the 16; the other two are campaign tests that fail along with them). A release build
 wraps to the intended index, and all tests pass. With the patch every test passes in both builds.
-The patch also applies cleanly to this branch's `src/`. It is kept as a file because that combination has not been
-measured on the cluster, and because merging it is the owner's decision under `AGENTS.md`.
+The patch also applied cleanly to this branch's `src/` on that day. It is kept as a file because that combination has
+not been measured on the cluster, and because merging it is the owner's decision under `AGENTS.md`.
+
+Since the branches were united on 21 December the patch no longer applies to `src/`: its changes to `gauge.rs` and
+`mrhs.rs` are rejected. The library has meanwhile lost the overflow itself, and its debug tests pass.
 
 ## Files that differ from what ran
 

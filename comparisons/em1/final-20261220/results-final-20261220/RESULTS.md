@@ -2,11 +2,11 @@
 
 **Outcome.** Bismuth passed every pre-set rule in both races.
 
-- **GPU, scored.** Duet finished a resident 800-input report in 33.9% (Em1-like), 33.9% (Light) and 34.4%
+- **GPU, scored.** Duet2 finished a resident 800-input report in 33.9% (Em1-like), 33.9% (Light) and 34.4%
   (Charm) of the time of the fastest QUDA setting, on fields it had not seen. The bar was below 50%.
 - **CPU, scored.** `duet` was faster than the fastest openQCD 2.4.3 setting in all four jobs and all twelve rounds:
   44%, 46%, 51% and 51% of openQCD's time for 32 inputs with setup. The rule was "faster in every round".
-- **QUDA-LapH, unscored.** On the same Em1-like field its solves alone took 69.5 s or more; Duet's whole
+- **QUDA-LapH, unscored.** On the same Em1-like field its solves alone took 69.5 s or more; Duet2's whole
   report took 16.1 s. Different clocks, see section 2.
 
 Evidence: `in/gpu278-evidence.tar.gz` (sha256 5012fd4e...), `in/cpu278-evidence.tar.gz` (sha256 a4264abd...),
@@ -15,7 +15,7 @@ unpacked in `gpu/` and `cpu/`. Both checksums are the ones the cluster printed a
 ## 1 · GPU race (GPU278), one A100-SXM4-40GB per job
 
 Jobs 23719615-23719625, nodes gpu21001-gpu21003, six different cards. Seconds per resident 800-input report
-(one distillation time slice, 50 tiles of 16), median of three rounds. Ratios are Duet / QUDA in the same round,
+(one distillation time slice, 50 tiles of 16), median of three rounds. Ratios are Duet2 / QUDA in the same round,
 then the median; the verdict uses the largest one over both held-out fields and all QUDA finalists.
 
 | Case | Held-out field | Duet2 | Fastest QUDA finalist | Ratio | Other finalists (ratio) |
@@ -27,22 +27,22 @@ then the median; the verdict uses the largest one over both held-out fields and 
 | `charm` | `0x527641` | 7.21 (z6) | 20.97 `bicg-h8-r18` | 0.3436 | 0.338 to 0.342 |
 | `charm` | `0x527642` | 7.19 | 20.91 `bicg-h8-r18` | **0.3441** | 0.340 to 0.344 |
 
-Verdict lines, all `beats_half_time True`: `em1` 0.33851, `light` 0.33896, `charm` 0.34405. Duet is 2.95, 2.95
+Verdict lines, all `beats_half_time True`: `em1` 0.33851, `light` 0.33896, `charm` 0.34405. Duet2 is 2.95, 2.95
 and 2.91 times faster. Only `em1` speaks to the Knechtli question; `light` and `charm` are synthetic fields.
 
 - **Rounds agree.** The three rounds of any pair differ by at most 0.0014 in ratio.
 - **The pilot predicted it.** Pilot on the tuning fields: 0.340 / 0.329 / 0.347.
-- **Tuning.** Screened on the first field of each case only: 6 Duet settings and 21 (Em1), 13 (Light), 6 (Charm)
-  QUDA settings. Finalists were frozen there. Duet picked 4 blocks on Em1 (16.254 s against 16.264 s for 3).
+- **Tuning.** Screened on the first field of each case only: 6 Bismuth settings (Duet of 18 December, five of Duet2) and 21 (Em1), 13 (Light), 6 (Charm)
+  QUDA settings. Finalists were frozen there. Duet2 picked 4 blocks on Em1 (16.254 s against 16.264 s for 3).
 - **One QUDA setting dropped, by the rule fixed in advance.** `mg-k24-w16` ran out of memory on the 40 GB card on
   Em1 and Light (`cudaMalloc ... out of memory`). Its narrower version `mg-k24-w8` ran and was QUDA's best on Em1.
 - **Accuracy.** Each finalist first makes one untimed pass per held-out field in which all 800 answers are
-  recomputed on the CPU against the full equation (32 such passes). Duet's worst: 7.7e-11 (Em1), 6.7e-11 (Light),
+  recomputed on the CPU against the full equation (32 such passes). Duet2's worst: 7.7e-11 (Em1), 6.7e-11 (Light),
   2.7e-11 (Charm); its limit is 1e-10. QUDA's worst: 1.14e-10 (Em1, BiCGStab), 7.6e-11, 7.5e-11; QUDA is judged by
   its own residual and allowed up to 1.5e-10 in this check. That difference favours QUDA.
 - **Timed rounds.** The 96 timed rounds are not recomputed on the CPU. Each is tied to the checked pass through
   its 800 x 800 table, which came out identical to the checked one (difference exactly 0) in every round.
-- **Same answers.** The tables of Duet and every QUDA finalist agree to 3.5e-10 (limit 1e-8), 586 comparisons.
+- **Same answers.** The tables of Duet2 and every QUDA finalist agree to 3.5e-10 (limit 1e-8), 586 comparisons.
 - **Clock.** Solves plus projection with inputs and outputs resident on the card. Multigrid setup, autotuning,
   program start and eigenvector generation are outside the clock for everyone.
 
@@ -73,12 +73,12 @@ vectors, kappa 0.13270, c_sw 1.9095187, tolerance 1e-10: the same field and vect
 | `mg-b12` | 74.7 / 74.5 | 198.6 / 199.1 | 450 / 446 | 12 |
 | `gcr-s-b16` | 181.3 / 182.1 | 257.4 / 258.3 | 509 / 508 | 125-130 |
 
-On the same field Duet's whole report (solves and projection) took 16.09 s and our QUDA arm's 47.80 s.
+On the same field Duet2's whole report (solves and projection) took 16.09 s and our QUDA arm's 47.80 s.
 
-- **What can be said.** QUDA-LapH's solves alone take 4.3 times Duet's whole report (69.5 s against 16.1 s).
+- **What can be said.** QUDA-LapH's solves alone take 4.3 times Duet2's whole report (69.5 s against 16.1 s).
   Its solves alone are also slower than our QUDA arm's whole report, so the scored rival was the harder one.
 - **What must be said with it.** Its "projection" re-uploads all 200 eigenvectors to the card in every batch
-  (42 to 118 s). With that included its best total is 132 s, 8.2 times Duet's; that figure is not a like-for-like
+  (42 to 118 s). With that included its best total is 132 s, 8.2 times Duet2's; that figure is not a like-for-like
   clock and must not be quoted without this sentence.
 - **Settings are ours.** Modelled on CLS production inputs and adapted to this lattice. As shipped the program
   has no half-precision option, which is the likely reason our QUDA arm is faster (the same 12 multigrid iterations:
@@ -143,7 +143,7 @@ fastest openQCD setting of the same round in "all 32 inputs", in every round.
 - QUDA and QUDA-LapH ran with settings we searched. A developer of either may know a faster one.
 - The GPU clock is the resident report. Reading fields, eigenvector generation and file writing are not in it.
 - Race jobs shared nodes while they ran, each on its own card and 16 cores: `em1-1` with `light-1` on gpu21001,
-  `em1-2` with `light-2` on gpu21003, `charm-1` and `charm-2` with both QUDA-LapH jobs on gpu21002. Duet and QUDA
+  `em1-2` with `light-2` on gpu21003, `charm-1` and `charm-2` with both QUDA-LapH jobs on gpu21002. Duet2 and QUDA
   alternate inside one job, so a neighbour disturbs both; the paired rounds agree to 0.0014, so no effect is visible.
 
 ## 6 · Research job collected afterwards
