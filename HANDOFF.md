@@ -5,11 +5,13 @@ step. Newest entry first.
 
 ---
 
-## 2026-12-23 · The slow routines of the C library are up to 40 times faster — see BENCHLOG row 282
+## 2026-12-23 · The slow routines of the C library are up to 44 times faster — see BENCHLOG row 282
 
-The branch `speed` stands on `audit-fixes`. It moves the routines that were plain loops to two shared vector loops (`src/loops.rs`), sends `zherk` and `zpotrf` through the fast complex products, factors QR in blocks, estimates condition numbers as LAPACK does, and computes real matrices in real arithmetic (`src/number.rs`). Results agree with OpenBLAS as before. A new optional category `cabi` of `bench_dominance` times the C libraries against each other.
+The branch `speed` stands on `audit-fixes`. It moves the routines that were plain loops to two shared vector loops (`src/loops.rs`), sends `zherk` and `zpotrf` through the fast complex products, factors QR in blocks, estimates condition numbers as LAPACK does, and computes real matrices in real arithmetic (`src/number.rs`). The largest gain is that of `dpocon` at 400 × 400 on one thread. A sum of a million numbers scaled and added (`daxpy`) did not gain and may be a little slower.
 
-Still slower than OpenBLAS, and by how much, is in README under "Find an operation". The largest gaps: eigenvalues and singular values of large matrices, which need a reduction to tridiagonal form instead of Jacobi rotations, and matrix-vector routines on many threads.
+The results agree with OpenBLAS on ordinary numbers. GPT Astra found six cases near the limits of the number range, or next to a matrix that is not positive definite, in which the faster versions were worse than the slow ones; they are repaired and tested. Two differences to the old loops remain, both shared with OpenBLAS: `cherk` works in single precision throughout, and `ger` and `syr` form the factor of a line first, which can underflow. A new optional category `cabi` of `bench_dominance` times the C libraries against each other.
+
+Still slower than OpenBLAS, and by how much, is in README under "Find an operation". The largest gaps are symmetric eigenvalues and matrix-vector routines on many threads. For eigenvalues and singular values of large matrices, which were not timed, expect more: OpenBLAS first reduces the matrix to tridiagonal or bidiagonal form, which is less work than Jacobi rotations.
 
 ## 2026-12-23 · The defects of the full audit are repaired — see BENCHLOG rows 280 and 281
 
