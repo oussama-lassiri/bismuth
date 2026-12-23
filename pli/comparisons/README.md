@@ -58,7 +58,7 @@ The tilted fit was timed with tilts of 5 degrees. The group's microscope LMP-3D 
 
 The results agree to rounding: vectors to 2e-7, distributions to 6e-8, colours to 1 of 255, histograms and nearest pixels exactly. Moved images are slightly closer to the exact ones than fastPLI's. [The log](results-20261222.txt) has all numbers.
 
-These ten are the analysis functions that compute results from images. Bismuth does not have fastPLI's simulator, its fibre models and their orientations, its functions that move angles into another range, its plots, or its export of distributions for MRtrix. Of PLImig's programs it has PLImigPipeline. It cannot take a mask or the levels for the inclination from outside, as CalcIncl can.
+These ten are the analysis functions that compute results from images. Bismuth does not have fastPLI's simulator, its fibre models and their orientations, its functions that move angles into another range, its plots, or its export of distributions for MRtrix. Of PLImig's programs it has PLImigPipeline. It takes a mask from outside (`--mask`), but not the four levels for the inclination, as CalcIncl can.
 
 ## The group's own program for tilted measurements
 
