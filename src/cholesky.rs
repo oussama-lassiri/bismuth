@@ -43,7 +43,7 @@ pub fn potrf_f64(uplo: Uplo, n: usize, a: &mut [f64], lda: usize) -> Result<(), 
     potrf(ops, uplo, n, a, lda)
 }
 #[cfg(target_arch = "x86_64")]
-static TILE_F64: std::sync::Mutex<Vec<f64>> = std::sync::Mutex::new(Vec::new());
+static TILE_F64: crate::pool::PerProcess<std::sync::Mutex<Vec<f64>>> = crate::pool::PerProcess::new();
 /// Single-barrier pre-packed compact-tile Atomic-DAG Cholesky (f64, Lower & Upper) on 2+ workers.
 /// Tile `b` is a multiple of 24 (`lcm(8,6)`): off-diagonal tiles pack once after TRSM into MR=8 / NR=6
 /// panels so every trailing GEMM and diagonal SYRK calls `bismuth_ukr_f64_8x6` directly with zero re-packing.

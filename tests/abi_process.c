@@ -1,6 +1,8 @@
 /* Calls at the edges of a process: in exit handlers and after fork. */
 #include "bismuth.h"
 #include <math.h>
+#include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/wait.h>
@@ -32,7 +34,13 @@ static void late(void) {
     }
 }
 
-/* The child has one thread. The parent's workers are missing there. */
+static atomic_int stop;
+static void *busy(void *unused) {
+    while (!stop) works();
+    return unused;
+}
+
+/* The child has one thread. The parent's workers are missing there, and locks may be held by threads it never had. */
 static int forks(void) {
     int status = 0;
     for (int i = 0; i < 30 && status == 0; i++) {
@@ -47,8 +55,14 @@ static int forks(void) {
 }
 
 int main(void) {
+    pthread_t other;
     if (atexit(late) != 0 || !works()) return 1;
     if (!forks()) return fputs("no result in a forked child\n", stderr), 1;
+    if (pthread_create(&other, NULL, busy, NULL) != 0) return 1;
+    int good = forks();
+    stop = 1;
+    pthread_join(other, NULL);
+    if (!good) return fputs("no result in a child forked during a call\n", stderr), 1;
     puts("Process edge checks passed");
     return 0;
 }

@@ -25,6 +25,7 @@ unsafe fn ukr_edge<T: Copy + PartialEq + From<i8>, const MR: usize, const NR: us
 }
 use std::cell::RefCell;
 use std::sync::{Mutex, OnceLock};
+use crate::pool::PerProcess;
 #[cfg(target_arch = "x86_64")]
 use std::sync::{atomic::{AtomicUsize, Ordering::Relaxed}, TryLockError};
 #[cfg(target_arch = "x86_64")]
@@ -33,8 +34,8 @@ const MC: usize = 288;
 const NC: usize = 4080;
 thread_local!(static BUF64: RefCell<(Vec<f64>, Vec<f64>)> = const { RefCell::new((Vec::new(), Vec::new())) };
               static BUF32: RefCell<(Vec<f32>, Vec<f32>)> = const { RefCell::new((Vec::new(), Vec::new())) });
-static SHB64: Mutex<(Vec<f64>, Vec<f64>)> = Mutex::new((Vec::new(), Vec::new())); // shared packed (A, B), parallel path, grow-only
-static SHB32: Mutex<(Vec<f32>, Vec<f32>)> = Mutex::new((Vec::new(), Vec::new()));
+static SHB64: PerProcess<Mutex<(Vec<f64>, Vec<f64>)>> = PerProcess::new(); // shared packed (A, B), parallel path, grow-only
+static SHB32: PerProcess<Mutex<(Vec<f32>, Vec<f32>)>> = PerProcess::new();
 pub(crate) fn trim_local() -> usize {
     let mut b = 0;
     let _ = BUF64.try_with(|c| if let Ok(mut g) = c.try_borrow_mut() { b += (g.0.capacity() + g.1.capacity()) * 8; *g = (Vec::new(), Vec::new()); });
@@ -467,7 +468,7 @@ fn gemm<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T,
         dir: unsafe fn(usize, *const T, usize, *const T, usize, *mut T, usize, T, T),
         dirp: unsafe fn(usize, *const T, usize, *const T, usize, *mut T, usize, T, T),
         dir6: unsafe fn(usize, *const T, usize, *const T, usize, *mut T, usize, T, T),
-        buf: &'static std::thread::LocalKey<RefCell<(Vec<T>, Vec<T>)>>, shb: &'static Mutex<(Vec<T>, Vec<T>)>, tri: Option<bool>, cut: Option<bool>, ta: bool, tb: bool, m: usize, n: usize, k: usize,
+        buf: &'static std::thread::LocalKey<RefCell<(Vec<T>, Vec<T>)>>, shb: &'static PerProcess<Mutex<(Vec<T>, Vec<T>)>>, tri: Option<bool>, cut: Option<bool>, ta: bool, tb: bool, m: usize, n: usize, k: usize,
         alpha: T, a: &[T], lda: usize, b: &[T], ldb: usize, beta: T, c: &mut [T], ldc: usize)
     where T: Copy + PartialEq + From<i8> + core::ops::Add<Output = T> + core::ops::Mul<Output = T> + Send + Sync + 'static {
     // Tall dense NN products whose two packed A panels (all rows) far exceed cache: hand drive successive
@@ -496,7 +497,7 @@ fn drive<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T
         dir: unsafe fn(usize, *const T, usize, *const T, usize, *mut T, usize, T, T),
         dirp: unsafe fn(usize, *const T, usize, *const T, usize, *mut T, usize, T, T),
         dir6: unsafe fn(usize, *const T, usize, *const T, usize, *mut T, usize, T, T),
-        buf: &'static std::thread::LocalKey<RefCell<(Vec<T>, Vec<T>)>>, shb: &'static Mutex<(Vec<T>, Vec<T>)>, tri: Option<bool>, cut: Option<Cut>, ta: bool, tb: bool, m: usize, n: usize, k: usize,
+        buf: &'static std::thread::LocalKey<RefCell<(Vec<T>, Vec<T>)>>, shb: &'static PerProcess<Mutex<(Vec<T>, Vec<T>)>>, tri: Option<bool>, cut: Option<Cut>, ta: bool, tb: bool, m: usize, n: usize, k: usize,
         alpha: T, a: &[T], lda: usize, b: &[T], ldb: usize, beta: T, c: &mut [T], ldc: usize)
     where T: Copy + PartialEq + From<i8> + core::ops::Add<Output = T> + core::ops::Mul<Output = T> + Send + Sync + 'static {
     let (zero, one) = (T::from(0), T::from(1));
@@ -607,7 +608,7 @@ fn drive<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T
     let mb = m.div_ceil(m.div_ceil(mc_cap)).next_multiple_of(MR); // even blocks; L2-sized per precision
     // Match the direct reduction's 64-term partials, including its short tail.
     let kb = if short && n <= m { kb.min(64) } else { kb };
-    static ACTIVE: AtomicUsize = AtomicUsize::new(0);
+    static ACTIVE: PerProcess<AtomicUsize> = PerProcess::new();
     struct Active(bool); impl Drop for Active { fn drop(&mut self) { if self.0 { ACTIVE.fetch_sub(1, Relaxed); } } }
     let par_ok = crate::pool::threads() > 1 && work >= 1 << 18 && m * n >= 2 * MR * NR;
     let (_act, contended) = (Active(par_ok), par_ok && ACTIVE.fetch_add(1, Relaxed) > 0);
