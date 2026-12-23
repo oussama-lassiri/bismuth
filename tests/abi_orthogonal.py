@@ -101,6 +101,14 @@ def extremes(lib):
     for a, b, x in [wide, (np.array(a, order="F"), b, [3.1337614825892827e+44, -2.4470102128280626e+45, 3.571048269432732e+45])]:
         assert call(lib, "dgels", b"T", len(b), len(b), 1, a, len(b), b, len(b), np.empty(12), 12) == 0
         np.testing.assert_allclose(b, x, rtol=1e-12)
+    # A column or a right-hand side is made no smaller than needed, or the last entry would vanish.
+    for a, b, x in [([[1., 1e308], [0., 1e-305]], [1e308, 1e-305], [0., 1.]),
+                    ([[1e160, 1e160, 0.], [0., 1., 0.], [0., 0., 1e-300]], [0., 1e150, 1e-300], [-1e150, 1e150, 1.]),
+                    ([[1e290, 1e290], [0., 1e-320]], [0., 1e-290], [-1e-290 / 1e-320, 1e-290 / 1e-320])]:
+        for dtype in float, complex:
+            f, v, n = np.array(a, dtype, order="F"), np.array(b, dtype), len(b)
+            assert call(lib, "dgels" if dtype is float else "zgels", b"N", n, n, 1, f, n, v, n, np.empty(12, dtype), 12) == 0
+            np.testing.assert_allclose(v, x, rtol=1e-12)
     # What a reflector leaves of one column is subnormal, next to a one. Blocks of reflectors would lose it.
     for n in (64, 65):
         a, u = np.eye(n, order="F"), 5e-324

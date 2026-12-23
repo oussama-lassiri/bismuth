@@ -67,14 +67,14 @@ fn condition<T: Copy, W: Number>(kind: Factor, n: usize, a: &[T], lda: usize, an
     };
     // Factors were finite; a nonfinite solve signals insufficient representable range, never a reliable positive
     // reciprocal. What overflows on the way to a small inverse may not do so from a smaller identity.
-    [0, 256, 512].iter().find_map(|less| {
+    [0, 256, 512, 640, 768, 1024].iter().find_map(|less| {
         let seed = 2f64.powi(power - less).max(f64::from_bits(1));
         let inverse = if n <= 16 {
             let mut b = vec![zero; n * n];
             for b in b.iter_mut().step_by(n + 1) { *b = W::new([seed, 0.0]) }
             solve(false, &mut b)
         } else { estimate(n, seed, solve) };
-        (inverse != 0.0 && inverse.is_finite()).then(|| (seed / anorm) / inverse)
+        (inverse != 0.0 && inverse.is_finite()).then(|| seed / inverse / anorm)
     }).unwrap_or(0.0)
 }
 
@@ -159,5 +159,12 @@ fn large_factors_do_not_hide_a_small_inverse() {
                 assert!((got / 5e-201 - 1.).abs() < 1e-14, "{n} {corner} {got}");
             }
         }
+    }
+    for n in [2, 17] {
+        let mut u = vec![0.; n * n];
+        for j in 0..n { u[j * (n + 1)] = 1e307 }
+        (u[0], u[n]) = (0.001, 1e307);
+        let got = dgecon(ConditionNorm::Infinity, n, &u, n, 1e307);
+        assert!((got / 5e-311 - 1.).abs() < 1e-12, "{n} {got:e}");
     }
 }

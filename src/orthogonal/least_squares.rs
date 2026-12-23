@@ -48,7 +48,9 @@ pub(super) fn gels<T: Copy, W: Number>(trans: CTranspose, m: usize, n: usize, nr
     let overdetermined = (trans == NoTrans) != lq;
     // With D for the scaling of the view's columns, (A D) y = b gives x = D y, and (A D)ᴴ x = D b keeps x.
     // A D has no large column that A does not have, so D b is no larger than a multiple of x.
-    let power_a = crate::gather(k, qr.data.chunks_exact_mut(d).map(|a| scale(a, 1e-290, 1e290)));
+    // What is made smaller keeps no more room than reflections need, because its small entries vanish first.
+    let high = 2f64.powi(1018 - d.ilog2() as i32 / 2);
+    let power_a = crate::gather(k, qr.data.chunks_exact_mut(d).map(|a| scale(a, 1e-290, high)));
     let unscale = |x: &mut [W], more: i32| for (x, &power) in x.chunks_exact_mut(1).zip(&power_a) { scale_by(x, power + more) };
     if !overdetermined { rhs.chunks_exact_mut(d).for_each(|b| unscale(b, 0)); }
     let mut power_b = crate::gather(nrhs, rhs.chunks_exact_mut(d).map(|b| scale(b, 1e-290, f64::MAX)));
@@ -63,15 +65,25 @@ pub(super) fn gels<T: Copy, W: Number>(trans: CTranspose, m: usize, n: usize, nr
         let given = crate::gather(d * nrhs, rhs.iter().copied());
         solve(&mut rhs, nrhs);
         for ((col, given), power) in rhs.chunks_exact_mut(d).zip(given.chunks_exact(d)).zip(&mut power_b) {
-            // What cancels in the end can overflow on the way. Then once more with less, but no less than needed: the small
-            // entries of a mixed column vanish first.
-            let first = *power;
-            for high in [1e290, 1e200, 1e100, 1.0, 1e-100, 1e-200, 1e-280] {
-                if col.iter().flat_map(|v| v.pair()).all(|v| v.is_finite()) { break }
+            let finite = |x: &[W]| x.iter().flat_map(|v| v.pair()).all(|v| v.is_finite());
+            if finite(col) || !finite(given) { continue }
+            // What cancels in the end can overflow on the way. Then again with a smaller right-hand side, at most 2^8 times
+            // smaller than needed, for the same reason.
+            let attempt = |less: i32, col: &mut [W]| {
                 col.copy_from_slice(given);
-                *power = first + scale(col, 0.0, high);
+                scale_by(col, -less);
                 solve(col, 1);
+                finite(col)
+            };
+            let most = (largest(given).log2() as i32 + 1022).max(0);
+            let (mut low, mut high) = (0, most.min(8));
+            while !attempt(high, col) && high < most { (low, high) = (high, most.min(2 * high)) }
+            while high - low > 8 {
+                let middle = (low + high) / 2;
+                if attempt(middle, col) { high = middle } else { low = middle }
             }
+            attempt(high, col);
+            *power -= high;
         }
         for ((j, col), &power) in rhs.chunks_exact_mut(d).enumerate().zip(&power_b) {
             // The rows below the solution hold the residual, which is on the scale of B alone.
