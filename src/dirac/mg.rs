@@ -16,7 +16,12 @@ pub struct TwoGridMg {
     pub bvol: usize,
     pub nvec: usize,       // chiral pairs -> coarse DOFs per block = nc = 2 * nvec
     pub nc: usize,
-    pub blk_sites: Vec<Vec<usize>>, // [c_id] -> list of fine checkerboard ids in block
+    /// `[c_id]` -> fine checkerboard ids of the block. Private because `sap_sweep` writes through these ids from
+    /// several threads and relies on no id appearing in two blocks:
+    /// ```compile_fail
+    /// fn overlap(mg: &mut bismuth::dirac::mg::TwoGridMg) { mg.blk_sites.clear(); }
+    /// ```
+    blk_sites: Vec<Vec<usize>>,
     pub blk_of_id: Vec<usize>,      // [fine_id] -> c_id
     pub loc_of_id: Vec<usize>,      // [fine_id] -> local index 0..bvol within its block
     pub blk_color: Vec<u8>,         // [c_id] -> 0 (red) or 1 (black)
