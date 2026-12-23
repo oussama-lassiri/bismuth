@@ -6,7 +6,11 @@ type I = c_int;
 /// Column-major matrices are parts of a matrix with this many rows. It is small for the small ones, because `row` copies all of it.
 fn rows_around(n: usize) -> usize { if n > 100 { 2100 } else { 300 } }
 
+/// Milliseconds with four digits or more, however short the call was.
+fn ms(seconds: f64) -> String { format!("{:.*}", (3.0 - (seconds * 1e3).log10().floor()).max(4.0) as usize, seconds * 1e3) }
+
 /// Times `call(library)(out)` for both. `out` is `input` before every call. Results may differ by `bound`, relative to the largest.
+/// The library that goes first changes from row to row.
 fn row<F: FnMut(&mut [f64])>(name: &str, shape: &str, th: &str, input: &[f64], bound: f64, call: impl Fn(&Lib) -> F) {
     let run = |lib: &Lib| {
         let (mut f, mut out) = (call(lib), input.to_vec());
@@ -26,15 +30,20 @@ fn row<F: FnMut(&mut [f64])>(name: &str, shape: &str, th: &str, input: &[f64], b
             let copy = start.elapsed().as_secs_f64();
             out.copy_from_slice(input);
             f(&mut out);
-            ((wall - copy).max(1e-9) / f64::from(count), cpu / wall)
+            ((wall - copy) / f64::from(count), cpu / wall)
         });
         samples.sort_by(|a, b| a.0.total_cmp(&b.0));
+        assert!(samples[2].0 > 0.0, "{name} {shape}: the call takes no longer than the copy of its input, run it again");
         (out, samples[2])
     };
-    let ((ob, o), (bi, b)) = (run(Lib::lapack()), run(Lib::cabi()));
+    static ROWS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let first = ROWS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 2 == 1;
+    let early = first.then(|| run(Lib::cabi()));
+    let (ob, o) = run(Lib::lapack());
+    let (bi, b) = early.unwrap_or_else(|| run(Lib::cabi()));
     let err = check(&format!("{name} {shape} {th}"), &bi, &ob, f64::MAX);
     assert!(err <= bound, "{name} {shape}: relative difference {err:.1e} exceeds {bound:.1e}");
-    println!("ROW\t{name}\t{shape}\tf64\t{th}\t{:.4}\t{:.4}\t{:.3}\t{err:.1e}\t{:.1}\t{:.1}", o.0 * 1e3, b.0 * 1e3, o.0 / b.0, o.1, b.1);
+    println!("ROW\t{name}\t{shape}\tf64\t{th}\t{}\t{}\t{:.3}\t{err:.1e}\t{:.1}\t{:.1}", ms(o.0), ms(b.0), o.0 / b.0, o.1, b.1);
 }
 
 pub(super) fn rows(th: &str) {
@@ -112,12 +121,25 @@ pub(super) fn rows(th: &str) {
         row("dgeqrf", &shape, th, &m, 1e-11, |lib| { let f: Geqrf = unsafe { lib.sym("LAPACKE_dgeqrf") }; let mut tau = tau.clone(); move |out| assert_eq!(unsafe { f(102, d, d, out.as_mut_ptr(), d, tau.as_mut_ptr()) }, 0) });
         tau.clear();
         if n > 200 { continue }
-        // Vectors are computed too, but only the values are compared.
-        row("dsyev", &shape, th, &vec![0.0; n], 1e-12, |lib| { let f: Syev = unsafe { lib.sym("LAPACKE_dsyev") }; let m = &m; move |out| assert_eq!(unsafe { f(102, b'V' as i8, b'L' as i8, d, m.clone().as_mut_ptr(), d, out.as_mut_ptr()) }, 0) });
-        row("dgesvd", &shape, th, &vec![0.0; n], 1e-12, |lib| {
+        // Vectors are computed too, but only the values are compared: `out` holds these and then the matrix, which the
+        // routine overwrites. Clearing what it leaves there takes a few microseconds of each call.
+        let both: Vec<f64> = vec![0.0; n].into_iter().chain(m.iter().copied()).collect();
+        row("dsyev", &shape, th, &both, 1e-12, |lib| {
+            let f: Syev = unsafe { lib.sym("LAPACKE_dsyev") };
+            move |out| {
+                let (w, m) = out.split_at_mut(n);
+                assert_eq!(unsafe { f(102, b'V' as i8, b'L' as i8, d, m.as_mut_ptr(), d, w.as_mut_ptr()) }, 0);
+                m.fill(0.0);
+            }
+        });
+        row("dgesvd", &shape, th, &both, 1e-12, |lib| {
             let f: Gesvd = unsafe { lib.sym("LAPACKE_dgesvd") };
-            let (m, mut u, mut v, mut w) = (&m, vec![0.0; n * n], vec![0.0; n * n], vec![0.0; n]);
-            move |out| assert_eq!(unsafe { f(102, b'A' as i8, b'A' as i8, d, d, m.clone().as_mut_ptr(), d, out.as_mut_ptr(), u.as_mut_ptr(), d, v.as_mut_ptr(), d, w.as_mut_ptr()) }, 0)
+            let (mut u, mut v, mut w) = (vec![0.0; n * n], vec![0.0; n * n], vec![0.0; n]);
+            move |out| {
+                let (s, m) = out.split_at_mut(n);
+                assert_eq!(unsafe { f(102, b'A' as i8, b'A' as i8, d, d, m.as_mut_ptr(), d, s.as_mut_ptr(), u.as_mut_ptr(), d, v.as_mut_ptr(), d, w.as_mut_ptr()) }, 0);
+                m.fill(0.0);
+            }
         });
     }
 }

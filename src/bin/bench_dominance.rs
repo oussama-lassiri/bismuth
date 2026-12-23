@@ -193,6 +193,9 @@ pub fn run() {
     if cats.contains(&"auto") {
         println!("auto compares permuted dominant and general dense solves. LU resets inputs outside timing. IR and auto include allocation.");
     }
+    if cats.contains(&"cabi") {
+        println!("cabi alternates the order by row. It copies the input before each call and subtracts the time that the copies take by themselves.");
+    }
     println!("All worker pools park before each warmup. Timing excludes that wait.");
     println!("Order alternates by precision or caller count. TRSM includes both RHS resets.");
     println!("load = {}", std::fs::read_to_string("/proc/loadavg").unwrap_or_default());
