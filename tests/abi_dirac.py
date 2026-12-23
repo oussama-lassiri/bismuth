@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Lattice Dirac C interface, edge behaviour. Usage: abi_dirac.py <bismuth lib> [reference lib, unused]."""
 import ctypes as C
+import resource
 import sys
 
 import numpy as np
@@ -28,4 +29,12 @@ row[..., 2, :] = np.nan
 one[1, 2, 3, 0, 2, 1, 1] += 1e-3
 for name, bad in [("sign", sign), ("scaled", 0.99 * su3), ("phase", np.exp(0.1j) * su3), ("row", row), ("one", one)]:
     assert not accepted(bad), name
+# Too large for memory: NULL or -1 instead of an abort. The address limit makes an unrepaired build fail safely.
+resource.setrlimit(resource.RLIMIT_AS, (16 << 30, resource.getrlimit(resource.RLIMIT_AS)[1]))
+lib.bismuth_dirac_solve_mrhs.argtypes = [C.c_void_p, C.c_int, C.c_void_p, C.c_void_p, C.c_double, C.c_int, C.c_void_p, C.c_void_p]
+for side in (1000, 65536):
+    assert lib.bismuth_dirac_setup(side, side, side, side, 0.1, 1.0, None) is None, side
+op, buf = lib.bismuth_dirac_setup(2, 2, 2, 2, 0.1, 1.0, None), (C.c_double * 1)()
+assert lib.bismuth_dirac_solve_mrhs(op, 2_000_000_000, buf, buf, 1e-10, 10, None, None) == -1
+lib.bismuth_dirac_destroy(op)
 print("DIRAC ABI PASS")

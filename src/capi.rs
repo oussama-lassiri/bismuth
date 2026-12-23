@@ -731,6 +731,15 @@ fortran_potrs!(spotrs_, f32, trsm_f32, gemm_f32);
 // --- Opaque 4D Wilson-Clover Multi-RHS Dirac C ABI (C/MPI drop-in for QCDlib/openQCD) ---
 pub struct BismuthDirac(crate::dirac::op::DiracOp);
 
+/// Whether `bytes` can be allocated now. Refuses a lattice or batch that cannot fit before an infallible
+/// allocation would end the process.
+fn dirac_fits(bytes: Option<usize>) -> bool {
+    let mut probe = Vec::<u8>::new();
+    let fits = bytes.is_some_and(|n| probe.try_reserve_exact(n).is_ok());
+    std::hint::black_box(&probe); // keeps the probe allocation from being optimized away
+    fits
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn bismuth_dirac_setup(
     lt: c_int, lx: c_int, ly: c_int, lz: c_int, m0: f64, c_sw: f64, links18_lex: *const f64,
@@ -739,7 +748,9 @@ pub unsafe extern "C" fn bismuth_dirac_setup(
     ffi(|| unsafe {
         // SAFETY: validated even dims >= 2; if links18_lex is non-null it holds vol*4*18 f64s.
         if [lt, lx, ly, lz].iter().any(|&d| d < 2 || d % 2 != 0) || !m0.is_finite() || !c_sw.is_finite() { return; }
-        let lat = crate::dirac::Lattice::new([lt as usize, lx as usize, ly as usize, lz as usize]);
+        let dims = [lt as usize, lx as usize, ly as usize, lz as usize];
+        if !dirac_fits(dims.iter().try_fold(3100usize, |a, &d| a.checked_mul(d))) { return; } // bytes per site
+        let lat = crate::dirac::Lattice::new(dims);
         let mut gf = crate::dirac::GaugeField::unit(lat.clone());
         if !links18_lex.is_null() {
             for lex in 0..lat.vol {
@@ -787,6 +798,8 @@ pub unsafe extern "C" fn bismuth_dirac_solve_mrhs(
         if op.is_null() || rhs_lex.is_null() || sol_lex.is_null() || nrhs <= 0 || max_iters <= 0 || !(tol > 0.0 && tol.is_finite()) { rc = -2; return; }
         let dop = &(*op).0;
         let (vol, nr) = (dop.lat.vol, nrhs as usize);
+        // About 1000 bytes per site and column and 700 per site; rc stays -1.
+        if !dirac_fits(nr.checked_mul(1000).and_then(|b| (b + 700).checked_mul(vol))) { return; }
         let mut bs = vec![vec![[[[0.0; 2]; 3]; 4]; vol]; nr];
         for r in 0..nr {
             let r_base = r * vol * 24;
