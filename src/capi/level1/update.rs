@@ -1,4 +1,5 @@
 use super::{given, BlasInt, Vector};
+use crate::capi::loops::add_scaled;
 
 macro_rules! movement { ($ty:ty, $copy:ident, $fcopy:ident, $swap:ident, $fswap:ident) => {
     #[no_mangle] pub unsafe extern "C" fn $copy(n: BlasInt, x: *const $ty, ix: BlasInt, y: *mut $ty, iy: BlasInt) {
@@ -30,17 +31,14 @@ macro_rules! vector_pair_f77 { ($fortran:ident, $cblas:ident, $ty:ty, $x:ty) => 
     }
 }; }
 
-macro_rules! axpy { ($ty:ty, $alpha:ty, $read:expr, $zero:expr, $update:expr, $pass:expr, $cblas:ident, $fortran:ident) => {
+macro_rules! axpy { ($ty:ty, $alpha:ty, $read:expr, $zero:expr, $pass:expr, $cblas:ident, $fortran:ident) => {
     #[no_mangle] pub unsafe extern "C" fn $cblas(n: BlasInt, al: $alpha, x: *const $ty, ix: BlasInt, y: *mut $ty, iy: BlasInt) {
         if n <= 0 { return }
         let Some(alpha) = ($read)(al) else { return };
         if alpha == $zero { return }
         let (Some(vx), Some(vy)) = (Vector::new(n, x, ix), Vector::new(n, y, iy)) else { return };
         // SAFETY: ABI caller provides an initialized X and initialized writable Y at the validated live offsets.
-        for (i, j) in vx.indices().zip(vy.indices()) { unsafe {
-            let p = y.add(j);
-            p.write_unaligned(($update)(alpha, x.add(i).read_unaligned(), p.read_unaligned()));
-        } }
+        unsafe { add_scaled(vx.len, alpha, false, vx.line(x), vy.line_mut(y)) }
     }
 
     #[no_mangle] pub unsafe extern "C" fn $fortran(n: *const BlasInt, al: *const $ty, x: *const $ty, ix: *const BlasInt, y: *mut $ty, iy: *const BlasInt) {
@@ -70,7 +68,7 @@ macro_rules! scal { ($ty:ty, $scalar:ty, $alpha:ty, $read:expr, $scale:expr, $pa
 }; }
 
 macro_rules! real_updates { ($ty:ty, $axpy:ident, $faxpy:ident, $scal:ident, $fscal:ident) => {
-    axpy!($ty, $ty, Some, 0.0, |a, x, y| a * x + y, |p: *const $ty| *p, $axpy, $faxpy);
+    axpy!($ty, $ty, Some, 0.0, |p: *const $ty| *p, $axpy, $faxpy);
     scal!($ty, $ty, $ty, Some, |a, x| a * x, |p: *const $ty| *p, $scal, $fscal);
 }; }
 
@@ -84,10 +82,7 @@ macro_rules! complex_updates { ($ty:ty, $axpy:ident, $faxpy:ident, $scal:ident, 
             // SAFETY: ABI caller passes an initialized complex scalar.
             Some(unsafe { p.read_unaligned() })
         }
-        axpy!([$ty; 2], *const [$ty; 2], scalar, [0.0; 2], |a, x, [yr, yi]: [$ty; 2]| {
-            let [r, i] = mul(a, x);
-            [r + yr, i + yi]
-        }, |p| p, $axpy, $faxpy);
+        axpy!([$ty; 2], *const [$ty; 2], scalar, [0.0; 2], |p| p, $axpy, $faxpy);
         scal!([$ty; 2], [$ty; 2], *const [$ty; 2], scalar, |a: [$ty; 2], x: [$ty; 2]| {
             if a[1] == 0.0 { x.map(|v| a[0] * v) } else { mul(a, x) }
         }, |p| p, $scal, $fscal);

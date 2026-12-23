@@ -12,27 +12,26 @@ fn bad_mv(name: Routine, order: c_int, up: c_int, n: BlasInt, shape: Shape,
 }
 
 /// Caller provides initialized cells in the selected triangle and live vector cells.
-unsafe fn apply<T: Copy + Default + PartialEq>(
-    tri: Triangle, n: BlasInt, alpha: T, a: *const T, x: *const T, ix: BlasInt,
-    beta: T, y: *mut T, iy: BlasInt, one: T, add: fn(T, T) -> T, mul: fn(T, T) -> T,
-    conj: fn(T) -> T, read_diag: unsafe fn(*const T) -> T,
-) {
+unsafe fn apply<T: Scalar>(tri: Triangle, n: BlasInt, alpha: T, a: *const T, x: *const T, ix: BlasInt, beta: T, y: *mut T, iy: BlasInt) {
     let zero = T::default();
-    if alpha == zero && beta == one { return }
+    if alpha == zero && beta == T::ONE { return }
     let Some(vy) = Vector::new(n, y, iy) else { return };
     let mut product = Vec::new();
     if alpha != zero {
         let Some(vx) = Vector::new(n, x, ix) else { return };
         if !readable(a) { return }
         product.resize(tri.n, zero);
-        for (i, j, ij) in tri.cells() {
-            // SAFETY: the triangle traversal and vector strides were validated;
-            // each diagonal callback reads only the initialized components.
+        let (x, sx) = vx.line(x);
+        for j in 0..tri.n {
+            let (off, start) = tri.line(j);
+            // SAFETY: the triangle and the vector strides were validated. Line j holds elements of column j, or of row j
+            // in a row-major matrix; conjugated, they are also those of the other. The diagonal is real.
             unsafe {
-                let src = a.add(ij);
-                let v = if i == j { read_diag(src) } else { src.read_unaligned() };
-                product[i] = add(product[i], mul(v, x.add(vx.at(j)).read_unaligned()));
-                if i != j { product[j] = add(product[j], mul(conj(v), x.add(vx.at(i)).read_unaligned())); }
+                let (len, line) = (off.len(), (a.wrapping_add(start + off.start), 1));
+                let (xj, part) = (x.offset(j as isize * sx).read_unaligned(), (x.wrapping_offset(off.start as isize * sx), sx));
+                add_scaled(len, xj, tri.row_major, line, (product[off].as_mut_ptr(), 1));
+                let across = if tri.row_major { sum(len, line, part, T::mul) } else { sum(len, line, part, |a, x| a.conj().mul(x)) };
+                product[j] = product[j].add(across).add(T::read_real(a.add(start + j)).mul(xj));
             }
         }
     }
@@ -40,18 +39,17 @@ unsafe fn apply<T: Copy + Default + PartialEq>(
         // SAFETY: output cells are writable at validated offsets; only read when beta is nonzero.
         unsafe {
             let dst = y.add(yi);
-            let old = if beta == zero { zero } else if beta == one { dst.read_unaligned() } else { mul(beta, dst.read_unaligned()) };
+            let old = if beta == zero { zero } else if beta == T::ONE { dst.read_unaligned() } else { beta.mul(dst.read_unaligned()) };
             dst.write_unaligned(if alpha == zero { old } else {
-                let term = if alpha == one { product[i] } else { mul(alpha, product[i]) };
-                if beta == zero { term } else { add(term, old) }
+                let term = if alpha == T::ONE { product[i] } else { alpha.mul(product[i]) };
+                if beta == zero { term } else { term.add(old) }
             });
         }
     }
 }
 
 macro_rules! mv {
-    ($variant:ident [$($k:ident)?] [$($ld:ident)?], $cblas:ident, $fortran:ident, $ty:ty, $mode:ident,
-     $one:expr, $add:expr, $mul:expr, $conj:expr, $diag:expr) => {
+    ($variant:ident [$($k:ident)?] [$($ld:ident)?], $cblas:ident, $fortran:ident, $ty:ty, $mode:ident) => {
     #[no_mangle] pub unsafe extern "C" fn $cblas(
         order: c_int, up: c_int, n: BlasInt, $($k: BlasInt,)? alpha: scalar_type!($mode, $ty),
         a: *const $ty, $($ld: BlasInt,)? x: *const $ty, ix: BlasInt, beta: scalar_type!($mode, $ty), y: *mut $ty, iy: BlasInt,
@@ -61,7 +59,7 @@ macro_rules! mv {
         let Some(tri) = Triangle::new::<$ty>(order, up, n, shape) else { return };
         let (alpha, beta) = (scalar!($mode, alpha), scalar!($mode, beta));
         // SAFETY: the triangle validates storage extents; apply only accesses live caller-provided cells.
-        unsafe { apply(tri, n, alpha, a, x, ix, beta, y, iy, $one, $add, $mul, $conj, $diag) };
+        unsafe { apply(tri, n, alpha, a, x, ix, beta, y, iy) };
     }
 
     #[no_mangle] pub unsafe extern "C" fn $fortran(
@@ -81,26 +79,15 @@ macro_rules! mv {
     }
 }; }
 
-macro_rules! real {
-    ($cb:ident, $f:ident, $ty:ty, $shape:ident [$($k:ident)?] [$($ld:ident)?]) => {
-        mv!($shape [$($k)?] [$($ld)?], $cb, $f, $ty, val, 1.0, |a, b| a + b, |a, b| a * b, |x| x, std::ptr::read_unaligned);
-    };
-}
-macro_rules! complex {
-    ($cb:ident, $f:ident, $ty:ty, $shape:ident [$($k:ident)?] [$($ld:ident)?]) => {
-        mv!($shape [$($k)?] [$($ld)?], $cb, $f, [$ty; 2], ptr, [1.0, 0.0], complex_add!($ty),
-            complex_mul!($ty), complex_conj!($ty), read_real);
-    };
-}
-real!(cblas_ssymv, ssymv_, f32, dense [] [ld]);
-real!(cblas_dsymv, dsymv_, f64, dense [] [ld]);
-real!(cblas_sspmv, sspmv_, f32, packed [] []);
-real!(cblas_dspmv, dspmv_, f64, packed [] []);
-real!(cblas_ssbmv, ssbmv_, f32, band [k] [ld]);
-real!(cblas_dsbmv, dsbmv_, f64, band [k] [ld]);
-complex!(cblas_chemv, chemv_, f32, dense [] [ld]);
-complex!(cblas_zhemv, zhemv_, f64, dense [] [ld]);
-complex!(cblas_chpmv, chpmv_, f32, packed [] []);
-complex!(cblas_zhpmv, zhpmv_, f64, packed [] []);
-complex!(cblas_chbmv, chbmv_, f32, band [k] [ld]);
-complex!(cblas_zhbmv, zhbmv_, f64, band [k] [ld]);
+mv!(dense [] [ld], cblas_ssymv, ssymv_, f32, val);
+mv!(dense [] [ld], cblas_dsymv, dsymv_, f64, val);
+mv!(packed [] [], cblas_sspmv, sspmv_, f32, val);
+mv!(packed [] [], cblas_dspmv, dspmv_, f64, val);
+mv!(band [k] [ld], cblas_ssbmv, ssbmv_, f32, val);
+mv!(band [k] [ld], cblas_dsbmv, dsbmv_, f64, val);
+mv!(dense [] [ld], cblas_chemv, chemv_, [f32; 2], ptr);
+mv!(dense [] [ld], cblas_zhemv, zhemv_, [f64; 2], ptr);
+mv!(packed [] [], cblas_chpmv, chpmv_, [f32; 2], ptr);
+mv!(packed [] [], cblas_zhpmv, zhpmv_, [f64; 2], ptr);
+mv!(band [k] [ld], cblas_chbmv, chbmv_, [f32; 2], ptr);
+mv!(band [k] [ld], cblas_zhbmv, zhbmv_, [f64; 2], ptr);

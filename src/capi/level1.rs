@@ -7,7 +7,7 @@ mod update;
 
 #[derive(Clone, Copy)]
 pub(super) struct Vector {
-    len: usize,
+    pub(super) len: usize,
     step: isize,
     start: isize,
 }
@@ -27,6 +27,10 @@ impl Vector {
     pub(super) fn at(self, i: usize) -> usize {
         (self.start + i as isize * self.step) as usize
     }
+
+    /// The first element and the step to the next. `ptr` is the one that `new` checked.
+    pub(super) fn line<T>(self, ptr: *const T) -> (*const T, isize) { (ptr.wrapping_offset(self.start), self.step) }
+    pub(super) fn line_mut<T>(self, ptr: *mut T) -> (*mut T, isize) { (ptr.wrapping_offset(self.start), self.step) }
 
     pub(super) fn indices(self) -> impl Iterator<Item = usize> {
         (0..self.len).map(move |i| self.at(i))

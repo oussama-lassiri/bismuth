@@ -1,4 +1,5 @@
 use super::{given, BlasInt, Vector};
+use crate::capi::loops::sum;
 
 fn scaled_norm(components: impl Iterator<Item = f64>) -> f64 {
     let (mut scale, mut sum) = (0.0, 0.0);
@@ -30,12 +31,16 @@ macro_rules! reductions {
             if inc <= 0 { return 0.0 }
             let Some(v) = Vector::new(n, x, inc) else { return 0.0 };
             // SAFETY: each indexed element is initialized per the ABI; stride gaps are not read.
-            v.indices().map(|i| ($abs)(unsafe { x.add(i).read_unaligned() })).sum()
+            unsafe { sum(v.len, v.line(x), v.line(x), |x, _| ($abs)(x)) }
         }
 
         #[no_mangle] pub unsafe extern "C" fn $norm(n: BlasInt, x: *const $ty, inc: BlasInt) -> $real {
             let Some(v) = Vector::new(n, x, inc) else { return 0.0 };
             // SAFETY: each indexed element is initialized per the ABI; stride gaps are not read.
+            let squares = unsafe { sum(v.len, v.line(x), v.line(x), |x, _| ($components)(x).iter().map(|v| v * v).sum::<f64>()) };
+            // No square has overflowed, and what the tiny ones lost does not count.
+            if (1e-270..=f64::MAX).contains(&squares) { return squares.sqrt() as $real }
+            // SAFETY: as above.
             let parts = v.indices().flat_map(|i| ($components)(unsafe { x.add(i).read_unaligned() }));
             scaled_norm(parts) as $real
         }

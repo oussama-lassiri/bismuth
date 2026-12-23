@@ -3,8 +3,8 @@ use super::*;
 type P = *const f64;
 type M = *mut f64;
 type I = c_int;
-/// Column-major matrices of this order are parts of a matrix with this many rows.
-const LD: usize = 2100;
+/// Column-major matrices are parts of a matrix with this many rows. It is small for the small ones, because `row` copies all of it.
+fn rows_around(n: usize) -> usize { if n > 100 { 2100 } else { 300 } }
 
 /// Times `call(library)(out)` for both. `out` is `input` before every call. Results may differ by `bound`, relative to the largest.
 fn row<F: FnMut(&mut [f64])>(name: &str, shape: &str, th: &str, input: &[f64], bound: f64, call: impl Fn(&Lib) -> F) {
@@ -50,20 +50,21 @@ pub(super) fn rows(th: &str) {
         row("daxpy", &shape, th, &y, 1e-15, |lib| { let f: Axpy = unsafe { lib.sym("cblas_daxpy") }; let x = &x; move |out| unsafe { f(d, 0.5, x.as_ptr(), 1, out.as_mut_ptr(), 1) } });
         row("dnrm2", &shape, th, &[0.0], 1e-13, |lib| { let f: Norm = unsafe { lib.sym("cblas_dnrm2") }; let x = &x; move |out| out[0] = unsafe { f(d, x.as_ptr(), 1) } });
     }
-    let a = rand(LD * 2000, 3);
+    let a = rand(2100 * 2000, 3);
     type Gemv = unsafe extern "C" fn(I, I, I, I, f64, P, I, P, I, f64, M, I);
     type Symv = unsafe extern "C" fn(I, I, I, f64, P, I, P, I, f64, M, I);
     type Ger = unsafe extern "C" fn(I, I, I, f64, P, I, P, I, M, I);
     type Trsv = unsafe extern "C" fn(I, I, I, I, I, P, I, M, I);
     for n in [100, 2000] {
-        let (x, y, d, ld, shape) = (rand(n, 4), rand(n, 5), n as I, LD as I, format!("{n}x{n} of {LD}"));
+        let lead = rows_around(n);
+        let (x, y, d, ld, shape) = (rand(n, 4), rand(n, 5), n as I, lead as I, format!("{n}x{n} of {lead}"));
         let mut solid = a.clone();
-        for j in 0..n { solid[j + j * LD] = n as f64 }
+        for j in 0..n { solid[j + j * lead] = n as f64 }
         for (name, trans) in [("dgemv N", 111), ("dgemv T", 112)] {
             row(name, &shape, th, &y, 1e-12, |lib| { let f: Gemv = unsafe { lib.sym("cblas_dgemv") }; let (a, x) = (&a, &x); move |out| unsafe { f(102, trans, d, d, 0.5, a.as_ptr(), ld, x.as_ptr(), 1, 1.0, out.as_mut_ptr(), 1) } });
         }
         row("dsymv", &shape, th, &y, 1e-12, |lib| { let f: Symv = unsafe { lib.sym("cblas_dsymv") }; let (a, x) = (&a, &x); move |out| unsafe { f(102, 122, d, 0.5, a.as_ptr(), ld, x.as_ptr(), 1, 1.0, out.as_mut_ptr(), 1) } });
-        row("dger", &shape, th, &a[..n * LD], 1e-14, |lib| { let f: Ger = unsafe { lib.sym("cblas_dger") }; let (x, y) = (&x, &y); move |out| unsafe { f(102, d, d, 1e-9, x.as_ptr(), 1, y.as_ptr(), 1, out.as_mut_ptr(), ld) } });
+        row("dger", &shape, th, &a[..n * lead], 1e-14, |lib| { let f: Ger = unsafe { lib.sym("cblas_dger") }; let (x, y) = (&x, &y); move |out| unsafe { f(102, d, d, 1e-9, x.as_ptr(), 1, y.as_ptr(), 1, out.as_mut_ptr(), ld) } });
         row("dtrsv", &shape, th, &x, 1e-12, |lib| { let f: Trsv = unsafe { lib.sym("cblas_dtrsv") }; let a = &solid; move |out| unsafe { f(102, 122, 111, 131, d, a.as_ptr(), ld, out.as_mut_ptr(), 1) } });
     }
     type Gemm = unsafe extern "C" fn(I, I, I, I, I, I, f64, P, I, P, I, f64, M, I);
@@ -72,9 +73,10 @@ pub(super) fn rows(th: &str) {
     type Herk = unsafe extern "C" fn(I, I, I, I, I, f64, P, I, f64, M, I);
     type Potrf = unsafe extern "C" fn(I, i8, I, M, I) -> I;
     for n in [100, 1000] {
-        let (b, c, d, ld, shape) = (rand(LD * n, 6), rand(LD * n, 7), n as I, LD as I, format!("{n}x{n} of {LD}"));
-        let mut solid = a[..LD * n].to_vec();
-        for j in 0..n { solid[j + j * LD] = n as f64 }
+        let lead = rows_around(n);
+        let (b, c, d, ld, shape) = (rand(lead * n, 6), rand(lead * n, 7), n as I, lead as I, format!("{n}x{n} of {lead}"));
+        let mut solid = a[..lead * n].to_vec();
+        for j in 0..n { solid[j + j * lead] = n as f64 }
         row("dgemm", &shape, th, &c, 1e-12, |lib| { let f: Gemm = unsafe { lib.sym("cblas_dgemm") }; let (a, b) = (&a, &b); move |out| unsafe { f(102, 111, 111, d, d, d, 1.0, a.as_ptr(), ld, b.as_ptr(), ld, 1.0, out.as_mut_ptr(), ld) } });
         row("dsyrk", &shape, th, &c, 1e-12, |lib| { let f: Syrk = unsafe { lib.sym("cblas_dsyrk") }; let a = &a; move |out| unsafe { f(102, 122, 111, d, d, 1.0, a.as_ptr(), ld, 1.0, out.as_mut_ptr(), ld) } });
         row("dtrsm", &shape, th, &c, 1e-12, |lib| { let f: Trsm = unsafe { lib.sym("cblas_dtrsm") }; let a = &solid; move |out| unsafe { f(102, 141, 122, 111, 131, d, d, 1.0, a.as_ptr(), ld, out.as_mut_ptr(), ld) } });

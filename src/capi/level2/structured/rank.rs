@@ -1,44 +1,45 @@
 use super::*;
 
+/// Adds `alpha x x*`, or `alpha x y* + conj(alpha) y x*`. `scale` multiplies an element by `alpha`.
 /// Caller provides initialized input vectors and an initialized, writable output
 /// triangle (only real diagonal components need be initialized for Hermitian A).
-unsafe fn apply<T: Copy + Default + PartialEq>(
-    tri: Triangle, n: BlasInt, alpha: T, x: *const T, ix: BlasInt, y: Option<(*const T, BlasInt)>, a: *mut T,
-    add: fn(T, T) -> T, mul: fn(T, T) -> T, scale: fn(T, T) -> T, conj: fn(T) -> T,
-    read_diag: unsafe fn(*const T) -> T, real_diag: fn(T) -> T,
+#[allow(clippy::too_many_arguments)]
+unsafe fn apply<T: Scalar, A: Copy + Default + PartialEq>(
+    tri: Triangle, n: BlasInt, alpha: A, x: *const T, ix: BlasInt, y: Option<(*const T, BlasInt)>, a: *mut T, scale: fn(A, T) -> T,
 ) {
-    if ix == 0 || y.is_some_and(|(_, iy)| iy == 0) || alpha == T::default() || !readable(a) { return }
+    if ix == 0 || y.is_some_and(|(_, iy)| iy == 0) || alpha == A::default() || !readable(a) { return }
     let Some(vx) = Vector::new(n, x, ix) else { return };
+    let x = vx.line(x);
     let y = match y {
         Some((y, iy)) => {
             let Some(vy) = Vector::new(n, y, iy) else { return };
-            Some((y, vy))
+            Some(vy.line(y))
         }
         None => None,
     };
-    let adjoint = conj(alpha);
-    for (i, j, ij) in tri.cells() {
-        // SAFETY: accesses only validated live cells; for a Hermitian diagonal
-        // read_diag loads just its real component, and real_diag writes +0 imaginary.
-        unsafe {
-            let xi = x.add(vx.at(i)).read_unaligned();
-            let xj = conj(x.add(vx.at(j)).read_unaligned());
-            let term = if let Some((y, vy)) = y {
-                let yi = y.add(vy.at(i)).read_unaligned();
-                let yj = conj(y.add(vy.at(j)).read_unaligned());
-                add(mul(xi, scale(alpha, yj)), mul(yi, scale(adjoint, xj)))
-            } else {
-                // Scale before forming the product so x_i*x_j does not underflow
-                // or overflow on its own when the scaled result is representable.
-                mul(xi, scale(alpha, xj))
-            };
-            let dst = a.add(ij);
-            if i == j {
-                dst.write_unaligned(real_diag(add(read_diag(dst), term)));
-            } else {
-                dst.write_unaligned(add(dst.read_unaligned(), term));
+    for j in 0..tri.n {
+        let (off, start) = tri.line(j);
+        // Line j of A gains f v, or f conj(v) in a row-major matrix. The factor is formed first, so that no product
+        // of two elements underflows or overflows on its own when the scaled result is representable.
+        let update = |(v, sv): (*const T, isize), (w, sw): (*const T, isize), second: bool| {
+            // SAFETY: all vector elements are initialized. Of a diagonal element only the real part is read.
+            unsafe {
+                let (vj, wj) = (v.offset(j as isize * sv).read_unaligned(), w.offset(j as isize * sw).read_unaligned());
+                // conj(alpha) z is the conjugate of alpha conj(z).
+                let f = match (tri.row_major, second) {
+                    (false, false) => scale(alpha, wj.conj()),
+                    (false, true) => scale(alpha, wj).conj(),
+                    (true, false) => scale(alpha, wj),
+                    (true, true) => scale(alpha, wj.conj()).conj(),
+                };
+                add_scaled(off.len(), f, tri.row_major, (v.wrapping_offset(off.start as isize * sv), sv), (a.wrapping_add(start + off.start), 1));
+                let d = a.add(start + j);
+                d.write_unaligned(T::read_real(d).add(f.mul(if tri.row_major { vj.conj() } else { vj })).real());
             }
-        }
+        };
+        let Some(y) = y else { update(x, x, false); continue };
+        update(if tri.row_major { y } else { x }, if tri.row_major { x } else { y }, false);
+        update(if tri.row_major { x } else { y }, if tri.row_major { y } else { x }, true);
     }
 }
 

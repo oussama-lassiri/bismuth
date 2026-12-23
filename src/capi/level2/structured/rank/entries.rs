@@ -12,8 +12,7 @@ fn bad_rank(name: Routine, order: c_int, up: c_int, n: BlasInt, shape: Shape,
 }
 
 macro_rules! rank {
-    ($variant:ident [$($ld:ident)?] [$($y:ident, $iy:ident)?], $cblas:ident, $fortran:ident, $ty:ty, $scalar:ty, $mode:ident,
-     $embed:expr, $add:expr, $mul:expr, $scale:expr, $conj:expr, $read_diag:expr, $diag:expr) => {
+    ($variant:ident [$($ld:ident)?] [$($y:ident, $iy:ident)?], $cblas:ident, $fortran:ident, $ty:ty, $scalar:ty, $mode:ident, $scale:expr) => {
     #[no_mangle] pub unsafe extern "C" fn $cblas(
         order: c_int, up: c_int, n: BlasInt, alpha: scalar_type!($mode, $scalar), x: *const $ty, ix: BlasInt,
         $($y: *const $ty, $iy: BlasInt,)? a: *mut $ty, $($ld: BlasInt,)?
@@ -21,10 +20,10 @@ macro_rules! rank {
         let shape = shape!($variant $(, $ld)?);
         if bad_rank(const { routine(stringify!($cblas)) }, order, up, n, shape, ix, None $(.or(Some($iy)))?) { return }
         let Some(tri) = Triangle::new::<$ty>(order, up, n, shape) else { return };
-        let alpha = ($embed)(scalar!($mode, alpha));
+        let alpha = scalar!($mode, alpha);
         let y = None $(.or(Some(($y, $iy))))?;
         // SAFETY: triangle traversal defines the output extent; apply checks vector extents.
-        unsafe { apply(tri, n, alpha, x, ix, y, a, $add, $mul, $scale, $conj, $read_diag, $diag) };
+        unsafe { apply(tri, n, alpha, x, ix, y, a, $scale) };
     }
 
     #[no_mangle] pub unsafe extern "C" fn $fortran(
@@ -45,38 +44,19 @@ macro_rules! rank {
     }
 }; }
 
-macro_rules! real {
-    ($cb:ident, $f:ident, $ty:ty, $shape:ident [$($ld:ident)?] [$($y:ident, $iy:ident)?]) => {
-        rank!($shape [$($ld)?] [$($y, $iy)?], $cb, $f, $ty, $ty, val, |x| x, |a, b| a + b,
-            |a, b| a * b, |a, b| a * b, |x| x, std::ptr::read_unaligned, |x| x);
-    };
-}
-macro_rules! complex1 {
-    ($cb:ident, $f:ident, $ty:ty, $shape:ident [$($ld:ident)?]) => {
-        rank!($shape [$($ld)?] [], $cb, $f, [$ty; 2], $ty, val, |x| [x, 0.0], complex_add!($ty),
-            complex_mul!($ty), |a: [$ty; 2], x: [$ty; 2]| [a[0] * x[0], a[0] * x[1]], complex_conj!($ty),
-            read_real, |x| [x[0], 0.0]);
-    };
-}
-macro_rules! complex2 {
-    ($cb:ident, $f:ident, $ty:ty, $shape:ident [$($ld:ident)?], $y:ident, $iy:ident) => {
-        rank!($shape [$($ld)?] [$y, $iy], $cb, $f, [$ty; 2], [$ty; 2], ptr, |x| x, complex_add!($ty),
-            complex_mul!($ty), complex_mul!($ty), complex_conj!($ty), read_real, |x| [x[0], 0.0]);
-    };
-}
-real!(cblas_ssyr, ssyr_, f32, dense [ld] []);
-real!(cblas_dsyr, dsyr_, f64, dense [ld] []);
-real!(cblas_sspr, sspr_, f32, packed [] []);
-real!(cblas_dspr, dspr_, f64, packed [] []);
-real!(cblas_ssyr2, ssyr2_, f32, dense [ld] [y, iy]);
-real!(cblas_dsyr2, dsyr2_, f64, dense [ld] [y, iy]);
-real!(cblas_sspr2, sspr2_, f32, packed [] [y, iy]);
-real!(cblas_dspr2, dspr2_, f64, packed [] [y, iy]);
-complex1!(cblas_cher, cher_, f32, dense [ld]);
-complex1!(cblas_zher, zher_, f64, dense [ld]);
-complex1!(cblas_chpr, chpr_, f32, packed []);
-complex1!(cblas_zhpr, zhpr_, f64, packed []);
-complex2!(cblas_cher2, cher2_, f32, dense [ld], y, iy);
-complex2!(cblas_zher2, zher2_, f64, dense [ld], y, iy);
-complex2!(cblas_chpr2, chpr2_, f32, packed [], y, iy);
-complex2!(cblas_zhpr2, zhpr2_, f64, packed [], y, iy);
+rank!(dense [ld] [], cblas_ssyr, ssyr_, f32, f32, val, f32::mul);
+rank!(dense [ld] [], cblas_dsyr, dsyr_, f64, f64, val, f64::mul);
+rank!(packed [] [], cblas_sspr, sspr_, f32, f32, val, f32::mul);
+rank!(packed [] [], cblas_dspr, dspr_, f64, f64, val, f64::mul);
+rank!(dense [ld] [y, iy], cblas_ssyr2, ssyr2_, f32, f32, val, f32::mul);
+rank!(dense [ld] [y, iy], cblas_dsyr2, dsyr2_, f64, f64, val, f64::mul);
+rank!(packed [] [y, iy], cblas_sspr2, sspr2_, f32, f32, val, f32::mul);
+rank!(packed [] [y, iy], cblas_dspr2, dspr2_, f64, f64, val, f64::mul);
+rank!(dense [ld] [], cblas_cher, cher_, [f32; 2], f32, val, |a, x: [f32; 2]| x.map(|v| a * v));
+rank!(dense [ld] [], cblas_zher, zher_, [f64; 2], f64, val, |a, x: [f64; 2]| x.map(|v| a * v));
+rank!(packed [] [], cblas_chpr, chpr_, [f32; 2], f32, val, |a, x: [f32; 2]| x.map(|v| a * v));
+rank!(packed [] [], cblas_zhpr, zhpr_, [f64; 2], f64, val, |a, x: [f64; 2]| x.map(|v| a * v));
+rank!(dense [ld] [y, iy], cblas_cher2, cher2_, [f32; 2], [f32; 2], ptr, Scalar::mul);
+rank!(dense [ld] [y, iy], cblas_zher2, zher2_, [f64; 2], [f64; 2], ptr, Scalar::mul);
+rank!(packed [] [y, iy], cblas_chpr2, chpr2_, [f32; 2], [f32; 2], ptr, Scalar::mul);
+rank!(packed [] [y, iy], cblas_zhpr2, zhpr2_, [f64; 2], [f64; 2], ptr, Scalar::mul);

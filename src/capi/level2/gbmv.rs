@@ -12,7 +12,7 @@ fn bad_gbmv(name: Routine, order: c_int, trans: c_int, m: BlasInt, n: BlasInt,
 }
 
 macro_rules! gbmv {
-    ($t:ty, $mode:ident, $cblas:ident, $fortran:ident, $zero:expr, $one:expr, $add:expr, $mul:expr, $conj:expr) => {
+    ($t:ty, $mode:ident, $cblas:ident, $fortran:ident) => {
         #[no_mangle] pub unsafe extern "C" fn $cblas(
             order: c_int, trans: c_int, m: BlasInt, n: BlasInt, kl: BlasInt, ku: BlasInt, al: scalar_type!($mode, $t),
             a: *const $t, ld: BlasInt, x: *const $t, ix: BlasInt, be: scalar_type!($mode, $t), y: *mut $t, iy: BlasInt,
@@ -27,15 +27,10 @@ macro_rules! gbmv {
             let (m, n, lower, upper) = if transpose { (n, m, ku, kl) } else { (m, n, kl, ku) };
             let alpha = scalar!($mode, al);
             let beta = scalar!($mode, be);
-            let range = |i: usize| i.saturating_sub(lower)..(n as usize).min(i.saturating_add(upper).saturating_add(1));
-            let offset = |i: usize, j: usize| {
-                let (i, j) = if transpose != (lay == Layout::RowMajor) { (j, i) } else { (i, j) };
-                let within = if i >= j { stored_upper + (i - j) } else { stored_upper - (j - i) };
-                j * ld + within
-            };
-            // SAFETY: the band extent is validated and the offsets refer only to stored band entries.
-            unsafe { matrix_vector(m, n, alpha, beta, a, x, ix, y, iy, $zero, $one, conjugate,
-                range, offset, $add, $mul, $conj) };
+            // In the band format, a step along a stored line skips one element less than `ld`.
+            let (rs, cs) = if transpose != (lay == Layout::RowMajor) { (ld - 1, 1) } else { (1, ld - 1) };
+            // SAFETY: the band extent is validated and only stored band entries are read.
+            unsafe { matrix_vector(m, n, alpha, beta, a, (stored_upper, rs, cs), (upper, lower), x, ix, y, iy, conjugate) };
         }
 
         #[no_mangle] pub unsafe extern "C" fn $fortran(
@@ -55,7 +50,7 @@ macro_rules! gbmv {
     };
 }
 
-gbmv!(f32, val, cblas_sgbmv, sgbmv_, 0.0, 1.0, |a, b| a + b, |a, b| a * b, |a| a);
-gbmv!(f64, val, cblas_dgbmv, dgbmv_, 0.0, 1.0, |a, b| a + b, |a, b| a * b, |a| a);
-gbmv!([f32; 2], ptr, cblas_cgbmv, cgbmv_, [0.0; 2], [1.0, 0.0], complex_add!(f32), complex_mul!(f32), complex_conj!(f32));
-gbmv!([f64; 2], ptr, cblas_zgbmv, zgbmv_, [0.0; 2], [1.0, 0.0], complex_add!(f64), complex_mul!(f64), complex_conj!(f64));
+gbmv!(f32, val, cblas_sgbmv, sgbmv_);
+gbmv!(f64, val, cblas_dgbmv, dgbmv_);
+gbmv!([f32; 2], ptr, cblas_cgbmv, cgbmv_);
+gbmv!([f64; 2], ptr, cblas_zgbmv, zgbmv_);

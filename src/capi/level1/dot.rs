@@ -1,19 +1,16 @@
 use super::{given, BlasInt, Vector};
+use crate::capi::loops::{sum, Scalar};
 
-unsafe fn dot<T: Copy, R>(
-    n: BlasInt, x: *const T, ix: BlasInt, y: *const T, iy: BlasInt, initial: R, accumulate: impl Fn(R, T, T) -> R,
-) -> R {
-    let (Some(vx), Some(vy)) = (Vector::new(n, x, ix), Vector::new(n, y, iy)) else { return initial };
+unsafe fn dot<T: Copy, R: Scalar>(n: BlasInt, x: *const T, ix: BlasInt, y: *const T, iy: BlasInt, term: impl Fn(T, T) -> R + Copy) -> R {
+    let (Some(vx), Some(vy)) = (Vector::new(n, x, ix), Vector::new(n, y, iy)) else { return R::default() };
     // SAFETY: ABI caller provides initialized elements of X and Y at the validated live offsets.
-    vx.indices().zip(vy.indices()).fold(initial, |sum, (i, j)| unsafe {
-        accumulate(sum, x.add(i).read_unaligned(), y.add(j).read_unaligned())
-    })
+    unsafe { sum(vx.len, vx.line(x), vy.line(y), term) }
 }
 
-macro_rules! dot_wrappers { ($ty:ty, $ret:ty, $cblas:ident, $fortran:ident, $accumulate:expr) => {
+macro_rules! dot_wrappers { ($ty:ty, $ret:ty, $cblas:ident, $fortran:ident, $term:expr) => {
     #[no_mangle] pub unsafe extern "C" fn $cblas(n: BlasInt, x: *const $ty, ix: BlasInt, y: *const $ty, iy: BlasInt) -> $ret {
         // SAFETY: vector storage is supplied by the caller and checked by dot for live offsets.
-        unsafe { dot(n, x, ix, y, iy, <$ret>::default(), $accumulate) }
+        unsafe { dot(n, x, ix, y, iy, $term) }.into()
     }
     #[no_mangle] pub unsafe extern "C" fn $fortran(n: *const BlasInt, x: *const $ty, ix: *const BlasInt, y: *const $ty, iy: *const BlasInt) -> $ret {
         if [n, ix, iy].into_iter().any(|p| !given(p)) { return <$ret>::default() }
@@ -22,14 +19,14 @@ macro_rules! dot_wrappers { ($ty:ty, $ret:ty, $cblas:ident, $fortran:ident, $acc
     }
 }; }
 
-dot_wrappers!(f32, f32, cblas_sdot, sdot_, |s, x, y| s + x * y);
-dot_wrappers!(f64, f64, cblas_ddot, ddot_, |s, x, y| s + x * y);
-dot_wrappers!(f32, f64, cblas_dsdot, dsdot_, |s, x, y| s + f64::from(x) * f64::from(y));
+dot_wrappers!(f32, f32, cblas_sdot, sdot_, |x, y| x * y);
+dot_wrappers!(f64, f64, cblas_ddot, ddot_, |x, y| x * y);
+dot_wrappers!(f32, f64, cblas_dsdot, dsdot_, |x, y| f64::from(x) * f64::from(y));
 
 #[no_mangle]
 pub unsafe extern "C" fn cblas_sdsdot(n: BlasInt, bias: f32, x: *const f32, ix: BlasInt, y: *const f32, iy: BlasInt) -> f32 {
     // SAFETY: CBLAS caller provides the live entries of X and Y, as required by dot.
-    (unsafe { dot(n, x, ix, y, iy, f64::from(bias), |s, x, y| s + f64::from(x) * f64::from(y)) }) as f32
+    (f64::from(bias) + unsafe { cblas_dsdot(n, x, ix, y, iy) }) as f32
 }
 
 #[no_mangle]
@@ -41,10 +38,7 @@ pub unsafe extern "C" fn sdsdot_(n: *const BlasInt, bias: *const f32, x: *const 
 
 // These homogeneous C aggregates match the complex return convention of the LP64 SysV ABI.
 macro_rules! complex_dot { ($ty:ty, $result:ident, $cblas:ident, $fortran:ident, $out:ident, $conjugate:expr) => {
-    dot_wrappers!([$ty; 2], $result, $cblas, $fortran, |s: $result, [xr, xi], [yr, yi]| {
-        let xi = if $conjugate { -xi } else { xi };
-        $result { re: s.re + (xr * yr - xi * yi), im: s.im + (xr * yi + xi * yr) }
-    });
+    dot_wrappers!([$ty; 2], $result, $cblas, $fortran, |x: [$ty; 2], y| if $conjugate { x.conj() } else { x }.mul(y));
 
     #[no_mangle] pub unsafe extern "C" fn $out(n: BlasInt, x: *const [$ty; 2], ix: BlasInt, y: *const [$ty; 2], iy: BlasInt, out: *mut [$ty; 2]) {
         if out.is_null() { return }
@@ -62,6 +56,8 @@ pub struct Complex32 { re: f32, im: f32 }
 #[repr(C)]
 #[derive(Default)]
 pub struct Complex64 { re: f64, im: f64 }
+impl From<[f32; 2]> for Complex32 { fn from([re, im]: [f32; 2]) -> Self { Self { re, im } } }
+impl From<[f64; 2]> for Complex64 { fn from([re, im]: [f64; 2]) -> Self { Self { re, im } } }
 
 complex_dot!(f32, Complex32, cblas_cdotu, cdotu_, cblas_cdotu_sub, false);
 complex_dot!(f32, Complex32, cblas_cdotc, cdotc_, cblas_cdotc_sub, true);

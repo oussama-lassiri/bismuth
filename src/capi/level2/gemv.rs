@@ -1,6 +1,7 @@
 use super::*;
-
+use crate::pool;
 use std::ops::Range;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 fn bad_gemv(name: Routine, order: c_int, trans: c_int, m: BlasInt, n: BlasInt,
     ld: BlasInt, ix: BlasInt, iy: BlasInt) -> bool {
@@ -9,42 +10,70 @@ fn bad_gemv(name: Routine, order: c_int, trans: c_int, m: BlasInt, n: BlasInt,
         (2, m < 0), (3, n < 0), (6, ld < m.max(1)), (8, ix == 0), (11, iy == 0)])
 }
 
-/// The caller supplies initialized matrix elements at `offset` for each live row interval.
-#[inline]
-pub(super) unsafe fn matrix_vector<T: Copy + PartialEq>(
-    m: BlasInt, n: BlasInt, alpha: T, beta: T, a: *const T, x: *const T, ix: BlasInt, y: *mut T, iy: BlasInt,
-    zero: T, one: T, conjugate: bool, range: impl Fn(usize) -> Range<usize>, offset: impl Fn(usize, usize) -> usize,
-    add: impl Fn(T, T) -> T, mul: impl Fn(T, T) -> T, conj: impl Fn(T) -> T,
+/// `y = alpha op(A) x + beta y`, where the element (i, j) of op(A) is at `first + i * rs + j * cs` and `rs` or `cs` is one.
+/// Elements with `j > i + right` or `i > j + down` are not read.
+/// # Safety
+/// The other elements and the vectors are live; `y` need not be initialized when `beta` is zero.
+#[allow(clippy::too_many_arguments)]
+pub(super) unsafe fn matrix_vector<T: Scalar>(
+    m: BlasInt, n: BlasInt, alpha: T, beta: T, a: *const T, (first, rs, cs): (usize, usize, usize), (right, down): (usize, usize),
+    x: *const T, ix: BlasInt, y: *mut T, iy: BlasInt, conjugate: bool,
 ) {
-    if alpha == zero && beta == one { return }
+    let zero = T::default();
+    if alpha == zero && beta == T::ONE { return }
     let Some(vy) = Vector::new(m, y, iy) else { return };
-    if alpha == zero {
+    let vx = if alpha == zero { None } else { Vector::new(n, x, ix) };
+    if alpha != zero && (vx.is_none() || !readable(a)) { return }
+    if beta != T::ONE {
         // SAFETY: Y's live cells are writable and initialized only when beta is nonzero.
         for i in vy.indices() { unsafe {
             let p = y.add(i);
-            p.write_unaligned(if beta == zero { zero } else { mul(beta, p.read_unaligned()) });
+            p.write_unaligned(if beta == zero { zero } else { beta.mul(p.read_unaligned()) });
         } }
-        return
     }
-    let Some(vx) = Vector::new(n, x, ix) else { return };
-    if !readable(a) { return }
-    for (row, i) in vy.indices().enumerate() {
-        let mut sum = zero;
-        // SAFETY: only initialized A and X cells are read, and only live Y is written.
-        unsafe {
-            for j in range(row) {
-                let value = a.add(offset(row, j)).read_unaligned();
-                sum = add(sum, mul(if conjugate { conj(value) } else { value }, x.add(vx.at(j)).read_unaligned()));
+    let Some(vx) = vx else { return };
+    let ((x, sx), (y, sy)) = (vx.line(x), vy.line_mut(y));
+    let element = |i: usize, j: usize| a.wrapping_add(first + i * rs + j * cs);
+    let near = |k: usize, before: usize, after: usize, within: Range<usize>| {
+        let start = within.start.max(k.saturating_sub(before));
+        start..within.end.min(k.saturating_add(after).saturating_add(1)).max(start)
+    };
+    // SAFETY: only live elements of A, X and Y are addressed. Each loop runs along the adjacent elements of A.
+    let rows = |rows: Range<usize>| unsafe {
+        if cs == 1 {
+            for i in rows {
+                let part = near(i, down, right, 0..vx.len);
+                let (row, x, p) = ((element(i, part.start), 1), (x.wrapping_offset(part.start as isize * sx), sx), y.offset(i as isize * sy));
+                let ax = if conjugate { sum(part.len(), row, x, |a, x| a.conj().mul(x)) } else { sum(part.len(), row, x, T::mul) };
+                p.write_unaligned(p.read_unaligned().add(alpha.mul(ax)));
             }
-            let p = y.add(i);
-            let ax = mul(alpha, sum);
-            p.write_unaligned(if beta == zero { ax } else if beta == one { add(ax, p.read_unaligned()) } else { add(ax, mul(beta, p.read_unaligned())) });
+        } else {
+            for j in 0..vx.len {
+                let part = near(j, right, down, rows.clone());
+                let f = alpha.mul(x.offset(j as isize * sx).read_unaligned());
+                add_scaled(part.len(), f, conjugate, (element(part.start, j), 1), (y.wrapping_offset(part.start as isize * sy), sy));
+            }
         }
-    }
+    };
+    // Threads take whole rows, of which each has the same result in any split, but not parts of short columns.
+    let cells = vy.len.saturating_mul(vx.len.min(right.saturating_add(down).saturating_add(1)));
+    let threads = if cells < 1 << 18 { 1 } else { pool::threads() };
+    let step = if threads == 1 { vy.len } else if cs == 1 { vy.len.div_ceil(4 * threads) } else { vy.len.div_ceil(threads).max(256) };
+    let (rows, next) = (Shared(&rows), AtomicUsize::new(0));
+    pool::run(threads.min(vy.len.div_ceil(step)), &|| loop {
+        let start = next.fetch_add(step, Relaxed);
+        if start >= vy.len { break }
+        rows.get()(start..vy.len.min(start + step));
+    });
 }
 
+struct Shared<'a, F>(&'a F);
+impl<'a, F> Shared<'a, F> { fn get(&self) -> &'a F { self.0 } }
+// SAFETY: only `matrix_vector` uses this. Its threads read A and X and write different elements of Y, and all end before it does.
+unsafe impl<F> Sync for Shared<'_, F> {}
+
 macro_rules! gemv {
-    ($t:ty, $mode:ident, $cblas:ident, $fortran:ident, $zero:expr, $one:expr, $add:expr, $mul:expr, $conj:expr) => {
+    ($t:ty, $mode:ident, $cblas:ident, $fortran:ident) => {
         #[no_mangle] pub unsafe extern "C" fn $cblas(
             order: c_int, trans: c_int, m: BlasInt, n: BlasInt, al: scalar_type!($mode, $t),
             a: *const $t, ld: BlasInt, x: *const $t, ix: BlasInt, be: scalar_type!($mode, $t), y: *mut $t, iy: BlasInt,
@@ -54,8 +83,7 @@ macro_rules! gemv {
             let (m, n, rs, cs) = if transpose { (n, m, cs, rs) } else { (m, n, rs, cs) };
             let (alpha, beta) = (scalar!($mode, al), scalar!($mode, be));
             // SAFETY: the stored matrix extent was checked; only logical elements are addressed.
-            unsafe { matrix_vector(m, n, alpha, beta, a, x, ix, y, iy, $zero, $one, conjugate,
-                |_| 0..n as usize, |i, j| i * rs + j * cs, $add, $mul, $conj) }
+            unsafe { matrix_vector(m, n, alpha, beta, a, (0, rs, cs), (usize::MAX, usize::MAX), x, ix, y, iy, conjugate) }
         }
 
         #[no_mangle] pub unsafe extern "C" fn $fortran(
@@ -74,7 +102,7 @@ macro_rules! gemv {
     };
 }
 
-gemv!(f32, val, cblas_sgemv, sgemv_, 0.0, 1.0, |a, b| a + b, |a, b| a * b, |a| a);
-gemv!(f64, val, cblas_dgemv, dgemv_, 0.0, 1.0, |a, b| a + b, |a, b| a * b, |a| a);
-gemv!([f32; 2], ptr, cblas_cgemv, cgemv_, [0.0; 2], [1.0, 0.0], complex_add!(f32), complex_mul!(f32), complex_conj!(f32));
-gemv!([f64; 2], ptr, cblas_zgemv, zgemv_, [0.0; 2], [1.0, 0.0], complex_add!(f64), complex_mul!(f64), complex_conj!(f64));
+gemv!(f32, val, cblas_sgemv, sgemv_);
+gemv!(f64, val, cblas_dgemv, dgemv_);
+gemv!([f32; 2], ptr, cblas_cgemv, cgemv_);
+gemv!([f64; 2], ptr, cblas_zgemv, zgemv_);
