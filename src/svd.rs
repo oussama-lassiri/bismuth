@@ -127,7 +127,7 @@ fn dependent_and_subnormal_columns() {
             check(m, n, &a, own);
         }
     }
-    for p in [1e-99, 1e-150, 1e-200, 1e-280] { // an exact small value, not a dependent column
+    for p in [1e-99, 1e-150, 1e-200, 1e-280, 1e-290, 1e-300, 1e-307] { // an exact small value, not a dependent column
         let s = dgesvd(2, 2, &[1., 0., 1., p], 2, SvdVectors::Thin, SvdVectors::Thin).unwrap_or_else(|_| panic!("{p:e}"));
         assert!((s.values[1] / p - 0.5f64.sqrt()).abs() < 1e-15, "{p:e}: {:?}", s.values);
     }

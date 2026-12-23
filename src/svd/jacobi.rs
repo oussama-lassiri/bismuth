@@ -38,16 +38,10 @@ pub(super) fn sweep(m: usize, n: usize, a: &mut [Z], v: &mut [Z]) -> Result<(), 
     let tolerance = 2.0 * f64::EPSILON * (m as f64).sqrt();
     // Near underflow each entry is only known to the smallest subnormal number: no finer angle can be reached.
     let coarse = 4.0 * (m as f64).sqrt() * f64::from_bits(1);
-    let sweeps = 35 + 6 * n.ilog2();
-    let mut reach = vec![0.0f64; n];
+    // A column in the span of the others can shrink to nothing instead of settling, by at least 1e-15 with every sweep. It
+    // may do so: what a structured matrix leaves over in the end can be its smallest singular value.
+    let sweeps = 60 + 6 * n.ilog2();
     for _ in 0..sweeps {
-        // A column in the span of the others shrinks with every sweep and never settles. Compare it with its own
-        // greatest length, so that small singular values of columns that were short from the start stay exact.
-        for (column, reach) in a.chunks_exact_mut(m).zip(&mut reach) {
-            let length = norm(column);
-            *reach = reach.max(length);
-            if length < 1e-290 * *reach { column.fill(ZERO) }
-        }
         let mut changed = false;
         for j in 1..n {
             for i in 0..j {
