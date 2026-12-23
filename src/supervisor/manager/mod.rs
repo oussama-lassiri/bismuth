@@ -147,7 +147,10 @@ pub struct Manager {
 
 impl Manager {
     /// Use a different environment ID for different hardware, builds or
-    /// allocations. A shared private directory enables cross-process reuse.
+    /// allocations. It separates the timing files only: a shared private
+    /// directory enables cross-process reuse, whatever the ID. Stored results do
+    /// not name the build of this library, so use a new directory after any
+    /// update, or old results come back as current ones.
     pub fn new(environment: u64, retained_bytes: usize, directory: Option<PathBuf>) -> Self {
         let model = Model::open(environment, directory.as_deref());
         Self {

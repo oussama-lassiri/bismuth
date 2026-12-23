@@ -101,6 +101,8 @@ impl Series<'_> {
 
     /// job.id must identify the field, operator, exact patterns, ordered starts
     /// and required conventions. Shape is derived here, not trusted from job.
+    /// Only the number of starts enters the key from `self.starts`: without the
+    /// starts in job.id, a report for other starts comes from memory or disk.
     pub fn submit(
         &self,
         supervisor: &Supervisor,

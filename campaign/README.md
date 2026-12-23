@@ -31,6 +31,8 @@ The Python test force-stops only its own new GPU child and writes only temporary
 
 For 48 × 24³, 200 vectors, 48 starts and logical width 16: 38,400 sources, 2,400 strips of 9,830,400 bytes of values each. Allow 23,592,960,000 payload bytes plus 100 bytes per record, filesystem overhead, builds, scratch and any downstream reports. One verifier holds a strip at a time in addition to inputs and decoding buffers. This is sizing arithmetic, not a measured full-scale run.
 
+**Stored strips do not name the build.** Their names hold the inputs, shape, tolerance and route, not the library's revision, and neither the launcher nor the verifier checks it. After updating Bismuth or unpacking a new kit, use a new directory; an old one returns the old results as current ones.
+
 ## Who may take over?
 
 [Lease](../src/supervisor/manager/lease.rs) stages a directory containing a unique owner token, then renames it onto the record's .lease path. It requires atomic same-filesystem rename that cannot replace a nonempty directory. A losing worker defers. Removal targets only the exact old token; removal of the directory works only if empty. A delayed cleanup cannot remove a new owner's marker. No distributed flock or elapsed-time ownership assumption is used.

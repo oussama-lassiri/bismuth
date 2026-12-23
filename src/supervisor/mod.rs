@@ -1,6 +1,7 @@
 //! One optional supervisor per machine/device and workload environment.
 //! Submit whole tasks from the application's threads, never individual kernels.
-//! Observation and advice leave scheduling, storage and computation alone.
+//! Observation and advice leave scheduling, storage and computation alone. (A [`manager::Manager`] with a directory
+//! still writes its timing hints there in every mode.)
 //! See comparisons/supervisor for a CPU/CUDA distillation example.
 
 pub mod distill;
