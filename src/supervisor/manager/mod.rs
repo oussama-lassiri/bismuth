@@ -141,7 +141,9 @@ pub struct Manager {
     pub max_in_flight_bytes: usize,
     /// Optional per-answer ceiling, independent of the total reservation pool.
     pub max_item_bytes: usize,
-    /// Do not wait indefinitely on a crashed peer's claim.
+    /// Do not wait indefinitely on a crashed peer's claim. The run also fails
+    /// if a live peer takes longer than this over one task, so set it above the
+    /// longest task.
     pub peer_timeout: Duration,
 }
 
