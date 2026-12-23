@@ -810,6 +810,26 @@ pub unsafe extern "C" fn bismuth_dirac_solve_mrhs(
     op: *const BismuthDirac, nrhs: c_int, rhs_lex: *const f64, sol_lex: *mut f64,
     tol: f64, max_iters: c_int, out_iters: *mut c_int, out_max_res: *mut f64,
 ) -> c_int {
+    // SAFETY: the caller keeps the contract of the header, which is that of `dirac_solve`.
+    unsafe { dirac_solve(false, op, nrhs, rhs_lex, sol_lex, tol, max_iters, out_iters, out_max_res) }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bismuth_dirac_solve_mrhs_fast(
+    op: *const BismuthDirac, nrhs: c_int, rhs_lex: *const f64, sol_lex: *mut f64,
+    tol: f64, max_iters: c_int, out_iters: *mut c_int, out_max_res: *mut f64,
+) -> c_int {
+    // SAFETY: as above.
+    unsafe { dirac_solve(true, op, nrhs, rhs_lex, sol_lex, tol, max_iters, out_iters, out_max_res) }
+}
+
+/// # Safety
+/// `op` is null or from `bismuth_dirac_setup`; the arrays are null or hold what `include/bismuth.h` says.
+#[allow(clippy::too_many_arguments)]
+unsafe fn dirac_solve(
+    fast: bool, op: *const BismuthDirac, nrhs: c_int, rhs_lex: *const f64, sol_lex: *mut f64,
+    tol: f64, max_iters: c_int, out_iters: *mut c_int, out_max_res: *mut f64,
+) -> c_int {
     let mut rc: c_int = -1;
     attempt(|| unsafe {
         // SAFETY: validates all pointers/bounds; reads rhs into fresh Rust Vecs and writes sol via raw ptr (uninit/alias safe).
@@ -830,7 +850,10 @@ pub unsafe extern "C" fn bismuth_dirac_solve_mrhs(
                 }}
             }
         }
-        let (xs, st) = if nr == 1 {
+        let (xs, st) = if fast {
+            let (x, info) = crate::dirac::solver::solve_mrhs_fast(dop, &bs, tol, max_iters as usize);
+            (x, info.stats)
+        } else if nr == 1 {
             let (x, s) = crate::dirac::solver::solve_single_bicgstab(dop, &bs[0], tol, max_iters as usize);
             (vec![x], s)
         } else {
