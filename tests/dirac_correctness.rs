@@ -465,6 +465,13 @@ fn failed_solves_keep_their_best_iterate_and_never_do_worse_than_zero() {
     }));
     assert!(got[got.len() - 1].1.max_true_rel_res < 1.0);
     for (x, st) in &got { assert!(!st.converged && st.max_true_rel_res <= 1.0 && true_rel_residual(&op, x, &b) <= 1.0, "{st:?}"); }
+    // Here the first cycles get somewhere, and the later ones lose it: more steps must not give a worse answer.
+    let (mut rng, mut gf) = (Rng(7), GaugeField::unit(lat.clone()));
+    for u in &mut gf.links { *u = su3_near_id(&mut rng, 1.0); }
+    let op = DiracOp::new(&gf, -1.3, 1.769);
+    let single = |steps| solve_single_bicgstab(&op, &b, 1e-10, steps).1.max_true_rel_res;
+    let multi = |steps| solve_mrhs_bicgstab(&op, &vec![b.clone(); 5], 1e-10, steps).1.max_true_rel_res;
+    for (few, many) in [(single(200), single(1200)), (multi(200), multi(1200))] { assert!(few < 0.9 && many <= 1.0001 * few, "{few} became {many}"); }
 }
 
 #[test]
