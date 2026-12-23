@@ -467,24 +467,25 @@ fn gemm3m<T>(real: Real<T>, scratch: &'static std::thread::LocalKey<RefCell<Vec<
     let at = |i: usize, l: usize| if ta == CTranspose::NoTrans { i + l * lda } else { l + i * lda };
     let bt = |l: usize, j: usize| if tb == CTranspose::NoTrans { l + j * ldb } else { j + l * ldb };
     // Range-sensitive products need one continuous scalar sum across all reduction blocks.
+    // One such number anywhere sends the whole product here, so the columns are shared among the threads.
     let scalar = |dst: &mut [[T; 2]]| {
-        // Unlike the plane products, scalar dots read A throughout writeback.
-        let saved;
-        let a = if upper {
-            saved = dst.chunks(ldc).take(k).flat_map(|col| &col[..m]).copied().collect::<Vec<_>>();
-            &saved[..]
-        } else { a };
         let cj = |t, v: [T; 2]| if t == CTranspose::ConjTrans { [v[0], -v[1]] } else { v };
-        for j in 0..n { for i in 0..m {
-            let mut s = [zero; 2];
-            for l in 0..k { let x = cj(ta, a[if upper { i+l*m } else { at(i,l) }]);
+        // op(A) column by column. It may lie in C, which the sums read until the last one is written.
+        let packed: Vec<_> = (0..k).flat_map(|l| (0..m).map(move |i| (i, l)))
+            .map(|(i, l)| if upper { dst[i + l * ldc] } else { cj(ta, a[at(i, l)]) }).collect();
+        let par = m.saturating_mul(n).saturating_mul(k) >= 1 << 16 && crate::pool::threads() > 1;
+        each(par, dst.chunks_mut(ldc).take(n), |j, col| for i in (0..m).step_by(64) {
+            let (mut sums, h) = ([[zero; 2]; 64], (m - i).min(64));
+            for l in 0..k {
                 let y = cj(tb, match shared {
-                    Some(_) if upper && l > j => [zero;2],
-                    Some((src,_)) => dst[src+bt(l,j)], None => b[bt(l,j)] });
-                s = [s[0] + (x[0] * y[0] - x[1] * y[1]), s[1] + (x[0] * y[1] + x[1] * y[0])]; }
-            let x = &mut dst[out + i + j * ldc];
-            *x = ax(prior(x), s[0], s[1]);
-        } }
+                    Some(_) if upper && l > j => [zero; 2],
+                    Some((src, _)) => col[src + l], None => b[bt(l, j)] });
+                for (s, x) in sums.iter_mut().zip(&packed[l * m + i..][..h]) {
+                    *s = [s[0] + (x[0] * y[0] - x[1] * y[1]), s[1] + (x[0] * y[1] + x[1] * y[0])];
+                }
+            }
+            for (x, s) in col[out + i..][..h].iter_mut().zip(&sums) { *x = ax(prior(x), s[0], s[1]); }
+        });
     };
     // Bound the three planes per matrix. For long reductions accumulate an unscaled output tile
     // before applying alpha and beta once. Full k keeps the range test conservative in each block.
