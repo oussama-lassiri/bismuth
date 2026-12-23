@@ -543,7 +543,7 @@ Background that shaped the design but is not cited above:
 - **Not in the archives:** gauge fields, eigenvectors, full tables and programs. The archives allow timings and recorded checks to be recomputed, not the equations themselves.
 - **Input identifiers:** tuning field 0x526601; unseen fields 0x527611 and 0x527612 (GPU276), 0x527641 and 0x527642 (GPU278). These are random seeds for Bismuth's field generator.
 - **Em1-like fields:** `em1-t30`, `em1-t48` and `em1-t58`; SHA-256 begins 65f0b1979c932211, 79137df64b702969 and c11af6bc0b326a98.
-- **Repository:** branch `rsi-final-278` holds the kits, records and CPU solver patch (`comparisons/em1/final-20261220`) and this report (`research-report`). Archives, fields and third-party sources stay outside it. Revision a6025ad in kits and logs is fc75843 there: same source, new hash since a login name was removed from three text files.
+- **Repository:** the `main` branch holds the kits, records and CPU solver patch (`comparisons/em1/final-20261220`) and this report (`research-report`). Archives, fields and third-party sources stay outside it. Revision a6025ad in kits and logs is fc75843 there: same source, new hash since a login name was removed from three text files.
 - **Earlier version:** the report of 18 December 2026 is kept unchanged beside this one.
 
 **Use of AI tools.** The code, experiments and text were produced with AI coding assistants under the author's direction. The audit in Section 10 was done by an AI model, not by a human expert.
