@@ -92,6 +92,10 @@ static void dirac(int devices) {
         CHECK(dirac_gpu_solve_full_f64(ctx, 1, 0, 1e-10, 500, zero, one, xe, xo, &res, NULL, NULL, NULL) == 2 - steps && xo[0] == (steps - 1) * 0x1p-1074 && res == 2 - steps);
         CHECK(dirac_gpu_solve_schur_f64(ctx, 1, 0, 1e-10, 500, one, xe, NULL, NULL, NULL) == 2 - steps && xe[0] == (steps - 1) * 0x1p-1074);
     }
+    /* An error of 1e-200 next to a solution of order one: its square is no number, but it is not zero. */
+    one[0] = 1.0; one[24] = 1e-200;
+    CHECK(dirac_gpu_solve_full_f64(ctx, 1, 0, 1e-320, 500, one, zero, xe, xo, &res, NULL, NULL, NULL) == 1 && res > 0.0 && res < 1e-160 && xe[0] == 0.5 && xe[24] == 0.0);
+    CHECK(dirac_gpu_solve_full_f64(ctx, 1, 0, 1e-150, 500, one, zero, xe, xo, &res, NULL, NULL, NULL) == 0);
     dirac_gpu_destroy(ctx);
 }
 

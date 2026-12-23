@@ -93,7 +93,12 @@ pub fn true_rel_residual(op: &DiracOp, x: &[Spinor], b: &[Spinor]) -> f64 {
             den += br*br + bi*bi;
         }}
     }
-    if den == 0.0 { if num == 0.0 { 0.0 } else { f64::INFINITY } } else { (num / den).sqrt() }
+    if den == 0.0 { return if num == 0.0 { 0.0 } else { f64::INFINITY } }
+    if num < 1e-280 { // the squares of tiny differences vanish
+        let pairs = dx.iter().flatten().flatten().flatten().zip(b.iter().flatten().flatten().flatten());
+        return pairs.fold(0.0, |sum: f64, (d, b)| sum.hypot(d - b)) / mx / den.sqrt();
+    }
+    (num / den).sqrt()
 }
 
 /// For a failed solve: the best cycle's even half `best` if it beats `x`, and never a solution worse than x = 0.
@@ -798,4 +803,11 @@ fn subnormal_sources_are_solved_or_honestly_rejected() {
     let (xs, st) = solve_mrhs_bicgstab(&op, &[src(1.0), src(f64::NAN)], 1e-10, 500);
     assert!(!st.converged && st.max_true_rel_res.is_nan() && xs[1] == zero);
     assert!(true_rel_residual(&op, &xs[0], &src(1.0)) <= 1e-10, "the finite source must still be solved");
+    // An error whose square is too small for a number is still an error.
+    let mut b = zero.clone();
+    op.apply_full(&src(1.0), &mut b);
+    let length = b.iter().flatten().flatten().flatten().fold(0.0, |sum: f64, v| sum.hypot(*v));
+    let free = b.iter().position(|s| s[0][0][0] == 0.0).unwrap();
+    b[free][0][0][0] = 1e-200;
+    assert!((true_rel_residual(&op, &src(1.0), &b) * length / 1e-200 - 1.0).abs() < 1e-12);
 }

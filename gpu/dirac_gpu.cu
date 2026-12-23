@@ -482,6 +482,9 @@ __global__ void dot_coal_mrhs_k(
 }
 
 // On-GPU exact in-place f64 residual `r64 = bt64 - r64` and per-RHS `norm2(r64)` (zero __restrict__ aliasing!).
+// d^2, but not 0 unless d is: a solution whose error is too small to square must not count as exact.
+__device__ __forceinline__ double square_of(double d) { double q = d * d; return q == 0.0 && d != 0.0 ? 0x1p-1074 : q; }
+
 template <int R_TILE>
 __global__ void f64_sub_norm_inplace_k(
     int half_vol, int R, const double *__restrict__ bt,
@@ -501,7 +504,7 @@ __global__ void f64_sub_norm_inplace_k(
                 for (int k = 0; k < 24; ++k) {
                     size_t idx = (size_t)k * half_vol + s;
                     double d = bt[idx] - r64[idx];
-                    r64[idx] = d; sn += d * d;
+                    r64[idx] = d; sn += square_of(d);
                 }
             } else {
                 size_t base = (size_t)s * 24 * R + r;
@@ -509,7 +512,7 @@ __global__ void f64_sub_norm_inplace_k(
                 for (int k = 0; k < 24; ++k) {
                     size_t idx = base + (size_t)k * R;
                     double d = bt[idx] - r64[idx];
-                    r64[idx] = d; sn += d * d;
+                    r64[idx] = d; sn += square_of(d);
                 }
             }
         }
@@ -559,7 +562,7 @@ __global__ void f64_norm2_acc_k(int half_vol, int R, const double *__restrict__ 
     for (int s = blockIdx.x * s_per_blk + ((R_TILE == 1) ? tid : (tid / R_TILE)); r < R && s < half_vol; s += gridDim.x * s_per_blk) {
         size_t base = (R_TILE == 1) ? (size_t)s : ((size_t)s * 24 * R + r);
         #pragma unroll
-        for (int k = 0; k < 24; ++k) { double d = a[base + k * ks] - (b ? b[base + k * ks] : 0.0); sn += d * d; }
+        for (int k = 0; k < 24; ++k) { sn += square_of(a[base + k * ks] - (b ? b[base + k * ks] : 0.0)); }
     }
     __shared__ double sh[256]; sh[tid] = sn; __syncthreads();
     if (R_TILE == 1) { for (int off = blockDim.x >> 1; off > 0; off >>= 1) { if (tid < off) sh[tid] += sh[tid+off]; __syncthreads(); } }

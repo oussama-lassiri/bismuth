@@ -106,8 +106,8 @@ void zgesv_(const bismuth_int *n, const bismuth_int *nrhs, void *a, const bismut
 typedef struct BismuthDirac BismuthDirac;
 BismuthDirac *bismuth_dirac_setup(int lt, int lx, int ly, int lz, double m0, double c_sw, const double *links18_lex);
 /* rhs_lex, sol_lex: nrhs*lt*lx*ly*lz*24 doubles, [column][site][spin 4][colour 3][re, im]; they may be the same array.
-   Returns 0 if every column has |D x - b| <= tol |b| (checked in double precision), 1 if not (sol_lex
-   then holds the best iterate found, never one worse than x = 0), -1 on an internal failure
+   Returns 0 if every column has |D x - b| <= tol |b| (checked in double precision), 1 if not (a column that
+   misses tol then holds the best iterate found, never one worse than x = 0), -1 on an internal failure
    and -2 for a bad argument (NULL, nrhs <= 0, max_iters <= 0, tol not positive and finite). -1 and -2 write nothing.
    max_iters bounds BiCGStab iterations of up to two operator applications each. out_iters counts applications (one covers
    the whole batch): at most 2*max_iters and at most max_iters+200. A solve also stops when 10000 applications have halved no
