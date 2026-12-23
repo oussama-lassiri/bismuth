@@ -532,15 +532,27 @@ fn crashed_owner_is_not_displaced_or_polled_forever() {
     fs::create_dir(&claim).unwrap();
     let mut m = Manager::new(1, 0, Some(path.clone()));
     m.peer_timeout = Duration::from_millis(5);
-    let d = m.run(
-        Mode::Auto,
-        &[task],
-        &[Device::cpu(0)],
-        |_| Ok(calculate),
-        |_, _| true,
-    );
-    assert_eq!(d.err(), Some("peer did not publish before timeout"));
-    assert!(claim.is_dir());
+    let mut fails = |claim: &std::path::Path, owner: &str| {
+        let tasks = std::slice::from_ref(&task);
+        let d = m.run(
+            Mode::Auto,
+            tasks,
+            &[Device::cpu(0)],
+            |_| Ok(calculate),
+            |_, _| true,
+        );
+        let error = d.err().unwrap();
+        assert!(error.starts_with("peer did not publish"), "{error}");
+        assert!(error.contains(claim.to_str().unwrap()), "{error}");
+        assert!(error.contains(owner) && claim.is_dir(), "{error}");
+    };
+    fails(&claim, "older build");
+    // A lease from another machine, or from before a reboot, names its owner.
+    fs::remove_dir(&claim).unwrap();
+    let lease = claim.with_extension("lease");
+    fs::create_dir(&lease).unwrap();
+    fs::write(lease.join("v1.elsewhere.4242.55.-.1.1"), "node17\n").unwrap();
+    fails(&lease, "process 4242 on host node17");
     fs::remove_dir_all(path).unwrap();
 }
 
