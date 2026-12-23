@@ -96,6 +96,22 @@ pub fn true_rel_residual(op: &DiracOp, x: &[Spinor], b: &[Spinor]) -> f64 {
     if den == 0.0 { if num == 0.0 { 0.0 } else { f64::INFINITY } } else { (num / den).sqrt() }
 }
 
+/// For a failed solve: the best cycle's even half `best` if it beats `x`, and never a solution worse than x = 0.
+fn keep_best(op: &DiracOp, b: &[Spinor], bmax: f64, best: &[Spinor], x: &mut [Spinor], mut res: f64) -> f64 {
+    if !best.is_empty() {
+        let (h, zero) = (op.lat.half, [[[0.0; 2]; 3]; 4]);
+        let (mut bo, mut tmp, mut y) = (vec![zero; h], vec![zero; h], vec![zero; op.lat.vol]);
+        scale_to(&b[h..], 1.0 / bmax, &mut bo);
+        op.eo_reconstruct_x(&bo, best, &mut y, &mut tmp);
+        y.iter_mut().flatten().flatten().flatten().for_each(|z| *z *= bmax);
+        let found = true_rel_residual(op, &y, b);
+        if found < res || res.is_nan() { x.copy_from_slice(&y); res = found; }
+    }
+    if res <= 1.0 { return res; }
+    x.fill([[[0.0; 2]; 3]; 4]);
+    true_rel_residual(op, x, b)
+}
+
 fn dot_f32_single(a: &[[f32; 24]], b: &[[f32; 24]]) -> C64 {
     let (mut sr, mut si) = (0.0f64, 0.0f64);
     for (x, y) in a.iter().zip(b) {
@@ -144,6 +160,7 @@ pub fn solve_single_bicgstab(op: &DiracOp, b: &[Spinor], tol: f64, max_iters: us
     );
     let (mut matvecs, mut restarts) = (0usize, 0usize);
     let (mut mark, mut marked_at) = (f64::INFINITY, 0usize);
+    let (mut best, mut best_rel) = (Vec::new(), f64::INFINITY);
 
     while matvecs < max_iters {
         restarts += 1;
@@ -155,6 +172,7 @@ pub fn solve_single_bicgstab(op: &DiracOp, b: &[Spinor], tol: f64, max_iters: us
         let rel = scale / bn_den;
         if !rel.is_finite() || rel <= tol * 0.5 || scale == 0.0 { break; }
         if rel < 0.5 * mark { (mark, marked_at) = (rel, matvecs); } else if matvecs - marked_at >= STALL { break; }
+        if rel < best_rel { best_rel = rel; best.clone_from(&xe); }
         let inv_sc = 1.0 / scale;
         for i in 0..h { for k in 0..24 {
             let z = re64[i][k/6][(k%6)/2][k%2] * inv_sc;
@@ -210,7 +228,8 @@ pub fn solve_single_bicgstab(op: &DiracOp, b: &[Spinor], tol: f64, max_iters: us
     }
     op.eo_reconstruct_x(&b_sc[h..], &xe, &mut x, &mut tmp_o);
     for s in &mut x { for sp in s { for c in sp { c[0] *= bmax; c[1] *= bmax; } } }
-    let true_res = true_rel_residual(op, &x, b);
+    let mut true_res = true_rel_residual(op, &x, b);
+    if !(true_res <= tol) { true_res = keep_best(op, b, bmax, &best, &mut x, true_res); }
     (x, SolveStats { outer_restarts: restarts, inner_matvecs: matvecs, max_true_rel_res: true_res, converged: true_res.is_finite() && true_res <= tol })
 }
 
@@ -361,6 +380,7 @@ fn solve_mrhs_impl<const W: usize>(
     let (mut x64, mut y64, mut o64) = (MrhsHalf::<f64, 4>::zeros(h), MrhsHalf::<f64, 4>::zeros(h), MrhsHalf::<f64, 4>::zeros(h));
     let (mut matvecs, mut restarts) = (0usize, 0usize);
     let (mut marks, mut marked_at) = (vec![f64::INFINITY; nrhs], 0usize);
+    let (mut best, mut best_rel) = (vec![Vec::new(); nrhs], vec![f64::INFINITY; nrhs]);
 
     while matvecs < max_iters && active.iter().any(|&a| a) {
         restarts += 1;
@@ -401,6 +421,7 @@ fn solve_mrhs_impl<const W: usize>(
                 active[r] = rel > tol * 0.5;
                 max_rel = fmax_nan(max_rel, rel);
                 if rel < 0.5 * marks[r] { (marks[r], marked_at) = (rel, matvecs); }
+                if active[r] && rel < best_rel[r] { best_rel[r] = rel; best[r].clone_from(&xes[r]); }
             }
         }
         if !max_rel.is_finite() || !active.contains(&true) || matvecs - marked_at >= STALL {
@@ -606,6 +627,9 @@ fn solve_mrhs_impl<const W: usize>(
         }
         *rr = true_rel_residual(op, x, b);
     });
+    for r in 0..nrhs {
+        if !(res[r] <= tol) { res[r] = keep_best(op, &bs[r], bmaxs[r], &best[r], &mut xs[r], res[r]); }
+    }
     let max_true = res.iter().fold(0.0, |m, &rr| fmax_nan(m, rr));
     (xs, SolveStats { outer_restarts: restarts, inner_matvecs: matvecs, max_true_rel_res: max_true, converged: max_true.is_finite() && max_true <= tol })
 }
@@ -663,6 +687,7 @@ where
     let (mut matvecs, mut restarts) = (0usize, 0usize);
     let mut r = vec![[[[0.0; 2]; 3]; 4]; h];
     let (mut mark, mut marked_at) = (f64::INFINITY, 0usize);
+    let (mut best, mut best_rel) = (Vec::new(), f64::INFINITY);
     while matvecs < max_outer {
         restarts += 1;
         op.apply_schur_ee(&xe, &mut r, &mut tmp_o, &mut tmp_o2);
@@ -671,6 +696,7 @@ where
         if !beta0.is_finite() || beta0 / bn_den <= tol * 0.5 || beta0 == 0.0 { break; }
         if beta0 / bn_den < 0.5 * mark { (mark, marked_at) = (beta0 / bn_den, matvecs); } else if matvecs - marked_at >= STALL { break; }
 
+        if beta0 / bn_den < best_rel { best_rel = beta0 / bn_den; best.clone_from(&xe); }
         let mut v_basis = vec![vec![[[[0.0; 2]; 3]; 4]; h]; m + 1];
         let mut z_basis = vec![vec![[[[0.0; 2]; 3]; 4]; h]; m];
         for i in 0..h { for sp in 0..4 { for co in 0..3 {
@@ -747,7 +773,8 @@ where
     }
     op.eo_reconstruct_x(&b_sc[h..], &xe, &mut x, &mut tmp_o);
     for s in &mut x { for sp in s { for c in sp { c[0] *= bmax; c[1] *= bmax; } } }
-    let true_res = true_rel_residual(op, &x, b);
+    let mut true_res = true_rel_residual(op, &x, b);
+    if !(true_res <= tol) { true_res = keep_best(op, b, bmax, &best, &mut x, true_res); }
     (x, SolveStats { outer_restarts: restarts, inner_matvecs: matvecs, max_true_rel_res: true_res, converged: true_res.is_finite() && true_res <= tol })
 }
 

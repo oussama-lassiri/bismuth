@@ -444,3 +444,25 @@ fn restart_count_does_not_cut_off_a_converging_solve() {
     let diverging = solve_single_bicgstab(&DiracOp::new(&gf, -2.0, 1.769), &b, 1e-10, usize::MAX).1;
     assert!(!diverging.converged && diverging.inner_matvecs <= 10_400, "{diverging:?}");
 }
+
+#[test]
+fn failed_solves_keep_their_best_iterate_and_never_do_worse_than_zero() {
+    use bismuth::dirac::{gauge::su3_near_id, solver::{solve_fgmres_precond, solve_mrhs_bicgstab, solve_single_bicgstab, true_rel_residual}};
+    let lat = Lattice::new([4, 4, 4, 4]);
+    let (mut rng, mut gf) = (Rng(5), GaugeField::unit(lat.clone()));
+    for u in &mut gf.links { *u = su3_near_id(&mut rng, 0.3); }
+    // m0 = -2 makes BiCGStab diverge (residual about 1e7).
+    let (op, b) = (DiracOp::new(&gf, -2.0, 1.769), rand_spinors(lat.vol, 3));
+    let mut got = vec![solve_single_bicgstab(&op, &b, 1e-10, 500)];
+    let (xs, st) = solve_mrhs_bicgstab(&op, &vec![b.clone(); 5], 1e-10, 500);
+    got.extend(xs.into_iter().map(|x| (x, st.clone())));
+    // A preconditioner that breaks after one cycle: that cycle's iterate must survive.
+    let mut calls = 0;
+    got.push(solve_fgmres_precond(&op, &b, 8, 1e-10, 500, |r, z| {
+        calls += 1;
+        z.copy_from_slice(r);
+        if calls > 8 { z[0][0][0][0] = f64::NAN; }
+    }));
+    assert!(got[got.len() - 1].1.max_true_rel_res < 1.0);
+    for (x, st) in &got { assert!(!st.converged && st.max_true_rel_res <= 1.0 && true_rel_residual(&op, x, &b) <= 1.0, "{st:?}"); }
+}
