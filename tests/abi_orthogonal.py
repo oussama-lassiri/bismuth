@@ -81,6 +81,14 @@ def extremes(lib):
     b = np.array([3e-310 + 2e-310j, 1e-310 - 4e-310j])
     assert call(lib, "zgels", b"N", 2, 2, 1, a, 2, b, 2, np.empty(4, dtype=a.dtype), 4) == 0
     close(b, [3 + 2j, 1 - 4j])
+    # Next to a huge entry a small one keeps its digits, and only the answer itself may overflow.
+    a = np.array([[1., 1e308], [0., 1e-200]], order="F")
+    assert call(lib, "dgeqrf", 2, 2, a, 2, np.empty(2), np.empty(2), 2) == 0 and a[1, 1] == 1e-200
+    for mode, a, b, x in [(b"T", [[8e-101], [6e-101]], [1.2e208, 0.], [9.6e307, 7.2e307]),
+                          (b"N", [[1., 1e200], [0., 1e-280]], [1e200, 1e-280], [0., 1.])]:
+        a, b = np.array(a, order="F"), np.array(b)
+        assert call(lib, "dgels", mode, *a.shape, 1, a, 2, b, 2, np.empty(8), 8) == 0
+        close(b / max(x), np.array(x) / max(x))
 
 
 def validation(lib):

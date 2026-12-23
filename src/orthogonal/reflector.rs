@@ -30,13 +30,14 @@ fn apply<W: Number>(tail: &[W], tau: W, col: &mut [W]) {
     axpy(f, tail, rest);
 }
 
-/// The same for a column near the limits of the number range.
+/// The same for a column near the limits of the number range. It is scaled no further than needed, for its small entries.
 fn apply_scaled<W: Number>(tail: &[W], tau: W, col: &mut [W]) {
-    let peak = largest(col);
-    let extreme = peak.is_finite() && (peak > f64::MAX / 8.0 / col.len() as f64 || peak.is_subnormal());
-    if extreme { for x in &mut *col { *x = x.map(|v| v / peak) } }
+    let (peak, room) = (largest(col), 8.0 * col.len().next_power_of_two() as f64);
+    let by = if peak > f64::MAX / room { 1.0 / room } else if peak.is_subnormal() { 2f64.powi(100) } else { return apply(tail, tau, col) };
+    if tau == W::default() { return }
+    for x in &mut *col { *x = x.map(|v| v * by) }
     apply(tail, tau, col);
-    if extreme { for x in col { *x = x.map(|v| v * peak) } }
+    for x in col { *x = x.map(|v| v / by) }
 }
 
 /// Multiplies `b` by Q = H₁ H₂ ... = I - V T Vᴴ, or by its adjoint. The reflectors start on the diagonal of `v`.

@@ -48,7 +48,7 @@ pub(super) fn gels<T: Copy, W: Number>(trans: CTranspose, m: usize, n: usize, nr
     let overdetermined = (trans == NoTrans) != lq;
     // With D for the scaling of the view's columns, (A D) y = b gives x = D y, and (A D)ᴴ x = D b keeps x.
     // A D has no large column that A does not have, so D b is no larger than a multiple of x.
-    let power_a = crate::gather(k, qr.data.chunks_exact_mut(d).map(|a| scale(a, 1e-150, 1e150)));
+    let power_a = crate::gather(k, qr.data.chunks_exact_mut(d).map(|a| scale(a, 1e-290, 1e290)));
     let unscale = |x: &mut [W], more: i32| for (x, &power) in x.chunks_exact_mut(1).zip(&power_a) { scale_by(x, power + more) };
     if !overdetermined { rhs.chunks_exact_mut(d).for_each(|b| unscale(b, 0)); }
     let mut power_b = crate::gather(nrhs, rhs.chunks_exact_mut(d).map(|b| scale(b, 1e-290, 1e290)));
