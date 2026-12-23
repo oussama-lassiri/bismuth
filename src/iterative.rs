@@ -62,6 +62,7 @@ fn scale_of(b: &[f64]) -> f64 {
 }
 
 /// Measures `|b - A x| / |b|` for each of `nrhs` columns stored one after the other. Not finite if `x` or `b` is not.
+/// For `b = 0` it is 0 if `A x` is 0 too, and infinite otherwise.
 pub fn residuals(n: usize, nrhs: usize, a: &Rows<f64>, b: &[f64], x: &[f64]) -> Vec<f64> {
     assert!(Some(b.len()) == n.checked_mul(nrhs) && x.len() == b.len(), "bismuth::iterative: b and x must hold n * nrhs numbers");
     measure(n, nrhs, 1, a, false, b, x)
@@ -75,9 +76,11 @@ pub(crate) fn measure(n: usize, nrhs: usize, parts: usize, a: &Rows<f64>, whole:
         let (mut rhs, mut inner, mut r, sums) = (sys.zeros(), sys.zeros(), sys.zeros(), sys.sums());
         sys.interleave(b, &scale, &mut rhs);
         let norm = sys.residual(&inner, &rhs, &mut r, &sums);
+        let for_zero = |x| Some(scale_of(x)).filter(|s| !s.is_nan()).unwrap_or(1.0);
+        let scale: Vec<f64> = scale.iter().zip(x.chunks(n * parts)).map(|(&s, x)| if s == 0.0 { for_zero(x) } else { s }).collect();
         sys.interleave(x, &scale, &mut inner);
         let now = sys.residual(&inner, &rhs, &mut r, &sums);
-        (0..scale.len()).map(move |l| if scale[l] == 0.0 { 0.0 } else { (now[l * parts] / norm[l * parts]).sqrt() })
+        (0..scale.len()).map(move |l| (l * parts, scale[l])).map(move |(l, s)| if now[l] == 0.0 && !s.is_nan() { 0.0 } else { (now[l] / norm[l]).sqrt() })
     }).collect()
 }
 

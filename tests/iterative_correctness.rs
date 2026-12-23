@@ -1,6 +1,6 @@
 //! Iterative solvers on operators given as functions: a stencil, the lattice operator, and any number of threads.
 use bismuth::dirac::{gauge::Rng, op::DiracOp, solver::solve_single_bicgstab, GaugeField, Lattice};
-use bismuth::iterative::{bicgstab, cg, zbicgstab, zcg, Precond, Settings};
+use bismuth::iterative::{bicgstab, cg, residuals, zbicgstab, zcg, Precond, Settings};
 use bismuth::sparse::Csr;
 type Z = [f64; 2];
 const SET: Settings = Settings { tol: 1e-10, max_steps: 4000, whole: false };
@@ -113,4 +113,13 @@ fn bits_do_not_depend_on_the_thread_count() {
         for v in x { hash = (hash ^ v.to_bits()).wrapping_mul(0x100_0000_01B3).rotate_left(17) }
     }
     println!("HASH {hash:x}");
+}
+
+#[test]
+fn a_zero_right_hand_side_has_a_residual() {
+    let twice = |rows: core::ops::Range<usize>, k: usize, x: &[f64], y: &mut [f64]| for (y, x) in y.iter_mut().zip(&x[rows.start * k..]) { *y = 2.0 * x };
+    let x = [0.0, 0.0, 5.0, 0.0, f64::NAN, 0.0, 1e-300, 1e300, 1.0, 1.0];
+    let b = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.0, 2.0];
+    let got = residuals(2, 5, &twice, &b, &x);
+    assert!(got[0] == 0.0 && got[1] == f64::INFINITY && got[2].is_nan() && got[3] == f64::INFINITY && got[4] == 0.0, "{got:?}");
 }
