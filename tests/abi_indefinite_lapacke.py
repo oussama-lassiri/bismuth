@@ -60,7 +60,8 @@ def test(prefix, dtype, row, upper, low):
             assert (piv < 0).sum() == 2 and np.isnan(af[inactive]).all()
             if not driver:
                 assert call(lib,p+"trs"+suffix,row,upper,n,af,lda,piv,bf,nrhs,ldb) == 0
-            np.testing.assert_allclose(bf[:n,:nrhs], x, rtol=2e-6, atol=2e-6)
+            tol = 2e-6 if prefix in "sc" else 1e-11
+            np.testing.assert_allclose(bf[:n,:nrhs], x, rtol=tol, atol=tol)
             np.testing.assert_array_equal(bf[:,nrhs:] if row else bf[n:], b[:,nrhs:] if row else b[n:])
 
 

@@ -28,8 +28,12 @@ def guarded(a, extra=3):
     return out
 
 
-def close(got, expected):
-    np.testing.assert_allclose(got, expected, rtol=2e-5, atol=2e-6)
+def close(got, expected, dtype=None):
+    """2e-5 for single precision, 1e-11 for double: the coarsest of `dtype`, or else of the two arguments, decides."""
+    kinds = [dtype] if dtype is not None else [np.asarray(got).dtype, np.asarray(expected).dtype]
+    single = any(np.dtype(kind).char in "fF" for kind in kinds)
+    rtol, atol = (2e-5, 2e-6) if single else (1e-11, 1e-11)
+    np.testing.assert_allclose(got, expected, rtol=rtol, atol=atol)
 
 
 def unchanged(a, before, where):
