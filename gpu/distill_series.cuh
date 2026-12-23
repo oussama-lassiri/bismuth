@@ -55,6 +55,7 @@ static int distill_locked(DiracGpuCtx *ctx, int count, const int *starts, int n_
     const cuDoubleComplex one = make_cuDoubleComplex(1.0, 0.0),
                           zero = make_cuDoubleComplex(0.0, 0.0);
     auto t0 = std::chrono::steady_clock::now();
+    (void)cudaGetLastError(); // slice, series and strip all come through here
     CK_CLEAN(ensure_full_ws_locked(ctx, batch_R, prec_mode == 1 || prec_mode >= 3, false));
     if (!ctx->cublas && cublasCreate(&ctx->cublas) != CUBLAS_STATUS_SUCCESS) {
         ctx->cublas = nullptr;
