@@ -37,8 +37,8 @@ static SHB64: Mutex<(Vec<f64>, Vec<f64>)> = Mutex::new((Vec::new(), Vec::new()))
 static SHB32: Mutex<(Vec<f32>, Vec<f32>)> = Mutex::new((Vec::new(), Vec::new()));
 pub(crate) fn trim_local() -> usize {
     let mut b = 0;
-    BUF64.with(|c| if let Ok(mut g) = c.try_borrow_mut() { b += (g.0.capacity() + g.1.capacity()) * 8; *g = (Vec::new(), Vec::new()); });
-    BUF32.with(|c| if let Ok(mut g) = c.try_borrow_mut() { b += (g.0.capacity() + g.1.capacity()) * 4; *g = (Vec::new(), Vec::new()); });
+    let _ = BUF64.try_with(|c| if let Ok(mut g) = c.try_borrow_mut() { b += (g.0.capacity() + g.1.capacity()) * 8; *g = (Vec::new(), Vec::new()); });
+    let _ = BUF32.try_with(|c| if let Ok(mut g) = c.try_borrow_mut() { b += (g.0.capacity() + g.1.capacity()) * 4; *g = (Vec::new(), Vec::new()); });
     b
 }
 pub(crate) fn trim_shared() -> usize {
@@ -618,7 +618,7 @@ fn drive<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T
         if t > 1 && n.div_ceil(NR) >= t {
             let step = (n.div_ceil(2 * t).max(1)).next_multiple_of(NR);
             let (chunks, next, cp) = (n.div_ceil(step), AtomicUsize::new(0), CPtr(c.as_mut_ptr()));
-            return run(t, || buf.with_borrow_mut(|(pa, pb)| {
+            return run(t, || crate::pool::with_scratch(buf, |(pa, pb)| {
                 let oa = pack::<T, MR>(pa, a, m, k, rsa, csa);
                 loop {
                     let q = next.fetch_add(1, Relaxed); if q >= chunks { break }
@@ -662,7 +662,7 @@ fn drive<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T
         // Keep at most half the P-core L2 occupied by A. If the panel fits,
         // stream through source B and output C just once for this K block.
         let mb = if threads > 1 { MR } else if m * kb * size_of::<T>() <= 1 << 20 { m } else { mb };
-        return buf.with_borrow_mut(|(pa, _)| {
+        return crate::pool::with_scratch(buf, |(pa, _)| {
             for pc in (0..k).step_by(kb) {
                 let (kc, bt) = (kb.min(k - pc), if pc == 0 { beta } else { one });
                 for ic in (0..m).step_by(mb) {
@@ -948,7 +948,7 @@ fn serial<T, const MR: usize, const NR: usize, const TRI: bool, const CUT: bool>
         (rsa, csa, rsb, csb): (usize, usize, usize, usize), alpha: T, a: &[T], b: &[T], beta: T, c: &mut [T], ldc: usize, lower: bool)
     where T: Copy + PartialEq + From<i8> + core::ops::Add<Output = T> + core::ops::Mul<Output = T> + 'static {
     let (zero, one) = (T::from(0), T::from(1));
-    buf.with_borrow_mut(|(pa, pb)| for jc in (0..n).step_by(NC) {
+    crate::pool::with_scratch(buf, |(pa, pb)| for jc in (0..n).step_by(NC) {
         let nc = NC.min(n - jc);
         for pc in (0..k).step_by(kb) {
             let (kc, beta_p) = (kb.min(k - pc), if pc == 0 { beta } else { one });

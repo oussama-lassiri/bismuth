@@ -11,8 +11,8 @@ thread_local! { static S64: RefCell<Vec<f64>> = const { RefCell::new(Vec::new())
 thread_local! { static S32: RefCell<Vec<f32>> = const { RefCell::new(Vec::new()) }; }
 pub(crate) fn trim_local() -> usize {
     let mut b = 0;
-    S64.with(|c| if let Ok(mut g) = c.try_borrow_mut() { b += g.capacity() * 8; *g = Vec::new(); });
-    S32.with(|c| if let Ok(mut g) = c.try_borrow_mut() { b += g.capacity() * 4; *g = Vec::new(); });
+    let _ = S64.try_with(|c| if let Ok(mut g) = c.try_borrow_mut() { b += g.capacity() * 8; *g = Vec::new(); });
+    let _ = S32.try_with(|c| if let Ok(mut g) = c.try_borrow_mut() { b += g.capacity() * 4; *g = Vec::new(); });
     b
 }
 /// Double-precision LU with partial pivoting of the column-major `m x n` matrix `A`: `A = P L U` in place (`L` unit

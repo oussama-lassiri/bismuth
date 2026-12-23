@@ -27,14 +27,15 @@ thread_local!(static IN_JOB: Cell<bool> = const { Cell::new(false) }); // true w
 struct InJob(bool); // sets IN_JOB while alive; drop (also on unwind) restores the previous value
 impl InJob { fn enter() -> Self { InJob(IN_JOB.replace(true)) } }
 impl Drop for InJob { fn drop(&mut self) { IN_JOB.set(self.0) } }
-/// Reuse this thread's scratch except during a reentrant call from its scheduler.
-pub(crate) fn with_scratch<T: 'static, R>(
-    key: &'static LocalKey<RefCell<Vec<T>>>, use_scratch: impl FnOnce(&mut Vec<T>) -> R,
+/// Lends out this thread's scratch. A reentrant call from its scheduler gets fresh memory, and so does a call after the
+/// thread gave its scratch back: `atexit` handlers and destructors of static C++ objects run that late.
+pub(crate) fn with_scratch<S: Default + 'static, R>(
+    key: &'static LocalKey<RefCell<S>>, use_scratch: impl FnOnce(&mut S) -> R,
 ) -> R {
-    key.with(|cell| match cell.try_borrow_mut() {
-        Ok(mut cached) => use_scratch(&mut cached),
-        Err(_) => use_scratch(&mut Vec::new()),
-    })
+    let mut scratch = key.try_with(RefCell::take).unwrap_or_default();
+    let out = use_scratch(&mut scratch);
+    let _ = key.try_with(|cell| cell.replace(scratch));
+    out
 }
 fn first_env_limit(names: &[&str]) -> Option<usize> {
     names.iter().find_map(|name| {

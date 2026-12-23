@@ -26,8 +26,8 @@ thread_local!(static S64: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) }
               static S32: RefCell<Vec<f32>> = const { RefCell::new(Vec::new()) });
 pub(crate) fn trim_local() -> usize {
     let mut b = 0;
-    S64.with(|c| if let Ok(mut g) = c.try_borrow_mut() { b += g.capacity() * 8; *g = Vec::new(); });
-    S32.with(|c| if let Ok(mut g) = c.try_borrow_mut() { b += g.capacity() * 4; *g = Vec::new(); });
+    let _ = S64.try_with(|c| if let Ok(mut g) = c.try_borrow_mut() { b += g.capacity() * 8; *g = Vec::new(); });
+    let _ = S32.try_with(|c| if let Ok(mut g) = c.try_borrow_mut() { b += g.capacity() * 4; *g = Vec::new(); });
     b
 }
 type Real<T> = fn(Layout, Transpose, Transpose, usize, usize, usize, T, &[T], usize, &[T], usize, T, &mut [T], usize);
@@ -805,8 +805,8 @@ fn meson_fast(h: usize, n: usize, sink: &[MesonOp<'_>], source: &[MesonOp<'_>], 
             each(true, views.iter_mut(), |q, vw| { // IC job: operator q / ng, rows g * 16.. of H
                 let ((sunk, cross, hm), g) = (meta[q / ng], q % ng);
                 let (rows, m_g) = (GP.min(np - g * GP), (8 * GP).min(h - g * 8 * GP));
-                S64.with(|cell| {
-                    let (mut ap, mut ok) = (cell.borrow_mut(), true); // A planes: panel x, plane p, (l, i) at (x * 3 + p) * 8ks + 8l + i
+                crate::pool::with_scratch(&S64, |ap| {
+                    let mut ok = true; // A planes: panel x, plane p, (l, i) at (x * 3 + p) * 8ks + 8l + i
                     if ap.len() < 24 * GP * ks { ap.resize(24 * GP * ks, 0.) }
                     for x in 0..rows {
                         let mr = 8.min(m_g - 8 * x);
@@ -900,7 +900,7 @@ fn trace_with(s: usize, t: usize, len: usize, u: &[[f64; 2]], w: &[[f64; 2]], ld
     if !((8..=32).contains(&s) && (8..=32).contains(&t) && (min_len..=CHUNK).contains(&len)
         && crate::avx2_fma()) { return false }
     let (sp, tp, (ds, dt), mut loc) = (s.div_ceil(8), t.div_ceil(6), lead.map_or((0, 0), |e| (e.sink.len(), e.source.len())), [[0f64; 4]; 64]);
-    S64.with_borrow_mut(|sc| {
+    crate::pool::with_scratch(&S64, |sc| {
         let need = 1152 * (8 * sp + 6 * tp) + 240 * sp * tp + if lead.is_some() { 6144 } else { 0 }; // one K group of U and W planes, per tile 3 planes and (re, im) sums, 8 lanes
         if sc.len() < need { sc.resize(need, 0.) }
         let (ap, rest) = sc[..need].split_at_mut(9216 * sp);
