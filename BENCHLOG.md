@@ -6002,6 +6002,106 @@ No historical +3% Complexity Tax approval, merge or default change.
 | `b31a438` | 15 | Let no undefined or tiny residual of a sparse solve pass for zero |
 | `6c04511` | 4 | Keep exact cancellation when projecting a small column of a decomposition |
 
+### Row 282 — 2026-12-23 · The slow routines of the C library
+
+- Branch `speed` (`c3f4c3f`), on top of `audit-fixes`. The full audit had found that vector and matrix-vector routines, `zherk`, `zpotrf`, QR, condition estimates, eigenvalues and singular values were plain loops. They now share two vector loops, the fast complex products, blocked QR and real arithmetic for real matrices.
+- `bench_dominance cabi`, new in this branch, calls `libbismuth.so` and OpenBLAS 0.3.34 through the same C symbols. Milliseconds, best of two runs of five samples each; before = `audit-fixes`, after = this branch, in the order before, after, after, before at load 6 to 8. "Of 300" means that the matrix is part of one with 300 rows. OpenBLAS with 24 threads varies a lot between runs.
+
+| Routine | Size | OpenBLAS, 1 thread | before | after | OpenBLAS, 24 threads | before | after |
+|---|---|--:|--:|--:|--:|--:|--:|
+| ddot | 1000 | 0.0000548 | 0.000333 | 0.0000586 | 0.0000641 | 0.000316 | 0.0000659 |
+| daxpy | 1000 | 0.0000522 | 0.0000996 | 0.0000844 | 0.0000698 | 0.0000900 | 0.0000583 |
+| dnrm2 | 1000 | 0.000182 | 0.000858 | 0.0000466 | 0.000173 | 0.000815 | 0.0000445 |
+| ddot | 1000000 | 0.167 | 0.355 | 0.150 | 0.0139 | 0.341 | 0.169 |
+| daxpy | 1000000 | 0.247 | 0.272 | 0.299 | 0.0696 | 0.273 | 0.291 |
+| dnrm2 | 1000000 | 0.177 | 0.855 | 0.0854 | 0.172 | 0.818 | 0.0812 |
+| dgemv N | 100x100 of 300 | 0.000777 | 0.00229 | 0.00159 | 0.000737 | 0.00219 | 0.00144 |
+| dgemv T | 100x100 of 300 | 0.000679 | 0.00233 | 0.00154 | 0.000682 | 0.00222 | 0.00156 |
+| dsymv | 100x100 of 300 | 0.000549 | 0.0115 | 0.00176 | 0.000556 | 0.0111 | 0.00184 |
+| dger | 100x100 of 300 | 0.00146 | 0.00121 | 0.00189 | 0.00358 | 0.00113 | 0.00182 |
+| dtrsv | 100x100 of 300 | 0.000827 | 0.00121 | 0.00100 | 0.000794 | 0.00115 | 0.000955 |
+| dgemv N | 2000x2000 of 2100 | 0.613 | 3.41 | 0.933 | 0.151 | 3.34 | 0.341 |
+| dgemv T | 2000x2000 of 2100 | 0.537 | 1.69 | 0.770 | 0.0608 | 1.73 | 0.0641 |
+| dsymv | 2000x2000 of 2100 | 0.231 | 4.43 | 0.497 | 0.0379 | 4.53 | 0.490 |
+| dger | 2000x2000 of 2100 | 1.76 | 1.90 | 1.82 | 0.965 | 1.93 | 1.85 |
+| dtrsv | 2000x2000 of 2100 | 0.219 | 0.921 | 0.284 | 0.207 | 0.936 | 0.296 |
+| dgemm | 100x100 of 300 | 0.0296 | 0.0395 | 0.0384 | 0.0153 | 0.0237 | 0.0292 |
+| dsyrk | 100x100 of 300 | 0.0187 | 0.0343 | 0.0338 | 0.0103 | 0.0337 | 0.0340 |
+| dtrsm | 100x100 of 300 | 0.0255 | 0.0321 | 0.0324 | 0.0125 | 0.0343 | 0.0347 |
+| dgemm | 1000x1000 of 2100 | 26.4 | 26.1 | 26.0 | 3.78 | 4.21 | 4.20 |
+| dsyrk | 1000x1000 of 2100 | 14.4 | 14.6 | 14.6 | 2.30 | 4.21 | 4.18 |
+| dtrsm | 1000x1000 of 2100 | 14.6 | 15.4 | 15.3 | 2.55 | 3.07 | 3.10 |
+| zherk | 100x100 | 0.0609 | 0.311 | 0.135 | 0.0230 | 0.310 | 0.129 |
+| zpotrf | 100x100 | 0.0370 | 0.142 | 0.0954 | 0.0518 | 0.143 | 0.101 |
+| zherk | 600x600 | 10.6 | 118 | 12.3 | 1.75 | 114 | 6.03 |
+| zpotrf | 600x600 | 4.73 | 30.4 | 8.23 | 1.27 | 30.3 | 5.01 |
+| dpocon | 100x100 | 0.0173 | 0.645 | 0.0424 | 0.0163 | 0.615 | 0.0385 |
+| dgecon | 100x100 | 0.0169 | 0.610 | 0.0458 | 0.0162 | 0.582 | 0.0434 |
+| dgeqrf | 100x100 | 0.0781 | 0.662 | 0.103 | 0.111 | 0.630 | 0.0956 |
+| dsyev | 100x100 | 1.17 | 13.2 | 4.78 | 1.16 | 13.3 | 4.54 |
+| dgesvd | 100x100 | 2.49 | 29.1 | 3.85 | 2.54 | 28.0 | 3.53 |
+| dpocon | 400x400 | 0.123 | 19.3 | 0.446 | 0.116 | 18.1 | 0.419 |
+| dgecon | 400x400 | 0.142 | 17.6 | 0.528 | 0.136 | 17.0 | 0.500 |
+| dgeqrf | 400x400 | 1.97 | 39.3 | 2.41 | 1.69 | 37.5 | 1.97 |
+
+- **Complexity Tax.** 20 commits with code, +1841/-1232 lines. More than 50 net lines: `65d61d8` (+135), `c9b2d26` (+71), `7ff8910` (+67), `acb0c03` (+128), `a094f90` (+59), `0bb8559` (+78). `65d61d8` is the benchmark itself. `c9b2d26` makes `zherk` 600 × 600 9.6 and `zpotrf` 600 × 600 3.7 times faster on one thread, and `7ff8910` makes `dgeqrf` 400 × 400 16.3 times faster. `acb0c03`, `a094f90` and `0bb8559` keep results in range that the faster code had lost, about half of their lines in tests. They belong to `c9b2d26`, `323cd4f` and `7ff8910`. The table is measured with them: the rows of these three gain 1.04 to 18 times, except the two that follow.
+- **Slower than before:** `dger` 100 × 100 (1.21 to 1.89 microseconds on one thread) and, by 5 to 10%, `daxpy` with a million numbers.
+- `scripts/gate.sh` on `c3f4c3f`: `GATE PASS` with 6475 changed lines, those of `audit-fixes` included, at load 6.3 to 7.1. `scripts/gate_all.sh`: `GATE ALL PASS`. The products of the table below run code that this branch does not change:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 42.92 | 56.40 |
+| Small (1T) | 16x16x16 | f32 | 1 | 69.58 | 102.99 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.32 | 77.96 |
+| Small (1T) | 32x32x32 | f32 | 1 | 113.12 | 142.57 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.25 | 73.84 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.21 | 154.99 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.35 | 58.84 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.95 | 126.43 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 34.41 | 43.90 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.05 | 146.15 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 54.01 | 58.87 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 108.38 | 119.68 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.69 | 81.46 |
+| Large (1T) | 512x512x512 | f32 | 1 | 164.80 | 167.86 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.33 | 85.46 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 162.54 | 171.46 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.05 | 84.83 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 166.14 | 173.60 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 531.97 | 808.42 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 874.78 | 1633.08 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 565.19 | 844.70 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1142.20 | 1780.43 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 531.50 | 536.82 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 988.20 | 975.39 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 568.80 | 543.95 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1161.37 | 1143.81 |
+
+- Correctness: `core` with the C interface under the address sanitizer 187 passed; Rust 1.88 148 passed; 34 programs of the C interface against OpenBLAS; 11,023 random least-squares problems without a wrong answer (OpenBLAS: 10 wrong). Compared with exact fractions over the whole number range: 93,602 general and symmetric matrix-vector products without a wrong result (OpenBLAS 14,610); 507,243 condition numbers with 2 wrong (OpenBLAS 58,203), both estimates of ordinary matrices with 17 rows that are more than four times too large, in OpenBLAS too; 313,070 triangular least-squares systems with 1,594 wrong (OpenBLAS 8,502, `audit-fixes` 8,622). In all of the latter a product leaves the range of the normal numbers. OpenBLAS solves none of them, `audit-fixes` 57. GPT Astra reviewed the branch three times. Its findings, all near the limits of the number range or next to matrices that are not positive definite, are repaired and tested; HANDOFF names what remains.
+
+| Commit | Net lines | Change |
+|---|--:|---|
+| `65d61d8` | 135 | Time the C library through its own interface |
+| `7aff325` | 43 | Estimate condition numbers as LAPACK does, and real ones in real arithmetic |
+| `c9b2d26` | 71 | Run zherk and zpotrf through the fast complex products |
+| `323cd4f` | -67 | Run the vector and matrix-vector routines of the C library on two shared loops |
+| `7ff8910` | 67 | Factor QR and LQ in blocks, and real matrices in real arithmetic |
+| `134477d` | -8 | Run the Jacobi and the indefinite solvers in real arithmetic for real matrices |
+| `71cf11d` | 11 | Scale the vectors of the condition estimate by a power of two |
+| `656f73c` | 9 | Keep small entries next to huge ones in QR and least squares |
+| `46c0603` | 0 | Show the argument types of herk in the documentation |
+| `acb0c03` | 128 | Keep the number range and the sign of the last pivot in the faster routines |
+| `bdbf750` | 25 | Alternate the order of the libraries in the cabi benchmark |
+| `884707f` | 1 | Compile the shared loops for processors other than x86 |
+| `0d40342` | 0 | Keep the condition estimate compiling in the 2015 edition |
+| `d02be17` | 20 | Factor complex matrices with tiny pivots in double precision throughout |
+| `a094f90` | 59 | Keep partial sums of matrix-vector products in range |
+| `4672aa0` | 27 | Shrink least-squares systems no further than needed, and find smaller condition numbers |
+| `464aa03` | 2 | Give the final timings in README and HANDOFF, and say what the timer of cabi includes |
+| `614b1aa` | 1 | Name the invariant of the row loop of matrix-vector products |
+| `0bb8559` | 78 | Keep the powers of two of matrix-vector products apart where they leave the range |
+| `0128fd4` | 7 | Divide condition estimates in range, and shrink least-squares systems by single powers of two |
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
@@ -6488,3 +6588,4 @@ Median of 3 runs on 24 (24c), with maximum independently checked Bismuth residua
 - (bismuth-pli, row 279) Making `upright` faster by fewer steps (30, then 10): worse for all tissues. More steps in the later rounds: a slope that the estimate misses looks like an even shift and grows from round to round, steep fibres became much worse.
 - (bismuth-pli, row 279) The slope for `upright` from single pixels without averaging the part in the plane first: weak steep fibres 4.99 to 6.27 degrees. Replaced by the average over the neighbours.
 - (bismuth-pli, row 279) A weaker prior for the slope (0.0001), shrinking it afterwards, a radius of 2 for it, a radius of 2 to 5 for the delays, other scales for the noise (0.3 to 10), four to eight rounds: none better on all tissues.
+- (C library, row 282) Making `dger` at 100 × 100 as fast as before (1.2 microseconds; the shared loop takes 1.8 to 1.9). Fetching ahead in the scaled addition: no gain. Starting each line at a multiple of 32 bytes: 1.82 and 1.92 to 1.74 and 1.81 in two runs each, 2000 × 2000 unchanged. Changing to the AVX2 code once per matrix instead of once per line: 1.93 to 1.84. All within the scatter between runs, so none was kept.
