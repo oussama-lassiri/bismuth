@@ -124,6 +124,10 @@ fn a_zero_right_hand_side_has_a_residual() {
     assert!(got[0] == 0.0 && got[1] == f64::INFINITY && got[2].is_nan() && got[3] == f64::INFINITY && got[4] == 0.0, "{got:?}");
     let tiny = |_: core::ops::Range<usize>, _: usize, x: &[f64], y: &mut [f64]| y.iter_mut().zip(x).for_each(|(y, x)| *y = 1e-200 * x);
     assert_eq!(residuals(1, 2, &tiny, &[0.0; 2], &[1.0, 0.0]), [f64::INFINITY, 0.0]);
+    let second = |rows: core::ops::Range<usize>, k: usize, x: &[f64], y: &mut [f64]| {
+        for (i, y) in rows.clone().zip(y.chunks_mut(k)) { for (y, x) in y.iter_mut().zip(&x[i * k..]) { *y = if i == 0 { 0.0 } else { 1e200 * x } } }
+    };
+    assert_eq!(residuals(2, 3, &second, &[0.0; 6], &[1e200, 1e-200, 1e200, 0.0, 1e-300, 1e-300]), [f64::INFINITY, 0.0, f64::INFINITY]);
 }
 
 #[test]
@@ -155,6 +159,13 @@ fn a_second_attempt_counts_its_steps_and_keeps_what_was_solved() {
     let set = Settings { whole: true, ..SET };
     let (x, all) = bicgstab(n, 3, &a, &b, &set);
     assert!(all.converged && all.residuals == residuals(n, 3, &a, &b, &x), "{all:?}");
+    // Each group of eight has its own limit: what one of them needs does not count for the next.
+    let three = |rows: core::ops::Range<usize>, k: usize, x: &[f64], y: &mut [f64]| {
+        for (i, y) in rows.clone().zip(y.chunks_mut(k)) { for (y, x) in y.iter_mut().zip(&x[i * k..]) { *y = [1e-200, 1.0, 2.0][i] * x } }
+    };
+    let (many, nine) = ([[0.0, 1.0, 1.0].repeat(8), vec![1.0, 0.0, 0.0]].concat(), Settings { max_steps: 2, ..SET });
+    let (x, report) = bicgstab(3, 9, &three, &many, &nine);
+    assert!(report.converged && report.steps == 2 && report.residuals.len() == 9 && x[24..] == [1e200, 0.0, 0.0], "{report:?}");
     for max_steps in [1, 5, 12] {
         for column in b.chunks(n) {
             calls.store(0, Relaxed);

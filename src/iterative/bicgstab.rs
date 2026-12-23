@@ -18,13 +18,26 @@ pub fn zbicgstab(n: usize, nrhs: usize, a: &Rows<Z>, b: &[Z], set: &Settings) ->
     promising(n, nrhs, a, b, set, (usize::MAX, 0))
 }
 
+/// Solves the groups of [`drive`] one after the other, each with its own limit of steps.
+fn solve(n: usize, nrhs: usize, parts: usize, a: &Rows<f64>, b: &[f64], set: &Settings, inner: &Inner) -> (Vec<f64>, Report) {
+    if n == 0 || nrhs * parts <= 8 { return group(n, nrhs, parts, a, b, set, inner) }
+    let mut all = (Vec::new(), Report { steps: 0, residuals: Vec::new(), converged: true });
+    for b in b.chunks(n * 8) {
+        let (x, report) = group(n, b.len() / (n * parts), parts, a, b, set, inner);
+        all.0.extend(x);
+        all.1.residuals.extend(report.residuals);
+        (all.1.steps, all.1.converged) = (all.1.steps.max(report.steps), all.1.converged && report.converged);
+    }
+    all
+}
+
 /// [`drive`], and with the steps that are left once more on `A / s` for every column where that failed and the numbers in
 /// `A b / |b|` are far from 1, about `s`: the method needs `|A r|^2`, which leaves the range of f64 long before `A r` does.
-fn solve(n: usize, nrhs: usize, parts: usize, a: &Rows<f64>, b: &[f64], set: &Settings, inner: &Inner) -> (Vec<f64>, Report) {
+fn group(n: usize, nrhs: usize, parts: usize, a: &Rows<f64>, b: &[f64], set: &Settings, inner: &Inner) -> (Vec<f64>, Report) {
     let (mut x, mut report) = drive(n, nrhs, parts, a, b, set, inner);
     let (len, first) = (n * parts, report.steps);
     let failed: Vec<usize> = (0..nrhs).filter(|&l| n > 0 && first < set.max_steps && !(report.residuals[l] <= set.tol)).collect();
-    for failed in failed.chunks(8 / parts) {
+    if !failed.is_empty() {
         let sys = System { n, k: failed.len().next_power_of_two(), parts, a, whole: set.whole };
         let b: Vec<f64> = failed.iter().flat_map(|&l| &b[l * len..][..len]).copied().collect();
         let (mut unit, mut y, zero, w) = (sys.zeros(), sys.zeros(), sys.zeros(), sys.width());
@@ -32,7 +45,7 @@ fn solve(n: usize, nrhs: usize, parts: usize, a: &Rows<f64>, b: &[f64], set: &Se
         sys.residual(&unit, &zero, &mut y, &sys.sums());
         let size: Line = from_fn(|j| scale_of(&y.chunks_exact(w).flat_map(|y| &y[j % w / parts * parts..][..parts]).copied().collect::<Vec<_>>()));
         let s = size.map(|s| if s > 0.0 { s } else { 1.0 });
-        if s.iter().all(|s| (1e-120..=1e120).contains(s)) { continue }
+        if s.iter().all(|s| (1e-120..=1e120).contains(s)) { return (x, report) }
         let scaled = |rows: Range<usize>, k: usize, x: &[f64], y: &mut [f64]| {
             a(rows, k, x, y);
             for y in y.chunks_exact_mut(w) { for (y, s) in y.iter_mut().zip(&s) { *y /= s } }
@@ -43,7 +56,7 @@ fn solve(n: usize, nrhs: usize, parts: usize, a: &Rows<f64>, b: &[f64], set: &Se
         for ((&l, again), now) in failed.iter().zip(again.chunks(len)).zip(residuals) {
             if now < report.residuals[l] || report.residuals[l].is_nan() { (report.residuals[l], _) = (now, x[l * len..][..len].copy_from_slice(again)) }
         }
-        report.steps = report.steps.max(first + second.steps);
+        report.steps = first + second.steps;
     }
     report.converged = report.residuals.iter().all(|&r| r <= set.tol);
     (x, report)

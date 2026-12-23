@@ -80,10 +80,18 @@ pub(crate) fn measure(n: usize, nrhs: usize, parts: usize, a: &Rows<f64>, whole:
         let scale: Vec<f64> = scale.iter().zip(x.chunks(n * parts)).map(|(&s, x)| if s == 0.0 { for_zero(x) } else { s }).collect();
         sys.interleave(x, &scale, &mut inner);
         let now = sys.residual(&inner, &rhs, &mut r, &sums);
-        (0..scale.len()).map(move |l| (l * parts, scale[l])).map(move |(l, s)| {
-            // The square of a tiny number is 0 as well, which matters where there is nothing to compare it with.
-            let nothing = || r.chunks_exact(sys.width()).all(|r| r[l..l + parts].iter().all(|&v| v == 0.0));
-            if now[l] == 0.0 && !s.is_nan() { if norm[l] > 0.0 || nothing() { 0.0 } else { f64::INFINITY } } else { (now[l] / norm[l]).sqrt() }
+        // Where b = 0 there is nothing to compare A x with, so not one entry may differ from 0, neither for the scaled x,
+        // whose squares can be 0 in spite of that, nor for x itself, whose small entries the scaling can lose.
+        let clear = |r: &[f64], l: usize| r.chunks_exact(sys.width()).all(|r| r[l * parts..][..parts].iter().all(|&v| v == 0.0));
+        let mut same: Vec<bool> = (0..scale.len()).map(|l| norm[l * parts] > 0.0 || clear(&r, l)).collect();
+        if (0..scale.len()).any(|l| norm[l * parts] == 0.0 && same[l]) {
+            sys.interleave(x, &vec![1.0; scale.len()], &mut inner);
+            sys.residual(&inner, &rhs, &mut r, &sums);
+            for (l, same) in same.iter_mut().enumerate() { *same = *same && (norm[l * parts] > 0.0 || clear(&r, l)) }
+        }
+        (0..scale.len()).map(move |l| {
+            let (now, norm) = (now[l * parts], norm[l * parts]);
+            if now == 0.0 && !scale[l].is_nan() { if same[l] { 0.0 } else { f64::INFINITY } } else { (now / norm).sqrt() }
         })
     }).collect()
 }
