@@ -71,7 +71,7 @@ impl Policy {
 
 /// What [`solve`] found.
 pub struct Answers {
-    /// Per input, `None` if Duet did not take it up. Any answer may miss the tolerance or hold NaN; the caller checks.
+    /// Per input, `None` if Duet did not take it up or had no memory for it. Any answer may miss the tolerance or hold NaN; the caller checks.
     pub x: Vec<Option<Vec<Spinor>>>,
     pub corrections: usize,
     /// Applications of K, each on up to eight inputs.
@@ -570,10 +570,18 @@ impl<'a> Solver<'a> {
         add_half(b, &mut acc.0);
     }
 
-    /// Write out both halves of the answer, divided by `scale`.
+    /// Write out both halves of the answer, divided by `scale`. Nothing if memory is missing.
     fn copy_out(&self, count: usize, scale: &Lanes) -> Vec<Vec<Spinor>> {
         let (g, lat) = (&self.grid, &self.op.lat);
-        let mut out = vec![vec![Spinor::default(); lat.vol]; count];
+        let mut out = Vec::new();
+        for _ in 0..count {
+            let mut x = Vec::new();
+            if x.try_reserve_exact(lat.vol).is_err() {
+                return Vec::new();
+            }
+            x.resize(lat.vol, Spinor::default());
+            out.push(x);
+        }
         struct Target(*mut f64);
         // SAFETY: workers write disjoint sites.
         unsafe impl Sync for Target {}

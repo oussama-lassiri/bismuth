@@ -836,8 +836,9 @@ unsafe fn dirac_solve(
         if op.is_null() || rhs_lex.is_null() || sol_lex.is_null() || nrhs <= 0 || max_iters <= 0 || !(tol > 0.0 && tol.is_finite()) { rc = -2; return; }
         let dop = &(*op).0;
         let (vol, nr) = (dop.lat.vol, nrhs as usize);
-        // Above the measured peaks: 1300 bytes per site and column and 700 per site; rc stays -1.
-        if !dirac_fits(nr.checked_mul(1300).and_then(|b| (b + 700).checked_mul(vol))) { return; }
+        // Above the measured peaks: 1300 bytes per site and column, more while two solvers hold an answer, and 700 per
+        // site; rc stays -1.
+        if !dirac_fits(nr.checked_mul(if fast { 1700 } else { 1300 }).and_then(|b| (b + 700).checked_mul(vol))) { return; }
         let mut bs = vec![vec![[[[0.0; 2]; 3]; 4]; vol]; nr];
         for r in 0..nr {
             let r_base = r * vol * 24;
