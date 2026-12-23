@@ -9,7 +9,7 @@ per ticket and the standing coordinator; older records still mention both.
 | Role | Who and what | May write | Never |
 |---|---|---|---|
 | **Owner** | Approves each phase and every change to a frozen file. | anything, on `main` | - |
-| **Coordinator** | The agent the owner gives a piece of work to, for that work only. Does it directly or writes tickets, runs the gate, keeps `BENCHLOG.md` and `HANDOFF.md`. | the files the work needs, on `astra-interim` or a branch for it; merges only by section 3 | change a frozen file without the owner's approval; merge on prose |
+| **Coordinator** | The agent the owner gives a piece of work to, for that work only. Does it directly or writes tickets, runs the gate, keeps `BENCHLOG.md` and `HANDOFF.md`. | the files the work needs, on a branch for it; merges only by section 3 | change a frozen file without the owner's approval; merge on prose |
 | **Builder** | An agent that gets a ticket from the coordinator. One ticket = one file, one locked signature. | the single file the ticket names | touch a second file; change a signature; add a trait, crate or dependency |
 | **Auditor**: GPT (Sol) | **Read-only and hostile.** Hunts register spills, UB, unsound `unsafe`, bloat and benchmark cheats. | audit reports only | write code, except as fallback builder after another agent hits the 2-Strike Kill Switch on a hypothesis |
 
@@ -27,7 +27,7 @@ bismuth itself.
 
 ## 3. Merge rule: never on prose
 
-A ticket, or library code the owner assigned directly, merges into `astra-interim` only with all of:
+A ticket, or library code the owner assigned directly, merges into `main` only with all of:
 1. `scripts/gate.sh [cap]` exit 0, ending in `GATE PASS` (correctness, frozen files, changed lines, symbol
    provenance, spill scan, bench);
 2. a new `BENCHLOG.md` row with the gate's measured numbers (commit, date, load average, the table rows

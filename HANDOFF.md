@@ -5,6 +5,10 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-23 · The branch `astra-interim` is gone
+
+The owner decided that work merges straight into `main`, and approved the new wording in `AGENTS.md` (sections 1 and 3). Each piece of work gets a branch of its own and passes `scripts/gate.sh` there: the gate compares with the point where the branch left `main`, so on `main` itself it sees no changes. `astra-interim` ended at `f7c9c48`, the same commit as `main`, and was deleted here and on GitHub. Older entries still name it.
+
 ## 2026-12-23 · bismuth-pli's `upright` is 7 times faster — see BENCHLOG row 279
 
 `pli-share` is merged and pushed. The branch `pli-fast` finds the slope for `upright` from the differences of opposite views instead of fitting every pixel again in each round. One tile of 2048 × 2048 pixels with five views takes 5.4 seconds on 4 cores for the whole tilted analysis instead of 19.2, with the same mean error (2.7 degrees on simulated tissue). `limit` is gone from `upright`, and `down` has to be named in Python.
