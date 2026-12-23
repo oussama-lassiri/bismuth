@@ -7,19 +7,19 @@ step. Newest entry first.
 
 ## 2026-12-23 · The defects of the full audit are repaired — see BENCHLOG rows 280 and 281
 
-The owner asked to fix everything a full audit of the library had found on 23 December. The branch `audit-fixes` repairs the defects, adds the tests that would have caught them and corrects wrong statements in the documents. Row 280 lists every change with its size. GPT Astra then reviewed the branch and named 21 further points; row 281 has their repairs.
+The owner asked to fix everything a full audit of the library had found on 23 December. The branch `audit-fixes` repairs the defects, adds the tests that would have caught them and corrects wrong statements in the documents. Row 280 lists every change with its size. GPT Astra then reviewed the branch twice and named 21 and 17 further points; row 281 has their repairs.
 
 What a user notices:
 
 - SVD and eigenvalue routines finish on matrices with copied, dependent or tiny columns and on repeated eigenvalues, and are right for matrices with very uneven scales. This replaces the statements in older entries that `gesvd` and `geev` can fail on such matrices.
 - `dpotri` accepts factors with a negative diagonal, and singular matrices no longer get a "verified" inverse.
-- Calls work in a forked child, in exit handlers and from a thread tied to one CPU. The library calls its own routines even if another BLAS was loaded first, reports to the program's own `xerbla_`, and accepts arrays at any address.
-- Missing memory for a large matrix is reported as a status, and a routine without a status stops the program instead of returning a wrong result. Products go on without it: they pack at most 128 MiB at a time and compute in smaller parts if that is missing too.
+- Calls work in a forked child, in exit handlers and from a thread tied to one CPU. The library calls its own routines even if another BLAS was loaded first, reports illegal arguments to the program's own `xerbla_`, now also those of `LAPACKE_*`, and accepts arrays at any address.
+- Missing memory for a large matrix is reported as a status, and a routine without a status stops the program instead of returning a wrong result. Products go on without it: an ordinary real product packs at most 128 MiB at a time, and works in smaller parts if that is missing too.
 - The Dirac setup refuses links that are more than 1e-5 off SU(3), and `max_iters` limits a solve. `bismuth-pli` keeps the classes of all masks and warns where it used to give a doubtful result.
 
 Not done, and why:
 
-- **On the GPU** the smoke test passed on the RTX 5080 of this computer (`scripts/build_gpu.sh --run`). Nothing was timed there, and nothing ran on an A100.
+- **On the GPU** the smoke test passed on the RTX 5080 of this computer (`scripts/build_gpu.sh --run`). A solution that rounds to zero when its scaling is undone no longer counts as solved. Nothing was timed there, and nothing ran on an A100.
 - **Speed is on a branch of its own, `speed`.** On this branch vector and matrix-vector routines, QR, SVD, eigenvalues and `herk` are as slow as before; README says so.
 - **The race solvers are on branches of their own, `race-cpu` and `race-gpu`.** They are new operations and need the owner's approval.
 - **`scripts/gate.sh` still does not run the C interface, `core`, `pli` or `campaign`.** It is frozen, so adding them is the owner's decision. `scripts/gate_all.sh` runs the gate and then all of these.
