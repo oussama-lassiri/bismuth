@@ -97,6 +97,19 @@ fn least_squares_keeps_unknowns_in_different_units_apart() {
             assert_eq!(a, factors);
         }
     }
+    // Results in range whose scaled right-hand sides or intermediate results may leave it. The columns of `a` come first.
+    let (wide, tall) = (CTranspose::ConjTrans, CTranspose::NoTrans);
+    for (trans, m, n, a, b, want) in [
+        (wide, 1, 1, vec![1e-300], vec![1.5e8], vec![1.5e308]), (tall, 1, 2, vec![1e-300, 0.0], vec![1.5e8, 0.0], vec![1.5e308, 0.0]),
+        (wide, 2, 2, vec![1e-300, 0.0, 0.0, 1e-149], vec![1e8, 1e-306], vec![1e308, 1e-157]),
+        (tall, 2, 2, vec![1e250, 0.0, 1e250, 1.0], vec![0.0, 1e240], vec![-1e240, 1e240]),
+        (tall, 2, 2, vec![1e300, 0.0, 1e300, 1e100], vec![0.0, 1e300], vec![-1e200, 1e200]),
+        (wide, 2, 2, vec![1e250, 1e250, 0.0, 1.0], vec![0.0, 1e240], vec![-1e240, 1e240]),
+    ] {
+        let (mut a, mut b) = (a, b);
+        dgels(trans, m, n, 1, &mut a, m, &mut b, m.max(n)).unwrap();
+        for (x, want) in b.iter().zip(&want) { assert!((x - want).abs() <= 1e-14 * want.abs(), "{b:?}, not {want:?}") }
+    }
     let (mut a, mut b) = ([1.0, 0.0], [1e200, 1e200, 1e-200, 1e-200]);
     dgels(CTranspose::NoTrans, 2, 1, 2, &mut a, 2, &mut b, 2).unwrap();
     assert_eq!(b, [1e200, 1e200, 1e-200, 1e-200]);
