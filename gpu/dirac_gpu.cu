@@ -591,16 +591,21 @@ __global__ void f64_scale_rhs_k(int half_vol, int R, int is_soa1, double *__rest
     size_t tid = (size_t)blockIdx.x * blockDim.x + threadIdx.x, tot = (size_t)half_vol * 24 * R;
     if (tid < tot) { double s = sc[is_soa1 ? 0 : (int)(tid % R)]; if (s != 1.0) x[tid] *= s; }
 }
-// Computes exact power-of-2 rescale factors for RHS outside [1e-100, 1e100] to prevent FP64 norm^2 underflow/overflow.
-// Returns 0 (no rescale), 1 (rescaled), -2 (CUDA err), -3 (NaN/Inf in input).
-static int f64_check_rescale_locked(DiracGpuCtx *ctx, int R, int rt, double *a0, double *a1, double rps[32], double rips[32]) {
-    int hv = ctx->half_vol, gr = (hv >= 65536) ? 336 : 84, is1 = (rt == 1); unsigned gv = (unsigned)(((size_t)hv * 24 * R + 255) / 256);
-    double h_mx[32]; bool need = false; cudaStream_t st = ctx->stream;
-    for (int r = 0; r < R; ++r) { rps[r] = 1.0; rips[r] = 1.0; }
+// Per-RHS max(|a0|, |a1|) (a1 may be NULL) into mx on the host, NaN wins. 0, or -2.
+static int f64_maxabs_locked(DiracGpuCtx *ctx, int R, int rt, const double *a0, const double *a1, double mx[32]) {
+    int hv = ctx->half_vol, gr = (hv >= 65536) ? 336 : 84; cudaStream_t st = ctx->stream;
     if (cudaMemsetAsync(ctx->ws_n2, 0, R * 8, st)) return -2;
     auto run = [&](auto tag) { constexpr int RT = decltype(tag)::value; f64_maxabs_k<RT><<<gr, 256, 0, st>>>(hv, R, a0, ctx->ws_n2); if (a1) f64_maxabs_k<RT><<<gr, 256, 0, st>>>(hv, R, a1, ctx->ws_n2); };
     if (rt == 1) run(std::integral_constant<int, 1>{}); else if (rt == 8) run(std::integral_constant<int, 8>{}); else if (rt == 16) run(std::integral_constant<int, 16>{}); else run(std::integral_constant<int, 32>{});
-    if (cudaGetLastError() || cudaMemcpyAsync(h_mx, ctx->ws_n2, R * 8, cudaMemcpyDeviceToHost, st) || cudaStreamSynchronize(st)) return -2;
+    return (cudaGetLastError() || cudaMemcpyAsync(mx, ctx->ws_n2, R * 8, cudaMemcpyDeviceToHost, st) || cudaStreamSynchronize(st)) ? -2 : 0;
+}
+// Computes exact power-of-2 rescale factors for RHS outside [1e-100, 1e100] to prevent FP64 norm^2 underflow/overflow.
+// Returns 0 (no rescale), 1 (rescaled), -2 (CUDA err), -3 (NaN/Inf in input).
+static int f64_check_rescale_locked(DiracGpuCtx *ctx, int R, int rt, double *a0, double *a1, double rps[32], double rips[32]) {
+    int hv = ctx->half_vol, is1 = (rt == 1); unsigned gv = (unsigned)(((size_t)hv * 24 * R + 255) / 256);
+    double h_mx[32]; bool need = false; cudaStream_t st = ctx->stream;
+    for (int r = 0; r < R; ++r) { rps[r] = 1.0; rips[r] = 1.0; }
+    if (f64_maxabs_locked(ctx, R, rt, a0, a1, h_mx)) return -2;
     for (int r = 0; r < R; ++r) { if (!std::isfinite(h_mx[r])) return -3;
         if (h_mx[r] > 0.0 && (h_mx[r] < 1e-100 || h_mx[r] > 1e100)) { int ex = ilogb(h_mx[r]); rps[r] = ldexp(1.0, -ex); rips[r] = ldexp(1.0, ex); need = true; } }
     if (!need) return 0;
@@ -1276,7 +1281,9 @@ static int solve_schur_dev_locked(DiracGpuCtx *ctx, int R, int prec_mode, double
     }
 
     if (rsc == 1) { CK_CLEAN(cudaMemcpyAsync(d_sc, rips, R * 8, cudaMemcpyHostToDevice, ctx->stream)); f64_scale_rhs_k<<<grd_vec24, 256, 0, ctx->stream>>>(ctx->half_vol, R, is_soa1, d_xe64, d_sc);
-        f64_scale_rhs_k<<<grd_vec24, 256, 0, ctx->stream>>>(ctx->half_vol, R, is_soa1, d_to64, d_sc); } // solve_full subtracts to64 = A_oo^-1 D_oe x_e, so scale it back too
+        f64_scale_rhs_k<<<grd_vec24, 256, 0, ctx->stream>>>(ctx->half_vol, R, is_soa1, d_to64, d_sc); // solve_full subtracts to64 = A_oo^-1 D_oe x_e, so scale it back too
+        double mx[32]; if (f64_maxabs_locked(ctx, R, rtile, d_xe64, nullptr, mx)) { rc = -2; goto cleanup; } // scaling back can overflow
+        for (int r = 0; r < R; ++r) has_nan = has_nan || !std::isfinite(mx[r]); }
     CK_CLEAN(cudaEventRecord(ev1, ctx->stream));
     CK_CLEAN(cudaEventSynchronize(ev1));
     CK_CLEAN(cudaEventElapsedTime(&ms, ev0, ev1));
@@ -1312,11 +1319,13 @@ static int solve_full_dev_locked(DiracGpuCtx *ctx, int R, int prec_mode, double 
         cudaMemsetAsync(ctx->ws_n2, 0, R * 8, st); cudaMemsetAsync(ctx->ws_red, 0, R * 8, st); // errors surface via cudaGetLastError below
         const double *a[4] = {ctx->ws_be64, ctx->ws_bo64, ctx->ws_be64, ctx->ws_bo64}, *b[4] = {ctx->ws_r64, to64, nullptr, nullptr}; // ||b - D x||^2, ||b||^2
         for (int i = 0; i < 4; ++i) f64_norm2_acc_k<RT><<<grd_red, 256, 0, st>>>(hv, R, a[i], b[i], (i < 2) ? ctx->ws_n2 : ctx->ws_red); });
-    if (rsc == 1 && rc != -1 && rc != -2) { unsigned gv = (unsigned)(((size_t)hv * 24 * R + 255) / 256);
-        if (cudaMemcpyAsync(ctx->ws_sc, rips, R * 8, cudaMemcpyHostToDevice, st)) return -2;
-        f64_scale_rhs_k<<<gv, 256, 0, st>>>(hv, R, prec_mode == 2, ctx->ws_xe64, ctx->ws_sc); f64_scale_rhs_k<<<gv, 256, 0, st>>>(hv, R, prec_mode == 2, ctx->ws_xo64, ctx->ws_sc); }
     if (rc == -1 || rc == -2) return rc; else if (cudaGetLastError() || cudaMemcpyAsync(rn2, ctx->ws_n2, R * 8, cudaMemcpyDeviceToHost, st)
         || cudaMemcpyAsync(bn2, ctx->ws_red, R * 8, cudaMemcpyDeviceToHost, st) || cudaStreamSynchronize(st)) return -2;
+    if (rsc == 1) { unsigned gv = (unsigned)(((size_t)hv * 24 * R + 255) / 256);
+        if (cudaMemcpyAsync(ctx->ws_sc, rips, R * 8, cudaMemcpyHostToDevice, st)) return -2;
+        f64_scale_rhs_k<<<gv, 256, 0, st>>>(hv, R, prec_mode == 2, ctx->ws_xe64, ctx->ws_sc); f64_scale_rhs_k<<<gv, 256, 0, st>>>(hv, R, prec_mode == 2, ctx->ws_xo64, ctx->ws_sc);
+        double hm[32]; if (f64_maxabs_locked(ctx, R, rt, ctx->ws_xe64, ctx->ws_xo64, hm)) return -2; // scaling back can overflow
+        for (int r = 0; r < R; ++r) if (!std::isfinite(hm[r])) { bad = true; mx = NAN; } }
     for (int r = 0; r < R; ++r) { // non-finite (incl. b == 0 with r != 0 -> inf) -> -3, like solve_schur
         double rel = (!std::isfinite(rn2[r]) || !std::isfinite(bn2[r])) ? NAN : (bn2[r] > 0.0 ? sqrt(rn2[r] / bn2[r]) : (rn2[r] > 0.0 ? INFINITY : 0.0));
         bad = bad || !std::isfinite(rel); conv = conv && rel <= tol; mx = worst_of(mx, rel); }

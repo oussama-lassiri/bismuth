@@ -273,7 +273,7 @@ To admit eight distinct starts at once, set `manager.max_in_flight_bytes = 8 * 4
 
 ## Who checks the physics?
 
-1. **Worker:** `gpu/dirac_gpu.cu` computes the full f64 equation error on both halves of each spinor. When rescaling is used, it measures before final unscaling. This is not a second check of the rounded unscaled output. The series accumulates the maximum. `src/supervisor/distill.rs` rejects a failed return code, a nonfinite maximum or a value above tolerance.
+1. **Worker:** `gpu/dirac_gpu.cu` computes the full f64 equation error on both halves of each spinor. When rescaling is used, it measures before final unscaling and then only rejects an answer that is no longer finite. This is not a second check of the rounded unscaled output. The series accumulates the maximum. `src/supervisor/distill.rs` rejects a failed return code, a nonfinite maximum or a value above tolerance.
 2. **Inspector:** the Manager checks shape and finiteness. The application's callback checks each projected report against its own contract, such as a trusted reference or a known symmetry. It cannot reconstruct the full residual from a projection.
 3. **Replay:** a saved report does not include spinors or a residual certificate. If an independent full-equation audit is required, retain the original sources and solutions for rechecking, or repeat the solve. Do not equate a valid checksum with scientific acceptance.
 

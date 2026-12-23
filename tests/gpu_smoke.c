@@ -68,6 +68,16 @@ static void dirac(int devices) {
         CHECK(cudaSetDevice(0) == cudaSuccess);
     }
     dirac_gpu_destroy(ctx);
+    /* No hopping (twrap 4) and clover 0.5, so x = 2 b. An answer that overflows is not a solution. */
+    for (int i = 0; i < 256; ++i) { wrap[i] = 4; for (int h = 0; h < 12; ++h) { (&c32[i].d[0][0])[h] = 0.5f; (&i32[i].d[0][0])[h] = 2; (&c64[i].d[0][0])[h] = 0.5; (&i64[i].d[0][0])[h] = 2; } }
+    ctx = dirac_gpu_create(4, 4, 4, 4, l32, c32, i32, l64, c64, i64, fwd, bwd, wrap);
+    CHECK(ctx != NULL);
+    if (!ctx) return;
+    static double zero[3072], one[3072], xe[3072], xo[3072];
+    one[0] = 0x1p1023;
+    CHECK(dirac_gpu_solve_full_f64(ctx, 1, 0, 1e-10, 500, zero, one, xe, xo, &res, NULL, NULL, NULL) == BISMUTH_GPU_NOT_FINITE && isnan(res));
+    CHECK(dirac_gpu_solve_schur_f64(ctx, 1, 0, 1e-10, 500, one, xe, NULL, NULL, NULL) == BISMUTH_GPU_NOT_FINITE);
+    dirac_gpu_destroy(ctx);
 }
 
 int main(void) {
