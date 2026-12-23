@@ -626,7 +626,8 @@ fn drive<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T
     struct Active(bool); impl Drop for Active { fn drop(&mut self) { if self.0 { ACTIVE.fetch_sub(1, Relaxed); } } }
     let par_ok = crate::pool::threads() > 1 && work >= 1 << 18 && m * n >= 2 * MR * NR;
     // Split a product whose packed operands would be too large, on whole tiles.
-    if par_ok && cut.is_none() && m.saturating_add(n).saturating_mul(2 * kb * size_of::<T>()) > packed_limit() {
+    let packed = m.next_multiple_of(MR).saturating_add(n.next_multiple_of(NR)).saturating_mul(2 * kb * size_of::<T>());
+    if par_ok && cut.is_none() && packed.saturating_add(256) > packed_limit() {
         let mut part = |tri, i: usize, j: usize, m, n| drive::<T, MR, NR, KC>(fma, ukr, dir, dirp, dir6, buf, shb, tri, None, ta, tb,
             m, n, k, alpha, &a[i * rsa..], lda, &b[j * csb..], ldb, beta, &mut c[i + j * ldc..], ldc);
         let half = (m.max(n) / 2).next_multiple_of(48);
@@ -736,10 +737,10 @@ fn drive<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T
     let (mp, np, al) = (m.div_ceil(MR), n.div_ceil(NR), 64 / size_of::<T>());
     // Two buffer sets per Vec (set 1 starts sa / sb after set 0, both 64-byte aligned): block r is packed into set r % 2.
     let (sa, sb, blocks) = ((mp * MR * kb).next_multiple_of(al), (np * NR * kb).next_multiple_of(al), k.div_ceil(kb));
-    let mut local = (Vec::new(), Vec::new());
+    let (mut local, mut tiles) = ((Vec::new(), Vec::new()), Vec::<Mutex<[T;96]>>::new());
     let shared = (guard.is_some() || custom) && fringe <= (8 << 20) / size_of::<Mutex<[T;96]>>() && {
         let (va, vb) = guard.as_deref_mut().unwrap_or(&mut local);
-        let fits = numa_grow(va, 2 * sa + al) && numa_grow(vb, 2 * sb + al);
+        let fits = numa_grow(va, 2 * sa + al) && numa_grow(vb, 2 * sb + al) && tiles.try_reserve_exact(fringe).is_ok();
         if !fits { *va = Vec::new(); } // the serial path below needs little, but not nothing
         fits
     };
@@ -760,7 +761,7 @@ fn drive<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T
                 Some(right + bottom + 2 * (j / NR) + (i / MR - j / MR))
             } else { None }
         };
-        let mut tiles: Vec<_> = (0..fringe).map(|_| Mutex::new([zero;96])).collect();
+        tiles.extend((0..fringe).map(|_| Mutex::new([zero;96])));
         let transfer = |c: &mut [T], tiles: &mut [Mutex<[T;96]>], load: bool| {
             for (p, slot) in tiles.iter_mut().enumerate() {
                 let (i,j) = if p < right { (p*MR, n/NR*NR) }
@@ -801,11 +802,9 @@ fn drive<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T
             let ((wa, ra), (wb, rb)) = if s % 2 == 0 { ((a0, a1), (b0, b1)) } else { ((a1, a0), (b1, b0)) };
             // Pack items: groups of pg micro-panels of block s (A, then B); chunks_mut pieces are disjoint `&mut`.
             let (pw, kw) = (s * kb, if s < blocks { kb.min(k - s * kb) } else { 0 });
-            let pieces: Vec<_> = if kw == 0 { Vec::new() } else {
-                wa[..mp * MR * kw].chunks_mut(pg * MR * kw).enumerate().map(|(i, p)| (true, pg * MR * i, p))
-                    .chain(wb[..np * NR * kw].chunks_mut(pg * NR * kw).enumerate().map(|(i, p)| (false, pg * NR * i, p))).collect()
-            };
-            let (pn, pieces) = (pieces.len(), Mutex::new(pieces.into_iter()));
+            let pieces = wa[..mp * MR * kw].chunks_mut(pg * MR * kw.max(1)).enumerate().map(|(i, p)| (true, pg * MR * i, p))
+                .chain(wb[..np * NR * kw].chunks_mut(pg * NR * kw.max(1)).enumerate().map(|(i, p)| (false, pg * NR * i, p)));
+            let (pn, pieces) = (if kw == 0 { 0 } else { mp.div_ceil(pg) + np.div_ceil(pg) }, Mutex::new(pieces));
             // Ordering: the tiles read set (s - 1) % 2, completely packed by run s - 1 (a run's end is a barrier: every
             // participant's writes happen-before it returns). The pack items write set s % 2, which nobody reads in this
             // run: its last readers were the tiles of block s - 2, finished when run s - 1 returned.
