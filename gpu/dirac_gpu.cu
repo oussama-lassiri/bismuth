@@ -1292,7 +1292,11 @@ static int solve_full_dev_locked(DiracGpuCtx *ctx, int R, int prec_mode, double 
     int hv = ctx->half_vol, rt = (prec_mode == 2) ? 1 : ((R <= 8) ? 8 : (R <= 16 ? 16 : 32)), grd = (int)(((size_t)hv * rt + 127) / 128), grd_red = (hv >= 65536) ? 336 : 84, rc = 0;
     double *to64 = (double*)ctx->ws_pool, rn2[32], bn2[32], rps[32], rips[32], mx = 0.0; bool bad = false, conv = true; cudaStream_t st = ctx->stream;
     int rsc = f64_check_rescale_locked(ctx, R, rt, ctx->ws_be64, ctx->ws_bo64, rps, rips);
-    if (rsc < 0) { if (rsc == -3 && out_max_res) *out_max_res = NAN; return rsc; }
+    if (rsc == -3) { // NaN or Inf in b: hand back zeros like the other solvers, not the previous call's solution
+        size_t nb = (size_t)hv * 24 * R * 8; if (out_max_res) *out_max_res = NAN;
+        return (cudaMemsetAsync(ctx->ws_xe64, 0, nb, st) || cudaMemsetAsync(ctx->ws_xo64, 0, nb, st)) ? -2 : -3;
+    }
+    if (rsc < 0) return rsc;
     auto by_rt = [&](auto f) { if (rt == 1) f(std::integral_constant<int, 1>{}); else if (rt == 8) f(std::integral_constant<int, 8>{}); else if (rt == 16) f(std::integral_constant<int, 16>{}); else f(std::integral_constant<int, 32>{}); };
     by_rt([&](auto tag) { constexpr int RT = decltype(tag)::value;
         auto hop = [&](int par, int mode, const Clover64 *cl, const double *xin, const double *xd, double *y) { hop_fused_mrhs_k<double, Clover64, RT><<<grd, 128, 0, st>>>(hv, par, mode, ctx->d_links12_64, cl, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, xin, xd, y, R); };
