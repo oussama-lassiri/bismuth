@@ -68,6 +68,8 @@ int main(void) {
     BAD(2, N, -1, start, col, val, b, N, x, N, 1e-10, 10);
     BAD(3, N, 1, NULL, col, val, b, N, x, N, 1e-10, 10);
     BAD(4, N, 1, start, NULL, val, b, N, x, N, 1e-10, 10);
+    BAD(3, N, 1, (void *)((char *)start + 1), col, val, b, N, x, N, 1e-10, 10); /* an address that no such number has */
+    BAD(5, N, 1, start, col, (void *)((char *)val + 1), b, N, x, N, 1e-10, 10);
     BAD(5, N, 1, start, col, NULL, b, N, x, N, 1e-10, 10);
     BAD(6, N, 1, start, col, val, NULL, N, x, N, 1e-10, 10);
     BAD(7, N, 1, start, col, val, b, N - 1, x, N, 1e-10, 10);

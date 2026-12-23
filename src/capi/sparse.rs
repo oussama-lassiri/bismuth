@@ -14,7 +14,7 @@ pub unsafe extern "C" fn $name(
     let mut code: c_int = -99;
     attempt(|| {
         let least = n.max(1);
-        let wrong = [n < 0, nrhs < 0, start.is_null(), false, false, false, ldb < least, false, ldx < least, !(tol > 0.0 && tol.is_finite()), max_steps < 0];
+        let wrong = [n < 0, nrhs < 0, start.is_null() || !start.is_aligned(), !col.is_aligned(), !val.is_aligned(), !b.is_aligned(), ldb < least, !x.is_aligned(), ldx < least, !(tol > 0.0 && tol.is_finite()), max_steps < 0];
         if let Some(i) = wrong.iter().position(|&w| w) { code = -1 - i as c_int; return }
         let (n, nrhs, ldb, ldx) = (n as usize, nrhs as usize, ldb as usize, ldx as usize);
         // SAFETY: the caller passes n + 1 numbers in `start`.

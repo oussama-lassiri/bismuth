@@ -42,4 +42,11 @@ def run(kind, name, spec, shift):
 
 for kind, name in [(kind, name) for name in CASES for kind in "sdcz" if hasattr(library, f"cblas_{kind}{name}")]:
     assert run(kind, name, CASES[name], 1) == run(kind, name, CASES[name], 0), f"{kind}{name} depends on the alignment"
+
+matrix, result = ctypes.pointer(ctypes.c_double(3)), ctypes.pointer(ctypes.c_double(0))
+sizes = ctypes.create_string_buffer(b"\0" + (1).to_bytes(ctypes.sizeof(ctypes.c_int), sys.byteorder))
+one, no, scale = ctypes.byref(ctypes.c_int(1)), ctypes.byref(ctypes.c_int(NO)), ctypes.byref(ctypes.c_double(1))
+library.cblas_dgemm_batch(COL, no, no, one, one, one, scale, ctypes.byref(matrix), one, ctypes.byref(matrix), one,
+                          scale, ctypes.byref(result), one, 1, ctypes.byref(sizes, 1))
+assert result[0] == 9, "grouped products depend on the alignment of the group sizes"
 print("Vector and matrix routines accept arrays at any address")

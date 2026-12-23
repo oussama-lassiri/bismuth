@@ -22,7 +22,7 @@ unsafe fn run<T: Copy + Default + PartialEq>(
     let Ok(count) = usize::try_from(count) else { return };
     if !data.dimensions.into_iter().chain(data.ld).chain([data.sizes]).all(|p| array_ok(p, count)) { return }
     // SAFETY: ABI caller provides one initialized size per group, with validated array extent.
-    let sizes = unsafe { std::slice::from_raw_parts(data.sizes, count) };
+    let sizes: Vec<_> = (0..count).map(|group| unsafe { data.sizes.add(group).read_unaligned() }).collect();
     let Some(total) = sizes.iter().try_fold(0usize, |sum, &size| sum.checked_add(usize::try_from(size).ok()?))
         .filter(|&total| total <= isize::MAX as usize / size_of::<*const T>()) else {
         report(name, 15); // a negative or impossible group size
