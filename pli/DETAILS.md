@@ -10,7 +10,7 @@ bismuth-pli computes nerve fibre orientations and tissue maps from 3D polarized 
 - `tilt::fit` finds direction, inclination, relative thickness and their errors for every pixel from a flat and several tilted measurements. It minimizes the same error as the group's ROFL method.
 - `shared::fit_shared` learns direction and slope from the neighbours one after the other, so that neighbours with other directions still help with the slope. It gave the smallest errors in our tests on simulated tissue.
 - `tilt::fit_together` fits a pixel together with those neighbours that show the same fibre. It is `fit` with a radius in Python.
-- `align::align` brings the tilted views together with the flat one, to a few hundredths of a pixel.
+- `align::align` brings the tilted views together with the flat one, to a few hundredths of a pixel. It searches less far in small images: from views up to about 5 pixels off below 192 rows or columns, 8 pixels from 192 on and 10 from 384 on, on textured test images with whole-pixel shifts. Further off it can fail, and the error it states can then be far too small, down to 0.06 pixels for a miss of 0.6. Python warns above a quarter of a pixel; pass `start` matrices for views that lie further apart.
 - `slant::upright` takes the sideways way of slanted light out of the views. Without that, a fit reads it as inclination.
 - `odf::distributions` describes how the fibres in a block of pixels are spread, in spherical harmonics.
 - `threshold` separates strongly from weakly myelinated tissue with bootstrapped thresholds, as PLImig does.

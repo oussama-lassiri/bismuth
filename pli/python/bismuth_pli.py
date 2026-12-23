@@ -155,11 +155,12 @@ def align(images, start=None, down=False):
     """Aligns four tilted views with the flat one. Returns the moved images, five matrices for `transform`, and the error.
 
     images: [tilt, filter angle, rows, columns], tilts as from `five_tilts`, at least 128 rows and columns.
-    start: five 3 by 3 matrices to begin with, for views that are more than about ten pixels off.
+    start: five 3 by 3 matrices to begin with, for views further off than about 5 pixels in images with less than 192 rows or
+    columns, 8 pixels from 192 on and 10 from 384 on. Further off the search can fail, and then the error is often understated.
     down: as for `upright`. Slanted light shifts the depths of the tissue against each other. That does not mislead this
     method, except for a common way outwards of up to a few tenths of a pixel, which `upright` removes. Moved images are NaN
-    outside of what the camera saw. The error is what to expect in pixels, without the common way outwards. It is infinite,
-    with a warning, if a view does not resemble the flat one.
+    outside of what the camera saw. The error is what to expect in pixels, without the common way outwards. It is infinite
+    if a view does not resemble the flat one. A warning comes if it is above a quarter of a pixel.
     """
     images = _array(images)
     if images.ndim != 4 or len(images) != 5 or not images.shape[1]:
@@ -169,6 +170,8 @@ def align(images, start=None, down=False):
     _check(_lib.bismuth_pli_align(*images.shape[2:], views.ctypes.data, down, back.ctypes.data, error.ctypes.data))
     if not error[0] < np.inf:
         warnings.warn("the views are not aligned: at least one does not resemble the flat one", stacklevel=2)
+    elif error[0] > 0.25:
+        warnings.warn(f"the views may be {error[0]:.2f} pixels apart, too far for `upright`: give `start` or larger images", stacklevel=2)
     moves = np.linalg.inv(np.concatenate([back, np.tile([[[0.0, 0.0, 1.0]]], (5, 1, 1))], 1))
     return np.stack([images[0]] + [transform(i, m, "cubic") for i, m in zip(images[1:], moves[1:])]), moves, float(error[0])
 

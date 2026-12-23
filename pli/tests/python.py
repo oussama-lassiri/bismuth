@@ -348,4 +348,14 @@ for kind in (np.int32, np.int64, np.float32):
 deep = np.full((1, 2, 2), 0.3, np.float32)
 for value in (0.5, 256, -1):
     assert np.array_equal(pli.distributions(deep, deep, (1, 2, 2), 2, mask=np.full(deep.shape, value)), pli.distributions(deep, deep, (1, 2, 2), 2)), value
+
+# Views further off than align reaches in a small image: it says so, though it cannot find them.
+wave = np.fft.fftfreq(168) ** 2
+base = np.fft.ifft2(np.fft.fft2(np.random.default_rng(0).standard_normal((168, 168))) * np.exp(-8 * np.pi**2 * (wave[:, None] + wave[None]))).real
+base, noise = 1000 * np.exp(0.6 * base / base.std()), np.random.default_rng(1)
+far = np.stack([base[20 + r:148 + r, 20 + c:148 + c] + 3 * noise.standard_normal((128, 128)) for r, c in ((0, 0), (6, 0), (0, -6), (-6, 6), (6, 6))])
+with warnings.catch_warnings(record=True) as told:
+    warnings.simplefilter("always")
+    off = pli.align(far[:, None])[2]
+assert 0.25 < off < np.inf and len(told) == 1, (off, len(told))
 print("pli_python: all passed")
