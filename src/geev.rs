@@ -34,7 +34,8 @@ impl Schur {
     fn at(&self, i: usize, j: usize) -> Z { self.h[i + j * self.n] }
 }
 
-fn compute<T: Copy, R>(n: usize, a: &[T], lda: usize, left: bool, right: bool,
+#[allow(clippy::too_many_arguments)]
+fn compute<T: Copy, R>(n: usize, a: &[T], lda: usize, left: bool, right: bool, real: bool,
                      get: fn(T) -> Z, put: fn(Z) -> R) -> (ComplexEigen<R>, usize) {
     assert!(lda >= n.max(1));
     let empty = ComplexEigen { values: Vec::new(), left: Vec::new(), right: Vec::new() };
@@ -55,7 +56,7 @@ fn compute<T: Copy, R>(n: usize, a: &[T], lda: usize, left: bool, right: bool,
     let mut q = if left || right { vec![ZERO; n * n] } else { Vec::new() };
     for (j, col) in q.chunks_exact_mut(n).enumerate() { col[j] = ONE; }
     let mut schur = Schur { n, h, q };
-    let unconverged = schur.reduce();
+    let unconverged = schur.reduce(real);
     let values = (0..n).map(|i| put(schur.at(i, i).map(|v| v * scale))).collect();
     let vectors = |wanted, adjoint| -> Vec<R> {
         if wanted && unconverged == 0 {
@@ -68,11 +69,11 @@ fn compute<T: Copy, R>(n: usize, a: &[T], lda: usize, left: bool, right: bool,
 }
 
 pub(crate) fn compute32(n: usize, a: &[[f32; 2]], lda: usize, left: bool, right: bool) -> (ComplexEigen<[f32; 2]>, usize) {
-    compute(n, a, lda, left, right, |z| z.map(f64::from), |z| z.map(|v| v as f32))
+    compute(n, a, lda, left, right, false, |z| z.map(f64::from), |z| z.map(|v| v as f32))
 }
 
 pub(crate) fn compute64(n: usize, a: &[Z], lda: usize, left: bool, right: bool) -> (ComplexEigen<Z>, usize) {
-    compute(n, a, lda, left, right, |z| z, |z| z)
+    compute(n, a, lda, left, right, false, |z| z, |z| z)
 }
 
 /// General single-complex eigenproblem. An error is the number of leading
@@ -86,4 +87,33 @@ pub fn cgeev(n: usize, a: &[[f32; 2]], lda: usize, left: bool, right: bool) -> R
 pub fn zgeev(n: usize, a: &[Z], lda: usize, left: bool, right: bool) -> Result<ComplexEigen<Z>, usize> {
     let (result, info) = compute64(n, a, lda, left, right);
     if info == 0 { Ok(result) } else { Err(info) }
+}
+
+#[test]
+fn repeated_values_of_real_matrices() {
+    // Defective double zero, a nilpotent chain, a cycle, a graph with repeated values, and a tiny genuine pair.
+    let cycle: Vec<f64> = (0..49).map(|q| f64::from(u8::from(q % 7 == (q / 7 + 1) % 7))).collect();
+    let chain: Vec<f64> = (0..36).map(|q| f64::from(u8::from(q % 6 + 1 == q / 6))).collect();
+    let graph: Vec<f64> = (0..400).map(|q| f64::from(u8::from((q * q + 7 * q) % 23 == 1))).collect();
+    for (n, a) in [(3, vec![1., 1., 0., 1., 0., 1., 1., 0., 1.]), (6, chain), (7, cycle), (20, graph), (2, vec![1., 1e-25, -1e-25, 1.])] {
+        let e = dgeev(n, &a, n, true, true).unwrap_or_else(|_| panic!("n = {n}: no result"));
+        let mut j = 0;
+        while j < n {
+            let (re, im) = (e.wr[j], e.wi[j]);
+            if im != 0. { assert!(im > 0. && e.wr[j + 1] == re && e.wi[j + 1] == -im); }
+            for (v, left) in [(&e.right, false), (&e.left, true)] {
+                let (x, zero) = (&v[j * n..][..n], vec![0.; n]);
+                let y = if im != 0. { &v[(j + 1) * n..][..n] } else { &zero[..] };
+                let im = if left { -im } else { im };
+                let size: f64 = x.iter().chain(y).map(|v| v * v).sum();
+                assert!((size - 1.).abs() < 1e-14);
+                for i in 0..n {
+                    let at = |v: &[f64]| (0..n).map(|k| if left { a[k + i * n] } else { a[i + k * n] } * v[k]).sum::<f64>();
+                    let (r, s) = (at(x) - re * x[i] + im * y[i], at(y) - re * y[i] - im * x[i]);
+                    assert!(r.abs().max(s.abs()) < 1e-14 * n as f64, "n = {n}, value {j}: {r:e} {s:e}");
+                }
+            }
+            j += if im != 0. { 2 } else { 1 };
+        }
+    }
 }

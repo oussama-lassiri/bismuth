@@ -13,6 +13,12 @@ fn givens(x: Z, y: Z) -> (f64, Z) {
 
 fn rotate_columns(a: &mut [Z], n: usize, i: usize, c: f64, s: Z) {
     let (lo, hi) = a.split_at_mut((i + 1) * n);
+    if s[1] == 0.0 { // half the work for the rotations of real matrices
+        for (x, y) in lo[i * n..].iter_mut().flatten().zip(hi[..n].iter_mut().flatten()) {
+            (*x, *y) = (c * *x + s[0] * *y, c * *y - s[0] * *x);
+        }
+        return;
+    }
     for (x, y) in lo[i * n..].iter_mut().zip(&mut hi[..n]) {
         let t = add(x.map(|v| c * v), mul(conj(s), *y));
         *y = sub(y.map(|v| c * v), mul(s, *x));
@@ -72,7 +78,58 @@ impl Schur {
         if denom == ZERO { d } else { sub(d, crate::zlu::div(bc, denom).map(|v| v * scale)) }
     }
 
-    pub(super) fn reduce(&mut self) -> usize {
+    /// `λ - h[i+1, i+1]` for an eigenvalue `λ` of the real 2 x 2 block at `i`: the upper one of a conjugate pair, or
+    /// of two real ones that with the larger difference, which has no cancellation.
+    fn offset(&self, i: usize) -> Z {
+        let [a, b, c, d] = [(i, i), (i, i + 1), (i + 1, i), (i + 1, i + 1)].map(|(r, k)| self.at(r, k)[0]);
+        let p = 0.5 * a - 0.5 * d;
+        let scale = p.abs().max(b.abs()).max(c.abs());
+        if scale == 0.0 { return ZERO }
+        let square = (p / scale) * (p / scale) + (b / scale) * (c / scale);
+        let root = scale * square.abs().sqrt();
+        if square < 0.0 { [p, root] } else { [p + root.copysign(p), 0.0] }
+    }
+
+    /// Makes the real 2 x 2 block at `i` upper triangular. The values of a conjugate pair stay exact conjugates.
+    fn split(&mut self, i: usize) {
+        let (z, d, below) = (self.offset(i), self.at(i + 1, i + 1)[0], i + 1 + i * self.n);
+        self.rotate(i, i, givens(z, self.h[below]));
+        self.h[below] = ZERO;
+        if z[1] != 0.0 {
+            self.h[i + i * self.n] = [d + z[0], z[1]];
+            self.h[below + self.n] = [d + z[0], -z[1]];
+        }
+    }
+
+    /// Francis sweep: two shifts at once, equal and real or a conjugate pair, keep a real block real.
+    fn double_sweep(&mut self, lo: usize, hi: usize, iteration: usize) {
+        let h = |i, j| self.at(i, j)[0];
+        let (corner, z) = (h(hi - 1, hi - 1), self.offset(hi - 2));
+        let (re, im) = if iteration.is_multiple_of(10) {
+            let size = h(hi - 1, hi - 2).abs() + h(hi - 2, hi - 3).abs();
+            (corner + if iteration.is_multiple_of(20) { -0.75 } else { 0.75 } * size, 0.66 * size)
+        } else if z[1] != 0.0 || z[0] == 0.0 { (corner + z[0], z[1]) }
+        else { (corner - h(hi - 1, hi - 2) / z[0] * h(hi - 2, hi - 1), 0.0) };
+        let (x, y, below) = (h(lo, lo) - re, h(lo + 1, lo + 1) - re, h(lo + 1, lo));
+        let size = x.abs() + im.abs() + below.abs();
+        let first = [x * (x / size) + im * (im / size) + h(lo, lo + 1) * (below / size),
+                     below / size * (x + y), below / size * h(lo + 2, lo + 1)].map(|v| [v, 0.0]);
+        for i in lo..hi - 1 {
+            let from = if i == lo { lo } else { i - 1 };
+            let [x, mut y, z] = if i == lo { first } else {
+                [self.at(i, from), self.at(i + 1, from), if i + 2 < hi { self.at(i + 2, from) } else { ZERO }]
+            };
+            if z != ZERO {
+                let (c, s) = givens(y, z);
+                self.rotate(i + 1, from, (c, s));
+                y = add(y.map(|v| c * v), mul(s, z));
+            }
+            self.rotate(i, from, givens(x, y));
+            if i != lo { for below in i + 1..hi.min(i + 3) { self.h[below + from * self.n] = ZERO; } }
+        }
+    }
+
+    pub(super) fn reduce(&mut self, real: bool) -> usize {
         for j in 0..self.n.saturating_sub(2) {
             for i in (j + 1..self.n - 1).rev() {
                 let y = self.at(i + 1, j);
@@ -91,8 +148,18 @@ impl Schur {
                 iteration = 0;
                 continue;
             }
+            if real && lo + 2 == hi {
+                self.split(lo);
+                hi = lo;
+                iteration = 0;
+                continue;
+            }
             iteration += 1;
             if iteration > 120usize.saturating_mul(hi - lo) { return hi }
+            if real {
+                self.double_sweep(lo, hi, iteration);
+                continue;
+            }
             let shift = self.shift(hi, iteration);
             for i in lo..hi - 1 {
                 let from = if i == lo { lo } else { i - 1 };
