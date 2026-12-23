@@ -1,5 +1,5 @@
 //! Decentralized producers. No allocation owns the queue or waits at a barrier.
-use super::super::{lease::Lease, storage, Plan};
+use super::super::{lease, lease::Lease, storage, Plan};
 use super::{
     plan::{Graph, Op},
     Campaign, Gpu, Job, MesonTable, Mode, Request, Route,
@@ -90,7 +90,7 @@ impl<'a> Checkpoints<'_, 'a> {
     ) -> Result<usize, &'static str> {
         for &(part, job) in &self.work {
             let path = storage::path(&self.dir, job.key());
-            let table = storage::load(&path, job)?;
+            let table = storage::load(&path, job).map_err(|error| lease::blocked(error, &path))?;
             visit(part, &table)?;
         }
         Ok(self.work.len())
