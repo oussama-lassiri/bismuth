@@ -46,7 +46,7 @@ pub(super) fn sweep(m: usize, n: usize, a: &mut [Z], v: &mut [Z]) -> Result<(), 
         for (column, reach) in a.chunks_exact_mut(m).zip(&mut reach) {
             let length = norm(column);
             *reach = reach.max(length);
-            if length < 1e-100 * *reach { column.fill(ZERO) }
+            if length < 1e-290 * *reach { column.fill(ZERO) }
         }
         let mut changed = false;
         for j in 1..n {
