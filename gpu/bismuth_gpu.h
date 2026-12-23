@@ -46,6 +46,21 @@ int dirac_gpu_solve_schur_f64(struct DiracGpuCtx *ctx, int R, int prec_mode, dou
     double *xe, int *matvecs, int *restarts, double *gpu_ms);
 int dirac_gpu_solve_full_f64(struct DiracGpuCtx *ctx, int R, int prec_mode, double tol, int max_iters, const double *be,
     const double *bo, double *xe, double *xo, double *max_res, int *matvecs, int *restarts, double *gpu_ms);
+/* dirac_gpu_solve_full_f64 with a second solver in front, "Duet2": half precision polynomial corrections, 16 right-hand
+   sides wide, double precision defects. A right-hand side it does not bring within tol goes to the solver of
+   dirac_gpu_solve_full_f64, from the iterate reached if that is better than zero; *fallbacks counts those. max_res and the
+   return value come from the double precision residual of the full equation at the x handed back. prec_mode selects the
+   arithmetic of the fallback and, as above, the layout. max_iters bounds each of the two solvers, and *matvecs adds up what
+   both applied to blocks of up to 16 (Duet2) or R (fallback) right-hand sides. The first call builds tables that the
+   context keeps, and the workspace holds at least 16 right-hand sides.
+   Policy: with K = (A_ee^-1 D_eo)(A_oo^-1 D_oe) one correction repeats S = b' + K (a K S + (1 - a) S) in at most cap pairs.
+   rate is the drop of the residual expected per pair, as a natural logarithm. A larger a converges faster on light quarks
+   and diverges beyond a limit that depends on the field and mass. A correction gaining less than half of what the policy
+   promises ends Duet2. Values <= 0, or a NULL policy, mean the library's defaults, which are not tuned to any field. */
+struct DiracDuetPolicy { double a; int cap; double rate; };
+int dirac_gpu_solve_duet_f64(struct DiracGpuCtx *ctx, int R, int prec_mode, double tol, int max_iters, const double *be,
+    const double *bo, double *xe, double *xo, double *max_res, int *matvecs, int *restarts, double *gpu_ms,
+    const struct DiracDuetPolicy *policy, int *fallbacks);
 /* batches[k] = even half then odd half, for b and for x. */
 int dirac_gpu_solve_stream_f64(struct DiracGpuCtx *ctx, int n_batches, int R, int prec_mode, double tol, int max_iters,
     const double *const *b_batches, double *const *x_batches, double *max_res, double *total_ms);

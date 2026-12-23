@@ -36,6 +36,7 @@ struct DiracGpuCtx {
     cudaEvent_t ws_ev0, ws_ev1; double *ws_h_pin; // pinned host staging, ws_R * half_vol * 24 doubles
     cudaStream_t stream_xfer; double *ws_be64, *ws_bo64, *ws_xo64, *ws_stage64; cudaEvent_t ws_ev_h2d, ws_ev_d2h; // full solve + copy stream
     cublasHandle_t cublas; // lazily created by dirac_gpu_distill_slice, bound to `stream`
+    struct Duet *duet; // tables of dirac_gpu_solve_duet_f64 (dirac_duet.cuh), built by its first call
 };
 
 static bool on_device(const DiracGpuCtx *ctx) { int now; return cudaGetDevice(&now) == cudaSuccess && now == ctx->device; }
@@ -777,6 +778,8 @@ __global__ void distill_gather_tslice_k(int lx, int ly, int lz, int t_sink, int 
         x_slice[((size_t)((q / 6) * b_cur + j) * 3 * v3 + (size_t)xyz * 3) * 2 + q % 6] = __ldg(x + (is_soa1 ? ((size_t)q * half_vol + s) : (((size_t)s * 24 + q) * b_cur + j)));
 }
 
+static void duet_free_locked(DiracGpuCtx *ctx); // dirac_duet.cuh
+
 static void free_ws_locked(DiracGpuCtx *ctx) {
     if (ctx->stream) cudaStreamSynchronize(ctx->stream);
     if (ctx->stream_xfer) cudaStreamSynchronize(ctx->stream_xfer); if (ctx->ws_ev_h2d) cudaEventDestroy(ctx->ws_ev_h2d); if (ctx->ws_ev_d2h) cudaEventDestroy(ctx->ws_ev_d2h);
@@ -823,6 +826,7 @@ extern "C" {
 void dirac_gpu_destroy(DiracGpuCtx *ctx) {
     if (!ctx) return;
     free_ws_locked(ctx); // unlocked by design: the caller owns ctx exclusively at destroy
+    duet_free_locked(ctx);
     cudaFree(ctx->d_links12); cudaFree(ctx->d_links12_64); cudaFree(ctx->d_links12_h);
     cudaFree(ctx->d_cl); cudaFree(ctx->d_cl_inv); cudaFree(ctx->d_cl_inv_h); cudaFree(ctx->d_cl64); cudaFree(ctx->d_cl64_inv);
     cudaFree(ctx->d_fwd); cudaFree(ctx->d_bwd); cudaFree(ctx->d_twrap);
@@ -836,6 +840,7 @@ void dirac_gpu_release_workspace(DiracGpuCtx *ctx) {
     if (!ctx) return;
     std::lock_guard<std::mutex> lk(ctx->mtx);
     free_ws_locked(ctx);
+    duet_free_locked(ctx);
 }
 
 DiracGpuCtx* dirac_gpu_create(
@@ -1414,3 +1419,4 @@ cleanup: if ((cudaStreamSynchronize(xf) != cudaSuccess) | (cudaStreamSynchronize
 #include "distill_series.cuh"
 } // extern "C"
 #include "dirac_mg.cuh"
+#include "dirac_duet.cuh"
