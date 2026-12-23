@@ -57,6 +57,18 @@ fn shapes_that_cannot_be_split_are_refused() {
     assert!(Solver::new(&op, &team::process_cpus(), 1).is_none());
 }
 
+/// Two sites with one address would let two threads write the same number. The extent needs more than 16 bits.
+#[test]
+fn every_site_has_one_owner_on_a_long_lattice() {
+    let dims = [8, 65538, 2, 2];
+    let g = grid::Grid::new(dims, 2).unwrap();
+    let mut seen = vec![false; 4 * dims[1]];
+    for i in 0..4 {
+        g.sites(dims, i / 2, i % 2, 0).for_each(|lex| assert!(!std::mem::replace(&mut seen[lex], true), "{}", lex));
+    }
+    assert!(seen.iter().all(|&s| s));
+}
+
 /// The reason for the second attempt: here the step size for this mass makes next to no progress.
 #[test]
 fn the_usual_step_size_is_too_large_for_some_operators() {

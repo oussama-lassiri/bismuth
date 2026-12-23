@@ -29,7 +29,7 @@ pub struct Grid {
     /// Workers that share a face with this one.
     pub peers: Vec<Vec<usize>>,
     /// `coords[q][worker * h + i]`: x, y, z.
-    coords: [Vec<[u16; 3]>; 2],
+    coords: [Vec<[u32; 3]>; 2],
 }
 
 /// Offsets in reals, from the first worker's slice, of one site's neighbours in space.
@@ -121,7 +121,7 @@ impl Grid {
                     let c = [x, y, z];
                     let (w, i) = locate(c);
                     let q = (x + y + z) % 2;
-                    coords[q][w * h + i] = c.map(|v| v as u16);
+                    coords[q][w * h + i] = c.map(|v| v as u32); // `part` holds more reals than this and fits
                     for k in 0..3 {
                         for back in 0..2 {
                             let n = dims[k + 1];
@@ -152,7 +152,7 @@ impl Grid {
     pub fn sites(&self, dims: [usize; 4], w: usize, parity: usize, t: usize) -> impl Iterator<Item = usize> + '_ {
         let q = (t + parity) % 2;
         self.coords[q][w * self.h..(w + 1) * self.h].iter().map(move |c| {
-            let [x, y, z] = c.map(usize::from);
+            let [x, y, z] = c.map(|v| v as usize);
             ((t * dims[1] + x) * dims[2] + y) * dims[3] + z
         })
     }
