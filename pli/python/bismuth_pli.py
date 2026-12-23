@@ -438,7 +438,7 @@ def unit_vectors(direction, inclination, mask=None, out=None):
     """Parts of the fibre axes along x, y and z; 0 where the mask is. out: float32 array [3, ...pixels] that takes them."""
     (direction, inclination), mask, _ = _images(direction, inclination, mask=mask)
     _in_radians(inclination, mask)
-    out = _three(direction.shape, out, direction, inclination)
+    out = _three(direction.shape, out, direction, inclination, mask)
     _check(_lib.bismuth_pli_orientation(direction.size, direction.ctypes.data, inclination.ctypes.data, None, 2, out.ctypes.data))
     if mask is not None:
         out[:, mask == 0] = 0
