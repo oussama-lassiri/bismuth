@@ -14,7 +14,7 @@ What a user notices:
 - SVD and eigenvalue routines finish on matrices with copied, dependent or tiny columns and on repeated eigenvalues, and are right for matrices with very uneven scales. This replaces the statements in older entries that `gesvd` and `geev` can fail on such matrices.
 - `dpotri` accepts factors with a negative diagonal, and singular matrices no longer get a "verified" inverse.
 - Calls work in a forked child, in exit handlers and from a thread tied to one CPU. The library calls its own routines even if another BLAS was loaded first, reports to the program's own `xerbla_`, and accepts arrays at any address.
-- Missing memory for a large matrix is reported as a status, and a call without a status stops the program instead of returning a wrong result. A product packs at most 128 MiB at a time and computes with less if that is missing too.
+- Missing memory for a large matrix is reported as a status, and a routine without a status stops the program instead of returning a wrong result. Products go on without it: they pack at most 128 MiB at a time and compute in smaller parts if that is missing too.
 - The Dirac setup refuses links that are more than 1e-5 off SU(3), and `max_iters` limits a solve. `bismuth-pli` keeps the classes of all masks and warns where it used to give a doubtful result.
 
 Not done, and why:

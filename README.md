@@ -205,8 +205,8 @@ Where a program can notice that it runs on Bismuth:
 - An illegal argument of a BLAS or LAPACK routine is reported to `xerbla_`, also to the program's own one, and the call
   returns. A LAPACKE function returns the number of the argument, but does not report every one.
 - A LAPACK or LAPACKE solver that gets no memory for a large matrix returns the status -1010 (LAPACKE: -1010 or -1011)
-  after a message on standard error. A routine without a status, such as `cblas_dgemm`, stops the program instead of
-  returning a wrong result.
+  after a message on standard error. A routine without a status that needs a copy of a matrix, such as `cblas_dtrmm`,
+  stops the program instead of returning a wrong result. A product, such as `cblas_dgemm`, works in smaller parts.
 - Arrays may lie at any address. A scalar passed by reference must have the alignment of its type, or the program may stop.
 - Calls work in a forked child, in exit handlers and in static destructors.
 - `LAPACKE_NANCHECK=0` in the environment switches the checks for NaN off, as in the reference LAPACKE.
