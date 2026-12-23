@@ -386,4 +386,12 @@ with tempfile.TemporaryDirectory() as folder:
         done = subprocess.run([sys.executable, pli.__file__, *given, "-o", folder / "out"], capture_output=True, text=True)
         assert done.returncode == 2 and "would overwrite" in done.stderr, done.stderr
     assert (folder / "out/S_Mask.h5").read_bytes() == drawn
+
+# A library that is named but not there is an error, not a reason to load another one.
+def imported(library):
+    return subprocess.run([sys.executable, "-c", "import bismuth_pli"], capture_output=True, text=True,
+                          env={**os.environ, "BISMUTH_LIB": str(library), "PYTHONPATH": str(Path(pli.__file__).parent)}).stderr
+
+
+assert "ImportError: BISMUTH_LIB" in imported("/nonexistent/libbismuth_pli.so")
 print("pli_python: all passed")

@@ -33,7 +33,10 @@ import numpy as np
 
 _here = Path(__file__).resolve().parent
 _name = {"win32": "bismuth_pli.dll", "darwin": "libbismuth_pli.dylib"}.get(sys.platform, "libbismuth_pli.so")
-_places = [os.environ.get("BISMUTH_LIB"), _here / _name, _here.parent / "target/release" / _name]
+_chosen = os.environ.get("BISMUTH_LIB")
+if _chosen and not Path(_chosen).exists():
+    raise ImportError(f"BISMUTH_LIB names {_chosen}, which does not exist")
+_places = [_chosen, _here / _name, _here.parent / "target/release" / _name]
 try:
     _lib = ctypes.CDLL(str(next((p for p in _places if p and Path(p).exists()), _name)))
 except OSError as error:
