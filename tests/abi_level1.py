@@ -36,7 +36,7 @@ def same(name, abi, args, bound=0, ret=None):
         value = complex(value.re, value.im) if isinstance(value, ct.Structure) else value
         results.append([0 if value is None else value, *(a for a in own if isinstance(a, np.ndarray))])
     for got, want in zip(*results):
-        np.testing.assert_allclose(got, want, rtol=0, atol=bound, err_msg=f"{name}: {abi=} {args}")
+        np.testing.assert_allclose(got, want, rtol=0, atol=bound, err_msg=f"{name}: {abi=} {[a for a in args if isinstance(a, int)]}")
 
 
 def dots(prefix, dtype, real, tol, n, ix, iy, abi):
@@ -56,9 +56,21 @@ def dots(prefix, dtype, real, tol, n, ix, iy, abi):
             same(name + "_sub", abi, [*args, np.full(1, np.nan, dtype)], tol * terms)
 
 
+def updates(prefix, dtype, real, tol, n, ix, iy, abi):
+    x, y = vector(dtype, n, ix), vector(dtype, n, iy)
+    for a in (0, 1, -0.75 + (0.4j if dtype.kind == "c" else 0)):
+        alpha = np.array([a], dtype) if dtype.kind == "c" else real(a)
+        bound = tol * (size(y) + (n if iy == 0 else 1) * abs(a) * size(x))
+        same(prefix + "axpy", abi, [n, alpha, x if a else np.full_like(x, np.nan), ix, y, iy], bound)
+        same(prefix + "scal", abi, [n, alpha, x, ix], tol * abs(a) * size(x))
+        if dtype.kind == "c":
+            same({"c": "csscal", "z": "zdscal"}[prefix], abi, [n, real(a.real), x, ix], tol * size(x))
+
+
 if __name__ == "__main__":
     bismuth, reference = load_libraries(sys.argv[1:])
     assert bismuth._handle != reference._handle and reference.openblas_get_config
     for types, n, (ix, iy), abi in itertools.product(TYPES, SIZES, STRIDES, (True, False)):
         dots(*types, n, ix, iy, abi)
+        updates(*types, n, ix, iy, abi)
     print("Level-1 CBLAS and Fortran symbols match OpenBLAS")
