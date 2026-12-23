@@ -339,4 +339,13 @@ for wrong in (lambda: pli.section(light, delay[:-1]), lambda: pli.colours(direct
     except ValueError:
         continue
     raise AssertionError("wrong input was accepted")
+
+# A mask of classes means the same in every function, whatever its type is.
+classes = (np.arange(600).reshape(20, 30) % 4).astype(np.uint8)
+noise = rng.random((20, 30), np.float32)
+for kind in (np.int32, np.int64, np.float32):
+    assert np.array_equal(pli.median(noise, mask=classes.astype(kind)), pli.median(noise, mask=classes)), kind
+deep = np.full((1, 2, 2), 0.3, np.float32)
+for value in (0.5, 256, -1):
+    assert np.array_equal(pli.distributions(deep, deep, (1, 2, 2), 2, mask=np.full(deep.shape, value)), pli.distributions(deep, deep, (1, 2, 2), 2)), value
 print("pli_python: all passed")

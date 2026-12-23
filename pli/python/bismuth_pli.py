@@ -80,6 +80,15 @@ def _array(a, kind=np.float32):
     return np.require(np.ascontiguousarray(a, dtype=kind), requirements=["C", "A"])
 
 
+def _kinds(mask):
+    """A mask of any type as bytes. Whole numbers from 0 to 255 keep their value; any other but 0 counts as 1."""
+    mask = np.asarray(mask)
+    if mask.dtype == np.uint8:
+        return mask
+    with np.errstate(invalid="ignore"):
+        return np.where((mask >= 0) & (mask <= 255) & (mask == np.floor(mask)), mask, mask != 0).astype(np.uint8)
+
+
 def _matrices(a, *shape):
     """Affine matrices, checked: the library reads as many numbers as it expects."""
     a = np.asarray(a, np.float64)
@@ -91,7 +100,7 @@ def _matrices(a, *shape):
 def _images(*images, mask=None):
     """The images as f32 and the mask as bytes, all of one size, with the mask's address or None."""
     images = [_array(a) for a in images]
-    mask = None if mask is None else _array(np.asarray(mask) if np.asarray(mask).dtype == np.uint8 else np.asarray(mask) != 0, np.uint8)
+    mask = None if mask is None else _array(_kinds(mask), np.uint8)
     if any(a.shape != images[0].shape for a in images + ([] if mask is None else [mask])):
         raise ValueError("all images must have the same size")
     return images, mask, None if mask is None else mask.ctypes.data
@@ -203,7 +212,7 @@ def distributions(direction, inclination, block, bands=6, mask=None):
         raise ValueError("blocks [sections, rows, columns] of at least one pixel and even bands up to 32")
     shape, block = _array(direction.shape, np.uintp), _array(block, np.uintp)
     out = np.empty([-(-int(s) // int(b)) for s, b in zip(shape, block)] + [(bands // 2 + 1) * (bands + 1)], np.float32)
-    mask = None if mask is None else _array(mask, np.uint8)
+    mask = None if mask is None else _array(_kinds(mask), np.uint8)
     _check(_lib.bismuth_pli_odf(shape.ctypes.data, block.ctypes.data, direction.ctypes.data, inclination.ctypes.data,
                                 None if mask is None else mask.ctypes.data, bands, out.ctypes.data))
     return out
@@ -227,7 +236,8 @@ def myelin_probability(transmittance, retardation, reference, background, part=0
 
 
 def median(image, radius=5, mask=None):
-    """Median over the round window of PLImig. With a mask of bytes, only pixels with the same mask value count."""
+    """Median over the round window of PLImig. With a mask, of any type, only pixels with the same mask value count: whole
+    numbers from 0 to 255 are kept apart, any other value but 0 counts as 1."""
     (image,), mask, address = _images(image, mask=mask)
     out = np.empty_like(image)
     _check(_lib.bismuth_pli_median(image.size, image.ctypes.data, address, image.shape[-1], radius, out.ctypes.data))
@@ -238,18 +248,12 @@ LEVELS = ("background", "reference", "transmittance", "transmittance_above", "tr
           "retardation", "retardation_above", "retardation_below", "gray", "dark", "strong", "weak", "clear", "least", "usual")
 
 
-def _kinds(mask):
-    """A mask from elsewhere as bytes, which keeps the known kinds of tissue."""
-    mask = np.asarray(mask)
-    return mask if mask.dtype == np.uint8 else np.where((mask == 100) | (mask == 200), mask, mask != 0).astype(np.uint8)
-
-
 _IMAGES, _MARKS = ("transmittance", "retardation", "probability", "inclination"), ("mask", "saturation", "fibreless")
 
 
 def _analyse(transmittance, retardation, mask, run):
     """Calls run with the inputs and with memory for the results, and returns these."""
-    (transmittance, retardation), mask, address = _images(transmittance, retardation, mask=None if mask is None else _kinds(mask))
+    (transmittance, retardation), mask, address = _images(transmittance, retardation, mask=mask)
     if transmittance.ndim != 2:
         raise ValueError("transmittance and retardation must be [rows, columns]")
     out = {name: np.empty(transmittance.shape, np.float32) for name in _IMAGES}
