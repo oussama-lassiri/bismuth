@@ -358,4 +358,13 @@ with warnings.catch_warnings(record=True) as told:
     warnings.simplefilter("always")
     off = pli.align(far[:, None])[2]
 assert 0.25 < off < np.inf and len(told) == 1, (off, len(told))
+
+# One retardation without a number must not change which other pixels are fibreless.
+for value in (np.nan, np.inf):
+    hole = delay.copy()
+    hole[150, 120] = value
+    other = pli.section(light, hole)
+    assert abs(other["levels"]["usual"] - found["levels"]["usual"]) < 1e-4, (value, other["levels"]["usual"])
+    assert np.count_nonzero(other["fibreless"] != found["fibreless"]) < 10
+    assert pli.strips(light, hole, height=64) == other["levels"]
 print("pli_python: all passed")
