@@ -39,7 +39,7 @@ macro_rules! ger {
             m: *const BlasInt, n: *const BlasInt, al: *const $t, x: *const $t, ix: *const BlasInt,
             y: *const $t, iy: *const BlasInt, a: *mut $t, ld: *const BlasInt,
         ) {
-            if ![m, n, ld, ix, iy].into_iter().all(readable) { return }
+            if ![m, n, ld, ix, iy].into_iter().all(given) { return }
             // SAFETY: Fortran caller provides the dimension and increment pointers.
             let (m, n, ld, ix, iy) = unsafe { (*m, *n, *ld, *ix, *iy) };
             if bad_ger(const { routine(stringify!($fortran)) }, 102, m, n, ix, iy, ld) { return }

@@ -43,7 +43,7 @@ macro_rules! gen_entry {
                 let lda = argument(lda, min_ld, 6)?;
                 let ldb = argument(ldb, min_ld, 8)?;
                 let need = workspace(n as BlasInt, $factor).ok_or(-11)?;
-                if lwork.is_null() { return Err(-11) }
+                if !given(lwork) { return Err(-11) }
                 let lwork = lwork.read_unaligned();
                 if lwork != -1 && lwork < need { return Err(-11) }
                 if work.is_null() { return Err(-10) }

@@ -8,7 +8,7 @@ fortran_gesv!(cgesv_, [f32; 2], cgetrf, cgetrs, CTranspose::NoTrans);
 /// Reads optional Fortran scalars and validates them in LAPACK argument order.
 /// SAFETY: Each non-null scalar points to a readable, aligned BlasInt.
 pub(super) unsafe fn argument(p: *const BlasInt, min: BlasInt, index: BlasInt) -> Result<usize, BlasInt> {
-    if p.is_null() { return Err(-index) }
+    if !given(p) { return Err(-index) }
     // SAFETY: caller provides a readable scalar at the non-null pointer.
     let x = unsafe { p.read() };
     if x < min { return Err(-index) }

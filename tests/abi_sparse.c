@@ -4,6 +4,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "bismuth.h"
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
 #define CHECK(ok) do { if (!(ok)) { fprintf(stderr, "abi_sparse: line %d: %s\n", __LINE__, #ok); exit(1); } } while (0)
 enum { M = 70, N = M * M, K = 2, LD = N + 3 };
 static bismuth_int start[N + 1], col[6 * N];
@@ -60,6 +63,18 @@ int main(void) {
     for (int i = 0; i < N; i++) x[i] = b[i]; /* in place */
     CHECK(bismuth_dsparse_solve(N, 1, start, col, val, x, N, x, N, 1e-10, 1000, NULL, NULL) == 0 && worst(1, 1, 0) <= 1.01e-10);
     CHECK(bismuth_dsparse_solve(0, 1, start, col, val, b, 1, x, 1, 1e-10, 10, &steps, &res) == 0 && res == 0);
+    char *odd = malloc(5 * (sizeof start + sizeof col + sizeof zval + sizeof zb)), *at[5]; /* the same bits from odd addresses */
+    const void *from[5] = {start, col, zval, zb, zx};
+    size_t size[5] = {sizeof start, sizeof col, sizeof zval, sizeof zb, sizeof zx};
+    CHECK(odd && bismuth_zsparse_solve(N, K, start, col, zval, zb, LD, zx, LD, 1e-10, 1000, NULL, NULL) == 0);
+    for (size_t i = 0, used = 1; i < 5; used += size[i++] | 1) {
+        if (((uintptr_t)(at[i] = odd + used) & 1) == 0) at[i]++, used++;
+        memcpy(at[i], from[i], size[i]);
+    }
+    memset(at[4], 0, N * sizeof *zx);
+    CHECK(bismuth_zsparse_solve(N, K, (void *)at[0], (void *)at[1], (void *)at[2], (void *)at[3], LD, (void *)at[4], LD, 1e-10, 1000, NULL, NULL) == 0);
+    CHECK(memcmp(at[4], zx, sizeof zx) == 0);
+    free(odd);
     b[0] = NAN; /* a column without an answer shows, also before one that has an answer */
     CHECK(bismuth_dsparse_solve(N, K, start, col, val, b, LD, x, LD, 1e-10, 1000, NULL, &res) == 1 && isnan(res));
     b[0] = 0;
@@ -68,8 +83,6 @@ int main(void) {
     BAD(2, N, -1, start, col, val, b, N, x, N, 1e-10, 10);
     BAD(3, N, 1, NULL, col, val, b, N, x, N, 1e-10, 10);
     BAD(4, N, 1, start, NULL, val, b, N, x, N, 1e-10, 10);
-    BAD(3, N, 1, (void *)((char *)start + 1), col, val, b, N, x, N, 1e-10, 10); /* an address that no such number has */
-    BAD(5, N, 1, start, col, (void *)((char *)val + 1), b, N, x, N, 1e-10, 10);
     BAD(5, N, 1, start, col, NULL, b, N, x, N, 1e-10, 10);
     BAD(6, N, 1, start, col, val, NULL, N, x, N, 1e-10, 10);
     BAD(7, N, 1, start, col, val, b, N - 1, x, N, 1e-10, 10);

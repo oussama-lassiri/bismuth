@@ -29,7 +29,7 @@ macro_rules! symmetric {
                 let beta = value!($mode, be);
                 let b = None $(.or(Some(($b, $ldb, alpha))))?;
                 rankk(lay, up, ta, tb, no_trans, n, k, alpha, a, lda, b, beta,
-                    c, ldc, $gemm, $add, $mul, $one, std::ptr::read, |x| x);
+                    c, ldc, $gemm, $add, $mul, $one, std::ptr::read_unaligned, |x| x);
             }
         });
     }

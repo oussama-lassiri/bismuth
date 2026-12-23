@@ -1,5 +1,5 @@
 use super::*;
-use super::tridiagonal::{check_distinct, provided, status, Span};
+use super::tridiagonal::{check_distinct, status, Span};
 use crate::band_lu::{Band, *};
 
 mod factor;
@@ -15,7 +15,7 @@ struct Storage {
 
 impl Storage {
     fn new<T>(m: usize, n: usize, kl: usize, ku: usize, ld: *const BlasInt, arg: BlasInt) -> Result<Self, BlasInt> {
-        if !provided(ld) { return Err(arg) }
+        if !given(ld) { return Err(arg) }
         // SAFETY: Fortran caller provides the leading dimension by reference.
         let ld = usize::try_from(unsafe { *ld }).map_err(|_| arg)?;
         let height = Band::height(kl, ku).ok_or(arg)?;
@@ -32,7 +32,7 @@ impl Storage {
         for j in 0..self.compact.n {
             for i in self.compact.rows(j, factored) {
                 // SAFETY: only initialized band entries are read at their validated offsets.
-                copy[self.compact.at(i, j)] = unsafe { ab.add(self.foreign.at(i, j)).read() };
+                copy[self.compact.at(i, j)] = unsafe { ab.add(self.foreign.at(i, j)).read_unaligned() };
             }
         }
         copy
@@ -43,14 +43,14 @@ impl Storage {
         for j in 0..self.compact.n {
             for i in self.compact.rows(j, true) {
                 // SAFETY: only live factor cells are written, including potentially uninitialized fill.
-                unsafe { ab.add(self.foreign.at(i, j)).write(copy[self.compact.at(i, j)]) };
+                unsafe { ab.add(self.foreign.at(i, j)).write_unaligned(copy[self.compact.at(i, j)]) };
             }
         }
     }
 }
 
 fn dimension(p: *const BlasInt, arg: BlasInt) -> Result<usize, BlasInt> {
-    if !provided(p) { return Err(arg) }
+    if !given(p) { return Err(arg) }
     // SAFETY: caller provides an initialized Fortran dimension by reference.
     usize::try_from(unsafe { p.read() }).map_err(|_| arg)
 }

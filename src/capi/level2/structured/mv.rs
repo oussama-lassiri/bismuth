@@ -68,7 +68,7 @@ macro_rules! mv {
         up: *const c_char, n: *const BlasInt, $($k: *const BlasInt,)? alpha: *const $ty, a: *const $ty,
         $($ld: *const BlasInt,)? x: *const $ty, ix: *const BlasInt, beta: *const $ty, y: *mut $ty, iy: *const BlasInt,
     ) {
-        if ![n, ix, iy $(, $k)? $(, $ld)?].into_iter().all(readable) { return }
+        if ![n, ix, iy $(, $k)? $(, $ld)?].into_iter().all(given) { return }
         // SAFETY: caller provides flag and dimensions; the CBLAS function checks extents.
         let (u, n, ix, iy $(, $k)? $(, $ld)?) = unsafe {
             let u = f_flag(rd_ch(up), b'U', b'L', (121, 122)).unwrap_or(0);

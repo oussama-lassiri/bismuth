@@ -40,7 +40,7 @@ macro_rules! band {
             up: *const c_char, trans: *const c_char, dg: *const c_char, n: *const BlasInt, k: *const BlasInt,
             a: *const $t, ld: *const BlasInt, x: *mut $t, inc: *const BlasInt,
         ) {
-            if ![n, k, ld, inc].into_iter().all(readable) { return }
+            if ![n, k, ld, inc].into_iter().all(given) { return }
             // SAFETY: the Fortran caller provides the flags and dimensions by reference.
             unsafe {
                 let (up, trans, dg) = fortran_flags(up, trans, dg);
@@ -64,7 +64,7 @@ macro_rules! packed {
             up: *const c_char, trans: *const c_char, dg: *const c_char, n: *const BlasInt, a: *const $t,
             x: *mut $t, inc: *const BlasInt,
         ) {
-            if ![n, inc].into_iter().all(readable) { return }
+            if ![n, inc].into_iter().all(given) { return }
             // SAFETY: the Fortran caller provides the flags and dimensions by reference.
             unsafe {
                 let (up, trans, dg) = fortran_flags(up, trans, dg);

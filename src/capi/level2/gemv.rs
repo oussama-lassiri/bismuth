@@ -62,7 +62,7 @@ macro_rules! gemv {
             trans: *const c_char, m: *const BlasInt, n: *const BlasInt, al: *const $t, a: *const $t, ld: *const BlasInt,
             x: *const $t, ix: *const BlasInt, be: *const $t, y: *mut $t, iy: *const BlasInt,
         ) {
-            if ![m, n, ld, ix, iy].into_iter().all(readable) { return }
+            if ![m, n, ld, ix, iy].into_iter().all(given) { return }
             // SAFETY: Fortran caller provides the flag, dimension, and increment pointers.
             let (m, n, ld, ix, iy, trans) = unsafe { (*m, *n, *ld, *ix, *iy, f_blas_tr(rd_ch(trans)).unwrap_or(0)) };
             if bad_gemv(const { routine(stringify!($fortran)) }, 102, trans, m, n, ld, ix, iy) { return }

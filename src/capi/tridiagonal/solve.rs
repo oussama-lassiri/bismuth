@@ -16,9 +16,9 @@ macro_rules! gttrs {
             // SAFETY: ABI caller provides scalar pointers; slices are limited to validated live elements below.
             unsafe { status(const { routine(stringify!($abi)) }, info, || {
                 let t = f_tr(rd_ch(trans)).and_then(ctrans).ok_or(-1)?;
-                if !provided(n) || *n < 0 { return Err(-2) }
-                if !provided(nrhs) || *nrhs < 0 { return Err(-3) }
-                if !provided(ldb) { return Err(-10) }
+                if !given(n) || *n < 0 { return Err(-2) }
+                if !given(nrhs) || *nrhs < 0 { return Err(-3) }
+                if !given(ldb) { return Err(-10) }
                 let (n, nrhs, ldb) = rhs::<$t>(*n, *nrhs, *ldb, -10)?;
                 if n == 0 || nrhs == 0 { return Ok(0) }
                 let (off, second) = (n - 1, n.saturating_sub(2));
@@ -30,7 +30,7 @@ macro_rules! gttrs {
                 let piv = rd_piv(ipiv, n).ok_or(-8)?;
                 if !piv.iter().enumerate().all(|(i, &p)| p <= i + 1) { return Err(-8) }
                 let mut work = ColMut::new(b, None, n, nrhs, ldb, false);
-                $func(t, n, nrhs, vector(dl, off), vector(d, n), vector(du, off), vector(du2, second), &piv, work.slice(), n);
+                $func(t, n, nrhs, &vector(dl, off), &vector(d, n), &vector(du, off), &vector(du2, second), &piv, work.slice(), n);
                 Ok(0)
             }) };
         }
@@ -45,9 +45,9 @@ macro_rules! gtsv {
         ) {
             // SAFETY: ABI caller provides scalar pointers; mutable operand overlap is rejected before slicing.
             unsafe { status(const { routine(stringify!($abi)) }, info, || {
-                if !provided(n) || *n < 0 { return Err(-1) }
-                if !provided(nrhs) || *nrhs < 0 { return Err(-2) }
-                if !provided(ldb) { return Err(-7) }
+                if !given(n) || *n < 0 { return Err(-1) }
+                if !given(nrhs) || *nrhs < 0 { return Err(-2) }
+                if !given(ldb) { return Err(-7) }
                 let (n, nrhs, ldb) = rhs::<$t>(*n, *nrhs, *ldb, -7)?;
                 if n == 0 { return Ok(0) }
                 let off = n - 1;
@@ -55,7 +55,7 @@ macro_rules! gtsv {
                     Span::new(b, dims(Layout::ColMajor, n, nrhs, ldb), -6)?])?;
                 let mut work = (nrhs != 0).then(|| ColMut::new(b, None, n, nrhs, ldb, false));
                 let b = work.as_mut().map_or_else(|| &mut [][..], ColMut::slice);
-                let result = $func(n, nrhs, vector_mut(dl, off), vector_mut(d, n), vector_mut(du, off), b, n);
+                let result = $func(n, nrhs, vector_mut(dl, off).slice(), vector_mut(d, n).slice(), vector_mut(du, off).slice(), b, n);
                 Ok(result.map_or_else(|j| (j + 1) as BlasInt, |()| 0))
             }) };
         }

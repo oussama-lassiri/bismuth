@@ -5,9 +5,9 @@ fn length(n: BlasInt, trim: usize) -> usize { (n.max(0) as usize).saturating_sub
 
 unsafe fn scan<T: Copy>(p: *const T, n: usize, arg: BlasInt, is_nan: fn(T) -> bool) -> Result<(), BlasInt> {
     if n == 0 { return Ok(()) }
-    if p.is_null() || !p.is_aligned() || n > isize::MAX as usize / size_of::<T>() { return Err(arg) }
+    if p.is_null() || n > isize::MAX as usize / size_of::<T>() { return Err(arg) }
     // SAFETY: ABI caller provides the initialized diagonal at its validated extent.
-    if unsafe { std::slice::from_raw_parts(p, n) }.iter().copied().any(is_nan) { Err(arg) } else { Ok(()) }
+    if (0..n).any(|i| is_nan(unsafe { p.add(i).read_unaligned() })) { Err(arg) } else { Ok(()) }
 }
 
 /// Separate native and row-major views of the RHS; only live cells are staged.

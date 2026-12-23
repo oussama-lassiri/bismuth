@@ -42,7 +42,7 @@ macro_rules! tri_entrypoints {
             up: *const c_char, trans: *const c_char, dg: *const c_char, n: *const BlasInt,
             a: *const $t, ld: *const BlasInt, x: *mut $t, inc: *const BlasInt,
         ) {
-            if ![n, ld, inc].into_iter().all(readable) { return }
+            if ![n, ld, inc].into_iter().all(given) { return }
             // SAFETY: Fortran caller provides the flag, dimension, and increment pointers.
             unsafe {
                 let up = super::super::f_flag(rd_ch(up), b'U', b'L', (121, 122)).unwrap_or(0);

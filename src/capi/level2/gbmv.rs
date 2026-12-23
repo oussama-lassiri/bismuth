@@ -43,7 +43,7 @@ macro_rules! gbmv {
             al: *const $t, a: *const $t, ld: *const BlasInt, x: *const $t, ix: *const BlasInt,
             be: *const $t, y: *mut $t, iy: *const BlasInt,
         ) {
-            if ![m, n, kl, ku, ld, ix, iy].into_iter().all(readable) { return }
+            if ![m, n, kl, ku, ld, ix, iy].into_iter().all(given) { return }
             // SAFETY: Fortran callers pass readable flags, dimensions, and increments by reference.
             let (m, n, kl, ku, ld, ix, iy, trans) = unsafe { (*m, *n, *kl, *ku, *ld, *ix, *iy, f_blas_tr(rd_ch(trans)).unwrap_or(0)) };
             if bad_gbmv(const { routine(stringify!($fortran)) }, 102, trans, m, n, kl, ku, ld, ix, iy) { return }

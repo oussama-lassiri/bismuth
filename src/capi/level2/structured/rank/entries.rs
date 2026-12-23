@@ -31,7 +31,7 @@ macro_rules! rank {
         up: *const c_char, n: *const BlasInt, alpha: *const $scalar, x: *const $ty, ix: *const BlasInt,
         $($y: *const $ty, $iy: *const BlasInt,)? a: *mut $ty, $($ld: *const BlasInt,)?
     ) {
-        if ![n, ix $(, $iy)? $(, $ld)?].into_iter().all(readable) { return }
+        if ![n, ix $(, $iy)? $(, $ld)?].into_iter().all(given) { return }
         // SAFETY: caller provides flag and dimensions; the CBLAS function checks extents.
         let (u, n, ix $(, $iy)? $(, $ld)?) = unsafe {
             let u = f_flag(rd_ch(up), b'U', b'L', (121, 122)).unwrap_or(0);
@@ -48,7 +48,7 @@ macro_rules! rank {
 macro_rules! real {
     ($cb:ident, $f:ident, $ty:ty, $shape:ident [$($ld:ident)?] [$($y:ident, $iy:ident)?]) => {
         rank!($shape [$($ld)?] [$($y, $iy)?], $cb, $f, $ty, $ty, val, |x| x, |a, b| a + b,
-            |a, b| a * b, |a, b| a * b, |x| x, std::ptr::read, |x| x);
+            |a, b| a * b, |a, b| a * b, |x| x, std::ptr::read_unaligned, |x| x);
     };
 }
 macro_rules! complex1 {

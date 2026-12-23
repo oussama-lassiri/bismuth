@@ -51,7 +51,7 @@ macro_rules! gesvd_abi {
                 let ldvt = argument(ldvt, (vr as BlasInt).max(1), 11)?;
                 let omit_tall = if m >= n { left.0 == SvdVectors::None } else { right.0 == SvdVectors::None };
                 let need = svd_work(m, n, omit_tall, size_of::<$t>() != size_of::<$r>());
-                if lwork.is_null() || (*lwork != -1 && usize::try_from(*lwork).ok().is_none_or(|x| x < need)) { return Err(-13) }
+                if !given(lwork) || (*lwork != -1 && usize::try_from(*lwork).ok().is_none_or(|x| x < need)) { return Err(-13) }
                 if work.is_null() { return Err(-12) }
                 work.write_unaligned(($value)(need));
                 if *lwork == -1 || k == 0 { return Ok(0) }

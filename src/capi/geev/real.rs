@@ -16,7 +16,7 @@ macro_rules! real_geev {
                 let ldvl = argument(ldvl, if left { (n as BlasInt).max(1) } else { 1 }, 9)?;
                 let ldvr = argument(ldvr, if right { (n as BlasInt).max(1) } else { 1 }, 11)?;
                 let need = n.saturating_mul(if left || right { 4 } else { 3 }).max(1);
-                if lwork.is_null() || (*lwork != -1 && usize::try_from(*lwork).ok().is_none_or(|x| x < need)) { return Err(-13) }
+                if !given(lwork) || (*lwork != -1 && usize::try_from(*lwork).ok().is_none_or(|x| x < need)) { return Err(-13) }
                 if work.is_null() { return Err(-12) }
                 work.write_unaligned(($value)(need));
                 if *lwork == -1 || n == 0 { return Ok(0) }

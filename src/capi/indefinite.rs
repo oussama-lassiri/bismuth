@@ -42,7 +42,7 @@ fn offset(order: Layout, i: usize, j: usize, ld: usize) -> usize {
 
 /// Validate the conventional LAPACK query and minimum unblocked workspace.
 unsafe fn workspace<T>(work: *mut T, lwork: *const BlasInt, arg: BlasInt, one: T) -> Result<bool, BlasInt> {
-    if lwork.is_null() { return Err(-arg) }
+    if !given(lwork) { return Err(-arg) }
     // SAFETY: caller supplies readable LWORK and writable WORK(1).
     let n = unsafe { lwork.read_unaligned() };
     if n != -1 && n < 1 { return Err(-arg) }

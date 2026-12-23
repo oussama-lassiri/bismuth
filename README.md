@@ -202,11 +202,12 @@ OpenBLAS and GotoBLAS environment variables.
 
 Where a program can notice that it runs on Bismuth:
 
-- An illegal argument is reported to `xerbla_`, also to the program's own one, and the call returns.
+- An illegal argument of a BLAS or LAPACK routine is reported to `xerbla_`, also to the program's own one, and the call
+  returns. A LAPACKE function returns the number of the argument, but does not report every one.
 - A LAPACK or LAPACKE solver that gets no memory for a large matrix returns the status -1010 (LAPACKE: -1010 or -1011)
   after a message on standard error. A routine without a status, such as `cblas_dgemm`, stops the program instead of
   returning a wrong result.
-- Arrays may lie at any address. A scalar passed by reference must have the alignment of its type, or the program stops.
+- Arrays may lie at any address. A scalar passed by reference must have the alignment of its type, or the program may stop.
 - Calls work in a forked child, in exit handlers and in static destructors.
 - `LAPACKE_NANCHECK=0` in the environment switches the checks for NaN off, as in the reference LAPACKE.
 - `bismuth.h` takes the place of `cblas.h`. Include a vendor's `lapacke.h` before it.
@@ -269,7 +270,8 @@ With the Rust toolchain you want to verify on `PATH`, run:
 The script checks the vendor-free Cargo release build and both direct `rustc` modes
 (bare and edition 2021), then links and runs the solver correctness suite against the kit rlib.
 
-From the repository, build and run the independent tests offline. Enable `capi` when building the shared library for C or Fortran callers.
+From the repository, build and run the independent tests offline. Enable `capi` when building the shared library for C or Fortran callers, always from
+`core/Cargo.toml`: a library built from the main manifest can end up calling routines of another BLAS in the same process.
 
 ```sh
 cargo test --release --locked --offline --manifest-path core/Cargo.toml

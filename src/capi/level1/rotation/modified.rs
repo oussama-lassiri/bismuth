@@ -54,7 +54,7 @@ fn modified(mut d1: f64, mut d2: f64, mut x: f64, y: f64) -> ([f64; 3], [f64; 5]
 macro_rules! rotmg {
     ($cb:ident, $f:ident, $t:ty) => {
         #[no_mangle] pub unsafe extern "C" fn $cb(d1: *mut $t, d2: *mut $t, x: *mut $t, y: $t, p: *mut $t) {
-            if ![d1, d2, x, p].into_iter().all(|p| given(p)) { return }
+            if ![d1, d2, x].into_iter().all(|p| given(p)) || p.is_null() { return }
             // SAFETY: initialized d1/d2/x and a writable five-element P per the ABI.
             unsafe {
                 let (values, params) = modified(f64::from(*d1), f64::from(*d2), f64::from(*x), f64::from(y));

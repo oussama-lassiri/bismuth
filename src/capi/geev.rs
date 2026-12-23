@@ -19,7 +19,7 @@ macro_rules! geev_abi {
                 let ldvl = argument(ldvl, if left { (n as BlasInt).max(1) } else { 1 }, 8)?;
                 let ldvr = argument(ldvr, if right { (n as BlasInt).max(1) } else { 1 }, 10)?;
                 let need = n.saturating_mul(2).max(1);
-                if lwork.is_null() || (*lwork != -1 && usize::try_from(*lwork).ok().is_none_or(|x| x < need)) { return Err(-12) }
+                if !given(lwork) || (*lwork != -1 && usize::try_from(*lwork).ok().is_none_or(|x| x < need)) { return Err(-12) }
                 if work.is_null() { return Err(-11) }
                 work.write_unaligned(($value)(need));
                 if *lwork == -1 || n == 0 { return Ok(0) }

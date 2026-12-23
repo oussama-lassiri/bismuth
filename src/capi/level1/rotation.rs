@@ -47,14 +47,15 @@ complex_rotation!(cblas_zdrot, zdrot_, f64);
 macro_rules! modified_rotation {
     ($cb:ident, $f:ident, $t:ty) => {
         #[no_mangle] pub unsafe extern "C" fn $cb(n: BlasInt, x: *mut $t, ix: BlasInt, y: *mut $t, iy: BlasInt, p: *const $t) {
-            if n <= 0 || !given(p) { return }
+            if n <= 0 || p.is_null() { return }
             // SAFETY: P contains flag and the initialized entries for that flag only; rotate checks live vectors.
             unsafe {
                 let flag = p.read_unaligned();
                 if flag == -2.0 { return }
-                let [h11, h21, h12, h22] = if flag < 0.0 { [*p.add(1), *p.add(2), *p.add(3), *p.add(4)] }
-                    else if flag == 0.0 { [1.0, *p.add(2), *p.add(3), 1.0] }
-                    else { [*p.add(1), -1.0, 1.0, *p.add(4)] };
+                let h = |i| p.add(i).read_unaligned();
+                let [h11, h21, h12, h22] = if flag < 0.0 { [h(1), h(2), h(3), h(4)] }
+                    else if flag == 0.0 { [1.0, h(2), h(3), 1.0] }
+                    else { [h(1), -1.0, 1.0, h(4)] };
                 rotate(n, x, ix, y, iy, |a, b| (h11*a + h12*b, h21*a + h22*b));
             }
         }

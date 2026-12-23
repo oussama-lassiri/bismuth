@@ -9,7 +9,7 @@ pub(super) struct Span(*const u8, usize, BlasInt);
 
 impl Span {
     pub(super) fn new<T>(p: *const T, n: usize, arg: BlasInt) -> Result<Self, BlasInt> {
-        if n > 0 && (p.is_null() || !p.is_aligned() || n > isize::MAX as usize / size_of::<T>()) { return Err(arg) }
+        if n > 0 && (p.is_null() || n > isize::MAX as usize / size_of::<T>()) { return Err(arg) }
         Ok(Self(p.cast(), n * size_of::<T>(), arg))
     }
 
@@ -25,17 +25,15 @@ pub(super) fn check_distinct(operands: &[Span]) -> Result<(), BlasInt> {
     Ok(())
 }
 
-unsafe fn vector<'a, T>(p: *const T, n: usize) -> &'a [T] {
+unsafe fn vector<'a, T: Copy + Default>(p: *const T, n: usize) -> Cow<'a, [T]> {
     // SAFETY: caller provides a validated extent and initialized elements when n is nonzero.
-    if n == 0 { &[] } else { unsafe { std::slice::from_raw_parts(p, n) } }
+    if n == 0 { Cow::Borrowed(&[]) } else { unsafe { col_ref(p, n, 1, n) } }
 }
 
-unsafe fn vector_mut<'a, T>(p: *mut T, n: usize) -> &'a mut [T] {
+unsafe fn vector_mut<T: Copy + Default>(p: *mut T, n: usize) -> ColMut<T> {
     // SAFETY: caller provides nonoverlapping initialized writable elements when n is nonzero.
-    if n == 0 { &mut [] } else { unsafe { std::slice::from_raw_parts_mut(p, n) } }
+    unsafe { ColMut::new(if n == 0 { std::ptr::dangling_mut() } else { p }, None, n, 1, n, false) }
 }
-
-pub(super) fn provided<T>(ptr: *const T) -> bool { !ptr.is_null() && ptr.is_aligned() }
 
 pub(super) unsafe fn status(name: Routine, info: *mut BlasInt, f: impl FnOnce() -> Result<BlasInt, BlasInt>) {
     if !given(info) { return }

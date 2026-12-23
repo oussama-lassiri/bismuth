@@ -7,7 +7,7 @@ pub(super) mod gels;
 /// Fortran workspace header; query writes one value without accessing any operands.
 unsafe fn workspace<T>(p: *mut T, lwork: *const BlasInt, need: usize, arg: BlasInt,
                        value: fn(usize) -> T) -> Result<bool, BlasInt> {
-    if lwork.is_null() { return Err(-arg) }
+    if !given(lwork) { return Err(-arg) }
     // SAFETY: Fortran supplies the aligned scalar; valid WORK has at least one writable entry.
     unsafe {
         let n = lwork.read();

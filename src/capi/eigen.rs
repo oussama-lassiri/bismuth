@@ -62,7 +62,7 @@ macro_rules! eigen_entry {
                     if ld.is_null() || ld.read_unaligned() < n.max(1) { return Err(-5) }
                     let (Ok(size), Ok(ld)) = (usize::try_from(n), usize::try_from(ld.read_unaligned())) else { return Err(-5) };
                     let need = workspace(n, $factor).ok_or(-8)?;
-                    if lwork.is_null() { return Err(-8) }
+                    if !given(lwork) { return Err(-8) }
                     let lwork = lwork.read_unaligned();
                     if lwork != -1 && lwork < need { return Err(-8) }
                     if work.is_null() { return Err(-7) }

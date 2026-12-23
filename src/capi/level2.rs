@@ -1,4 +1,4 @@
-use super::{c_char, c_int, BlasInt, f_blas_tr, layout, rd_ch, storage, valid_extent, Layout};
+use super::{c_char, c_int, BlasInt, f_blas_tr, layout, rd_ch, storage, valid_extent, Layout, given};
 use super::level1::Vector;
 use super::diagnostic::{invalid, routine, Routine};
 
