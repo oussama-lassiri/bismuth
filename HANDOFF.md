@@ -9,7 +9,7 @@ step. Newest entry first.
 
 The branch `race-gpu` stands on `audit-fixes`. It adds `dirac_gpu_solve_duet_f64` to `libdirac_gpu`, a new operation that needs the owner's approval. It runs Duet2 from the GPU race of 20 December first, checks every right-hand side in double precision on the full equation, and gives the others to the present solver. Nothing that existed before calls it.
 
-`tests/gpu_duet.c` passed on the RTX 5080 of this computer, on small random fields. It never ran on an A100. GPT Astra reviewed the solver twice, and what it found is repaired.
+`tests/gpu_duet.c` passed on the RTX 5080 of this computer, on small random fields. It never ran on an A100. GPT Astra reviewed the solver three times, and what it found is repaired.
 
 **Its speed in the library is not known**, and the default policy is tuned to no field or mass. The raced policies are linked in BISMUTH_TECHNICAL.md. Timing it is for the owner to approve.
 
