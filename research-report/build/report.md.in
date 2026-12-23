@@ -2,7 +2,7 @@
 
 **The Duet solvers, their evaluation against QUDA and openQCD, and what remains before a claim about the Em1 workload**
 
-Oussama Lassiri · Working paper, 20 December 2026 · Replaces the version of 18 December · Not peer reviewed
+Oussama Lassiri · Working paper, 20 December 2026, corrected 23 December · Replaces the version of 18 December · Not peer reviewed
 
 ## Summary in plain language
 
@@ -15,7 +15,7 @@ Physicists who study charmonium with distillation must solve the same large equa
 
 ## Abstract
 
-Distillation needs the solution of the Wilson–clover Dirac equation for many right-hand sides on each gauge field. We describe Duet, a batched GPU solver that replaces the inner Krylov iteration by a fixed two-weight polynomial, stores its working vectors in 16-bit precision, and accepts a result only after a double-precision check of the full equation, and Duet2, the same iteration with cheaper kernels. We compared Duet2 with the QUDA library (revision c1224c5) on one NVIDIA A100 with 48 × 24³ fields, 800 right-hand sides per report, and a tolerance of 10⁻¹⁰. One case uses fields generated at the published Em1 parameters with Laplacian eigenvectors as sources; two cases use generated fields at a lighter and a heavier test mass. For each case we screened {{final_n_em1}}, {{final_n_light}} and {{final_n_charm}} QUDA settings on a tuning field, froze the finalists, and timed them on two unseen fields. The largest paired median time ratio, Duet2 over QUDA, was {{final_worst_em1}} (Em1-like), {{final_worst_light}} (Light) and {{final_worst_charm}} (Charm), against a predeclared target of less than 0.50. Duet2 performs about as many operator applications as QUDA's BiCGStab; each costs about a third. On one 64-core CPU node a new Bismuth solver took 0.44 to 0.51 of the time of the fastest of four openQCD 2.4.3 settings for 32 inputs. A solver test after the race found gains of 5% to 21% over Duet2 from leaner arithmetic and 8-bit vectors, far short of the factor a simple cost model had predicted, and a loss from an 8-bit projection. A step that combines both, timed in a second job on the tuning fields, makes a batch {{combo_tile_em1}}, {{combo_tile_light}} and {{combo_tile_charm}} times faster than Duet2's, less than the two gains taken together. The Em1-like fields are our own, from one short Markov chain, and the rivals ran with settings we chose, so the result is not yet a statement about the group's production workload. We list what separates the two.
+Distillation needs the solution of the Wilson–clover Dirac equation for many right-hand sides on each gauge field. We describe Duet, a batched GPU solver that replaces the inner Krylov iteration by a fixed two-weight polynomial, stores its working vectors in 16-bit precision, and accepts a result only after a double-precision check of the full equation, and Duet2, the same iteration with cheaper kernels. We compared Duet2 with the QUDA library (revision c1224c5) on one NVIDIA A100 with 48 × 24³ fields, 800 right-hand sides per report, and a tolerance of 10⁻¹⁰. One case uses fields generated at the published Em1 parameters with Laplacian eigenvectors as sources; two cases use generated fields at a lighter and a heavier test mass. For each case we screened {{final_n_em1}}, {{final_n_light}} and {{final_n_charm}} QUDA settings on a tuning field, froze the finalists, and timed them on two unseen fields. The largest paired median time ratio, Duet2 over QUDA, was {{final_worst_em1}} (Em1-like), {{final_worst_light}} (Light) and {{final_worst_charm}} (Charm), against a predeclared target of less than 0.50. Duet2 performs about as many operator applications as QUDA's BiCGStab; each costs about a third. On one 64-core CPU node a new Bismuth solver took 0.44 to 0.51 of the time of the fastest openQCD 2.4.3 setting for 32 inputs, out of two to four settings per job. A solver test after the race found gains of 5% to 21% over Duet2 from leaner arithmetic and 8-bit vectors, far short of the factor a simple cost model had predicted, and a loss from an 8-bit projection. A step that combines both, timed in a second job on the tuning fields, makes a batch {{combo_tile_em1}}, {{combo_tile_light}} and {{combo_tile_charm}} times faster than Duet2's, less than the two gains taken together. The Em1-like fields are our own, from one short Markov chain, and the rivals ran with settings we chose, so the result is not yet a statement about the group's production workload. We list what separates the two.
 
 ## 1 · Introduction
 
@@ -273,16 +273,16 @@ A GMRES teacher produced the only Light polynomial that beat Duet, by 7%, but le
 
 ## 6 · CPU results
 
-**On one 64-core PLEIADES node, Bismuth's new CPU solver was faster than the fastest openQCD 2.4.3 setting in all four jobs and all twelve rounds** (Table 9). Both programs solve the same 32 inputs to 10⁻¹⁰ of the full equation on a 48 × 24³ field, three rounds in alternating order. The rule fixed before the run was that Bismuth must be faster than the fastest of four openQCD settings in every round: two SAP-GCR settings without deflation (`sap` with 5 cycles, `sap3` with 3) and two with deflation (`deflated` with 20 vectors, `deflated12` with 12). Every Bismuth answer was recomputed by openQCD and every openQCD answer by Bismuth's reference operator; the worst error was 9.98 × 10⁻¹¹.
+**On one 64-core PLEIADES node, Bismuth's new CPU solver was faster than the fastest openQCD 2.4.3 setting in all four jobs and all twelve rounds** (Table 9). Both programs solve the same 32 inputs to 10⁻¹⁰ of the full equation on a 48 × 24³ field, three rounds in alternating order. The rule fixed before the run was that Bismuth must be faster than the fastest openQCD setting in every round. Four settings took part: two SAP-GCR settings without deflation (`sap` with 5 cycles, `sap3` with 3) and two with deflation (`deflated` with 20 vectors, `deflated12` with 12). Only the Em1-like job ran all four. The other jobs ran those that had been competitive in our earlier runs, as Table 9 lists. Every Bismuth answer was recomputed by openQCD and every openQCD answer by Bismuth's reference operator; the worst error was 9.98 × 10⁻¹¹.
 
 **Table 9. CPU solves of 32 inputs, class C. Ratios are Bismuth over the fastest openQCD setting on the same node; below 1 favours Bismuth. The bracket gives the range over the three rounds.**
 
-| Job | Bismuth (s) | Fastest openQCD (s) | Its setting | Ratio with setup | Ratio per input after setup |
-|:---|---:|---:|:---|---:|---:|
-| Em1-like field, distillation inputs | 8.82 | 19.88 | `sap` | 0.443 [0.442, 0.449] | 0.428 |
-| Generated field, Em1 mass | 8.10 | 17.82 | `sap3` | 0.455 [0.454, 0.458] | 0.438 |
-| Light | 19.68 | 38.84 | `deflated` | 0.507 [0.491, 0.511] | 0.680 |
-| Charm | 3.46 | 6.75 | `sap` | 0.513 [0.512, 0.515] | 0.468 |
+| Job | openQCD settings run | Bismuth (s) | Fastest openQCD (s) | Its setting | Ratio with setup | Ratio per input after setup |
+|:---|:---|---:|---:|:---|---:|---:|
+| Em1-like field, distillation inputs | all four | 8.82 | 19.88 | `sap` | 0.443 [0.442, 0.449] | 0.428 |
+| Generated field, Em1 mass | `sap`, `sap3`, `deflated12` | 8.10 | 17.82 | `sap3` | 0.455 [0.454, 0.458] | 0.438 |
+| Light | `sap`, `deflated` | 19.68 | 38.84 | `deflated` | 0.507 [0.491, 0.511] | 0.680 |
+| Charm | `sap`, `sap3` | 3.46 | 6.75 | `sap` | 0.513 [0.512, 0.515] | 0.468 |
 
 - **This reverses the result of 17 December.** On the same Light field and inputs, the best Bismuth method then took 42.37 s against 38.52 s for openQCD (ratio 1.10, and 1.48 per input after setup). openQCD's time is unchanged at 38.84 s; Bismuth's went from 42.37 s to 19.68 s.
 - **What changed.** The new solver uses Duet's iteration on the CPU: a fixed two-term recurrence without sums over the lattice, so the cores only wait for their neighbours. It solves eight inputs at once and does four half steps in one pass through memory. The old solver needed about 750 operator applications per Light input; the new one needs about 314.
@@ -420,7 +420,7 @@ Before the cluster run of 18 December (GPU276), a separate AI reviewer (Claude F
 | Ahead of QUDA at both masses: 55% to 70% likely | Yes |
 | Half of QUDA's time at both masses: 1% to 3% likely | No, at neither mass |
 
-The audit also reported a defect: 16 CPU unit tests fail in debug builds because an index calculation in `src/dirac/mrhs.rs` underflows partway. Release builds wrap around to the intended index, and all 112 tests pass there. The CPU solver patch of Section 6 fixes it; that patch is not yet merged.
+The audit also reported a defect: 16 CPU unit tests fail in debug builds because an index calculation in `src/dirac/mrhs.rs` underflows partway. Release builds wrap around to the intended index, and all 112 tests pass there. The CPU solver patch of Section 6 fixes it. The library has since been repaired separately.
 
 Our own forecasts for the runs of 20 December were written down before each run.
 
@@ -447,7 +447,9 @@ The first three landed inside or better than their ranges. The fourth landed at 
 **Strength of the rivals.**
 
 - We configured QUDA, QUDA-LapH and openQCD ourselves. Their developers might find better settings.
-- One QUDA multigrid setting was dropped because it ran out of memory with 16 inputs per batch. A card with more memory could run it.
+- One QUDA multigrid setting was dropped because it ran out of memory with 16 inputs per batch. A card with more memory could run it, and it might have fitted with QUDA's memory pool switched off, which we did not try.
+- Some QUDA settings were never varied. QUDA was built without quarter precision. Every arm used a reliable-update threshold of 0.1. The Em1-like screen had multigrid with two levels and 24 null vectors only; three levels and 32 vectors were tried on the generated Light field in an earlier screen (GPU276). We do not know what these settings would gain. To miss the half-time target on the Em1-like case, QUDA would have to finish in about 32.5 s instead of 47.9 s.
+- openQCD had no tuning run of its own. Its settings come from our earlier runs, Light ran without the two settings `sap3` and `deflated12`, and Charm ran without deflation.
 - QUDA converts between its own data order and ours on the GPU in each batch. An earlier audit estimated 0.5 to 1 s per report for this, which is not excluded from QUDA's time.
 - QUDA-LapH was not on the scored clock, and its answers were not compared with ours on the cluster.
 
@@ -456,11 +458,11 @@ The first three landed inside or better than their ranges. The fourth landed at 
 - Each report was timed three times per field. This measures timing variation, not variation between gauge fields.
 - Setup time is excluded for both sides on the GPU: multigrid setup, autotuning and eigenvector generation. For short calculations it would matter.
 - Race jobs shared nodes while they ran, each on its own card and 16 cores. The solvers alternate inside one job, so a neighbour disturbs both, and the paired rounds agree to {{final_round_gap}}.
-- The CPU result rests on 32 inputs per job. On Light the ratio per input after setup is 0.68, not 0.51.
+- The CPU result rests on 32 inputs per job. Only the Em1-like job used a field and inputs that no solver had seen before; the other three used the field and inputs of our earlier CPU runs. On Light the ratio per input after setup is 0.68, not 0.51.
 - The solver test of Section 7 used tuning fields only, 64 distinct inputs per case and one job. The candidates ran untuned at one block setting each. Comet has no fallback yet, and its constants were tuned on one chain and on the local card. No ratio against QUDA follows from that job.
 - We used one GPU model, one lattice size, one tolerance and one GPU per job. Nothing here addresses several GPUs or nodes.
 
-**Process.** The code is experimental and has not passed the project's release gate. The kits for the final runs are committed on a branch of their own and are not merged; the CPU solver is there as a patch, not as part of the library.
+**Process.** The code is experimental and has not passed the project's release gate. The race solvers and their kits are in the repository under `comparisons/em1/final-20261220`, not in the library; the CPU solver is there as a patch for an older version of the source.
 
 ## 12 · Next experiments
 
