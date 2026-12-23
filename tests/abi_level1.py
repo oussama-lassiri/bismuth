@@ -67,10 +67,17 @@ def updates(prefix, dtype, real, tol, n, ix, iy, abi):
             same({"c": "csscal", "z": "zdscal"}[prefix], abi, [n, real(a.real), x, ix], tol * size(x))
 
 
+def movement(prefix, dtype, real, tol, n, ix, iy, abi):
+    x, y = vector(dtype, n, ix), vector(dtype, n, iy)
+    for kind in ("copy", "swap"):
+        same(prefix + kind, abi, [n, x, ix, y, iy])
+
+
 if __name__ == "__main__":
     bismuth, reference = load_libraries(sys.argv[1:])
     assert bismuth._handle != reference._handle and reference.openblas_get_config
     for types, n, (ix, iy), abi in itertools.product(TYPES, SIZES, STRIDES, (True, False)):
         dots(*types, n, ix, iy, abi)
         updates(*types, n, ix, iy, abi)
+        movement(*types, n, ix, iy, abi)
     print("Level-1 CBLAS and Fortran symbols match OpenBLAS")
