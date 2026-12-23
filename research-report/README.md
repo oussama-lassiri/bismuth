@@ -1,6 +1,6 @@
 # Bismuth research report
 
-- `Bismuth-Research-Report.pdf`: the document to read or send. Revised 20 December 2026, 22 pages.
+- `Bismuth-Research-Report.pdf`: the document to read or send. Revised 20 December 2026, corrected 23 December, 22 pages.
 - `Bismuth-Research-Report.md`: the same text in Markdown, with figures from `figures/`.
 - `archive-20261218/`: the version of 18 December 2026, unchanged, with its source, numbers and figures.
 - `build/report.md.in`: the text. `{{names}}` are filled from `build/numbers.json`.
