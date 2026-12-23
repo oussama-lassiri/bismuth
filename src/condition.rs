@@ -67,7 +67,7 @@ fn condition<T: Copy, W: Number>(kind: Factor, n: usize, a: &[T], lda: usize, an
     };
     // Factors were finite; a nonfinite solve signals insufficient representable range, never a reliable positive
     // reciprocal. What overflows on the way to a small inverse may not do so from a smaller identity.
-    [0, 256, 512].into_iter().find_map(|less| {
+    [0, 256, 512].iter().find_map(|less| {
         let seed = 2f64.powi(power - less).max(f64::from_bits(1));
         let inverse = if n <= 16 {
             let mut b = vec![zero; n * n];
