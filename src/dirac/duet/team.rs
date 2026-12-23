@@ -12,9 +12,10 @@ extern "C" {
     fn sched_setaffinity(thread: i32, size: usize, set: *const u64) -> i32;
 }
 
-/// The CPUs of the process: those of the calling thread, or of the main thread if the caller is tied to fewer. Empty if
-/// the system does not tell, as with more than 1024 CPUs.
-pub fn process_cpus() -> Vec<usize> {
+/// The cores of the process, each with those of its CPUs (hardware threads) that the process may use: the CPUs of the
+/// calling thread, or of the main thread if the caller is tied to fewer. Empty if the system does not tell, as with
+/// more than 1024 CPUs. A CPU without a known core counts as one.
+pub fn process_cores() -> Vec<Vec<usize>> {
     let set = crate::pool::main_cpus().unwrap_or_else(|| {
         let mut set = [0; 16];
         // SAFETY: the call writes at most the 128 bytes given; 0 is the calling thread.
@@ -23,7 +24,14 @@ pub fn process_cpus() -> Vec<usize> {
         }
         set
     });
-    (0..1024).filter(|&cpu| set[cpu / 64] >> (cpu % 64) & 1 != 0).collect()
+    let mut cores = std::collections::BTreeMap::<_, Vec<usize>>::new();
+    for cpu in (0..1024).filter(|&cpu| set[cpu / 64] >> (cpu % 64) & 1 != 0) {
+        let threads = std::fs::read_to_string(format!("/sys/devices/system/cpu/cpu{cpu}/topology/thread_siblings"));
+        cores.entry(threads.unwrap_or_else(|_| cpu.to_string())).or_default().push(cpu);
+    }
+    let mut cores: Vec<_> = cores.into_values().collect();
+    cores.sort();
+    cores
 }
 
 pub struct Team {
@@ -34,20 +42,20 @@ pub struct Team {
 }
 
 impl Team {
-    /// Each worker gets a CPU of its own if they fill all of `cpus`, which are numbers from [`process_cpus`]. With fewer,
-    /// the system places them, so that two processes do not tie their workers to the same CPUs.
-    pub fn new(cpus: &[usize], workers: usize) -> Self {
-        let set = |cpus: &[usize]| {
+    /// Each worker gets a core of its own if they fill all of `cores`, which come from [`process_cores`]. With fewer,
+    /// the system places them, so that two processes do not tie their workers to the same cores.
+    pub fn new(cores: &[Vec<usize>], workers: usize) -> Self {
+        let set = |cores: &[Vec<usize>]| {
             let mut set = [0; 16];
-            cpus.iter().for_each(|&cpu| set[cpu / 64] |= 1 << (cpu % 64));
+            cores.iter().flatten().for_each(|&cpu| set[cpu / 64] |= 1 << (cpu % 64));
             set
         };
-        let sets = if cpus.is_empty() {
+        let sets = if cores.is_empty() {
             Vec::new()
-        } else if workers == cpus.len() {
-            cpus.iter().map(|&cpu| set(&[cpu])).collect()
+        } else if workers == cores.len() {
+            cores.chunks(1).map(set).collect()
         } else {
-            vec![set(cpus); workers]
+            vec![set(cores); workers]
         };
         Self { sets, workers, failed: AtomicBool::new(false) }
     }

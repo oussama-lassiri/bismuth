@@ -1,4 +1,4 @@
-//! Duet for CPUs: eight inputs per solve, a worker per CPU, four half steps per pass through memory. The checked,
+//! Duet for CPUs: eight inputs per solve, a worker per core, four half steps per pass through memory. The checked,
 //! public way to it is [`crate::dirac::solver::solve_mrhs_fast`].
 //!
 //! Write the even half of the clover system as `x = K x + c`. Duet repeats `S = c + K (a K S + (1 - a) S)` and then
@@ -79,6 +79,12 @@ pub struct Answers {
     pub workers: usize,
 }
 
+/// How many workers a solve gets at most.
+#[cfg(test)]
+pub fn cores() -> usize {
+    team::process_cores().len()
+}
+
 /// Solve for any number of finite inputs of `op.lat.vol` sites, with at most `threads` workers and `max_steps`
 /// applications of K per group of eight.
 ///
@@ -96,11 +102,14 @@ pub fn solve(op: &DiracOp, b: &[&[Spinor]], tol: f64, max_steps: usize, threads:
         Err(TryLockError::Poisoned(broken)) => Some(broken.into_inner()),
         Err(TryLockError::WouldBlock) => None,
     };
-    let cpus = team::process_cpus();
-    let limit = if cpus.is_empty() { threads } else { threads.min(cpus.len()) };
+    // One worker per core. All workers wait for each other, so one that loses its CPU to another program stops them
+    // all: with a worker on every hardware thread, four busy programs made a small solve more than ten times slower.
+    // A second worker per core gains a tenth at best.
+    let cores = team::process_cores();
+    let limit = if cores.is_empty() { threads } else { threads.min(cores.len()) };
     let limit = if alone.is_some() { limit } else { 1 };
     let workers = (2..=limit).rev().find(|&n| grid::split(op.lat.dims, n).is_some()).unwrap_or(1);
-    let Some(mut solver) = Solver::new(op, &cpus, workers) else {
+    let Some(mut solver) = Solver::new(op, &cores, workers) else {
         return out;
     };
     out.workers = workers;
@@ -229,8 +238,8 @@ impl<T> Around<'_, T> {
 
 impl<'a> Solver<'a> {
     /// `None` without AVX2 and FMA, if the lattice has fewer than 8 time slices or cannot be split over the workers,
-    /// or if memory is missing. `cpus` are those of [`team::process_cpus`].
-    fn new(op: &'a DiracOp, cpus: &[usize], workers: usize) -> Option<Self> {
+    /// or if memory is missing. `cores` are those of [`team::process_cores`].
+    fn new(op: &'a DiracOp, cores: &[Vec<usize>], workers: usize) -> Option<Self> {
         check_op_invariants(op);
         if !crate::avx2_fma() || op.lat.dims[0] < 8 || !ordered(op) {
             return None;
@@ -253,7 +262,7 @@ impl<'a> Solver<'a> {
             b: [field(g, SITE, g.t, shade)?, field(g, SITE, g.t, shade)?],
             x: field(g, SITE, g.t, shade)?,
             odd: field(g, SITE, SLOTS, shade)?,
-            team: Team::new(cpus, workers),
+            team: Team::new(cores, workers),
             progress: (0..workers).map(|_| Counter::default()).collect(),
             clock: 0,
             op,

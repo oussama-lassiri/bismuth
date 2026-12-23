@@ -17,6 +17,14 @@ fn duet_runs() -> bool {
     cfg!(all(target_arch = "x86_64", target_os = "linux")) && crate::avx2_fma()
 }
 
+/// The cores that the workers can fill.
+fn cores() -> usize {
+    #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+    return super::super::duet::cores();
+    #[cfg(not(all(target_arch = "x86_64", target_os = "linux")))]
+    1
+}
+
 /// The columns that are expected to fall back where Duet runs, all `n` elsewhere.
 fn expect(fallback: usize, n: usize) -> usize {
     if duet_runs() { fallback } else { n }
@@ -311,8 +319,7 @@ fn any_number_of_workers_gives_the_same_bits() {
     let limit = crate::pool::threads().min(4);
     let (four, info, workers) = solve_within(&op, &b, TOL, 2000, limit);
     // The lattice splits over 1, 2 and 4 workers, but not over 3.
-    let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let usable = limit.min(cpus);
+    let usable = limit.min(cores());
     assert_eq!(workers, if !duet_runs() { 0 } else if usable == 3 { 2 } else { usable });
     check(&op, &four, &b, &info, TOL);
     assert!(one == four);
