@@ -1,6 +1,4 @@
-use super::{BlasInt, Vector};
-
-fn aligned<T>(p: *const T) -> bool { !p.is_null() && p.is_aligned() }
+use super::{given, BlasInt, Vector};
 
 unsafe fn extreme<T: Copy, R: Copy + PartialOrd>(
     n: BlasInt, x: *const T, inc: BlasInt, smallest: bool, key: fn(T) -> R,
@@ -8,11 +6,11 @@ unsafe fn extreme<T: Copy, R: Copy + PartialOrd>(
     if inc < 0 { return None }
     let v = Vector::new(n, x, inc)?;
     // SAFETY: ABI caller provides initialized elements at the validated live offsets.
-    let mut best = (0, key(unsafe { x.read() }));
+    let mut best = (0, key(unsafe { x.read_unaligned() }));
     if inc == 0 { return Some(best) }
     for (j, i) in v.indices().enumerate().skip(1) {
         // SAFETY: this live vector element is initialized per the ABI.
-        let value = key(unsafe { x.add(i).read() });
+        let value = key(unsafe { x.add(i).read_unaligned() });
         if (smallest && value < best.1) || (!smallest && value > best.1) { best = (j, value) }
     }
     Some(best)
@@ -24,7 +22,7 @@ macro_rules! sum {
             if inc <= 0 { return 0.0 }
             let Some(v) = Vector::new(n, x, inc) else { return 0.0 };
             // SAFETY: ABI caller provides initialized live cells; no gap reads.
-            v.indices().map(|i| ($key)(unsafe { x.add(i).read() })).sum()
+            v.indices().map(|i| ($key)(unsafe { x.add(i).read_unaligned() })).sum()
         }
         fwd!($f, $cb, $t, $r);
     };
@@ -32,7 +30,7 @@ macro_rules! sum {
 macro_rules! fwd {
     ($f:ident, $cb:ident, $t:ty, $r:ty) => {
         #[no_mangle] pub unsafe extern "C" fn $f(n: *const BlasInt, x: *const $t, inc: *const BlasInt) -> $r {
-            if !aligned(n) || !aligned(inc) { return <$r>::default() }
+            if !given(n) || !given(inc) { return <$r>::default() }
             // SAFETY: caller provides initialized Fortran scalar references and the live vector.
             unsafe { $cb(*n, x, *inc) }
         }
@@ -56,7 +54,7 @@ macro_rules! index {
         }
         $(
             #[no_mangle] pub unsafe extern "C" fn $f(n: *const BlasInt, x: *const $t, inc: *const BlasInt) -> BlasInt {
-                if !aligned(n) || !aligned(inc) { return 0 }
+                if !given(n) || !given(inc) { return 0 }
                 // SAFETY: initialized Fortran scalar references and caller-supplied live vector.
                 unsafe {
                     if *inc <= 0 { return 0 }

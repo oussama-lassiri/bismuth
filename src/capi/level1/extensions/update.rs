@@ -16,11 +16,11 @@ unsafe fn axpby<T: Copy + Default + PartialEq>(
         // skips X, and beta zero permits Y's live cells to be initially uninitialized.
         unsafe {
             let p = y.add(j);
-            let old = if beta == zero { zero } else if beta == one { p.read() } else { mul(beta, p.read()) };
-            p.write(match vx {
+            let old = if beta == zero { zero } else if beta == one { p.read_unaligned() } else { mul(beta, p.read_unaligned()) };
+            p.write_unaligned(match vx {
                 None => old,
                 Some(vx) => {
-                    let value = transform(x.add(vx.at(i)).read());
+                    let value = transform(x.add(vx.at(i)).read_unaligned());
                     let v = if alpha == one { value } else { mul(alpha, value) };
                     if beta == zero { v } else { add(v, old) }
                 }
@@ -36,9 +36,9 @@ macro_rules! scalar_type {
 macro_rules! scalar {
     (val, $x:expr) => { $x };
     (ptr, $x:expr) => {{
-        if !aligned($x) { return }
+        if !given($x) { return }
         // SAFETY: the ABI caller supplies this initialized scalar.
-        unsafe { $x.read() }
+        unsafe { $x.read_unaligned() }
     }};
 }
 macro_rules! forward {
@@ -61,7 +61,7 @@ macro_rules! updates {
             n: *const BlasInt, al: *const $t, x: *const $t, ix: *const BlasInt,
             $($be: *const $t,)? y: *mut $t, iy: *const BlasInt,
         ) {
-            if ![n, ix, iy].into_iter().all(aligned) { return }
+            if ![n, ix, iy].into_iter().all(given) { return }
             // SAFETY: the Fortran scalar references are initialized by the caller.
             let (n, ix, iy) = unsafe { (*n, *ix, *iy) };
             if n <= 0 { return }

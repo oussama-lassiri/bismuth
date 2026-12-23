@@ -6,7 +6,7 @@ macro_rules! indefinite {
             up: *const c_char, n: *const BlasInt, a: *mut $t, ld: *const BlasInt, ipiv: *mut BlasInt,
             work: *mut $t, lwork: *const BlasInt, info: *mut BlasInt,
         ) {
-            if info.is_null() || !info.is_aligned() { return }
+            if !given(info) { return }
             // SAFETY: caller provides scalar arguments; live operand extents are validated below.
             unsafe { lapack_info(const { routine(stringify!($rf)) }, info, || {
                 let up = f_up(rd_ch(up)).ok_or(-1)?;
@@ -23,7 +23,7 @@ macro_rules! indefinite {
             up: *const c_char, n: *const BlasInt, nrhs: *const BlasInt, a: *const $t, ld: *const BlasInt,
             ipiv: *const BlasInt, b: *mut $t, ldb: *const BlasInt, info: *mut BlasInt,
         ) {
-            if info.is_null() || !info.is_aligned() { return }
+            if !given(info) { return }
             // SAFETY: caller provides scalar arguments and initialized factors/RHS at the checked extents.
             unsafe { lapack_info(const { routine(stringify!($rs)) }, info, || {
                 let up = f_up(rd_ch(up)).ok_or(-1)?;
@@ -43,7 +43,7 @@ macro_rules! indefinite {
             up: *const c_char, n: *const BlasInt, nrhs: *const BlasInt, a: *mut $t, ld: *const BlasInt,
             ipiv: *mut BlasInt, b: *mut $t, ldb: *const BlasInt, work: *mut $t, lwork: *const BlasInt, info: *mut BlasInt,
         ) {
-            if info.is_null() || !info.is_aligned() { return }
+            if !given(info) { return }
             // SAFETY: Fortran caller provides validated matrix/scalar storage; query touches WORK(1) only.
             unsafe { lapack_info(const { routine(stringify!($sv)) }, info, || {
                 let up = f_up(rd_ch(up)).ok_or(-1)?;

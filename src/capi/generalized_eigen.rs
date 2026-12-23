@@ -31,7 +31,7 @@ macro_rules! gen_entry {
             lda: *const BlasInt, b: *mut $t, ldb: *const BlasInt, w: *mut $r, work: *mut $t,
             lwork: *const BlasInt, $($rwork: *mut $r,)? info: *mut BlasInt,
         ) {
-            if info.is_null() || !info.is_aligned() { return }
+            if !given(info) { return }
             // SAFETY: ABI caller provides scalar references; query reads no arrays and ordinary solves validate live extents.
             unsafe { lapack_info(const { routine(stringify!($entry)) }, info, || {
                 let itype = argument(it, 1, 1)?;

@@ -47,7 +47,7 @@ fn operand_shape(op: c_int, m: usize, n: usize) -> Option<(usize, usize)> {
 }
 
 fn array_ok<T>(ptr: *const T, n: usize) -> bool {
-    n == 0 || !ptr.is_null() && ptr.is_aligned() && n <= isize::MAX as usize / size_of::<T>()
+    n == 0 || !ptr.is_null() && n <= isize::MAX as usize / size_of::<T>()
 }
 
 type GemmCall<T> = unsafe fn(Shape, T, *const T, *const T, T, *mut T);

@@ -3,7 +3,7 @@ use super::*;
 use crate::{cherk, ctrsm, zherk, ztrsm};
 
 fn matrix_ok<T>(ptr: *const T, rows: usize, cols: usize, ld: usize) -> bool {
-    !ptr.is_null() && ptr.is_aligned() && valid_extent::<T>(rows, cols, ld)
+    !ptr.is_null() && valid_extent::<T>(rows, cols, ld)
 }
 
 macro_rules! complex_trsm { ($cblas:ident, $fortran:ident, $func:ident, $real:ty) => {
@@ -21,12 +21,12 @@ macro_rules! complex_trsm { ($cblas:ident, $fortran:ident, $func:ident, $real:ty
                 (usize::try_from(m), usize::try_from(n), usize::try_from(lda), usize::try_from(ldb)) else { return };
             let (minor, major) = storage(lay, m, n);
             let d = if sd == Side::Left { m } else { n };
-            if lda < d || ldb < minor || alpha.is_null() || !alpha.is_aligned() { return }
+            if lda < d || ldb < minor || !given(alpha) { return }
             if !matrix_ok(b, minor, major, ldb) { return }
             // SAFETY: ABI caller provides aligned alpha and writable live B cells; A is read only
             // after its extent is checked, and only from its selected, non-implicit entries.
             unsafe {
-                let al = alpha.read();
+                let al = alpha.read_unaligned();
                 if al == [0.0; 2] { scale_rect(lay, m, n, ldb, b, [0.0; 2], true, |x| x); return }
                 let unit = dg == Diag::Unit;
                 let use_a = !unit || d > 1;
@@ -46,7 +46,7 @@ macro_rules! complex_trsm { ($cblas:ident, $fortran:ident, $func:ident, $real:ty
         sd: *const c_char, up: *const c_char, ta: *const c_char, dg: *const c_char, m: *const BlasInt, n: *const BlasInt,
         al: *const [$real; 2], a: *const [$real; 2], lda: *const BlasInt, b: *mut [$real; 2], ldb: *const BlasInt,
     ) {
-        if [m, n, lda, ldb].iter().any(|p| p.is_null() || !p.is_aligned()) { return }
+        if [m, n, lda, ldb].iter().any(|&p| !given(p)) { return }
         // SAFETY: ABI caller supplies the non-null scalar arguments; CBLAS applies the same checks to matrices.
         unsafe {
             let s = f_flag(rd_ch(sd), b'L', b'R', (141, 142)).unwrap_or(0);
@@ -85,7 +85,7 @@ macro_rules! complex_herk { ($cblas:ident, $fortran:ident, $func:ident, $real:ty
                 if beta != 0.0 {
                     for j in 0..n { for i in live_rows(Some(part), n, j) {
                         let src = c.add(j * ldc + i);
-                        sc[j * n + i] = if i == j { [src.cast::<$real>().read(), 0.0] } else { src.read() };
+                        sc[j * n + i] = if i == j { [src.cast::<$real>().read_unaligned(), 0.0] } else { src.read_unaligned() };
                     } }
                 }
                 $func(lay, up, tr, n, k, alpha, &sa, minor.max(1), beta, &mut sc, n);
@@ -98,7 +98,7 @@ macro_rules! complex_herk { ($cblas:ident, $fortran:ident, $func:ident, $real:ty
         up: *const c_char, tr: *const c_char, n: *const BlasInt, k: *const BlasInt, al: *const $real,
         a: *const [$real; 2], lda: *const BlasInt, be: *const $real, c: *mut [$real; 2], ldc: *const BlasInt,
     ) {
-        if [n, k, lda, ldc].iter().any(|p| p.is_null() || !p.is_aligned()) { return }
+        if [n, k, lda, ldc].iter().any(|&p| !given(p)) { return }
         // SAFETY: ABI caller supplies the non-null scalar arguments; CBLAS validates live matrix storage.
         unsafe {
             let u = f_flag(rd_ch(up), b'U', b'L', (121, 122)).unwrap_or(0);
@@ -106,8 +106,8 @@ macro_rules! complex_herk { ($cblas:ident, $fortran:ident, $func:ident, $real:ty
             let (n, k, lda, ldc) = (*n, *k, *lda, *ldc);
             if bad_rankk(const { routine(stringify!($fortran)) }, 102, u, t, matches!(t, 111 | 113),
                 n, k, lda, None, ldc) || n == 0
-                || be.is_null() || !be.is_aligned() || (k != 0 && (al.is_null() || !al.is_aligned())) { return }
-            $cblas(102, u, t, n, k, if k == 0 { 0.0 } else { al.read() }, a, lda, be.read(), c, ldc);
+                || !given(be) || (k != 0 && (!given(al))) { return }
+            $cblas(102, u, t, n, k, if k == 0 { 0.0 } else { al.read_unaligned() }, a, lda, be.read_unaligned(), c, ldc);
         }
     }
 }; }

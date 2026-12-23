@@ -22,14 +22,14 @@ macro_rules! ger {
             let (add, mul, transform_y) = ($add, $mul, $y);
             for (j, yi) in vy.indices().enumerate() {
                 // SAFETY: Y is initialized at all validated live offsets.
-                let yj = transform_y(unsafe { y.add(yi).read() });
+                let yj = transform_y(unsafe { y.add(yi).read_unaligned() });
                 if yj == $zero { continue }
                 let amp = mul(alpha, yj);
                 for (i, xi) in vx.indices().enumerate() {
                     // SAFETY: X and A are initialized at validated live offsets; A is writable.
                     unsafe {
                         let p = a.add(i * rs + j * cs);
-                        p.write(add(p.read(), mul(x.add(xi).read(), amp)));
+                        p.write_unaligned(add(p.read_unaligned(), mul(x.add(xi).read_unaligned(), amp)));
                     }
                 }
             }

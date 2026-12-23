@@ -27,7 +27,7 @@ unsafe fn run<T: Copy + Default + PartialEq>(
     if total > isize::MAX as usize / size_of::<*const T>() { return }
     let shape = |group| {
         // SAFETY: each dimension and leading dimension table has one initialized entry per group.
-        let (size, ld) = unsafe { (data.dimensions.map(|p| p.add(group).read()), data.ld.map(|p| p.add(group).read())) };
+        let (size, ld) = unsafe { (data.dimensions.map(|p| p.add(group).read_unaligned()), data.ld.map(|p| p.add(group).read_unaligned())) };
         Shape { order, trans: flags(group), size, ld }
     };
     // Validate the entire batch before computing any result, as OpenBLAS does.
@@ -42,14 +42,14 @@ unsafe fn run<T: Copy + Default + PartialEq>(
                 let [al, be] = data.scalars;
                 if !array_ok(be, sizes.len()) || (size[2] > 0 && !array_ok(al, sizes.len())) || !array_ok(data.c, total) { return }
                 // SAFETY: caller provides initialized scalars for each active group.
-                let (alpha, beta) = unsafe { (if size[2] == 0 { T::default() } else { al.add(group).read() }, be.add(group).read()) };
+                let (alpha, beta) = unsafe { (if size[2] == 0 { T::default() } else { al.add(group).read_unaligned() }, be.add(group).read_unaligned()) };
                 let active = alpha != T::default();
                 if active && (!array_ok(data.a, total) || !array_ok(data.b, total)) { return }
                 for i in start..end {
                     // SAFETY: pointer tables contain one initialized pointer per member; A/B are ignored when no product is used.
                     unsafe {
-                        let (a, b) = if active { (data.a.add(i).read(), data.b.add(i).read()) } else { (std::ptr::null(), std::ptr::null()) };
-                        gemm(shape, stored, alpha, a, b, beta, data.c.add(i).read(), ops);
+                        let (a, b) = if active { (data.a.add(i).read_unaligned(), data.b.add(i).read_unaligned()) } else { (std::ptr::null(), std::ptr::null()) };
+                        gemm(shape, stored, alpha, a, b, beta, data.c.add(i).read_unaligned(), ops);
                     }
                 }
             }
@@ -70,7 +70,7 @@ macro_rules! grouped {
             if ![ta, tb].into_iter().all(|p| array_ok(p, groups)) { return }
             let data = Grouped { dimensions: [m, n, k], ld: [lda, ldb, ldc], scalars: [alpha, beta], a, b, c, sizes };
             // SAFETY: validated flag array extent; the caller initializes one entry per group.
-            unsafe { run(const { routine_with_space(stringify!($cblas)) }, order, count, data, |g| [ta.add(g).read(), tb.add(g).read()], $ops) };
+            unsafe { run(const { routine_with_space(stringify!($cblas)) }, order, count, data, |g| [ta.add(g).read_unaligned(), tb.add(g).read_unaligned()], $ops) };
         }
 
         #[no_mangle] pub unsafe extern "C" fn $fortran(
@@ -80,7 +80,7 @@ macro_rules! grouped {
         ) {
             if !array_ok(count, 1) { return }
             // SAFETY: Fortran caller provides the group count by reference.
-            let count = unsafe { count.read() };
+            let count = unsafe { count.read_unaligned() };
             let Ok(groups) = usize::try_from(count) else { return };
             if ![ta, tb].into_iter().all(|p| array_ok(p, groups)) { return }
             let data = Grouped { dimensions: [m, n, k], ld: [lda, ldb, ldc], scalars: [alpha, beta], a, b, c, sizes };

@@ -1,4 +1,4 @@
-use super::{BlasInt, Vector};
+use super::{given, BlasInt, Vector};
 
 fn scaled_norm(components: impl Iterator<Item = f64>) -> f64 {
     let (mut scale, mut sum) = (0.0, 0.0);
@@ -18,7 +18,7 @@ fn scaled_norm(components: impl Iterator<Item = f64>) -> f64 {
 
 macro_rules! reduction_f77 { ($fortran:ident, $cblas:ident, $ty:ty, $ret:ty) => {
     #[no_mangle] pub unsafe extern "C" fn $fortran(n: *const BlasInt, x: *const $ty, inc: *const BlasInt) -> $ret {
-        if [n, inc].into_iter().any(|p| p.is_null() || !p.is_aligned()) { return <$ret>::default() }
+        if [n, inc].into_iter().any(|p| !given(p)) { return <$ret>::default() }
         // SAFETY: Fortran caller supplies the scalar arguments by reference.
         unsafe { $cblas(*n, x, *inc) }
     }
@@ -30,13 +30,13 @@ macro_rules! reductions {
             if inc <= 0 { return 0.0 }
             let Some(v) = Vector::new(n, x, inc) else { return 0.0 };
             // SAFETY: each indexed element is initialized per the ABI; stride gaps are not read.
-            v.indices().map(|i| ($abs)(unsafe { x.add(i).read() })).sum()
+            v.indices().map(|i| ($abs)(unsafe { x.add(i).read_unaligned() })).sum()
         }
 
         #[no_mangle] pub unsafe extern "C" fn $norm(n: BlasInt, x: *const $ty, inc: BlasInt) -> $real {
             let Some(v) = Vector::new(n, x, inc) else { return 0.0 };
             // SAFETY: each indexed element is initialized per the ABI; stride gaps are not read.
-            let parts = v.indices().flat_map(|i| ($components)(unsafe { x.add(i).read() }));
+            let parts = v.indices().flat_map(|i| ($components)(unsafe { x.add(i).read_unaligned() }));
             scaled_norm(parts) as $real
         }
 
@@ -44,11 +44,11 @@ macro_rules! reductions {
             if inc <= 0 { return 0 }
             let Some(v) = Vector::new(n, x, inc) else { return 0 };
             // SAFETY: positive validated length and initialized entries at the vector's live offsets.
-            let mut max = ($abs)(unsafe { x.read() });
+            let mut max = ($abs)(unsafe { x.read_unaligned() });
             let mut best = 0;
             for (j, i) in v.indices().enumerate().skip(1) {
                 // SAFETY: only live elements are read.
-                let abs = ($abs)(unsafe { x.add(i).read() });
+                let abs = ($abs)(unsafe { x.add(i).read_unaligned() });
                 if abs > max { best = j; max = abs; }
             }
             best
@@ -57,7 +57,7 @@ macro_rules! reductions {
         reduction_f77!($fasum, $asum, $ty, $real);
         reduction_f77!($fnorm, $norm, $ty, $real);
         #[no_mangle] pub unsafe extern "C" fn $fimax(n: *const BlasInt, x: *const $ty, inc: *const BlasInt) -> BlasInt {
-            if [n, inc].into_iter().any(|p| p.is_null() || !p.is_aligned()) { return 0 }
+            if [n, inc].into_iter().any(|p| !given(p)) { return 0 }
             // SAFETY: valid Fortran scalar references and a vector supplied by the caller.
             unsafe {
                 if *inc <= 0 || Vector::new(*n, x, *inc).is_none() { return 0 }

@@ -64,7 +64,7 @@ macro_rules! matcopy_abi {
         #[no_mangle]
         pub unsafe extern "C" fn $fout(order: *const c_char, trans: *const c_char, m: *const BlasInt, n: *const BlasInt,
                                        alpha: *const $t, a: *const $t, lda: *const BlasInt, b: *mut $t, ldb: *const BlasInt) {
-            if [m, n, lda, ldb].iter().any(|p| p.is_null() || !p.is_aligned()) { return }
+            if [m, n, lda, ldb].iter().any(|&p| !given(p)) { return }
             // SAFETY: Fortran supplies readable non-null ABI scalars and live matrix cells.
             ffi(|| unsafe {
                 let order = f_flag(rd_ch(order), b'R', b'C', (101, 102)).unwrap_or(0);
@@ -79,7 +79,7 @@ macro_rules! matcopy_abi {
         #[no_mangle]
         pub unsafe extern "C" fn $fin(order: *const c_char, trans: *const c_char, m: *const BlasInt, n: *const BlasInt,
                                       alpha: *const $t, a: *mut $t, lda: *const BlasInt, ldb: *const BlasInt) {
-            if [m, n, lda, ldb].iter().any(|p| p.is_null() || !p.is_aligned()) { return }
+            if [m, n, lda, ldb].iter().any(|&p| !given(p)) { return }
             // SAFETY: Fortran provides the flags and dimensions by reference, and one live backing allocation.
             unsafe {
                 let ord = f_flag(rd_ch(order), b'R', b'C', (101, 102)).unwrap_or(0);

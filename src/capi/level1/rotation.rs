@@ -1,6 +1,4 @@
-use super::{BlasInt, Vector};
-
-fn aligned<T>(p: *const T) -> bool { !p.is_null() && p.is_aligned() }
+use super::{given, BlasInt, Vector};
 
 unsafe fn rotate<T: Copy>(
     n: BlasInt, x: *mut T, ix: BlasInt, y: *mut T, iy: BlasInt, turn: impl Fn(T, T) -> (T, T),
@@ -10,9 +8,9 @@ unsafe fn rotate<T: Copy>(
         // SAFETY: caller provides initialized and writable live cells at the validated offsets.
         unsafe {
             let (x, y) = (x.add(i), y.add(j));
-            let (a, b) = turn(x.read(), y.read());
-            x.write(a);
-            y.write(b);
+            let (a, b) = turn(x.read_unaligned(), y.read_unaligned());
+            x.write_unaligned(a);
+            y.write_unaligned(b);
         }
     }
 }
@@ -26,9 +24,9 @@ macro_rules! vector_rotation {
         #[no_mangle] pub unsafe extern "C" fn $f(
             n: *const BlasInt, x: *mut $t, ix: *const BlasInt, y: *mut $t, iy: *const BlasInt, c: *const $r, s: *const $r,
         ) {
-            if ![n, ix, iy].into_iter().all(aligned) { return }
+            if ![n, ix, iy].into_iter().all(given) { return }
             // SAFETY: n is an initialized Fortran scalar.
-            if unsafe { n.read() } <= 0 || !aligned(c) || !aligned(s) { return }
+            if unsafe { n.read_unaligned() } <= 0 || !given(c) || !given(s) { return }
             // SAFETY: initialized Fortran scalars, and the same vector contract as CBLAS.
             unsafe { $cb(*n, x, *ix, y, *iy, *c, *s) };
         }
@@ -49,10 +47,10 @@ complex_rotation!(cblas_zdrot, zdrot_, f64);
 macro_rules! modified_rotation {
     ($cb:ident, $f:ident, $t:ty) => {
         #[no_mangle] pub unsafe extern "C" fn $cb(n: BlasInt, x: *mut $t, ix: BlasInt, y: *mut $t, iy: BlasInt, p: *const $t) {
-            if n <= 0 || !aligned(p) { return }
+            if n <= 0 || !given(p) { return }
             // SAFETY: P contains flag and the initialized entries for that flag only; rotate checks live vectors.
             unsafe {
-                let flag = p.read();
+                let flag = p.read_unaligned();
                 if flag == -2.0 { return }
                 let [h11, h21, h12, h22] = if flag < 0.0 { [*p.add(1), *p.add(2), *p.add(3), *p.add(4)] }
                     else if flag == 0.0 { [1.0, *p.add(2), *p.add(3), 1.0] }
@@ -63,7 +61,7 @@ macro_rules! modified_rotation {
         #[no_mangle] pub unsafe extern "C" fn $f(
             n: *const BlasInt, x: *mut $t, ix: *const BlasInt, y: *mut $t, iy: *const BlasInt, p: *const $t,
         ) {
-            if ![n, ix, iy].into_iter().all(aligned) { return }
+            if ![n, ix, iy].into_iter().all(given) { return }
             // SAFETY: initialized Fortran scalars and the same vector/parameter contract as CBLAS.
             unsafe { $cb(*n, x, *ix, y, *iy, p) };
         }

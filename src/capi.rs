@@ -32,13 +32,13 @@ fn overlaps<T>(p1: *const T, n1: usize, p2: *const T, n2: usize) -> bool {
 unsafe fn scale_rect<T: Copy>(l: Layout, r: usize, c: usize, ld: usize, dst: *mut T, zero: T, is_zero: bool, mul: impl Fn(T) -> T) {
     let (a, b) = match l { Layout::ColMajor => (r, c), Layout::RowMajor => (c, r) };
     // SAFETY: caller guarantees `dst` is writable for `a` elements per each of `b` lines at stride `ld`.
-    for j in 0..b { for i in 0..a { unsafe { let p = dst.add(j * ld + i); if is_zero { p.write(zero) } else { *p = mul(*p) } } } }
+    for j in 0..b { for i in 0..a { unsafe { let p = dst.add(j * ld + i); p.write_unaligned(if is_zero { zero } else { mul(p.read_unaligned()) }) } } }
 }
 unsafe fn scale_tri<T: Copy>(l: Layout, u: Uplo, n: usize, ld: usize, dst: *mut T, zero: T, is_zero: bool, mul: impl Fn(T) -> T) {
     let upper = matches!((l, u), (Layout::ColMajor, Uplo::Upper) | (Layout::RowMajor, Uplo::Lower));
     // SAFETY: caller guarantees active triangle of `n x n` `dst` at stride `ld` is writable.
     for j in 0..n { let rng = if upper { 0..j + 1 } else { j..n };
-        for i in rng { unsafe { let p = dst.add(j * ld + i); if is_zero { p.write(zero) } else { *p = mul(*p) } } } }
+        for i in rng { unsafe { let p = dst.add(j * ld + i); p.write_unaligned(if is_zero { zero } else { mul(p.read_unaligned()) }) } } }
 }
 /// For routines without a status: their unfinished output must not pass for a result.
 fn ffi(f: impl FnOnce()) {
@@ -47,6 +47,9 @@ fn ffi(f: impl FnOnce()) {
         std::process::abort();
     }
 }
+/// Whether a by-reference scalar was passed. Arrays may lie at any address, scalars may not: skipping the call would
+/// look like a result.
+fn given<T>(p: *const T) -> bool { if !p.is_aligned() { ffi(|| panic!("misaligned scalar argument")) } !p.is_null() }
 /// For routines that report a failure themselves.
 fn attempt(f: impl FnOnce()) -> bool { catch_unwind(AssertUnwindSafe(f)).is_ok() }
 #[test]
@@ -78,7 +81,7 @@ macro_rules! cblas_gemm_impl {
                     return
                 }
                 let (Some(lay), Some(ta), Some(tb)) = (layout(order), $tr(ta), $tr(tb)) else { return };
-                if m <= 0 || n <= 0 || k < 0 || lda <= 0 || ldb <= 0 || ldc <= 0 || c.is_null() || !c.is_aligned() { return }
+                if m <= 0 || n <= 0 || k < 0 || lda <= 0 || ldb <= 0 || ldc <= 0 || c.is_null() { return }
                 let (m, n, k, lda, ldb, ldc) = (m as usize, n as usize, k as usize, lda as usize, ldb as usize, ldc as usize);
                 let (ar, ac) = if ta == $tr(111).unwrap() { (m, k) } else { (k, m) };
                 let (br, bc) = if tb == $tr(111).unwrap() { (k, n) } else { (n, k) };

@@ -21,7 +21,7 @@ macro_rules! three_m {
             alpha: *const $t, a: *const $t, lda: *const BlasInt, b: *const $t, ldb: *const BlasInt,
             beta: *const $t, c: *mut $t, ldc: *const BlasInt,
         ) {
-            if ![m, n, k, lda, ldb, ldc].into_iter().all(|p| array_ok(p, 1)) { return }
+            if ![m, n, k, lda, ldb, ldc].into_iter().all(given) { return }
             // SAFETY: ABI caller provides the flag and dimension scalars by reference.
             unsafe { $cblas(102, batch_trans(rd_ch(ta)), batch_trans(rd_ch(tb)), *m, *n, *k, alpha, a, *lda, b, *ldb, beta, c, *ldc) };
         }

@@ -30,7 +30,7 @@ pub(super) unsafe fn apply<T: Copy>(
 ) {
     let read_a = |i, j| {
         // SAFETY: every requested A offset is in the referenced stored triangle.
-        let z = unsafe { a.add(matrix_offset(i, j)).read() };
+        let z = unsafe { a.add(matrix_offset(i, j)).read_unaligned() };
         if conjugate { (ops.conj)(z) } else { z }
     };
     for k in 0..n {
@@ -39,14 +39,14 @@ pub(super) unsafe fn apply<T: Copy>(
         // SAFETY: only initialized vector cells at checked offsets are read and written.
         unsafe {
             let p = x.add(v.at(i));
-            let mut total = p.read();
+            let mut total = p.read_unaligned();
             if !solve && !unit { total = (ops.mul)(read_a(i, i), total); }
             for j in cells {
-                let contribution = (ops.mul)(read_a(i, j), x.add(v.at(j)).read());
+                let contribution = (ops.mul)(read_a(i, j), x.add(v.at(j)).read_unaligned());
                 total = if solve { (ops.sub)(total, contribution) } else { (ops.add)(total, contribution) };
             }
             if solve && !unit { total = (ops.div)(total, read_a(i, i)); }
-            p.write(total);
+            p.write_unaligned(total);
         }
     }
 }

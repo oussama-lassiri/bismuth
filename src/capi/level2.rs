@@ -39,7 +39,7 @@ fn operation(trans: c_int) -> Option<(bool, bool)> {
     }
 }
 
-fn readable<T>(p: *const T) -> bool { !p.is_null() && p.is_aligned() }
+fn readable<T>(p: *const T) -> bool { !p.is_null() }
 
 macro_rules! scalar_type {
     (val, $ty:ty) => { $ty };
@@ -50,7 +50,7 @@ macro_rules! scalar {
     (ptr, $alpha:expr) => {{
         if !readable($alpha) { return }
         // SAFETY: ABI caller passes the initialized scalar by reference.
-        unsafe { $alpha.read() }
+        unsafe { $alpha.read_unaligned() }
     }};
 }
 macro_rules! forward {

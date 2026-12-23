@@ -21,11 +21,11 @@ unsafe fn apply<T: Copy + Default + PartialEq>(
         // SAFETY: accesses only validated live cells; for a Hermitian diagonal
         // read_diag loads just its real component, and real_diag writes +0 imaginary.
         unsafe {
-            let xi = x.add(vx.at(i)).read();
-            let xj = conj(x.add(vx.at(j)).read());
+            let xi = x.add(vx.at(i)).read_unaligned();
+            let xj = conj(x.add(vx.at(j)).read_unaligned());
             let term = if let Some((y, vy)) = y {
-                let yi = y.add(vy.at(i)).read();
-                let yj = conj(y.add(vy.at(j)).read());
+                let yi = y.add(vy.at(i)).read_unaligned();
+                let yj = conj(y.add(vy.at(j)).read_unaligned());
                 add(mul(xi, scale(alpha, yj)), mul(yi, scale(adjoint, xj)))
             } else {
                 // Scale before forming the product so x_i*x_j does not underflow
@@ -34,9 +34,9 @@ unsafe fn apply<T: Copy + Default + PartialEq>(
             };
             let dst = a.add(ij);
             if i == j {
-                dst.write(real_diag(add(read_diag(dst), term)));
+                dst.write_unaligned(real_diag(add(read_diag(dst), term)));
             } else {
-                dst.write(add(dst.read(), term));
+                dst.write_unaligned(add(dst.read_unaligned(), term));
             }
         }
     }

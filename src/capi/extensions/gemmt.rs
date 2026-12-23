@@ -83,7 +83,7 @@ macro_rules! gemmt_abi {
         pub unsafe extern "C" fn $fortran(up: *const c_char, ta: *const c_char, tb: *const c_char, n: *const BlasInt,
             k: *const BlasInt, alpha: *const $t, a: *const $t, lda: *const BlasInt, b: *const $t, ldb: *const BlasInt,
             beta: *const $t, c: *mut $t, ldc: *const BlasInt) {
-            if [n, k, lda, ldb, ldc].iter().any(|p| p.is_null() || !p.is_aligned()) { return }
+            if [n, k, lda, ldb, ldc].iter().any(|&p| !given(p)) { return }
             // SAFETY: Fortran supplies readable non-null scalars and live matrices.
             ffi(|| unsafe {
                 let up = f_flag(rd_ch(up), b'U', b'L', (121, 122)).unwrap_or(0);
@@ -102,7 +102,7 @@ macro_rules! gemmt_abi {
         pub unsafe extern "C" fn $fortran_alias(up: *const c_char, ta: *const c_char, tb: *const c_char, n: *const BlasInt,
             k: *const BlasInt, alpha: *const $t, a: *const $t, lda: *const BlasInt, b: *const $t, ldb: *const BlasInt,
             beta: *const $t, c: *mut $t, ldc: *const BlasInt) {
-            if [n, k, lda, ldb, ldc].iter().any(|p| p.is_null() || !p.is_aligned()) { return }
+            if [n, k, lda, ldb, ldc].iter().any(|&p| !given(p)) { return }
             // SAFETY: the scalar pointers are checked and GEMMTR has the same extent requirements.
             unsafe {
                 let u = f_flag(rd_ch(up), b'U', b'L', (121, 122)).unwrap_or(0);

@@ -50,7 +50,7 @@ macro_rules! eigen_entry {
             jobz: *const c_char, up: *const c_char, n: *const BlasInt, a: *mut $t, ld: *const BlasInt,
             w: *mut $r, work: *mut $t, lwork: *const BlasInt, $($rwork: *mut $r,)? info: *mut BlasInt,
         ) {
-            if info.is_null() || !info.is_aligned() { return }
+            if !given(info) { return }
             // SAFETY: caller supplies the non-null scalar references. The query branch only writes WORK(1).
             ffi_info(const { routine(stringify!($name)) }, info, |info| unsafe {
                 let status = (|| {

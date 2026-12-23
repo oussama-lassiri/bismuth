@@ -41,10 +41,10 @@ unsafe fn rankk<T: Copy + Default + PartialEq, Tr: Copy>(
             unsafe {
                 let dst = c.add(j * ldc + i);
                 let old = if beta == zero { zero } else {
-                    mul(beta, if i == j { read_diag(dst) } else { dst.read() })
+                    mul(beta, if i == j { read_diag(dst) } else { dst.read_unaligned() })
                 };
                 let value = if product { add(result[j * n + i], old) } else { old };
-                dst.write(if i == j { real_diag(value) } else { value });
+                dst.write_unaligned(if i == j { real_diag(value) } else { value });
             }
         }
     }

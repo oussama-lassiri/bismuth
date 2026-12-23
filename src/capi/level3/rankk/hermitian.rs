@@ -2,7 +2,7 @@ use super::*;
 
 unsafe fn read_real<R: Copy + Default>(p: *const [R; 2]) -> [R; 2] {
     // SAFETY: the initialized real component is first; the imaginary component is not accessed.
-    unsafe { [p.cast::<R>().read(), R::default()] }
+    unsafe { [p.cast::<R>().read_unaligned(), R::default()] }
 }
 
 macro_rules! her2k { ($cblas:ident, $fortran:ident, $real:ty, $gemm:ident) => {
@@ -38,7 +38,7 @@ macro_rules! her2k { ($cblas:ident, $fortran:ident, $real:ty, $gemm:ident) => {
         a: *const [$real; 2], lda: *const BlasInt, b: *const [$real; 2], ldb: *const BlasInt,
         be: *const $real, c: *mut [$real; 2], ldc: *const BlasInt,
     ) {
-        if [n, k, lda, ldb, ldc].iter().any(|p| p.is_null() || !p.is_aligned()) { return }
+        if [n, k, lda, ldb, ldc].iter().any(|&p| !given(p)) { return }
         // SAFETY: ABI caller supplies the non-null scalar arguments; CBLAS validates live matrix storage.
         unsafe {
             let u = f_flag(rd_ch(up), b'U', b'L', (121, 122)).unwrap_or(0);

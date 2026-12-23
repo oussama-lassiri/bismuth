@@ -1,4 +1,4 @@
-use super::{BlasInt, Vector};
+use super::{given, BlasInt, Vector};
 
 unsafe fn dot<T: Copy, R>(
     n: BlasInt, x: *const T, ix: BlasInt, y: *const T, iy: BlasInt, initial: R, accumulate: impl Fn(R, T, T) -> R,
@@ -6,7 +6,7 @@ unsafe fn dot<T: Copy, R>(
     let (Some(vx), Some(vy)) = (Vector::new(n, x, ix), Vector::new(n, y, iy)) else { return initial };
     // SAFETY: ABI caller provides initialized elements of X and Y at the validated live offsets.
     vx.indices().zip(vy.indices()).fold(initial, |sum, (i, j)| unsafe {
-        accumulate(sum, x.add(i).read(), y.add(j).read())
+        accumulate(sum, x.add(i).read_unaligned(), y.add(j).read_unaligned())
     })
 }
 
@@ -16,7 +16,7 @@ macro_rules! dot_wrappers { ($ty:ty, $ret:ty, $cblas:ident, $fortran:ident, $acc
         unsafe { dot(n, x, ix, y, iy, <$ret>::default(), $accumulate) }
     }
     #[no_mangle] pub unsafe extern "C" fn $fortran(n: *const BlasInt, x: *const $ty, ix: *const BlasInt, y: *const $ty, iy: *const BlasInt) -> $ret {
-        if [n, ix, iy].into_iter().any(|p| p.is_null() || !p.is_aligned()) { return <$ret>::default() }
+        if [n, ix, iy].into_iter().any(|p| !given(p)) { return <$ret>::default() }
         // SAFETY: Fortran caller provides the integer pointers by reference.
         unsafe { $cblas(*n, x, *ix, y, *iy) }
     }
@@ -34,7 +34,7 @@ pub unsafe extern "C" fn cblas_sdsdot(n: BlasInt, bias: f32, x: *const f32, ix: 
 
 #[no_mangle]
 pub unsafe extern "C" fn sdsdot_(n: *const BlasInt, bias: *const f32, x: *const f32, ix: *const BlasInt, y: *const f32, iy: *const BlasInt) -> f32 {
-    if [n, ix, iy].into_iter().any(|p| p.is_null() || !p.is_aligned()) || bias.is_null() || !bias.is_aligned() { return 0.0 }
+    if [n, ix, iy].into_iter().any(|p| !given(p)) || !given(bias) { return 0.0 }
     // SAFETY: Fortran caller provides the scalar arguments by reference.
     unsafe { cblas_sdsdot(*n, *bias, x, *ix, y, *iy) }
 }
@@ -47,11 +47,11 @@ macro_rules! complex_dot { ($ty:ty, $result:ident, $cblas:ident, $fortran:ident,
     });
 
     #[no_mangle] pub unsafe extern "C" fn $out(n: BlasInt, x: *const [$ty; 2], ix: BlasInt, y: *const [$ty; 2], iy: BlasInt, out: *mut [$ty; 2]) {
-        if out.is_null() || !out.is_aligned() { return }
+        if out.is_null() { return }
         // SAFETY: out is writable and the dot implementation reads only the two input vectors.
         unsafe {
             let r = $cblas(n, x, ix, y, iy);
-            out.write([r.re, r.im]);
+            out.write_unaligned([r.re, r.im]);
         }
     }
 }; }

@@ -1,5 +1,5 @@
 //! BLAS vector operands: foreign stride gaps need not contain initialized elements.
-use super::BlasInt;
+use super::{given, BlasInt};
 
 mod dot;
 mod reduce;
@@ -15,7 +15,7 @@ pub(super) struct Vector {
 impl Vector {
     /// Negative increments use BLAS's low-address base convention.
     pub(super) fn new<T>(n: BlasInt, ptr: *const T, inc: BlasInt) -> Option<Self> {
-        if n <= 0 || ptr.is_null() || !ptr.is_aligned() { return None }
+        if n <= 0 || ptr.is_null() { return None }
         let len = usize::try_from(n).ok()?;
         let step = isize::try_from(inc).ok()?;
         let last = (len - 1).checked_mul(step.unsigned_abs())?;

@@ -67,7 +67,7 @@ impl Triangle {
 
 unsafe fn read_real<R: Copy + Default>(p: *const [R; 2]) -> [R; 2] {
     // SAFETY: caller provides the initialized real component only; it is first in the pair.
-    unsafe { [p.cast::<R>().read(), R::default()] }
+    unsafe { [p.cast::<R>().read_unaligned(), R::default()] }
 }
 
 macro_rules! shape {

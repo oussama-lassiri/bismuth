@@ -1,4 +1,4 @@
-use super::aligned;
+use super::given;
 
 fn normalized(x: f64, scale: f64) -> f64 {
     if scale.is_infinite() { if x.is_infinite() { 1.0_f64.copysign(x) } else { 0.0_f64.copysign(x) } }
@@ -47,11 +47,11 @@ fn complex(a: [f64; 2], b: [f64; 2]) -> ([f64; 2], f64, [f64; 2]) {
 macro_rules! real_rotg {
     ($cb:ident, $f:ident, $t:ty) => {
         #[no_mangle] pub unsafe extern "C" fn $cb(a: *mut $t, b: *mut $t, c: *mut $t, s: *mut $t) {
-            if ![a, b, c, s].into_iter().all(|p| aligned(p)) { return }
+            if ![a, b, c, s].into_iter().all(|p| given(p)) { return }
             // SAFETY: ABI caller provides initialized a/b and writable scalar outputs.
             unsafe {
-                let (r, z, cos, sin) = real(f64::from(a.read()), f64::from(b.read()));
-                a.write(r as $t); b.write(z as $t); c.write(cos as $t); s.write(sin as $t);
+                let (r, z, cos, sin) = real(f64::from(a.read_unaligned()), f64::from(b.read_unaligned()));
+                a.write_unaligned(r as $t); b.write_unaligned(z as $t); c.write_unaligned(cos as $t); s.write_unaligned(sin as $t);
             }
         }
         #[no_mangle] pub unsafe extern "C" fn $f(a: *mut $t, b: *mut $t, c: *mut $t, s: *mut $t) {
@@ -63,11 +63,11 @@ macro_rules! real_rotg {
 macro_rules! complex_rotg {
     ($cb:ident, $f:ident, $t:ty) => {
         #[no_mangle] pub unsafe extern "C" fn $cb(a: *mut [$t; 2], b: *const [$t; 2], c: *mut $t, s: *mut [$t; 2]) {
-            if !aligned(a) || !aligned(b) || !aligned(c) || !aligned(s) { return }
+            if !given(a) || !given(b) || !given(c) || !given(s) { return }
             // SAFETY: ABI caller provides initialized complex inputs and writable a/c/s.
             unsafe {
-                let (r, cos, sin) = complex(a.read().map(f64::from), b.read().map(f64::from));
-                a.write(r.map(|x| x as $t)); c.write(cos as $t); s.write(sin.map(|x| x as $t));
+                let (r, cos, sin) = complex(a.read_unaligned().map(f64::from), b.read_unaligned().map(f64::from));
+                a.write_unaligned(r.map(|x| x as $t)); c.write_unaligned(cos as $t); s.write_unaligned(sin.map(|x| x as $t));
             }
         }
         #[no_mangle] pub unsafe extern "C" fn $f(a: *mut [$t; 2], b: *const [$t; 2], c: *mut $t, s: *mut [$t; 2]) {

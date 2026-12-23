@@ -30,9 +30,9 @@ unsafe fn apply<T: Copy + Default + PartialEq>(
             // each diagonal callback reads only the initialized components.
             unsafe {
                 let src = a.add(ij);
-                let v = if i == j { read_diag(src) } else { src.read() };
-                product[i] = add(product[i], mul(v, x.add(vx.at(j)).read()));
-                if i != j { product[j] = add(product[j], mul(conj(v), x.add(vx.at(i)).read())); }
+                let v = if i == j { read_diag(src) } else { src.read_unaligned() };
+                product[i] = add(product[i], mul(v, x.add(vx.at(j)).read_unaligned()));
+                if i != j { product[j] = add(product[j], mul(conj(v), x.add(vx.at(i)).read_unaligned())); }
             }
         }
     }
@@ -40,8 +40,8 @@ unsafe fn apply<T: Copy + Default + PartialEq>(
         // SAFETY: output cells are writable at validated offsets; only read when beta is nonzero.
         unsafe {
             let dst = y.add(yi);
-            let old = if beta == zero { zero } else if beta == one { dst.read() } else { mul(beta, dst.read()) };
-            dst.write(if alpha == zero { old } else {
+            let old = if beta == zero { zero } else if beta == one { dst.read_unaligned() } else { mul(beta, dst.read_unaligned()) };
+            dst.write_unaligned(if alpha == zero { old } else {
                 let term = if alpha == one { product[i] } else { mul(alpha, product[i]) };
                 if beta == zero { term } else { add(term, old) }
             });

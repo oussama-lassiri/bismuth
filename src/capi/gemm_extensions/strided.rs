@@ -41,7 +41,7 @@ macro_rules! scalar {
     (ptr, $x:expr) => {{
         if !array_ok($x, 1) { return }
         // SAFETY: the caller passes a readable initialized scalar pointer.
-        unsafe { $x.read() }
+        unsafe { $x.read_unaligned() }
     }};
 }
 macro_rules! forward {
@@ -70,7 +70,7 @@ macro_rules! strided {
             b: *const $t, ldb: *const BlasInt, sb: *const BlasInt, beta: *const $t,
             c: *mut $t, ldc: *const BlasInt, sc: *const BlasInt, count: *const BlasInt,
         ) {
-            if ![m, n, k, lda, ldb, ldc, sa, sb, sc, count].into_iter().all(|p| array_ok(p, 1)) { return }
+            if ![m, n, k, lda, ldb, ldc, sa, sb, sc, count].into_iter().all(given) { return }
             // SAFETY: the Fortran caller provides the dimensions and transposition flags by reference.
             let (ta, tb, m, n, k, lda, ldb, ldc, count) = unsafe {
                 (batch_trans(rd_ch(ta)), batch_trans(rd_ch(tb)), *m, *n, *k, *lda, *ldb, *ldc, *count)

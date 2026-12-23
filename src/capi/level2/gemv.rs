@@ -22,7 +22,7 @@ pub(super) unsafe fn matrix_vector<T: Copy + PartialEq>(
         // SAFETY: Y's live cells are writable and initialized only when beta is nonzero.
         for i in vy.indices() { unsafe {
             let p = y.add(i);
-            p.write(if beta == zero { zero } else { mul(beta, p.read()) });
+            p.write_unaligned(if beta == zero { zero } else { mul(beta, p.read_unaligned()) });
         } }
         return
     }
@@ -33,12 +33,12 @@ pub(super) unsafe fn matrix_vector<T: Copy + PartialEq>(
         // SAFETY: only initialized A and X cells are read, and only live Y is written.
         unsafe {
             for j in range(row) {
-                let value = a.add(offset(row, j)).read();
-                sum = add(sum, mul(if conjugate { conj(value) } else { value }, x.add(vx.at(j)).read()));
+                let value = a.add(offset(row, j)).read_unaligned();
+                sum = add(sum, mul(if conjugate { conj(value) } else { value }, x.add(vx.at(j)).read_unaligned()));
             }
             let p = y.add(i);
             let ax = mul(alpha, sum);
-            p.write(if beta == zero { ax } else if beta == one { add(ax, p.read()) } else { add(ax, mul(beta, p.read())) });
+            p.write_unaligned(if beta == zero { ax } else if beta == one { add(ax, p.read_unaligned()) } else { add(ax, mul(beta, p.read_unaligned())) });
         }
     }
 }

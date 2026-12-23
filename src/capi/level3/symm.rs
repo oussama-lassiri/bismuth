@@ -12,7 +12,7 @@ fn bad_symm(name: Routine, order: c_int, sd: c_int, up: c_int,
 macro_rules! complete_diag {
     (symmetric, $a:expr, $ld:expr, $copy:expr, $n:expr) => {};
     (hermitian, $a:expr, $ld:expr, $copy:expr, $n:expr) => {
-        for i in 0..$n { $copy[i * $n + i] = [std::ptr::addr_of!((*$a.add(i * $ld + i))[0]).read(), 0.0]; }
+        for i in 0..$n { $copy[i * $n + i] = [std::ptr::addr_of!((*$a.add(i * $ld + i))[0]).read_unaligned(), 0.0]; }
     };
 }
 
@@ -65,7 +65,7 @@ macro_rules! symm {
         sd: *const c_char, up: *const c_char, m: *const BlasInt, n: *const BlasInt, al: *const $ty, a: *const $ty,
         lda: *const BlasInt, b: *const $ty, ldb: *const BlasInt, be: *const $ty, c: *mut $ty, ldc: *const BlasInt,
     ) {
-        if [m, n, lda, ldb, ldc].iter().any(|p| p.is_null() || !p.is_aligned()) { return }
+        if [m, n, lda, ldb, ldc].iter().any(|&p| !given(p)) { return }
         // SAFETY: ABI caller supplies the non-null scalar arguments; CBLAS validates matrix storage.
         unsafe {
             let s = f_flag(rd_ch(sd), b'L', b'R', (141, 142)).unwrap_or(0);

@@ -38,7 +38,7 @@ macro_rules! symmetric {
         up: *const c_char, tr: *const c_char, n: *const BlasInt, k: *const BlasInt, al: *const $ty,
         a: *const $ty, lda: *const BlasInt, $($b: *const $ty, $ldb: *const BlasInt,)? be: *const $ty, c: *mut $ty, ldc: *const BlasInt,
     ) {
-        if [n, k, lda, ldc $(, $ldb)?].iter().any(|p| p.is_null() || !p.is_aligned()) { return }
+        if [n, k, lda, ldc $(, $ldb)?].iter().any(|&p| !given(p)) { return }
         // SAFETY: ABI caller supplies the non-null scalar arguments; CBLAS validates live matrix storage.
         unsafe {
             let u = f_flag(rd_ch(up), b'U', b'L', (121, 122)).unwrap_or(0);

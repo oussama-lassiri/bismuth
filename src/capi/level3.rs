@@ -2,7 +2,7 @@
 use super::*;
 
 fn valid<T>(ptr: *const T, rows: usize, cols: usize, ld: usize) -> bool {
-    !ptr.is_null() && ptr.is_aligned() && valid_extent::<T>(rows, cols, ld)
+    !ptr.is_null() && valid_extent::<T>(rows, cols, ld)
 }
 
 /// Caller supplies live, initialized cells at the validated extent.
@@ -21,8 +21,8 @@ macro_rules! value {
     (val, $p:expr) => { $p };
     (ptr, $p:expr) => {{
         let p = $p;
-        if p.is_null() || !p.is_aligned() { return }
-        p.read()
+        if p.is_null() { return }
+        p.read_unaligned()
     }};
 }
 macro_rules! forwarded {

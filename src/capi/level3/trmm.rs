@@ -71,7 +71,7 @@ macro_rules! trmm { ($cblas:ident, $fortran:ident, $ty:ty, $mode:ident, $one:exp
         sd: *const c_char, up: *const c_char, ta: *const c_char, dg: *const c_char, m: *const BlasInt, n: *const BlasInt,
         al: *const $ty, a: *const $ty, lda: *const BlasInt, b: *mut $ty, ldb: *const BlasInt,
     ) {
-        if [m, n, lda, ldb].iter().any(|p| p.is_null() || !p.is_aligned()) { return }
+        if [m, n, lda, ldb].iter().any(|&p| !given(p)) { return }
         // SAFETY: ABI caller supplies the non-null scalar arguments; CBLAS validates matrix storage.
         unsafe {
             let s = f_flag(rd_ch(sd), b'L', b'R', (141, 142)).unwrap_or(0);

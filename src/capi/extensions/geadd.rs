@@ -61,7 +61,7 @@ macro_rules! geadd_abi {
         pub unsafe extern "C" fn $fortran(m: *const BlasInt, n: *const BlasInt, alpha: *const $t,
             a: *const $t, lda: *const BlasInt, beta: *const $t, c: *mut $t, ldc: *const BlasInt,
             ta: *const c_char, tc: *const c_char) {
-            if [m, n, lda, ldc].iter().any(|p| p.is_null() || !p.is_aligned()) { return }
+            if [m, n, lda, ldc].iter().any(|&p| !given(p)) { return }
             // SAFETY: Fortran supplies readable non-null scalars and live operands at their specified strides.
             ffi(|| unsafe {
                 let t = |p| matches!(rd_ch(p), b'T' | b'C');
