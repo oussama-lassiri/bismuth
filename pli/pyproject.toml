@@ -9,7 +9,7 @@ description = "Nerve fibre orientations and tissue maps from 3D polarized light 
 readme = "README.md"
 requires-python = ">=3.9"
 license = "MIT"
-license-files = ["LICENSE-PLImig.txt"]
+license-files = ["LICENSE", "LICENSE-PLImig.txt"]
 dependencies = ["numpy", "h5py", "hdf5plugin"]
 
 [project.optional-dependencies]

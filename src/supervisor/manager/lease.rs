@@ -110,7 +110,9 @@ impl Lease {
         let staging = root.join(format!(".stage-{token}"));
         fs::create_dir(&staging)?;
         let marker = staging.join(&token);
-        let acquired = fs::File::create_new(&marker).and_then(|_| fs::rename(&staging, &dir));
+        // The host name is only for the message of `blocked`.
+        let name = fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
+        let acquired = fs::write(&marker, name).and_then(|_| fs::rename(&staging, &dir));
         if let Err(e) = acquired {
             let _ = fs::remove_file(marker);
             let _ = fs::remove_dir(staging);
@@ -125,6 +127,27 @@ impl Lease {
         }
         Ok(Some(claim))
     }
+}
+
+/// `error`, followed by who has claimed the work at `path`, if anyone has. The
+/// errors are static strings, so this text is leaked: once for a run that failed.
+pub(super) fn blocked(error: &'static str, path: &Path) -> &'static str {
+    let old = path.with_extension("busy");
+    let claim = if old.exists() {
+        format!("{} is a claim of an older build", old.display())
+    } else {
+        let dir = path.with_extension("lease");
+        let Some(Ok(entry)) = fs::read_dir(&dir).ok().and_then(|mut d| d.next()) else {
+            return error;
+        };
+        let token = entry.file_name().to_string_lossy().into_owned();
+        let pid = token.split('.').nth(2).unwrap_or("?");
+        let host = fs::read_to_string(entry.path()).unwrap_or_default();
+        let (dir, host) = (dir.display(), host.trim());
+        format!("{dir} was claimed by process {pid} on host {host} ({token})")
+    };
+    let advice = "once you know that its owner no longer runs, delete that folder";
+    Box::leak(format!("{error}: {claim}; {advice}").into_boxed_str())
 }
 
 #[test]

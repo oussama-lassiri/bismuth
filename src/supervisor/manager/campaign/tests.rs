@@ -270,7 +270,8 @@ fn abandoned_strip_resumes_without_manual_cleanup() {
         .unwrap();
     assert_eq!(child.code(), Some(42));
     let q = c.checkpoints(dir.clone(), &[0, 2, 0], job()).unwrap();
-    assert!(q.verify(|_, _| Ok(())).is_err());
+    let error = q.verify(|_, _| Ok(())).unwrap_err();
+    assert!(error.contains(".lease was claimed by process"), "{error}");
     let run = |a| q.produce::<()>(a, || unreachable!(), |_, _| true).unwrap();
     assert!(
         run(Assignment {

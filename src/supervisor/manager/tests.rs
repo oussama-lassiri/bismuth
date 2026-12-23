@@ -532,14 +532,68 @@ fn crashed_owner_is_not_displaced_or_polled_forever() {
     fs::create_dir(&claim).unwrap();
     let mut m = Manager::new(1, 0, Some(path.clone()));
     m.peer_timeout = Duration::from_millis(5);
+    let mut fails = |claim: &std::path::Path, owner: &str| {
+        let tasks = std::slice::from_ref(&task);
+        let d = m.run(
+            Mode::Auto,
+            tasks,
+            &[Device::cpu(0)],
+            |_| Ok(calculate),
+            |_, _| true,
+        );
+        let error = d.err().unwrap();
+        assert!(error.starts_with("peer did not publish"), "{error}");
+        assert!(error.contains(claim.to_str().unwrap()), "{error}");
+        assert!(error.contains(owner) && claim.is_dir(), "{error}");
+    };
+    fails(&claim, "older build");
+    // A lease from another machine, or from before a reboot, names its owner.
+    fs::remove_dir(&claim).unwrap();
+    let lease = claim.with_extension("lease");
+    fs::create_dir(&lease).unwrap();
+    fs::write(lease.join("v1.elsewhere.4242.55.-.1.1"), "node17\n").unwrap();
+    fails(&lease, "process 4242 on host node17");
+    fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
+fn a_timing_file_that_cannot_be_written_keeps_the_finished_run() {
+    let path = dir();
+    fs::create_dir(path.join("rates-v1-0000000000000001")).unwrap();
+    let mut m = Manager::new(1, 0, Some(path.clone()));
     let d = m.run(
         Mode::Auto,
-        &[task],
+        &[leaf(0, 0)],
         &[Device::cpu(0)],
         |_| Ok(calculate),
         |_, _| true,
     );
-    assert_eq!(d.err(), Some("peer did not publish before timeout"));
-    assert!(claim.is_dir());
+    assert_eq!(d.map(|d| d.stats.cpu), Ok(1));
     fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
+fn an_impossible_task_fails_its_own_request_only() {
+    let (department, queue) = inbox(2);
+    let mut broken = leaf(1, 2);
+    broken.job.tolerance = f64::NAN;
+    let good = department.submit(vec![leaf(0, 1)]).unwrap();
+    let bad = department.submit(vec![broken]).unwrap();
+    drop(department);
+    let (mode, devices) = (Mode::Auto, [Device::cpu(0)]);
+    let work = |_| Ok(|_: &[Task], batch: &[Work]| calculate(batch));
+    fresh()
+        .serve(
+            queue,
+            mode,
+            &devices,
+            2,
+            Duration::ZERO,
+            work,
+            |_, _| true,
+            |_| {},
+        )
+        .unwrap();
+    assert_eq!(good.recv().unwrap().map(|r| r.len()), Ok(1));
+    assert_eq!(bad.recv().unwrap().err(), Some("invalid task"));
 }

@@ -44,7 +44,8 @@ impl Department {
 impl Manager {
     /// Serve until every Department handle is dropped. One transaction per
     /// gathered group: if a shared prerequisite fails, nobody gets a partial
-    /// report. A bad group does not end the service. Zero delay drains only
+    /// report. A request with a task that cannot run is answered alone, with its
+    /// error, and is not gathered. A bad group does not end the service. Zero delay drains only
     /// submissions already waiting. No work occurs while the inbox is empty.
     #[allow(clippy::too_many_arguments)]
     pub fn serve<F>(
@@ -82,6 +83,11 @@ impl Manager {
             let mut tasks = Vec::new();
             let mut replies = Vec::new();
             for mut request in requests {
+                // A request that cannot run as a whole must not fail those gathered with it.
+                if let Err(error) = self.admit(mode, &request.tasks, devices) {
+                    let _ = request.reply.send(Err(error));
+                    continue;
+                }
                 let offset = tasks.len();
                 let mut consumed = vec![false; request.tasks.len()];
                 for t in &mut request.tasks {
@@ -98,6 +104,9 @@ impl Manager {
                     .count();
                 replies.push((request.reply, count));
                 tasks.append(&mut request.tasks);
+            }
+            if replies.is_empty() {
+                continue;
             }
             let catalog = &tasks;
             let delivery = self.run(

@@ -34,8 +34,10 @@ const ODD: usize = 12;
 const EVEN: usize = 11;
 
 /// Finds the maps of five views: flat, and tilted by one angle towards 0, 90, 180 and 270 degrees. `views` are the means
-/// over the filter angles, one image after the other, with at least 128 rows and `columns`. `start`: maps to begin with;
-/// they may be about ten pixels off. `down` as for [`slant::upright`](super::slant::upright).
+/// over the filter angles, one image after the other, with at least 128 rows and `columns`. `start`: maps to begin with.
+/// They may be off by about 5 pixels if the smaller side has less than 192 pixels, by 8 from 192 and by 10 from 384, where
+/// more levels of the search run. Further off it can fail and understate the error. `down` as for
+/// [`slant::upright`](super::slant::upright).
 ///
 /// Also tells the error to expect, in pixels: the root of the mean square over the image and the views, without the common
 /// way outwards. It comes from how much the last step changes when a sixth of the rows or of the columns is left out. It

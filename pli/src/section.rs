@@ -407,12 +407,13 @@ fn search(pixels: usize, columns: usize, set: &Settings, masked: bool, pass: &mu
         wider(&mut ends, v.r);
         light.add(v.t);
         delay.add(v.r);
-        sums.add(v.r.len(), |i| { let r = f64::from(v.r[i]); [r, r * r] });
+        // Pixels without a finite number would make the usual retardation, and with it the fibreless map, meaningless.
+        sums.add(v.r.len(), |i| { let r = f64::from(v.r[i]); if r.is_finite() { [r, r * r, 1.0] } else { [0.0; 3] } });
         tally(&mut tissue, v.mask.len(), |i| usize::from(v.mask[i] == 0));
     });
-    let (light, delay, [sum, squares]) = (light.done(), delay.done(), sums.total());
-    let average = sum / pixels as f64;
-    levels.usual = average + 2.0 * (squares / pixels as f64 - average * average).max(0.0).sqrt();
+    let (light, delay, [sum, squares, finite]) = (light.done(), delay.done(), sums.total());
+    let average = sum / finite.max(1.0);
+    levels.usual = average + 2.0 * (squares / finite.max(1.0) - average * average).max(0.0).sqrt();
     // The pass that counts the pixels above every limit also collects those that the search will probably need.
     let (mut ranks, mut bright, goal) = (Limits::new(ends), Bright::new(), tissue[0] as f64 * set.region);
     let mut down = (0..LIMITS).rev().find(|&b| delay.above(ranks.limits[b].into()) as f64 >= 16.0 * goal).unwrap_or(0);

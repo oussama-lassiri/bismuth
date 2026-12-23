@@ -53,6 +53,8 @@ def load(names):
 
 def camera_gain(flat):
     """The variance of the camera signal divided by its mean, from what the flat view scatters around its sine curves."""
+    if len(flat) < 4:  # a sine curve passes through any three points
+        sys.exit("the camera gain cannot be measured from three filter angles: give it with --gain")
     angles = 2 * np.pi * np.arange(len(flat)) / len(flat)
     waves = [np.tensordot(wave(angles), flat, 1) * 2 / len(flat) for wave in (np.cos, np.sin)]
     curve = flat.mean(0) + sum(wave(angles)[:, None, None] * part for wave, part in zip((np.cos, np.sin), waves))

@@ -173,10 +173,10 @@ for wrong in (lambda: pli.strips(light, Broken()), lambda: pli.strips(light, del
     raise AssertionError("an error was lost")
 
 
-def nifti(path, image, order):
+def nifti(path, image, order, slope=1, start=0):
     head = bytearray(352)
     np.array([348], order + "i4").tofile(path)
-    for kind, at, values in (("i4", 0, [348]), ("i2", 40, [2, *image.shape[::-1], 1, 1, 1, 1, 1]), ("i2", 70, [16, 32]), ("f4", 108, [352, 1, 0])):
+    for kind, at, values in (("i4", 0, [348]), ("i2", 40, [2, *image.shape[::-1], 1, 1, 1, 1, 1]), ("i2", 70, [16, 32]), ("f4", 108, [352, slope, start])):
         data = np.array(values, order + kind).tobytes()
         head[at:at + len(data)] = data
     path.write_bytes(bytes(head) + image.astype(order + "f4").tobytes())
@@ -187,6 +187,11 @@ with tempfile.TemporaryDirectory() as folder:
     for order in "<>":
         nifti(folder / "image.nii", light, order)
         assert np.array_equal(pli.read(folder / "image.nii")[0], light)
+    for slope, start in ((0, 5), (np.nan, np.nan), (np.inf, 0)):  # no scaling
+        nifti(folder / "image.nii", light, "<", slope, start)
+        assert np.array_equal(pli.read(folder / "image.nii")[0], light), (slope, start)
+    nifti(folder / "image.nii", light, "<", 2, 1)
+    assert np.array_equal(pli.read(folder / "image.nii")[0], light * 2 + 1)
     try:
         import h5py
     except ImportError:
@@ -339,4 +344,107 @@ for wrong in (lambda: pli.section(light, delay[:-1]), lambda: pli.colours(direct
     except ValueError:
         continue
     raise AssertionError("wrong input was accepted")
+
+# A mask of classes means the same in every function, whatever its type is.
+classes = (np.arange(600).reshape(20, 30) % 4).astype(np.uint8)
+noise = rng.random((20, 30), np.float32)
+for kind in (np.int32, np.int64, np.float32):
+    assert np.array_equal(pli.median(noise, mask=classes.astype(kind)), pli.median(noise, mask=classes)), kind
+deep = np.full((1, 2, 2), 0.3, np.float32)
+for value in (0.5, 256, -1):
+    assert np.array_equal(pli.distributions(deep, deep, (1, 2, 2), 2, mask=np.full(deep.shape, value)), pli.distributions(deep, deep, (1, 2, 2), 2)), value
+
+# Views further off than align reaches in a small image: it says so, though it cannot find them.
+wave = np.fft.fftfreq(168) ** 2
+base = np.fft.ifft2(np.fft.fft2(np.random.default_rng(0).standard_normal((168, 168))) * np.exp(-8 * np.pi**2 * (wave[:, None] + wave[None]))).real
+base, noise = 1000 * np.exp(0.6 * base / base.std()), np.random.default_rng(1)
+far = np.stack([base[20 + r:148 + r, 20 + c:148 + c] + 3 * noise.standard_normal((128, 128)) for r, c in ((0, 0), (6, 0), (0, -6), (-6, 6), (6, 6))])
+with warnings.catch_warnings(record=True) as told:
+    warnings.simplefilter("always")
+    off = pli.align(far[:, None])[2]
+assert 0.25 < off < np.inf and len(told) == 1, (off, len(told))
+
+# One retardation without a number must not change which other pixels are fibreless.
+for value in (np.nan, np.inf):
+    hole = delay.copy()
+    hole[150, 120] = value
+    other = pli.section(light, hole)
+    assert abs(other["levels"]["usual"] - found["levels"]["usual"]) < 1e-4, (value, other["levels"]["usual"])
+    assert np.count_nonzero(other["fibreless"] != found["fibreless"]) < 10
+    assert pli.strips(light, hole, height=64) == other["levels"]
+
+# The program refuses to write over an input or two results to one file, before it opens any.
+with tempfile.TemporaryDirectory() as folder:
+    folder = Path(folder)
+    for name in ("a/S_NTransmittance.npy", "a/S_Retardation.npy", "b/S_NTransmittance.npy", "out/S_Mask.h5"):
+        (folder / name).parent.mkdir(exist_ok=True)
+        with open(folder / name, "wb") as file:
+            np.save(file, np.ones((8, 8), np.float32))
+    one, two, delayed = folder / "a/S_NTransmittance.npy", folder / "b/S_NTransmittance.npy", folder / "a/S_Retardation.npy"
+    drawn = (folder / "out/S_Mask.h5").read_bytes()
+    for given in (["--itra", one, "--iret", delayed, "--mask", folder / "out/S_Mask.h5"], ["--itra", one, two, "--iret", delayed, delayed]):
+        done = subprocess.run([sys.executable, pli.__file__, *given, "-o", folder / "out"], capture_output=True, text=True)
+        assert done.returncode == 2 and "would overwrite" in done.stderr, done.stderr
+    assert (folder / "out/S_Mask.h5").read_bytes() == drawn
+
+# A library that is named but not there is an error, not a reason to load another one.
+def imported(library):
+    return subprocess.run([sys.executable, "-c", "import bismuth_pli"], capture_output=True, text=True,
+                          env={**os.environ, "BISMUTH_LIB": str(library), "PYTHONPATH": str(Path(pli.__file__).parent)}).stderr
+
+
+assert "ImportError: BISMUTH_LIB" in imported("/nonexistent/libbismuth_pli.so")
+# A library without the number of this interface, as older builds are, is not called. NumPy's own stands in for one.
+other = next(p for p in Path(np.__file__).parent.rglob("_multiarray_umath*") if p.suffix in (".so", ".pyd"))
+assert "built from another version" in (told := imported(other)), told
+
+# A pixel without a number has no direction either.
+waves = np.stack([500 * (1 + 0.5 * np.sin(2 * (np.pi * i / 9 - 1.2))) * np.ones(20) for i in range(9)])
+waves[4, 11] = np.nan
+assert all(np.isnan(v[11]) and np.isfinite(v[10]) for v in pli.modalities(waves))
+
+# Three filter angles give no scatter around the sine curve, so the example cannot measure the camera's gain from them.
+try:
+    import matplotlib  # noqa: F401
+except ImportError:
+    print("pli_python: matplotlib is missing, the example was not tested")
+else:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "examples"))
+    import tilted_views
+    try:
+        tilted_views.camera_gain(np.full((3, 8, 8), 100, np.float32))
+    except SystemExit as stop:
+        assert "--gain" in str(stop)
+    else:
+        raise AssertionError("a gain was measured from three angles")
+
+# Images without rows or columns are refused as the other functions refuse them.
+for empty in ((0, 5), (5, 0)):
+    try:
+        pli.transform(np.ones(empty, np.float32), np.eye(3))
+    except ValueError:
+        continue
+    raise AssertionError(f"an image of {empty} was taken")
+
+# The inclination of `section` is in degrees. The functions that take radians say so, and only then.
+level = np.zeros(found["mask"].shape, np.float32)
+for call in (pli.colours, pli.unit_vectors, pli.histogram, lambda d, i, mask: pli.distributions(d[None], i[None], (1, 16, 16), mask=mask[None])):
+    for steep, warned in ((found["inclination"], 1), (np.radians(found["inclination"]), 0)):
+        with warnings.catch_warnings(record=True) as told:
+            warnings.simplefilter("always")
+            call(level, steep, mask=found["mask"])
+        assert len(told) == warned, (call, warned, len(told))
+
+# A transmittance that was not divided by the light of the glass slide gets a warning, from the whole and in strips.
+for factor, warned in ((3000, 1), (1, 0)):
+    for call in (pli.section, lambda t, r, mask: pli.strips(t, r, mask=mask, height=64)):
+        for mask in (None, kinds):
+            with warnings.catch_warnings(record=True) as told:
+                warnings.simplefilter("always")
+                call(light * factor, delay, mask=mask)
+            assert len(told) == warned, (factor, len(told))
+
+# The wheel carries Bismuth's own licence beside PLImig's.
+package = Path(__file__).resolve().parents[1]
+assert (package / "LICENSE").read_bytes() == (package.parent / "LICENSE").read_bytes() and '"LICENSE",' in (package / "pyproject.toml").read_text()
 print("pli_python: all passed")

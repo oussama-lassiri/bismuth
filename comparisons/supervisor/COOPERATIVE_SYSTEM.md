@@ -383,7 +383,7 @@ A: mkdir busy -> load miss -> compute -> check -> rename -> drop lease
 B: mkdir busy fails -> requeue -> mkdir busy -> load -> check -> hit
 ```
 
-`M/cluster.rs::Wait` starts at 20 ms, subtracts up to 25% jitter, doubles the nominal interval to a 2 s maximum and caps each wait by the remaining budget. A still-busy response at or after the 600 s default budget returns `peer did not publish before timeout`. This is not a watchdog on a CUDA call. A late successful acquisition is not rejected merely because the clock passed the deadline.
+`M/cluster.rs::Wait` starts at 20 ms, subtracts up to 25% jitter, doubles the nominal interval to a 2 s maximum and caps each wait by the remaining budget. A still-busy response at or after the 600 s default budget returns `peer did not publish before timeout`, followed by the claim and its owner. This is not a watchdog on a CUDA call. A late successful acquisition is not rejected merely because the clock passed the deadline.
 
 **Failure boundary:** hard termination may leave a lease. Never steal one based only on age. Confirm the owner is gone and use a fresh directory for recovery. Publication requires shared, coherent create-directory and rename semantics. There is no distributed transaction, guaranteed exactly-once execution across crashes, automatic garbage collection or remote GPU memory access.
 

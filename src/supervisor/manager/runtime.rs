@@ -1,4 +1,8 @@
-use super::super::monitor::{watch, Trace};
+use super::super::{
+    monitor::{watch, Trace},
+    storage,
+};
+use super::lease;
 use super::roster::Roster;
 use super::service::{Duty, Outcome, Packet};
 use super::{Batch, Device, Duration, Instant, Job, Manager, Mode, Plan, Route, Stats, Task, Work};
@@ -261,7 +265,10 @@ impl Dispatch<'_, '_> {
                     .blocked_since
                     .entry(id)
                     .or_insert_with(|| super::cluster::Wait::new(now, id));
-                let due = wait.next(now, self.manager.peer_timeout)?;
+                let due = wait.next(now, self.manager.peer_timeout).map_err(|error| {
+                    let dir = self.manager.directory.as_deref().unwrap_or("".as_ref());
+                    lease::blocked(error, &storage::path(dir, packet.job.key()))
+                })?;
                 self.stats.peer_deferrals += 1;
                 self.reserved -= packet.job.bytes().unwrap();
                 self.outstanding -= 1;

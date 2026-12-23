@@ -10,7 +10,7 @@ bismuth-pli computes nerve fibre orientations and tissue maps from 3D polarized 
 - `tilt::fit` finds direction, inclination, relative thickness and their errors for every pixel from a flat and several tilted measurements. It minimizes the same error as the group's ROFL method.
 - `shared::fit_shared` learns direction and slope from the neighbours one after the other, so that neighbours with other directions still help with the slope. It gave the smallest errors in our tests on simulated tissue.
 - `tilt::fit_together` fits a pixel together with those neighbours that show the same fibre. It is `fit` with a radius in Python.
-- `align::align` brings the tilted views together with the flat one, to a few hundredths of a pixel.
+- `align::align` brings the tilted views together with the flat one, to a few hundredths of a pixel. It searches less far in small images: from views up to about 5 pixels off below 192 rows or columns, 8 pixels from 192 on and 10 from 384 on, on textured test images with whole-pixel shifts. Further off it can fail, and the error it states can then be far too small, down to 0.06 pixels for a miss of 0.6. Python warns above a quarter of a pixel; pass `start` matrices for views that lie further apart.
 - `slant::upright` takes the sideways way of slanted light out of the views. Without that, a fit reads it as inclination.
 - `odf::distributions` describes how the fibres in a block of pixels are spread, in spherical harmonics.
 - `threshold` separates strongly from weakly myelinated tissue with bootstrapped thresholds, as PLImig does.
@@ -44,7 +44,7 @@ It reads and writes the HDF5 files that the group uses today: Blosc compression 
 
 ## Sections larger than the memory
 
-The program computes a section that does not fit strip by strip, with the same bits in every file. `--memory GB` sets the limit; without it, it is three quarters of the memory that is free, so give it where a job may use only a part of the machine. A section of 17063 × 22190 pixels then takes 22 seconds and 2.5 GB instead of 12 seconds and 10.5 GB, from the compressed files to the results. A section of the full size of an LMP-3D scan, 118,697 × 85,055 or 10 billion pixels, would need about 280 GB at once. In strips it took 6.7 GB and 8 minutes on 8 threads, without files: we enlarged a measured section to this size, as we have none that large. In Python this is `pli.strips`, which takes names of files or anything that can be sliced, such as datasets of h5py:
+The program computes a section that does not fit strip by strip, with the same bits in every file. `--memory GB` sets the limit. Without it, the limit on Linux is three quarters of the memory that is free, so give it where a job may use only a part of the machine. On other systems there is no limit without `--memory`: the whole section is computed at once. A section of 17063 × 22190 pixels then takes 22 seconds and 2.5 GB instead of 12 seconds and 10.5 GB, from the compressed files to the results. A section of the full size of an LMP-3D scan, 118,697 × 85,055 or 10 billion pixels, would need about 280 GB at once. In strips it took 6.7 GB and 8 minutes on 8 threads, without files: we enlarged a measured section to this size, as we have none that large. In Python this is `pli.strips`, which takes names of files or anything that can be sliced, such as datasets of h5py:
 
 ```python
 levels = pli.strips("Transmittance.h5", "Retardation.h5", save=lambda first, end, images: ...)

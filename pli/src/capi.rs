@@ -6,6 +6,10 @@ use core::slice::{from_raw_parts, from_raw_parts_mut};
 use std::ffi::c_int;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
+/// The number of this interface, which `python/bismuth_pli.py` checks. Raise both when a signature or a layout changes.
+#[no_mangle]
+pub extern "C" fn bismuth_pli_interface() -> c_int { 1 }
+
 fn guard(f: impl FnOnce()) -> c_int { c_int::from(catch_unwind(AssertUnwindSafe(f)).is_err()) }
 
 /// `images`: `tilts * angles * pixels` numbers; `tilt`: angle and direction of every tilt; `out`: 9 numbers per pixel.

@@ -33,12 +33,21 @@ import numpy as np
 
 _here = Path(__file__).resolve().parent
 _name = {"win32": "bismuth_pli.dll", "darwin": "libbismuth_pli.dylib"}.get(sys.platform, "libbismuth_pli.so")
-_places = [os.environ.get("BISMUTH_LIB"), _here / _name, _here.parent / "target/release" / _name]
+_chosen = os.environ.get("BISMUTH_LIB")
+if _chosen and not Path(_chosen).exists():
+    raise ImportError(f"BISMUTH_LIB names {_chosen}, which does not exist")
+_places = [_chosen, _here / _name, _here.parent / "target/release" / _name]
 try:
     _lib = ctypes.CDLL(str(next((p for p in _places if p and Path(p).exists()), _name)))
 except OSError as error:
     raise ImportError(f"{_name} not found or not usable; run `pip install .` in the folder pli of the repository") from error
 _real, _pointer = ctypes.c_double, ctypes.c_void_p
+
+
+_INTERFACE = 1  # as bismuth_pli_interface in src/capi.rs
+if getattr(_lib, "bismuth_pli_interface", lambda: 0)() != _INTERFACE:
+    raise ImportError(f"{_lib._name} was built from another version of bismuth-pli: build it again with `pip install .` "
+                      "or `cargo build --release` in the folder pli")
 
 
 class _size(ctypes.c_size_t):
@@ -80,6 +89,25 @@ def _array(a, kind=np.float32):
     return np.require(np.ascontiguousarray(a, dtype=kind), requirements=["C", "A"])
 
 
+def _kinds(mask):
+    """A mask of any type as bytes. Whole numbers from 0 to 255 keep their value; any other but 0 counts as 1."""
+    mask = np.asarray(mask)
+    if mask.dtype == np.uint8:
+        return mask
+    with np.errstate(invalid="ignore"):
+        return np.where((mask >= 0) & (mask <= 255) & (mask == np.floor(mask)), mask, mask != 0).astype(np.uint8)
+
+
+def _in_radians(inclination, mask=None):
+    """Warns if an inclination is clearly in degrees, as `section` returns it. Looks at some pixels only, to cost no time."""
+    step = inclination.size // 10000 | 1
+    some = inclination.ravel()[::step]
+    if mask is not None:
+        some = some[mask.ravel()[::step] != 0]
+    if (np.isfinite(some) & (np.abs(some) > np.pi)).any():
+        warnings.warn("the inclination looks like degrees, as `section` returns it, but radians are expected: use np.radians", stacklevel=3)
+
+
 def _matrices(a, *shape):
     """Affine matrices, checked: the library reads as many numbers as it expects."""
     a = np.asarray(a, np.float64)
@@ -91,7 +119,7 @@ def _matrices(a, *shape):
 def _images(*images, mask=None):
     """The images as f32 and the mask as bytes, all of one size, with the mask's address or None."""
     images = [_array(a) for a in images]
-    mask = None if mask is None else _array(np.asarray(mask) if np.asarray(mask).dtype == np.uint8 else np.asarray(mask) != 0, np.uint8)
+    mask = None if mask is None else _array(_kinds(mask), np.uint8)
     if any(a.shape != images[0].shape for a in images + ([] if mask is None else [mask])):
         raise ValueError("all images must have the same size")
     return images, mask, None if mask is None else mask.ctypes.data
@@ -146,11 +174,12 @@ def align(images, start=None, down=False):
     """Aligns four tilted views with the flat one. Returns the moved images, five matrices for `transform`, and the error.
 
     images: [tilt, filter angle, rows, columns], tilts as from `five_tilts`, at least 128 rows and columns.
-    start: five 3 by 3 matrices to begin with, for views that are more than about ten pixels off.
+    start: five 3 by 3 matrices to begin with, for views further off than about 5 pixels in images with less than 192 rows or
+    columns, 8 pixels from 192 on and 10 from 384 on. Further off the search can fail, and then the error is often understated.
     down: as for `upright`. Slanted light shifts the depths of the tissue against each other. That does not mislead this
     method, except for a common way outwards of up to a few tenths of a pixel, which `upright` removes. Moved images are NaN
-    outside of what the camera saw. The error is what to expect in pixels, without the common way outwards. It is infinite,
-    with a warning, if a view does not resemble the flat one.
+    outside of what the camera saw. The error is what to expect in pixels, without the common way outwards. It is infinite
+    if a view does not resemble the flat one. A warning comes if it is above a quarter of a pixel.
     """
     images = _array(images)
     if images.ndim != 4 or len(images) != 5 or not images.shape[1]:
@@ -160,6 +189,8 @@ def align(images, start=None, down=False):
     _check(_lib.bismuth_pli_align(*images.shape[2:], views.ctypes.data, down, back.ctypes.data, error.ctypes.data))
     if not error[0] < np.inf:
         warnings.warn("the views are not aligned: at least one does not resemble the flat one", stacklevel=2)
+    elif error[0] > 0.25:
+        warnings.warn(f"the views may be {error[0]:.2f} pixels apart, too far for `upright`: give `start` or larger images", stacklevel=2)
     moves = np.linalg.inv(np.concatenate([back, np.tile([[[0.0, 0.0, 1.0]]], (5, 1, 1))], 1))
     return np.stack([images[0]] + [transform(i, m, "cubic") for i, m in zip(images[1:], moves[1:])]), moves, float(error[0])
 
@@ -203,7 +234,8 @@ def distributions(direction, inclination, block, bands=6, mask=None):
         raise ValueError("blocks [sections, rows, columns] of at least one pixel and even bands up to 32")
     shape, block = _array(direction.shape, np.uintp), _array(block, np.uintp)
     out = np.empty([-(-int(s) // int(b)) for s, b in zip(shape, block)] + [(bands // 2 + 1) * (bands + 1)], np.float32)
-    mask = None if mask is None else _array(mask, np.uint8)
+    mask = None if mask is None else _array(_kinds(mask), np.uint8)
+    _in_radians(inclination, mask)
     _check(_lib.bismuth_pli_odf(shape.ctypes.data, block.ctypes.data, direction.ctypes.data, inclination.ctypes.data,
                                 None if mask is None else mask.ctypes.data, bands, out.ctypes.data))
     return out
@@ -227,7 +259,8 @@ def myelin_probability(transmittance, retardation, reference, background, part=0
 
 
 def median(image, radius=5, mask=None):
-    """Median over the round window of PLImig. With a mask of bytes, only pixels with the same mask value count."""
+    """Median over the round window of PLImig. With a mask, of any type, only pixels with the same mask value count: whole
+    numbers from 0 to 255 are kept apart, any other value but 0 counts as 1."""
     (image,), mask, address = _images(image, mask=mask)
     out = np.empty_like(image)
     _check(_lib.bismuth_pli_median(image.size, image.ctypes.data, address, image.shape[-1], radius, out.ctypes.data))
@@ -238,18 +271,19 @@ LEVELS = ("background", "reference", "transmittance", "transmittance_above", "tr
           "retardation", "retardation_above", "retardation_below", "gray", "dark", "strong", "weak", "clear", "least", "usual")
 
 
-def _kinds(mask):
-    """A mask from elsewhere as bytes, which keeps the known kinds of tissue."""
-    mask = np.asarray(mask)
-    return mask if mask.dtype == np.uint8 else np.where((mask == 100) | (mask == 200), mask, mask != 0).astype(np.uint8)
-
-
 _IMAGES, _MARKS = ("transmittance", "retardation", "probability", "inclination"), ("mask", "saturation", "fibreless")
+
+
+def _normalised(levels):
+    """Warns if the level between glass and gray matter, near 1 for a relative transmittance, is far above it."""
+    if levels[0] > 2:
+        warnings.warn(f"the transmittance is not relative to the light without tissue (the glass begins at {levels[0]:.4g}): "
+                      "divide it by that of the empty slide, or the masks and inclinations are wrong", stacklevel=3)
 
 
 def _analyse(transmittance, retardation, mask, run):
     """Calls run with the inputs and with memory for the results, and returns these."""
-    (transmittance, retardation), mask, address = _images(transmittance, retardation, mask=None if mask is None else _kinds(mask))
+    (transmittance, retardation), mask, address = _images(transmittance, retardation, mask=mask)
     if transmittance.ndim != 2:
         raise ValueError("transmittance and retardation must be [rows, columns]")
     out = {name: np.empty(transmittance.shape, np.float32) for name in _IMAGES}
@@ -281,6 +315,7 @@ def section(transmittance, retardation, background=None, reference=None, transmi
     """
     levels = _given(background, reference, transmittance_threshold, retardation_threshold)
     out = _analyse(transmittance, retardation, mask, lambda images, results: _lib.bismuth_pli_section(*images, radius, region, part, draws, seed, levels.ctypes.data, *results))
+    _normalised(levels)
     out["levels"] = {**dict(zip(LEVELS, levels.tolist())), "radius": radius}
     return out
 
@@ -334,6 +369,7 @@ def strips(transmittance, retardation, background=None, reference=None, transmit
     if errors:
         raise errors[0]
     _check(code)
+    _normalised(levels)
     return {**dict(zip(LEVELS, levels.tolist())), "radius": radius}
 
 
@@ -384,6 +420,7 @@ def colours(direction, inclination, mask=None, kind="hsv"):
     """Colour image [...pixels, 3] of the orientations. "hsv": the hue shows the direction, steep fibres are dark.
     "rgb": red, green and blue show the parts along x, y and z."""
     (direction, inclination), mask, address = _images(direction, inclination, mask=mask)
+    _in_radians(inclination, mask)
     out = np.empty(direction.shape + (3,), np.uint8)
     _check(_lib.bismuth_pli_orientation(direction.size, direction.ctypes.data, inclination.ctypes.data, address, ("hsv", "rgb").index(kind), out.ctypes.data))
     return out
@@ -400,6 +437,7 @@ def colour_sphere(size=128, kind="hsv"):
 def unit_vectors(direction, inclination, mask=None, out=None):
     """Parts of the fibre axes along x, y and z; 0 where the mask is. out: float32 array [3, ...pixels] that takes them."""
     (direction, inclination), mask, _ = _images(direction, inclination, mask=mask)
+    _in_radians(inclination, mask)
     out = _three(direction.shape, out, direction, inclination)
     _check(_lib.bismuth_pli_orientation(direction.size, direction.ctypes.data, inclination.ctypes.data, None, 2, out.ctypes.data))
     if mask is not None:
@@ -411,6 +449,7 @@ def histogram(direction, inclination, mask=None, around=100, steep=50, density=F
     """Counts of the fibre axes [azimuth, angle to the normal] and the edges of both. An axis is counted where it points up.
     density: divide by the number of axes and by the solid angle of each bin."""
     (direction, inclination), mask, address = _images(direction, inclination, mask=mask)
+    _in_radians(inclination, mask)
     out = np.empty((around, steep), np.uint64)
     _check(_lib.bismuth_pli_histogram(direction.size, direction.ctypes.data, inclination.ctypes.data, address, around, steep, out.ctypes.data))
     azimuth, angle = np.linspace(0, 2 * np.pi, around + 1), np.linspace(0, np.pi / 2, steep + 1)
@@ -431,6 +470,8 @@ def transform(images, matrix, mode="linear"):
     images, back = _array(images), _array(np.linalg.inv(_matrices(matrix, 3, 3))[:2], np.float64)
     out = np.empty_like(images)
     rows, columns = images.shape[-2:]
+    if not rows * columns:
+        raise ValueError("images of at least one row and one column needed")
     _check(_lib.bismuth_pli_transform(images.size // (rows * columns), rows, columns, images.ctypes.data, back.ctypes.data,
                                       ("nearest", "linear", "cubic").index(mode), out.ctypes.data))
     return out
@@ -537,7 +578,8 @@ def _nifti(path):
     image = head(kinds[int(head("i2", 70)[0])], int(head("f4", 108)[0]), int(np.prod(shape[1:1 + shape[0]], dtype=np.int64)))
     slope, start = head("f4", 112, 2)
     image = image.reshape(shape[1:1 + shape[0]][::-1]).squeeze()
-    return image if slope in (0, 1) and start == 0 else image * slope + start
+    unscaled = slope == 0 or not np.isfinite(slope) or (slope == 1 and start == 0)  # NIfTI-1: a slope of 0 means no scaling
+    return image if unscaled else image * slope + start
 
 
 def _open(image, dataset="/Image"):
@@ -692,6 +734,15 @@ def _height(rows, columns, memory):
     return height
 
 
+def _result_name(transmittance):
+    """The name of the mask file that goes with a transmittance file, without its ending."""
+    name = Path(transmittance).name
+    for end in (".gz", ".nii", ".h5", ".hdf5", ".tiff", ".tif", ".npy"):
+        name = name.removesuffix(end)
+    name = re.sub("NTransmittance|Transmittance|(?<![a-z])n?transmittance", "Mask", name)
+    return name if "Mask" in name else name + "_Mask"
+
+
 def _main():
     import argparse
     parser = argparse.ArgumentParser(description="Masks, myelin map and inclination of brain sections from 3D-PLI.")
@@ -704,7 +755,7 @@ def _main():
     for names, text in ((("--tthres", "--ilower"), "transmittance between white and gray matter"), (("--rthres",), "retardation between white and gray matter"),
                         (("--tref", "--irmax"), "transmittance of the region with the strongest retardation"), (("--tback", "--iupper"), "transmittance between gray matter and background")):
         parser.add_argument(*names, type=float, help=text)
-    parser.add_argument("--memory", type=float, metavar="GB", help="compute larger sections in strips, with the same results (default: three quarters of the free memory)")
+    parser.add_argument("--memory", type=float, metavar="GB", help="compute larger sections in strips, with the same results (default: three quarters of the free memory on Linux, no limit elsewhere)")
     parser.add_argument("--seed", type=int, default=1, help="seed of the random draws")
     args = parser.parse_args()
     if len(args.itra) != len(args.iret):
@@ -712,12 +763,16 @@ def _main():
     if args.mask and len(args.mask) != len(args.itra):
         parser.error("as many masks as transmittance files needed")
     args.output.mkdir(parents=True, exist_ok=True)
+    taken = {Path(given).resolve() for given in (*args.itra, *args.iret, *(args.mask or []))}
+    taken |= {given.with_suffix(".h5") for given in taken if given.suffix == ".hdf5"}  # they share the JSON file
+    for name in map(_result_name, args.itra):
+        for kind in ["median5NTransmittance", "Mask", "Inclination"] + ["Saturation"] * args.detailed:
+            path = (args.output / (name.replace("Mask", kind) + ".h5")).resolve()
+            if path in taken:
+                parser.error(f"{path} would overwrite an input or another result: choose another folder or other names")
+            taken.add(path)
     for transmittance, retardation, mask in zip(args.itra, args.iret, args.mask or [None] * len(args.itra)):
-        name = Path(transmittance).name
-        for end in (".gz", ".nii", ".h5", ".hdf5", ".tiff", ".tif", ".npy"):
-            name = name.removesuffix(end)
-        name = re.sub("NTransmittance|Transmittance|(?<![a-z])n?transmittance", "Mask", name)
-        name = name if "Mask" in name else name + "_Mask"
+        name = _result_name(transmittance)
         # The files with their datasets and what they show.
         files = {"median5NTransmittance": {"Image": "median"}, "Mask": {"Image": "mask", "Probability": "probability"}, "Inclination": {"Image": "inclination"}}
         if args.detailed:
