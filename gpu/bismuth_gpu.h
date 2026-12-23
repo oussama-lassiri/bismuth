@@ -52,7 +52,8 @@ int dirac_gpu_solve_full_f64(struct DiracGpuCtx *ctx, int R, int prec_mode, doub
    return value come from the double precision residual of the full equation at the x handed back. prec_mode selects the
    arithmetic of the fallback and, as above, the layout. max_iters bounds each of the two solvers, and *matvecs adds up what
    both applied to blocks of up to 16 (Duet2) or R (fallback) right-hand sides. The first call builds tables that the
-   context keeps, and the workspace holds at least 16 right-hand sides.
+   context keeps, and the workspace holds at least 16 right-hand sides. After BISMUTH_GPU_CUDA_ERROR the outputs hold nothing;
+   the context can be used again unless CUDA itself cannot, in which case every further call returns that error too.
    Policy: with K = (A_ee^-1 D_eo)(A_oo^-1 D_oe) one correction repeats S = b' + K (a K S + (1 - a) S) in at most cap pairs.
    rate is the drop of the residual expected per pair, as a natural logarithm. A larger a converges faster on light quarks
    and diverges beyond a limit that depends on the field and mass. A correction gaining less than half of what the policy

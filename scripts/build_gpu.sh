@@ -15,7 +15,7 @@ for name in dirac_gpu meson_gpu; do
     if grep -E '[1-9][0-9]* bytes spill (stores|loads)' "$log"; then echo "register spills in $name"; exit 1; fi
 done
 for test in gpu_smoke gpu_duet; do
-    "${nvcc[@]}" -Xcompiler -Wall,-Wextra,-Werror,-pthread -Igpu "tests/$test.c" -L"$out" -ldirac_gpu -lmeson_gpu -lcublas -lpthread -o "$out/$test"
+    "${nvcc[@]}" -Xcompiler -Wall,-Wextra,-Werror,-pthread -Igpu "tests/$test.c" -L"$out" -ldirac_gpu -lmeson_gpu -lcublas -o "$out/$test"
 done
 if [[ ${1:-} == --run ]]; then
     for test in gpu_smoke gpu_duet; do LD_LIBRARY_PATH="$out:${LD_LIBRARY_PATH:-}" "$out/$test"; done

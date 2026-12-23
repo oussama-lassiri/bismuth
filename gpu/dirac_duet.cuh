@@ -408,8 +408,8 @@ cleanup:
     return rc;
 }
 
-// Values <= 0 are chosen here. The defaults are not tuned to any field: a weight below those raced, so as to diverge
-// later rather than converge fastest.
+// Values <= 0 are chosen here. The defaults are not tuned to any field. The weight is below those raced for light
+// quarks (2.3, 2.625; heavy ones 1.9), so as to diverge later rather than converge fastest.
 static DiracDuetPolicy duet_policy(const DiracDuetPolicy *p) {
     DiracDuetPolicy q = {2.0, 20, 0.2};
     if (p && p->a > 0.0) q.a = p->a;
