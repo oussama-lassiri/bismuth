@@ -63,8 +63,11 @@ def run(kind, function, spec, shift):
             args.append(ctypes.c_char(word.encode()))
         else:
             args.append(integer(globals()[word] if word.isupper() else {"n": N, "l": LD}.get(word) or int(word)))
-    status = function(*args) if function.__name__.startswith("LAPACKE") else 0
-    assert status == 0, f"{function.__name__} at offset {shift}: {status}"
+    lapacke, before = function.__name__.startswith("LAPACKE"), [raw.tobytes() for raw in raws.values()]
+    function.restype = ctypes.c_int if lapacke else None
+    status = function(*args)
+    assert status == (0 if lapacke else None), f"{function.__name__} at offset {shift}: {status}"
+    assert before != [raw.tobytes() for raw in raws.values()], f"{function.__name__} did nothing"
     return b"".join(raw[shift:][: LD * N * scalar.itemsize].tobytes() for raw in raws.values())
 
 

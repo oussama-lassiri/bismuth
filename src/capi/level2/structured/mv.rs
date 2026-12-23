@@ -83,7 +83,7 @@ macro_rules! mv {
 
 macro_rules! real {
     ($cb:ident, $f:ident, $ty:ty, $shape:ident [$($k:ident)?] [$($ld:ident)?]) => {
-        mv!($shape [$($k)?] [$($ld)?], $cb, $f, $ty, val, 1.0, |a, b| a + b, |a, b| a * b, |x| x, std::ptr::read);
+        mv!($shape [$($k)?] [$($ld)?], $cb, $f, $ty, val, 1.0, |a, b| a + b, |a, b| a * b, |x| x, std::ptr::read_unaligned);
     };
 }
 macro_rules! complex {
