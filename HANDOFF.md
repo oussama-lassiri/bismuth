@@ -23,6 +23,10 @@ Not done, and why:
 - **No speed work.** Vector and matrix-vector routines, QR, SVD, eigenvalues and `herk` are as slow as before; README now says so. Large products still keep packing memory of up to twice an operand until `bismuth_trim_scratch`.
 - **The race solvers are not in the library.** The patch of CPU278 no longer applies.
 - **`scripts/gate.sh` still does not run the C interface, `core`, `pli` or `campaign`.** It is frozen, so adding them is the owner's decision. Until then run `scripts/check_abi.sh` and the tests of these packages by hand.
+- **The research report is corrected on a branch of its own, `report-corrections`.** The gate refuses changed binary files, and the report has a PDF. Until that branch is merged, the report on `main` still says that all CPU races ran against four openQCD settings; only one did.
+- The website is unchanged. Its page on products has no word on speed, and its page on decompositions does not say that a solve can fail.
+- `core` has a build script now, `core/build.rs`. It only passes one option to the linker, on Linux and with the C interface.
+- The kit `comparisons/em1/buw5` calls the GPU meson function without its new status. It is tied to the library of `4c86b70`; do not run it with a newer one.
 - The ready-built library of 21 December (`90802a4`) has all these defects. Build a new one before giving it to anyone.
 
 ## 2026-12-23 · The branch `astra-interim` is gone

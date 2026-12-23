@@ -80,6 +80,7 @@ Since the branches were united on 21 December the patch no longer applies to `sr
 |---|---|---|
 | `gpu278/windows.txt.in` | The cluster login reads `<user>@<pleiades-login-node>`. | Private. The file is the launcher template and is not part of the sealed kit. |
 | `gpu278-qlaph/QLAPH.md` | On one line the workstation's host name reads `<workstation>`. | Private. Its line in `SHA256SUMS` no longer verifies. `SHA256SUMS` itself is unchanged. |
+| `results-final-20261220/RESULTS.md` | Since 23 December the raced GPU solver is called Duet2 where the text said Duet. | Duet is the solver of 18 December. No number changed. |
 
 Every other file is a byte-for-byte copy of its source. `cpu278/windows.txt.in` already used a placeholder.
 

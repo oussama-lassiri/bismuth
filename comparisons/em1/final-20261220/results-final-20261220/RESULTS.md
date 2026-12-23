@@ -1,5 +1,8 @@
 # GPU278 and CPU278 on PLEIADES: final results, 20 December 2026
 
+_Corrected 23 December 2026: the raced GPU solver is called Duet2 throughout, as in the tables. Some lines said Duet,
+which is the solver of 18 December. No number changed._
+
 **Outcome.** Bismuth passed every pre-set rule in both races.
 
 - **GPU, scored.** Duet2 finished a resident 800-input report in 33.9% (Em1-like), 33.9% (Light) and 34.4%
@@ -32,8 +35,8 @@ and 2.91 times faster. Only `em1` speaks to the Knechtli question; `light` and `
 
 - **Rounds agree.** The three rounds of any pair differ by at most 0.0014 in ratio.
 - **The pilot predicted it.** Pilot on the tuning fields: 0.340 / 0.329 / 0.347.
-- **Tuning.** Screened on the first field of each case only: 6 Bismuth settings (Duet of 18 December, five of Duet2) and 21 (Em1), 13 (Light), 6 (Charm)
-  QUDA settings. Finalists were frozen there. Duet2 picked 4 blocks on Em1 (16.254 s against 16.264 s for 3).
+- **Tuning.** Screened on the first field of each case only: 6 Bismuth settings (Duet of 18 December and five of
+  Duet2) and 21 (Em1), 13 (Light), 6 (Charm) QUDA settings. Finalists were frozen there. Duet2 picked 4 blocks on Em1 (16.254 s against 16.264 s for 3).
 - **One QUDA setting dropped, by the rule fixed in advance.** `mg-k24-w16` ran out of memory on the 40 GB card on
   Em1 and Light (`cudaMalloc ... out of memory`). Its narrower version `mg-k24-w8` ran and was QUDA's best on Em1.
 - **Accuracy.** Each finalist first makes one untimed pass per held-out field in which all 800 answers are
