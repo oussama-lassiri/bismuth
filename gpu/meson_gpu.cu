@@ -3,13 +3,16 @@
 // automatic 4M Stage-1 fallback under Re/Im scale imbalance, 4M-FMA fused trace cells, and Neumaier reduction.
 #include <cmath>
 #include <cstdio>
-#include <cstdlib>
+#include <cstring>
 #include <mutex>
 #include <cuda_runtime.h>
 #include <cublas_v2.h>
+#include "bismuth_gpu.h"
 using Z = cuDoubleComplex; static constexpr int M = 21;
-#define OK(c) do{int s=(c);if(s){fprintf(stderr,"CUDA err %d line %d: %s\n",s,__LINE__,#c);abort();}}while(0)
-template<class T> static void dalloc(T *&p, size_t n){ OK(cudaMalloc(&p, n * sizeof(T))); }
+static int code(cudaError_t e) { return e == cudaSuccess ? BISMUTH_GPU_OK : e == cudaErrorMemoryAllocation ? BISMUTH_GPU_NO_MEMORY : BISMUTH_GPU_CUDA_ERROR; }
+static int code(cublasStatus_t s) { return s == CUBLAS_STATUS_SUCCESS ? BISMUTH_GPU_OK : s == CUBLAS_STATUS_ALLOC_FAILED ? BISMUTH_GPU_NO_MEMORY : BISMUTH_GPU_CUDA_ERROR; }
+#define OK(c) do{if(int s=code(c)){fprintf(stderr,"CUDA error %d at line %d: %s\n",s,__LINE__,#c);return s;}}while(0) // returns, never aborts
+template<class T> static cudaError_t dalloc(T *&p, size_t n){ return cudaMalloc(&p, n * sizeof(T)); }
 __global__ void planes(const Z *x, double *out, size_t len, int H, int S, bool stack) {
     size_t i = (size_t)blockDim.x * blockIdx.x + threadIdx.x; if (i >= 2 * len) return;
     Z v = x[i]; size_t u = i % len, hh = (size_t)H * H;
@@ -93,10 +96,10 @@ __global__ void finish(Z *o, const Z *sum, int B) {
     }
     o[i] = {-rx, -ry};
 }
-static bool host_imbal(const Z *x, size_t n, double &peak) {
+static bool host_imbal(const double *x, size_t n, double &peak) { // n complex numbers; the caller need not align to 16
     double mr = 0, mi = 0;
     for (size_t i = 0; i < n; i++) {
-        double a = fabs(x[i].x), b = fabs(x[i].y);
+        double a = fabs(x[2 * i]), b = fabs(x[2 * i + 1]);
         if (a > 0 && b > 0 && (a > 1e9 * b || b > 1e9 * a)) { peak = fmax(peak, fmax(a, b)); return true; }
         if (a > mr) mr = a; if (b > mi) mi = b;
     }
@@ -114,13 +117,14 @@ struct GpuCtx {
         fre(x); fre(d); fre(a); fre(bank); fre(out); fre(part); fre(pa); fre(px); fre(pr);
         return rc;
     }
-    void ensure(int N) {
+    int ensure(int N) {
         if (!h) { OK(cublasCreate(&h)); OK(cudaStreamCreate(&st)); OK(cublasSetStream(h, st)); }
-        if (N <= cap_n) return;
-        OK(release());
+        if (N <= cap_n) return 0;
+        OK(cudaError_t(release()));
         int H = N / 2, S = 14 * H; size_t L = (size_t)N * N, AL = (size_t)S * H, P = 14 * L;
-        dalloc(x, 2 * L); dalloc(d, 14 * (size_t)N); dalloc(a, 2 * AL); dalloc(bank, 2 * M * L);
-        dalloc(out, M * M); dalloc(part, 256 * M * M); dalloc(pa, 6 * AL); dalloc(px, 6 * L); dalloc(pr, 6 * P); cap_n = N;
+        OK(dalloc(x, 2 * L)); OK(dalloc(d, 14 * (size_t)N)); OK(dalloc(a, 2 * AL)); OK(dalloc(bank, 2 * M * L));
+        OK(dalloc(out, M * M)); OK(dalloc(part, 256 * M * M)); OK(dalloc(pa, 6 * AL)); OK(dalloc(px, 6 * L)); OK(dalloc(pr, 6 * P)); cap_n = N;
+        return 0;
     }
     int destroy() {
         int rc = release();
@@ -136,10 +140,9 @@ extern "C" int meson_gpu_release(void) {
     std::lock_guard<std::mutex> lk(g_meson_mu);
     return g_meson_ctx.destroy();
 }
-extern "C" void bismuth_gpu_meson(int N, const Z *f, const Z *r, const double *const *ds, const Z *const *hs, Z *out) {
-    if (N <= 0 || (N & 1) != 0 || !f || !r || !ds || !hs || !out) return;
-    std::lock_guard<std::mutex> lk(g_meson_mu);
-    GpuCtx &g = g_meson_ctx; g.ensure(N);
+static int meson_locked(GpuCtx &g, int N, const double *f, const double *r, const double *const *ds, const double *const *hs, Z *out) {
+    if (int rc = g.ensure(N)) return rc;
+    (void)cudaGetLastError(); // the checks after the launches must see this call's errors only
     int H = N / 2, S = 14 * H; size_t L = (size_t)N * N, AL = (size_t)S * H, P = 14 * L;
     int B = (int)((L + 4095) / 4096); B = B < 1 ? 1 : (B > 256 ? 256 : B); size_t K = (L + B - 1) / B;
     double pf = 0, pr_ = 0, ph = 0;
@@ -155,18 +158,21 @@ extern "C" void bismuth_gpu_meson(int N, const Z *f, const Z *r, const double *c
         const double u = 1.0, v = 0.0;
         planes<<<(2 * AL + 255) / 256, 256, 0, g.st>>>(g.a, g.pa, AL, H, S, true);
         planes<<<(2 * L + 255) / 256, 256, 0, g.st>>>(g.x, g.px, L, H, S, false);
+        OK(cudaGetLastError());
         OK(cublasDgemmStridedBatched(g.h, CUBLAS_OP_N, CUBLAS_OP_N, S, 2 * N, H, &u, g.pa, S, AL, g.px, H, L, &v, g.pr, S, P, 6));
         join<true><<<jg, jb, 0, g.st>>>(g.x, g.d, nullptr, g.pr, g.bank, N, H, S, L, P);
     } else {
         const Z one = {1.0, 0.0}, zero = {0.0, 0.0};
         Z *wide = reinterpret_cast<Z*>(g.pa), *raw = reinterpret_cast<Z*>(g.pr);
         reorder<<<(2 * AL + 255) / 256, 256, 0, g.st>>>(g.a, wide, AL, H, S);
+        OK(cudaGetLastError());
         for (int b = 0; b < 2; b++) OK(cublasZgemm(g.h, CUBLAS_OP_N, CUBLAS_OP_N, S, 2 * N, H, &one, wide + b * AL, S, g.x + b * L, H, &zero, raw + b * P, S));
         join<false><<<jg, jb, 0, g.st>>>(g.x, g.d, raw, nullptr, g.bank, N, H, S, L, P);
     }
     if (use4m) cells<true><<<(B * 49 + 3) / 4, 128, 0, g.st>>>(g.bank, g.part, L, B, K);
     else cells<false><<<(B * 49 + 3) / 4, 128, 0, g.st>>>(g.bank, g.part, L, B, K);
     finish<<<1, 448, 0, g.st>>>(g.out, g.part, B);
+    OK(cudaGetLastError()); // join, cells and finish
     OK(cudaMemcpyAsync(out, g.out, M * M * sizeof(Z), cudaMemcpyDeviceToHost, g.st));
     OK(cudaStreamSynchronize(g.st));
     if (!use4m && bound > 0.0) { // detect intra-warp cancellation (e.g. 2^60 + 1 - 2^60) and replay with TwoSum
@@ -175,8 +181,20 @@ extern "C" void bismuth_gpu_meson(int N, const Z *f, const Z *r, const double *c
         if (retry) {
             cells<true><<<(B * 49 + 3) / 4, 128, 0, g.st>>>(g.bank, g.part, L, B, K);
             finish<<<1, 448, 0, g.st>>>(g.out, g.part, B);
+            OK(cudaGetLastError());
             OK(cudaMemcpyAsync(out, g.out, M * M * sizeof(Z), cudaMemcpyDeviceToHost, g.st));
             OK(cudaStreamSynchronize(g.st));
         }
     }
+    return 0;
+}
+extern "C" int bismuth_gpu_meson(int N, const double *f, const double *r, const double *const *ds, const double *const *hs, double *out) {
+    if (N < 2 || N > 65536 || (N & 1) != 0 || !f || !r || !ds || !hs || !out) return BISMUTH_GPU_BAD_ARGUMENT; // the bound keeps the sizes from overflowing
+    for (int j = 0; j < 28; j++) if (!hs[j] || (j < 14 && !ds[j])) return BISMUTH_GPU_BAD_ARGUMENT;
+    std::lock_guard<std::mutex> lk(g_meson_mu);
+    Z table[M * M];
+    int rc = meson_locked(g_meson_ctx, N, f, r, ds, hs, table);
+    if (rc) g_meson_ctx.destroy(); // waits for the stream, then frees the workspace
+    else memcpy(out, table, sizeof table);
+    return rc;
 }
