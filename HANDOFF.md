@@ -5,6 +5,12 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-23 · The slow routines of the C library are up to 40 times faster — see BENCHLOG row 282
+
+The branch `speed` stands on `audit-fixes`. It moves the routines that were plain loops to two shared vector loops (`src/loops.rs`), sends `zherk` and `zpotrf` through the fast complex products, factors QR in blocks, estimates condition numbers as LAPACK does, and computes real matrices in real arithmetic (`src/number.rs`). Results agree with OpenBLAS as before. A new optional category `cabi` of `bench_dominance` times the C libraries against each other.
+
+Still slower than OpenBLAS, and by how much, is in README under "Find an operation". The largest gaps: eigenvalues and singular values of large matrices, which need a reduction to tridiagonal form instead of Jacobi rotations, and matrix-vector routines on many threads.
+
 ## 2026-12-23 · The defects of the full audit are repaired — see BENCHLOG rows 280 and 281
 
 The owner asked to fix everything a full audit of the library had found on 23 December. The branch `audit-fixes` repairs the defects, adds the tests that would have caught them and corrects wrong statements in the documents. Row 280 lists every change with its size. GPT Astra then reviewed the branch twice and named 21 and 17 further points, and nine more while it reviewed the branches that stand on this one; row 281 has their repairs.

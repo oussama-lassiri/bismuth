@@ -159,7 +159,13 @@ The function uses f64 throughout. It computes the full residual `R = I − AX` a
 
 ## Find an operation
 
-**Not every operation is fast.** Matrix products, triangular solves with matrices, real symmetric updates, LU and real Cholesky have been tuned and timed. Vector and matrix-vector operations, `herk`, complex Cholesky, indefinite solves, QR, least squares, eigenvalues and singular values were checked for correct results only. Most of them are plain loops on one thread and can be much slower than OpenBLAS or MKL. Measure before a program depends on their speed.
+**Not every operation is equally fast.** Matrix products, triangular solves with matrices, real symmetric updates, LU and real Cholesky are tuned for all cores. Against OpenBLAS on one thread the others take, through the C library:
+
+- vector operations: about as long; matrix-vector operations: as long for some, up to three times as long for others;
+- QR 1.3 to 1.4 times, complex `herk` and Cholesky 1.2 to 3 times, condition estimates 2.5 to 4 times as long;
+- singular values 1.5 times and symmetric eigenvalues 4 times as long at 100 × 100. Both use Jacobi rotations and fall further behind as the matrix grows.
+
+With many threads OpenBLAS is further ahead on large inputs: vector operations, most matrix-vector operations, condition estimates, eigenvalues and singular values run on one thread here. Indefinite solves and nonsymmetric eigenvalues are not timed. The `cabi` category of `bench_dominance` measures all this on your machine.
 
 | Operation | Rust API |
 |---|---|
@@ -336,3 +342,10 @@ Two optional comparisons use both permuted dominant and general dense matrices. 
 
 - `cargo run --release --bin bench_dominance -- auto` compares pure f64 LU, verified mixed precision and adaptive single-RHS solves.
 - `cargo run --release --bin bench_dominance -- checked` includes the cost of allocating and verifying the f64 inverse. The OpenBLAS comparison times factorization and inversion from the original matrix, with input resets and residual checks outside its timer.
+
+A third one calls the vector, matrix and LAPACK routines of two C libraries, small and large, on one thread and on all cores:
+
+```sh
+BISMUTH_CABI_LIB=/path/to/libbismuth.so BISMUTH_LAPACK_LIB=/path/to/libopenblas.so \
+    cargo run --release --bin bench_dominance -- cabi
+```
