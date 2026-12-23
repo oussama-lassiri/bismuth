@@ -607,7 +607,7 @@ static int f64_check_rescale_locked(DiracGpuCtx *ctx, int R, int rt, double *a0,
     for (int r = 0; r < R; ++r) { rps[r] = 1.0; rips[r] = 1.0; }
     if (f64_maxabs_locked(ctx, R, rt, a0, a1, h_mx)) return -2;
     for (int r = 0; r < R; ++r) { if (!std::isfinite(h_mx[r])) return -3;
-        if (h_mx[r] > 0.0 && (h_mx[r] < 1e-100 || h_mx[r] > 1e100)) { int ex = ilogb(h_mx[r]); rps[r] = ldexp(1.0, -ex); rips[r] = ldexp(1.0, ex); need = true; } }
+        if (h_mx[r] > 0.0 && (h_mx[r] < 1e-100 || h_mx[r] > 1e100)) { int ex = std::max(-1023, std::min(1023, ilogb(h_mx[r]))); rps[r] = ldexp(1.0, -ex); rips[r] = ldexp(1.0, ex); need = true; } }
     if (!need) return 0;
     if (cudaMemcpyAsync(ctx->ws_sc, rps, R * 8, cudaMemcpyHostToDevice, st)) return -2;
     f64_scale_rhs_k<<<gv, 256, 0, st>>>(hv, R, is1, a0, ctx->ws_sc); if (a1) f64_scale_rhs_k<<<gv, 256, 0, st>>>(hv, R, is1, a1, ctx->ws_sc);

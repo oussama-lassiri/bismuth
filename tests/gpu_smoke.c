@@ -77,6 +77,10 @@ static void dirac(int devices) {
     one[0] = 0x1p1023;
     CHECK(dirac_gpu_solve_full_f64(ctx, 1, 0, 1e-10, 500, zero, one, xe, xo, &res, NULL, NULL, NULL) == BISMUTH_GPU_NOT_FINITE && isnan(res));
     CHECK(dirac_gpu_solve_schur_f64(ctx, 1, 0, 1e-10, 500, one, xe, NULL, NULL, NULL) == BISMUTH_GPU_NOT_FINITE);
+    /* 2^1024 is not a number, the solution 2^-1023 of a right-hand side 2^-1024 is one. */
+    one[0] = 0x1p-1024;
+    CHECK(dirac_gpu_solve_full_f64(ctx, 1, 0, 1e-10, 500, zero, one, xe, xo, &res, NULL, NULL, NULL) == 0 && xo[0] == 0x1p-1023);
+    CHECK(dirac_gpu_solve_schur_f64(ctx, 1, 0, 1e-10, 500, one, xe, NULL, NULL, NULL) == 0 && xe[0] == 0x1p-1023);
     dirac_gpu_destroy(ctx);
 }
 
