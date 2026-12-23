@@ -1,0 +1,42 @@
+#!/usr/bin/env python3
+"""Compare matrix-vector CBLAS and Fortran symbols with OpenBLAS; NaN fills every cell that must not be read."""
+from abi_level1 import TYPES, LIBS, random, vector, size, same
+from abi_level3 import ct, itertools, np, sys, flags, ld, load_libraries, padded
+
+ABIS = ((False, False), (True, False), (True, True))  # Fortran, CBLAS column-major, CBLAS row-major
+SHAPES = (*((n, 40 - n) for n in range(41)), (1, 1), (2, 2), (33, 32), (65, 129))
+STRIDES = ((1, 1), (2, 3), (-1, 1), (1, -2), (-3, -2))
+WEIGHTS = ((0.75, 0), (1, 1), (-0.75 + 0.4j, 0.5), (0, 0.5))
+
+
+def scalar(dtype, real, v):
+    return np.array([v], dtype) if dtype.kind == "c" else real(v.real)
+
+
+def matrix_vector(name, abi, opts, dims, a, stored, dtype, real, tol, shape):
+    """y = alpha op(A) x + beta y, where stored is the matrix in the layout that name takes."""
+    for trans, (ix, iy), (al, be) in itertools.product("NTC", STRIDES, WEIGHTS):
+        rows, cols = shape if trans == "N" else shape[::-1]
+        al, be = (al, be) if dtype.kind == "c" else (al.real, be)
+        x, y = vector(dtype, cols, ix), vector(dtype, rows, iy)
+        if not al:
+            a, x = np.full_like(a, np.nan), np.full_like(x, np.nan)
+        if not be:
+            y = np.full_like(y, np.nan)
+        bound = tol * (abs(be) * size(y) + abs(al) * cols * size(a) * size(x))
+        args = [*opts(trans), *dims, scalar(dtype, real, al), a, ld(a, stored), x, ix, scalar(dtype, real, be), y, iy]
+        same(name, abi, args, bound)
+
+
+def dense(prefix, dtype, real, tol, abi, row):
+    for m, n in SHAPES:
+        a = padded(m, n, dtype, row)
+        a[:m, :n] = random((m, n), dtype)
+        matrix_vector(prefix + "gemv", abi, lambda t: flags(abi, row, t), [m, n], a, row, dtype, real, tol, (m, n))
+
+
+if __name__ == "__main__":
+    LIBS.extend(load_libraries(sys.argv[1:]))
+    for types, (abi, row) in itertools.product(TYPES, ABIS):
+        dense(*types, abi, row)
+    print("Level-2 CBLAS and Fortran symbols match OpenBLAS")

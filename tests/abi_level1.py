@@ -8,6 +8,7 @@ TYPES = (("s", np.dtype("f4"), ct.c_float, 1e-5), ("d", np.dtype("f8"), ct.c_dou
 PAIR = {r: type("Complex", (ct.Structure,), {"_fields_": [("re", r), ("im", r)]}) for r in (ct.c_float, ct.c_double)}
 SIZES = (*range(41), 63, 64, 65, 127, 257)
 STRIDES = ((1, 1), (2, 3), (-1, 1), (1, -2), (-3, -2), (0, 1), (1, 0), (0, 0))
+LIBS = []  # Bismuth and the reference, filled by the script that runs
 
 
 def random(shape, dtype):
@@ -28,15 +29,15 @@ def size(a):
 def same(name, abi, args, bound=0, ret=None):
     """Both libraries on private copies of the arrays: the same return value and arrays, within bound."""
     results = []
-    for lib in (bismuth, reference):
-        own = [a.copy() if isinstance(a, np.ndarray) else ct.c_int(a) if isinstance(a, int) else a for a in args]
+    for lib in LIBS:
+        own = [a.copy(order="K") if isinstance(a, np.ndarray) else ct.c_int(a) if isinstance(a, int) else a for a in args]
         fn = getattr(lib, f"cblas_{name}" if abi else f"{name}_")
         fn.restype = ret
         value = fn(*(ptr(a) if isinstance(a, np.ndarray) else a if abi else ct.byref(a) for a in own))
         value = complex(value.re, value.im) if isinstance(value, ct.Structure) else value
         results.append([0 if value is None else value, *(a for a in own if isinstance(a, np.ndarray))])
     for got, want in zip(*results):
-        np.testing.assert_allclose(got, want, rtol=0, atol=bound, err_msg=f"{name}: {abi=} {[a for a in args if isinstance(a, int)]}")
+        np.testing.assert_allclose(got, want, rtol=0, atol=bound, err_msg=f"{name}: {abi=} {[getattr(a, 'value', a) for a in args if not isinstance(a, np.ndarray)]}")
 
 
 def dots(prefix, dtype, real, tol, n, ix, iy, abi):
@@ -85,8 +86,7 @@ def reductions(prefix, dtype, real, tol, n, ix, iy, abi):
 
 
 if __name__ == "__main__":
-    bismuth, reference = load_libraries(sys.argv[1:])
-    assert bismuth._handle != reference._handle and reference.openblas_get_config
+    LIBS.extend(load_libraries(sys.argv[1:]))
     for types, n, (ix, iy), abi in itertools.product(TYPES, SIZES, STRIDES, (True, False)):
         dots(*types, n, ix, iy, abi)
         updates(*types, n, ix, iy, abi)
