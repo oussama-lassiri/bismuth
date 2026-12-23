@@ -80,19 +80,21 @@ pub(crate) fn measure(n: usize, nrhs: usize, parts: usize, a: &Rows<f64>, whole:
         let scale: Vec<f64> = scale.iter().zip(own).map(|(&s, own)| if s == 0.0 || own.is_nan() { own } else { s }).collect();
         sys.interleave(x, &scale, &mut inner);
         let now = sys.residual(&inner, &rhs, &mut r, &sums);
-        // Where b = 0 there is nothing to compare A x with, so not one entry may differ from 0, neither for the scaled x,
-        // whose squares can be 0 in spite of that, nor for x itself. If the scaling loses small entries, only x itself counts.
-        let clear = |r: &[f64], l: usize| r.chunks_exact(sys.width()).all(|r| r[l * parts..][..parts].iter().all(|&v| v == 0.0));
+        // Squares can be 0 where the numbers are not.
+        let size = |r: &[f64], l: usize| r.chunks_exact(sys.width()).flat_map(|r| &r[l * parts..][..parts]).fold(0.0f64, |s, &v| s.hypot(v));
+        let now: Vec<f64> = (0..scale.len()).map(|l| if now[l * parts] < 1e-280 { size(&r, l) } else { now[l * parts].sqrt() }).collect();
+        // Where b = 0 there is nothing to compare A x with, so not one entry may differ from 0, neither for the scaled x
+        // nor for x itself. If the scaling loses small entries, only x itself counts.
         let lossy = |l: usize| x[l * n * parts..][..n * parts].iter().any(|&v| v / scale[l] * scale[l] != v);
-        let mut same: Vec<bool> = (0..scale.len()).map(|l| norm[l * parts] > 0.0 || clear(&r, l) || lossy(l)).collect();
+        let mut same: Vec<bool> = (0..scale.len()).map(|l| norm[l * parts] > 0.0 || now[l] == 0.0 || lossy(l)).collect();
         if (0..scale.len()).any(|l| norm[l * parts] == 0.0 && same[l]) {
             sys.interleave(x, &vec![1.0; scale.len()], &mut inner);
             sys.residual(&inner, &rhs, &mut r, &sums);
-            for (l, same) in same.iter_mut().enumerate() { *same = *same && (norm[l * parts] > 0.0 || clear(&r, l)) }
+            for (l, same) in same.iter_mut().enumerate() { *same = *same && (norm[l * parts] > 0.0 || size(&r, l) == 0.0) }
         }
         (0..scale.len()).map(move |l| {
-            let (now, norm) = (now[l * parts], norm[l * parts]);
-            if scale[l].is_nan() { f64::NAN } else if now > 0.0 { (now / norm).sqrt() } else if same[l] { 0.0 } else { f64::INFINITY }
+            let norm = norm[l * parts];
+            if scale[l].is_nan() { f64::NAN } else if norm > 0.0 { now[l] / norm.sqrt() } else if same[l] { 0.0 } else { f64::INFINITY }
         })
     }).collect()
 }

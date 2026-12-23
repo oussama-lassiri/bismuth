@@ -138,6 +138,19 @@ fn a_zero_right_hand_side_has_a_residual() {
     assert!(got[0].is_nan() && got[1..3] == [0.0, f64::INFINITY] && got[3].is_nan(), "{got:?}");
 }
 
+/// Neither infinity - infinity nor an error whose square is 0 may pass for a solution.
+#[test]
+fn a_residual_that_cannot_be_squared_is_not_zero() {
+    let a = |rows: core::ops::Range<usize>, k: usize, x: &[f64], y: &mut [f64]| {
+        for (i, y) in rows.clone().zip(y.chunks_mut(k)) { for (j, y) in y.iter_mut().enumerate() { *y = if i == 0 { 6e307 * x[j] - 6e307 * x[k + j] } else { 0.5 * x[k + j] } } }
+    };
+    let (_, report) = bicgstab(2, 1, &a, &[1.0; 2], &Settings { max_steps: 1, ..Settings::default() });
+    assert!(!report.converged && !(report.residuals[0] <= 1.0), "{report:?}");
+    let same = |rows: core::ops::Range<usize>, k: usize, x: &[f64], y: &mut [f64]| y.copy_from_slice(&x[rows.start * k..rows.end * k]);
+    let got = residuals(2, 2, &same, &[1.5, 1e-200, 1.0, 1e-200], &[1.5, 0.0, 1.0, 1e-200]);
+    assert!((got[0] / (1e-200 / 1.5) - 1.0).abs() < 1e-14 && got[1] == 0.0, "{got:?}");
+}
+
 #[test]
 fn the_scale_of_the_operator_does_not_matter() {
     for s in [1.0, 1e-150, 1e150, 1e-160, 1e160, 1e-170, 1e-290, 1e290] {
