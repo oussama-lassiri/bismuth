@@ -6,6 +6,9 @@
 #define BISMUTH_GPU_BAD_ARGUMENT (-1)
 #define BISMUTH_GPU_CUDA_ERROR (-2)
 #define BISMUTH_GPU_NO_MEMORY (-4) /* meson only; the Dirac calls report it as BISMUTH_GPU_CUDA_ERROR */
+/* A context (and the meson cache) belongs to the CUDA device that was current when it was made. Calls that compute
+   return this when another device is current; call the release and destroy functions with that device current too. */
+#define BISMUTH_GPU_WRONG_DEVICE (-5)
 
 #ifdef __cplusplus
 extern "C" {

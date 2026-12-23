@@ -107,7 +107,7 @@ static bool host_imbal(const double *x, size_t n, double &peak) { // n complex n
     return mr > 0 && mi > 0 && (mr > 1e6 * mi || mi > 1e6 * mr);
 }
 struct GpuCtx {
-    cublasHandle_t h = nullptr; cudaStream_t st = nullptr; int cap_n = 0;
+    cublasHandle_t h = nullptr; cudaStream_t st = nullptr; int cap_n = 0, device = 0; // device: of h, st and the workspace
     Z *x = nullptr, *a = nullptr, *bank = nullptr, *part = nullptr, *out = nullptr;
     double *d = nullptr, *pa = nullptr, *px = nullptr, *pr = nullptr;
     int release() {
@@ -118,7 +118,7 @@ struct GpuCtx {
         return rc;
     }
     int ensure(int N) {
-        if (!h) { OK(cublasCreate(&h)); OK(cudaStreamCreate(&st)); OK(cublasSetStream(h, st)); }
+        if (!h) { OK(cudaGetDevice(&device)); OK(cublasCreate(&h)); OK(cudaStreamCreate(&st)); OK(cublasSetStream(h, st)); }
         if (N <= cap_n) return 0;
         OK(cudaError_t(release()));
         int H = N / 2, S = 14 * H; size_t L = (size_t)N * N, AL = (size_t)S * H, P = 14 * L;
@@ -192,6 +192,9 @@ extern "C" int bismuth_gpu_meson(int N, const double *f, const double *r, const 
     if (N < 2 || N > 65536 || (N & 1) != 0 || !f || !r || !ds || !hs || !out) return BISMUTH_GPU_BAD_ARGUMENT; // the bound keeps the sizes from overflowing
     for (int j = 0; j < 28; j++) if (!hs[j] || (j < 14 && !ds[j])) return BISMUTH_GPU_BAD_ARGUMENT;
     std::lock_guard<std::mutex> lk(g_meson_mu);
+    int now;
+    if (cudaGetDevice(&now) != cudaSuccess) return BISMUTH_GPU_CUDA_ERROR;
+    if (g_meson_ctx.h && now != g_meson_ctx.device) return BISMUTH_GPU_WRONG_DEVICE; // the cache stays; meson_gpu_release frees it
     Z table[M * M];
     int rc = meson_locked(g_meson_ctx, N, f, r, ds, hs, table);
     if (rc) g_meson_ctx.destroy(); // waits for the stream, then frees the workspace

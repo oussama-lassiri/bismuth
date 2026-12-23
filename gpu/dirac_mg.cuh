@@ -184,7 +184,7 @@ void dirac_gpu_mg_destroy(DiracMgCtx *mg) {
     if (mg) { cudaFree(mg->d_blk_sites); cudaFree(mg->d_blk_of_id); cudaFree(mg->d_loc_of_id); cudaFree(mg->d_cfwd); cudaFree(mg->d_cbwd); cudaFree(mg->d_p_h); cudaFree(mg->d_p_sc); cudaFree(mg->d_dc); cudaFree(mg->c_ws); delete mg; } }
 // 8 random RHS -> full solve (scaled-FP16 mode 4, tol 1e-3, <= setup_iters) -> per-block chiral MGS2 -> D_c. nullptr on bad args, CUDA error or NaN.
 DiracMgCtx* dirac_gpu_mg_setup(DiracGpuCtx *ctx, int setup_iters, uint64_t seed, double *out_setup_ms) {
-    if (!ctx || setup_iters < 1) return nullptr; std::lock_guard<std::mutex> lk(ctx->mtx); auto t0 = std::chrono::steady_clock::now();
+    if (!ctx || setup_iters < 1 || !on_device(ctx)) return nullptr; std::lock_guard<std::mutex> lk(ctx->mtx); auto t0 = std::chrono::steady_clock::now();
     (void)cudaGetLastError(); DiracMgCtx *mg = nullptr;
     try {
     mg = new DiracMgCtx{}; mg->g = ctx; mg->n_vec = 8; mg->nc = 16; mg->bvol = mg->cvol = 1;
@@ -216,7 +216,7 @@ DiracMgCtx* dirac_gpu_mg_setup(DiracGpuCtx *ctx, int setup_iters, uint64_t seed,
     } catch (...) { dirac_gpu_mg_destroy(mg); return nullptr; } }
 // Max over blocks of ||X - G5 Y^H G5||_F / ||X||_F for (X, Y) = (D_c[c][0], same) and (D_c[c][1+mu], D_c[cfwd(c, mu)][5+mu]). NaN on CUDA error.
 double dirac_gpu_mg_check_g5(DiracMgCtx *mg) {
-    if (!mg) return NAN; std::vector<__half> dc((size_t)mg->cvol * 9 * 512); std::vector<int> cf(mg->cvol * 4); double worst = 0.0;
+    if (!mg || !on_device(mg->g)) return NAN; std::vector<__half> dc((size_t)mg->cvol * 9 * 512); std::vector<int> cf(mg->cvol * 4); double worst = 0.0;
     if (cudaMemcpy(dc.data(), mg->d_dc, dc.size() * 2, cudaMemcpyDeviceToHost) || cudaMemcpy(cf.data(), mg->d_cfwd, cf.size() * 4, cudaMemcpyDeviceToHost)) return NAN;
     for (int c = 0; c < mg->cvol; ++c) for (int dir = 0; dir < 5; ++dir) {
         const __half *X = &dc[((size_t)c * 9 + dir) * 512], *Y = dir ? &dc[((size_t)cf[c * 4 + dir - 1] * 9 + 4 + dir) * 512] : X; double num = 0.0, den = 0.0;
@@ -228,7 +228,7 @@ double dirac_gpu_mg_check_g5(DiracMgCtx *mg) {
     return worst; }
 // Test hook: h_re [half_vol][24][R] FP32 -> h_ze = M_MG(h_re); out_ms = GPU time of the second (warm) V-cycle. 0 ok, -1 bad args, -2 CUDA error, -3 non-finite.
 int dirac_gpu_mg_apply_vcycle_test(DiracMgCtx *mg, int R, int coarse_iters, int smooth_deg, const float *h_re, float *h_ze, double *out_ms) {
-    if (!mg || !h_re || !h_ze || R < 1 || R > 32 || coarse_iters < 0 || smooth_deg < 0) return -1; DiracGpuCtx *g = mg->g; std::lock_guard<std::mutex> lk(g->mtx);
+    if (!mg || !h_re || !h_ze || R < 1 || R > 32 || coarse_iters < 0 || smooth_deg < 0) return -1; if (!on_device(mg->g)) return BISMUTH_GPU_WRONG_DEVICE; DiracGpuCtx *g = mg->g; std::lock_guard<std::mutex> lk(g->mtx);
     (void)cudaGetLastError(); size_t nf = (size_t)g->half_vol * 24 * R; float ms = 0.f; cudaError_t e = ensure_ws_locked(g, R, true); cudaStream_t st = g->stream;
     for (int it = 0; it < 2 && !e; ++it) { if (!(e = cudaMemcpyAsync(g->ws_pool, h_re, nf * 4, cudaMemcpyHostToDevice, st)) && !(e = cudaEventRecord(g->ws_ev0, st)))
         if (!(e = mg_vcycle_dev_locked(mg, R, coarse_iters, smooth_deg, g->ws_pool, g->ws_pool + nf)) && !(e = cudaEventRecord(g->ws_ev1, st)) && !(e = cudaEventSynchronize(g->ws_ev1))) e = cudaEventElapsedTime(&ms, g->ws_ev0, g->ws_ev1); }
@@ -240,6 +240,7 @@ int dirac_gpu_mg_apply_vcycle_test(DiracMgCtx *mg, int R, int coarse_iters, int 
 int dirac_gpu_mg_solve_schur_f64(DiracMgCtx *mg, int R, int coarse_iters, int smooth_deg, double tol, int max_iters,
     const double *h_bt_f64, double *h_xe_f64, int *out_iters, int *out_restarts, double *out_ms, double *out_max_res) {
     if (!mg || !h_bt_f64 || !h_xe_f64 || R < 1 || R > 32 || coarse_iters < 0 || smooth_deg < 0 || !(tol > 0.0) || !std::isfinite(tol) || max_iters < 1) return -1;
+    if (!on_device(mg->g)) return BISMUTH_GPU_WRONG_DEVICE;
     DiracGpuCtx *g = mg->g; std::lock_guard<std::mutex> lk(g->mtx); cudaStream_t st = g->stream; const cudaMemcpyKind H2D = cudaMemcpyHostToDevice, D2H = cudaMemcpyDeviceToHost;
     int hv = g->half_vol, n12 = hv * 12, rt = R <= 8 ? 8 : (R <= 16 ? 16 : 32), grd = (int)(((size_t)hv * rt + 127) / 128), grd_red = hv >= 65536 ? 336 : 84, iters = 0, restarts = 0;
     size_t nf = (size_t)hv * 24 * R; unsigned gv = (unsigned)((nf + 255) / 256), go = (unsigned)(((size_t)n12 * R + 255) / 256), gs = (unsigned)std::min(1024, (n12 + 256 / rt - 1) / (256 / rt));
