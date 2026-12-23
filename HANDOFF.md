@@ -7,14 +7,14 @@ step. Newest entry first.
 
 ## 2026-12-23 · The defects of the full audit are repaired — see BENCHLOG rows 280 and 281
 
-The owner asked to fix everything a full audit of the library had found on 23 December. The branch `audit-fixes` repairs the defects, adds the tests that would have caught them and corrects wrong statements in the documents. Row 280 lists every change with its size. GPT Astra then reviewed the branch twice and named 21 and 17 further points; row 281 has their repairs.
+The owner asked to fix everything a full audit of the library had found on 23 December. The branch `audit-fixes` repairs the defects, adds the tests that would have caught them and corrects wrong statements in the documents. Row 280 lists every change with its size. GPT Astra then reviewed the branch twice and named 21 and 17 further points, and six more while it reviewed the branches that stand on this one; row 281 has their repairs.
 
 What a user notices:
 
-- SVD and eigenvalue routines finish on matrices with copied, dependent or tiny columns and on repeated eigenvalues, and are right for matrices with very uneven scales. This replaces the statements in older entries that `gesvd` and `geev` can fail on such matrices.
+- SVD and eigenvalue routines finish on matrices with copied, dependent or tiny columns and on repeated eigenvalues. They keep small values next to huge entries in every case that was tested, among them thousands of random matrices. That is no guarantee for each matrix whose entries span most of the number range. This replaces the statements in older entries that `gesvd` and `geev` can fail on such matrices.
 - `dpotri` accepts factors with a negative diagonal, and singular matrices no longer get a "verified" inverse.
 - Calls work in a forked child, in exit handlers and from a thread tied to one CPU. The library calls its own routines even if another BLAS was loaded first, reports illegal arguments to the program's own `xerbla_`, now also those of `LAPACKE_*`, and accepts arrays at any address.
-- Missing memory for a large matrix is reported as a status, and a routine without a status stops the program instead of returning a wrong result. Products go on without it: an ordinary real product packs at most 128 MiB at a time, and works in smaller parts if that is missing too.
+- Missing memory for a large matrix is reported as a status, and a routine without a status stops the program instead of returning a wrong result. Products go on without it: an ordinary real product packs at most 128 MiB at a time, and works in smaller parts if that is missing too. The lattice solves ask for their memory before they start; under a hard limit (`ulimit -v`) they can still end the program when something else takes that memory in between.
 - The Dirac setup refuses links that are more than 1e-5 off SU(3), and `max_iters` limits a solve. `bismuth-pli` keeps the classes of all masks and warns where it used to give a doubtful result.
 
 Not done, and why:
