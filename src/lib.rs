@@ -16,6 +16,24 @@
 
 extern crate core;
 
+/// `vec![value; count]` that panics if the memory is missing. The standard one ends the program, so that a C caller of a
+/// solver would never see its error code.
+macro_rules! vec {
+    ($value:expr; $count:expr) => { crate::filled($value, $count) };
+    ($($item:tt)*) => { ::std::vec![$($item)*] };
+}
+#[inline]
+pub(crate) fn filled<T: Clone>(value: T, count: usize) -> Vec<T> {
+    // Asking first, and only for large arrays, keeps the untouched zero pages that the standard macro gets from the system.
+    if count.saturating_mul(std::mem::size_of::<T>()) >= 1 << 20 {
+        let mut trial = Vec::<T>::new();
+        let enough = trial.try_reserve_exact(count).is_ok();
+        std::hint::black_box(&trial); // or the compiler takes the request for useless and its success for granted
+        assert!(enough, "bismuth: not enough memory for {} numbers", count);
+    }
+    ::std::vec![value; count]
+}
+
 pub mod reference;
 pub mod batch;
 pub mod complex;

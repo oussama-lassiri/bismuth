@@ -231,9 +231,9 @@ unsafe fn set_info(p: *mut BlasInt, v: BlasInt) { if !p.is_null() { unsafe { *p 
 fn ffi_info(name: Routine, info: *mut BlasInt, f: impl FnOnce(*mut BlasInt)) {
     let mut status = 0;
     let ok = catch_unwind(AssertUnwindSafe(|| f(&mut status))).is_ok();
-    // SAFETY: ABI caller provides a writable info scalar or null. Use -1 on
-    // unwind without reporting an illegal argument (there may not be one).
-    unsafe { set_info(info, if ok { status } else { -1 }) };
+    // SAFETY: ABI caller provides a writable info scalar or null. A failure inside is not an illegal argument, and
+    // almost always missing memory: LAPACK_WORK_MEMORY_ERROR, which LAPACKE turns into LAPACK_TRANSPOSE_MEMORY_ERROR.
+    unsafe { set_info(info, if ok { status } else { -1010 }) };
     if ok && status < 0 { diagnostic::report(name, -status); }
 }
 unsafe fn wr_piv(ipiv: *mut BlasInt, piv: &[usize]) {

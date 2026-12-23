@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -76,6 +77,22 @@ static int threads_of(void *tied) {
     return waitpid(child, &status, 0) == child && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
 
+/* A solver that cannot get its memory says so, and the program goes on. */
+static int survives_lack_of_memory(void) {
+    enum { LARGE = 1500 };
+    double *a = calloc(LARGE * LARGE, sizeof *a), w[LARGE];
+    long pages = 0;
+    works();
+    FILE *used = fopen("/proc/self/statm", "r");
+    if (!a || !used || fscanf(used, "%ld", &pages) != 1) return 0;
+    fclose(used);
+    struct rlimit limit = {(rlim_t)pages * (rlim_t)sysconf(_SC_PAGESIZE) + (16 << 20), RLIM_INFINITY};
+    if (setrlimit(RLIMIT_AS, &limit) != 0) return 0;
+    int n = LARGE, first = LAPACKE_dsyev(LAPACK_COL_MAJOR, 'V', 'L', n, a, n, w), info = 0;
+    dgeqrf_(&n, &n, a, &n, w, (double[LARGE]){0}, &n, &info);
+    return first <= LAPACK_WORK_MEMORY_ERROR && info == LAPACK_WORK_MEMORY_ERROR && works();
+}
+
 /* The library reports illegal arguments to the program's own routine of this name, if there is one. */
 static char reported[64];
 int xerbla_(char *name, int *info, int length) {
@@ -96,10 +113,13 @@ int main(void) {
     if (atexit(late) != 0 || !works()) return 1;
     if (!forks(2)) return fputs("no result in a forked child\n", stderr), 1;
     if (pthread_create(&other, NULL, busy, NULL) != 0) return 1;
-    int good = forks(20);
+    int good = forks(20), status = 1;
     stop = 1;
     pthread_join(other, NULL);
     if (!good) return fputs("no result in a child forked during a call\n", stderr), 1;
+    pid_t child = fork();
+    if (child == 0) _exit(survives_lack_of_memory() ? 0 : 1);
+    if (child < 0 || waitpid(child, &status, 0) != child || status != 0) return fputs("no answer without memory\n", stderr), 1;
     puts("Process edge checks passed");
     return 0;
 }
