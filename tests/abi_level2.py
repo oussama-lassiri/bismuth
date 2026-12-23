@@ -72,7 +72,11 @@ def triangular(prefix, dtype, real, tol, abi, row):
         np.fill_diagonal(t, np.nan if unit else 2 + (0.5j if dtype.kind == "c" else 0))
         a = padded(n, n, dtype, row)
         a[:n, :n] = t
-        layouts = (("tr", [n], [a, ld(a, row)]),)
+        packed = t[keep] if row else t.T[keep.T]
+        layouts = [("tr", [n], [a, ld(a, row)]), ("tp", [n], [packed])]
+        for k in (0, n // 3, n + 2):
+            ab = band_storage(t, 0 if upper else k, k if upper else 0, dtype, row)
+            layouts.append(("tb", [n, k], [ab, ld(ab, row)]))
         for (family, dims, stored), trans, inc, kind in itertools.product(layouts, "NTC", (1, -2, 3), ("mv", "sv")):
             x = vector(dtype, n, inc)
             args = [*flags(abi, row, "U" if upper else "D", trans, "I" if unit else "E"), *dims, *stored, x, inc]
