@@ -99,3 +99,34 @@ define_svd!(sgesvd, f32, f32, |x| [x as f64, 0.0], |x| x[0] as f32, |x| x as f32
 define_svd!(dgesvd, f64, f64, |x| [x, 0.0], |x| x[0], |x| x);
 define_svd!(cgesvd, [f32; 2], f32, |x| x.map(f64::from), |x| x.map(|q| q as f32), |x| x as f32);
 define_svd!(zgesvd, Z, f64, |x| x, |x| x, |x| x);
+
+#[test]
+fn dependent_columns() {
+    let check = |m: usize, n: usize, a: &[f64], rank: usize| {
+        let k = m.min(n);
+        let s = dgesvd(m, n, a, m, SvdVectors::Thin, SvdVectors::Thin).unwrap_or_else(|_| panic!("{m} x {n}: no convergence"));
+        let top = s.values[0];
+        assert!(s.values.windows(2).all(|w| w[0] >= w[1]) && s.values[rank - 1] > 1e-6 * top);
+        assert!(s.values[rank..].iter().all(|&v| v <= 1e-14 * top), "{:?}", s.values);
+        let near = |x: f64, y: f64| assert!((x - y).abs() < 1e-12, "{m} x {n}: {x:e} {y:e}");
+        for i in 0..k { for j in 0..k {
+            let one = f64::from(u8::from(i == j));
+            near((0..m).map(|q| s.u[q + i * m] * s.u[q + j * m]).sum(), one);
+            near((0..n).map(|q| s.vh[i + q * k] * s.vh[j + q * k]).sum(), one);
+        } }
+        for i in 0..m { for j in 0..n {
+            near((0..k).map(|q| s.u[i + q * m] * (s.values[q] / top) * s.vh[q + j * k]).sum(), a[i + j * m] / top);
+        } }
+    };
+    let small = [-6., 3., -9., -9., 4., -2., 6., 6., 4., -2., 6., 6., 6., -3., 9., 9.];
+    for scale in [1., 1e-150, 1e150, 1e300] { check(4, 4, &small.map(|v| v * scale), 1); }
+    let mut seed = 7u64;
+    let mut draw = || { seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (seed >> 11) as f64 / 2f64.powi(52) - 1. };
+    for (m, n, own) in [(30, 40, 20), (40, 30, 15), (24, 24, 12), (9, 5, 2)] {
+        for scale in [1., 1e300] {
+            let mut a: Vec<f64> = (0..m * own).map(|_| draw() * scale).collect();
+            for i in m * own..m * n { a.push(a[i % (m * own)]) }
+            check(m, n, &a, own);
+        }
+    }
+}
