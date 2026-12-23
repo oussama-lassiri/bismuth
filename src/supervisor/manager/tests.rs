@@ -571,3 +571,29 @@ fn a_timing_file_that_cannot_be_written_keeps_the_finished_run() {
     assert_eq!(d.map(|d| d.stats.cpu), Ok(1));
     fs::remove_dir_all(path).unwrap();
 }
+
+#[test]
+fn an_impossible_task_fails_its_own_request_only() {
+    let (department, queue) = inbox(2);
+    let mut broken = leaf(1, 2);
+    broken.job.tolerance = f64::NAN;
+    let good = department.submit(vec![leaf(0, 1)]).unwrap();
+    let bad = department.submit(vec![broken]).unwrap();
+    drop(department);
+    let (mode, devices) = (Mode::Auto, [Device::cpu(0)]);
+    let work = |_| Ok(|_: &[Task], batch: &[Work]| calculate(batch));
+    fresh()
+        .serve(
+            queue,
+            mode,
+            &devices,
+            2,
+            Duration::ZERO,
+            work,
+            |_, _| true,
+            |_| {},
+        )
+        .unwrap();
+    assert_eq!(good.recv().unwrap().map(|r| r.len()), Ok(1));
+    assert_eq!(bad.recv().unwrap().err(), Some("invalid task"));
+}

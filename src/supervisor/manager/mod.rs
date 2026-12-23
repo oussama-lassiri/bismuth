@@ -189,19 +189,8 @@ impl Manager {
         self.schedule(mode, tasks, devices, initialize, inspect, None)
     }
 
-    fn schedule<F>(
-        &mut self,
-        mode: Mode,
-        tasks: &[Task],
-        devices: &[Device],
-        initialize: impl Fn(Device) -> Result<F, &'static str> + Sync,
-        inspect: impl Fn(usize, &MesonTable) -> bool + Sync,
-        sink: Option<&mut Sink<'_>>,
-    ) -> Result<Delivery, &'static str>
-    where
-        F: FnMut(&[Work]) -> Batch,
-    {
-        let start = Instant::now();
+    /// The plan of these tasks, if these devices and budgets can carry it out.
+    fn admit(&self, mode: Mode, tasks: &[Task], devices: &[Device]) -> Result<Plan, &'static str> {
         if self.max_supervisors == 0
             || self.max_batch == 0
             || devices.is_empty()
@@ -211,15 +200,7 @@ impl Manager {
         {
             return Err("invalid or duplicate resources");
         }
-        let mut plan = Plan::new(tasks, mode)?;
-        if sink.is_some() {
-            for id in plan.outputs.drain(..) {
-                plan.nodes[id].readers -= 1;
-            }
-        }
-        if matches!(mode, Mode::Active | Mode::Auto) {
-            plan.partition = self.partition;
-        }
+        let plan = Plan::new(tasks, mode)?;
         if plan
             .nodes
             .iter()
@@ -234,6 +215,31 @@ impl Manager {
             })
         }) {
             return Err("required worker unavailable");
+        }
+        Ok(plan)
+    }
+
+    fn schedule<F>(
+        &mut self,
+        mode: Mode,
+        tasks: &[Task],
+        devices: &[Device],
+        initialize: impl Fn(Device) -> Result<F, &'static str> + Sync,
+        inspect: impl Fn(usize, &MesonTable) -> bool + Sync,
+        sink: Option<&mut Sink<'_>>,
+    ) -> Result<Delivery, &'static str>
+    where
+        F: FnMut(&[Work]) -> Batch,
+    {
+        let start = Instant::now();
+        let mut plan = self.admit(mode, tasks, devices)?;
+        if sink.is_some() {
+            for id in plan.outputs.drain(..) {
+                plan.nodes[id].readers -= 1;
+            }
+        }
+        if matches!(mode, Mode::Active | Mode::Auto) {
+            plan.partition = self.partition;
         }
         let mut stats = Stats {
             requested: tasks.len(),
