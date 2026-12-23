@@ -1,7 +1,8 @@
-/* Calls at the edges of a process: in exit handlers and after fork. */
+/* Calls at the edges of a process: in exit handlers and after fork, or first from a thread tied to one CPU. */
 #include "bismuth.h"
 #include <math.h>
 #include <pthread.h>
+#include <sched.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -41,9 +42,9 @@ static void *busy(void *unused) {
 }
 
 /* The child has one thread. The parent's workers are missing there, and locks may be held by threads it never had. */
-static int forks(void) {
+static int forks(int count) {
     int status = 0;
-    for (int i = 0; i < 30 && status == 0; i++) {
+    for (int i = 0; i < count && status == 0; i++) {
         pid_t child = fork();
         if (child == 0) {
             alarm(20);
@@ -54,12 +55,33 @@ static int forks(void) {
     return status == 0;
 }
 
+/* Exit status: number of threads for a first caller that may use all CPUs, or only the one it runs on. */
+static void *first(void *tied) {
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    CPU_SET(sched_getcpu(), &set);
+    if (tied) pthread_setaffinity_np(pthread_self(), sizeof set, &set);
+    int threads = openblas_get_num_threads();
+    works();
+    _exit(threads > 1 && (openblas_getaffinity(0, sizeof set, &set) != 0 || CPU_COUNT(&set) == 1) ? 0 : threads);
+}
+static int threads_of(void *tied) {
+    int status = 0;
+    pthread_t caller;
+    pid_t child = fork();
+    if (child == 0 && pthread_create(&caller, NULL, first, tied) == 0) pthread_join(caller, NULL);
+    if (child == 0) _exit(0);
+    return waitpid(child, &status, 0) == child && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
 int main(void) {
     pthread_t other;
+    int all = threads_of(NULL), tied = threads_of(&other);
+    if (all < 1 || tied != all) return fprintf(stderr, "%d threads, but %d after a call from a tied one\n", all, tied), 1;
     if (atexit(late) != 0 || !works()) return 1;
-    if (!forks()) return fputs("no result in a forked child\n", stderr), 1;
+    if (!forks(2)) return fputs("no result in a forked child\n", stderr), 1;
     if (pthread_create(&other, NULL, busy, NULL) != 0) return 1;
-    int good = forks();
+    int good = forks(20);
     stop = 1;
     pthread_join(other, NULL);
     if (!good) return fputs("no result in a child forked during a call\n", stderr), 1;

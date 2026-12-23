@@ -84,7 +84,9 @@ struct Limits {
 fn limits() -> &'static Limits {
     static LIMITS: OnceLock<Limits> = OnceLock::new();
     LIMITS.get_or_init(|| {
-        let available = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let count = || std::thread::available_parallelism().map_or(1, |n| n.get());
+        let tied = main_cpus().is_some();
+        let available = if tied { std::thread::spawn(move || { widen(); count() }).join().unwrap_or(1) } else { count() };
         // These settings cap both worker creation and dispatch, including custom C schedulers.
         let explicit = first_env_limit(&["BISMUTH_NUM_THREADS", "OMP_NUM_THREADS"]);
         let hard = explicit.unwrap_or(available).min(available);
@@ -100,6 +102,31 @@ fn limits() -> &'static Limits {
     })
 }
 
+/// The CPUs of the main thread, if the current one is tied to fewer. Such a thread, for example a worker of another
+/// library, does not speak for the process, but the workers it starts would inherit its CPUs.
+fn main_cpus() -> Option<[u64; 16]> {
+    #[cfg(target_os = "linux")]
+    {
+        extern "C" {
+            fn getpid() -> i32;
+            fn sched_getaffinity(thread: i32, size: usize, set: *mut u64) -> i32;
+        }
+        let mut sets = [[0u64; 16]; 2];
+        // SAFETY: both calls write at most the 128 bytes given; 0 is the current thread, the process number the main one.
+        let known = unsafe { sched_getaffinity(0, 128, sets[0].as_mut_ptr()) == 0 && sched_getaffinity(getpid(), 128, sets[1].as_mut_ptr()) == 0 };
+        let [own, main] = sets.map(|s| s.iter().map(|w| w.count_ones()).sum::<u32>());
+        if known && main > own { return Some(sets[1]) }
+    }
+    None
+}
+fn widen() {
+    #[cfg(target_os = "linux")]
+    if let Some(set) = main_cpus() {
+        extern "C" { fn sched_setaffinity(thread: i32, size: usize, set: *const u64) -> i32; }
+        // SAFETY: the call reads the 128 bytes of `set` and only changes the current thread.
+        unsafe { sched_setaffinity(0, 128, set.as_ptr()) };
+    }
+}
 fn cpus() -> usize {
     limits().hard
 }
@@ -108,7 +135,7 @@ fn workers() -> &'static [JoinHandle<()>] {
     pool.workers.get_or_init(|| {
         let mut workers = Vec::new();
         for i in 0..(cpus() - 1).min(65534) {
-            let Ok(handle) = std::thread::Builder::new().spawn(move || worker(pool, i)) else { break };
+            let Ok(handle) = std::thread::Builder::new().spawn(move || { widen(); worker(pool, i) }) else { break };
             workers.push(handle);
         }
         workers
