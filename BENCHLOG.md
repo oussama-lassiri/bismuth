@@ -6198,6 +6198,70 @@ No historical +3% Complexity Tax approval, merge or default change.
 | `00b9169` | 20 | Take the length of a Duet2 correction from two logarithms, and say what max_iters bounds |
 | `b20e457` | 2 | Judge the answers of the Duet2 call by the real size of their errors |
 
+### Row 285 — 2026-12-23 · The race solvers, timed in the library
+
+- Branch `race-timing` (`9c7fc84`), on top of `main` (`f148fc7`). `bench_dirac --fast` is new. It solves the same systems with the present solvers and with the optional ones of rows 283 and 284: 16 right-hand sides to 1e-10, the masses of the three cases of the race of 20 December, but on fields generated in the program. Milliseconds of the whole call per right-hand side; medians of 9 rounds (16 × 8³) or 3, one more round before them not counted, order turned around in every round. The owner approved the timing. No right-hand side needed the fallback, and every answer met the tolerance in double precision.
+- **Processor**, i9-14900KF, load 12 to 26 from this benchmark and other programs. "8 cores" are the fast ones with one thread each; that part was timed with the code of `f148fc7`, which places the workers the same way there.
+
+| Case | Lattice | all: `bicgstab` | `fast` | share | 8 cores: `bicgstab` | `fast` | share |
+|---|---|--:|--:|--:|--:|--:|--:|
+| CHARM | 16 × 8³ | 10.9 | 3.19 | 29% | 8.33 | 2.61 | 31% |
+| EM1 | 16 × 8³ | 20.7 | 5.88 | 28% | 16.7 | 4.53 | 27% |
+| LIGHT | 16 × 8³ | 41.8 | 16.4 | 39% | 38.2 | 13.3 | 35% |
+| CHARM | 32 × 16³ | 160 | 55.3 | 35% | 165 | 46.1 | 28% |
+| EM1 | 32 × 16³ | 359 | 111 | 31% | 373 | 89.8 | 24% |
+| LIGHT | 32 × 16³ | 749 | 229 | 31% | 816 | 203 | 25% |
+| CHARM | 48 × 24³ | 792 | 412 | 52% | 854 | 402 | 47% |
+
+- **GPU**, RTX 5080, times with transfers from and to the host. "Race" means the policy of the race for that case.
+
+| Case | Lattice | `full`, Poly8 | `duet`, default | share | `duet`, race | share |
+|---|---|--:|--:|--:|--:|--:|
+| CHARM | 16 × 8³ | 0.72 | 0.511 | 71% | 0.462 | 64% |
+| EM1 | 16 × 8³ | 1.03 | 0.542 | 53% | 0.516 | 50% |
+| LIGHT | 16 × 8³ | 2.11 | 1.49 | 70% | 1.05 | 50% |
+| CHARM | 32 × 16³ | 9.6 | 8.77 | 91% | 7.24 | 75% |
+| EM1 | 32 × 16³ | 17.1 | 9.56 | 56% | 9.42 | 55% |
+| LIGHT | 32 × 16³ | 30.7 | 21.2 | 69% | 15.2 | 49% |
+| CHARM | 48 × 24³ | 52.4 | 46.7 | 89% | 38.5 | 73% |
+| EM1 | 48 × 24³ | 86.6 | 48.2 | 56% | 47.7 | 55% |
+| LIGHT | 48 × 24³ | 167 | 99.2 | 59% | 75 | 45% |
+
+- **A defect found, and repaired where cores have a second hardware thread** (`138a3c5`). `solve_mrhs_fast` tied one worker to every hardware thread. The workers wait for each other, and one that waits hands its CPU over, so another program there stopped all of them for whole time slices. In one measurement CHARM 16 × 8³ took 113 ms per right-hand side (53 to 842), 12 times as long as BiCGStab. Beside four busy programs, ten rounds did not finish in 11 seconds. With one worker per core the same took 3.1 ms, and beside twelve busy programs 4.2. The price: with an idle computer the second hardware thread had gained about a tenth (CHARM 32 × 16³: 46.6 ms at best, now 52.2). A new test fails with the old limit (32 workers on 24 cores).
+- **What the repair does not cover.** On the eight small cores, which have one hardware thread each, CHARM 16 × 8³ took 5.0 to 5.3 ms when quiet (BiCGStab 15.5 to 16.1), 8.7 beside one busy program (BiCGStab about 20) and 55 to 62 beside two (BiCGStab 21 to 23, five runs; in one of them BiCGStab was disturbed too and took 39). So beside two it is 2.6 to 2.8 times slower than BiCGStab. What was tried against this is under "Killed hypotheses".
+- **Complexity Tax.** Two commits with code: `138a3c5` (+40 net, the repair) and `fc154e6` (+74 net, the benchmark). `9c7fc84` changes only documents and comments.
+- **Not known:** the speed on a cluster node or an A100, with one or a few right-hand sides, and on production fields. On 48 × 24³ only CHARM was timed on the processor.
+- `scripts/gate.sh` on `9c7fc84`: `GATE PASS`, 205 changed lines, load 7.7 before both gates and 7.2 after. `scripts/gate_all.sh`: `GATE ALL PASS`. The code of the matrix products did not change:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 43.06 | 56.39 |
+| Small (1T) | 16x16x16 | f32 | 1 | 68.98 | 102.49 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.28 | 68.33 |
+| Small (1T) | 32x32x32 | f32 | 1 | 110.80 | 141.35 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.99 | 74.18 |
+| Small (1T) | 64x64x64 | f32 | 1 | 132.55 | 153.90 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.45 | 59.12 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.68 | 127.73 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 35.42 | 46.00 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.33 | 148.84 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 54.31 | 58.04 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 108.76 | 119.06 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.79 | 81.83 |
+| Large (1T) | 512x512x512 | f32 | 1 | 164.64 | 167.59 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.37 | 84.18 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 160.67 | 168.44 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.17 | 85.72 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 166.66 | 174.05 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 532.83 | 815.18 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 882.25 | 1253.37 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 571.58 | 846.24 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1142.06 | 1769.80 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 523.20 | 539.95 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 988.76 | 987.81 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 556.92 | 559.06 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1139.19 | 1151.57 |
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
@@ -6685,3 +6749,7 @@ Median of 3 runs on 24 (24c), with maximum independently checked Bismuth residua
 - (bismuth-pli, row 279) The slope for `upright` from single pixels without averaging the part in the plane first: weak steep fibres 4.99 to 6.27 degrees. Replaced by the average over the neighbours.
 - (bismuth-pli, row 279) A weaker prior for the slope (0.0001), shrinking it afterwards, a radius of 2 for it, a radius of 2 to 5 for the delays, other scales for the noise (0.3 to 10), four to eight rounds: none better on all tissues.
 - (C library, row 282) Making `dger` at 100 × 100 as fast as before (1.2 microseconds; the shared loop takes 1.8 to 1.9). Fetching ahead in the scaled addition: no gain, figures not kept. Starting each line at a multiple of 32 bytes: 1.82 and 1.92 to 1.74 and 1.81 in two runs each, 2000 × 2000 unchanged. Changing to the AVX2 code once per matrix instead of once per line: 1.93 to 1.84. All within the scatter between runs, so none was kept.
+- (Race solvers, row 285) Keeping `solve_mrhs_fast` quick beside other programs without giving up cores. All numbers are CHARM 16 × 8³ in milliseconds per right-hand side.
+  - A worker on every hardware thread that waits 16 times longer before it hands its CPU over: 22 beside four busy programs, BiCGStab about 9.
+  - One worker per core with the same longer wait, on eight cores with one hardware thread each: 15 and 19 beside two busy programs, where BiCGStab took 21 to 22 and the present version 55 to 62. But without them it took 6.1 to 6.4 instead of 5.0 to 5.3 in three pairs, and a cluster job usually has its cores to itself.
+  - One worker per core, not tied to it, same place: 33 beside two busy programs.
