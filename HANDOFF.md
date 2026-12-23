@@ -5,6 +5,14 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-23 · The GPU solver of the race is an optional function of the CUDA library
+
+The branch `race-gpu` stands on `audit-fixes`. It adds `dirac_gpu_solve_duet_f64` to `libdirac_gpu`, a new operation that needs the owner's approval. It runs Duet2 from the GPU race of 20 December first, checks every right-hand side in double precision on the full equation, and gives the others to the present solver. Nothing that existed before calls it.
+
+`tests/gpu_duet.c` passed on the RTX 5080 of this computer, on small random fields. It never ran on an A100. GPT Astra reviewed the solver twice, and what it found is repaired.
+
+**Its speed in the library is not known**, and the default policy is tuned to no field or mass. The raced policies are linked in BISMUTH_TECHNICAL.md. Timing it is for the owner to approve.
+
 ## 2026-12-23 · The defects of the full audit are repaired — see BENCHLOG rows 280 and 281
 
 The owner asked to fix everything a full audit of the library had found on 23 December. The branch `audit-fixes` repairs the defects, adds the tests that would have caught them and corrects wrong statements in the documents. Row 280 lists every change with its size. GPT Astra then reviewed the branch twice and named 21 and 17 further points, and nine more while it reviewed the branches that stand on this one; row 281 has their repairs.
