@@ -9,7 +9,7 @@ step. Newest entry first.
 
 The branch `race-cpu` stands on `audit-fixes`. It adds `dirac::solver::solve_mrhs_fast` (C: `bismuth_dirac_solve_mrhs_fast`), a new operation that needs the owner's approval. It takes the arguments of the present solver and runs Duet from the processor race of 20 December first. Every answer is checked in double precision, and BiCGStab solves what Duet does not bring to the tolerance. Nothing that existed before calls it.
 
-GPT Astra reviewed it twice. What it found is repaired: long lattices whose sites fell on each other, good columns that were thrown away when the steps ran out, and too low an estimate of the memory. A Claude Sonnet agent read the threads and the `unsafe` blocks.
+GPT Astra reviewed it three times. What it found is repaired: long lattices whose sites fell on each other, good columns that were thrown away when the steps ran out, and too low an estimate of the memory. A Claude Sonnet agent read the threads and the `unsafe` blocks.
 
 **Its speed in the library is not known.** The race figures belong to the raced program. Timing it needs `bench_dirac`, which the owner has to approve. With very light quarks most columns can end up in BiCGStab, and then the call takes longer than the present solver alone.
 
