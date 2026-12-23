@@ -5580,6 +5580,49 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 507.57 | 521.28 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 922.39 | 884.03 |
 
+### Row 277 — 2026-12-23 · bismuth-pli learns direction and slope from the neighbours one after the other
+
+- Branch `pli-share` (`19362b5`). The owner asked to build in the ideas of step 11 of their lab notebook, which found independently that neighbours can improve the slope alone. New operation: `shared::fit_shared` with its C and Python functions. Changed: `upright` takes a sharper derivative (four differences instead of two, exact for wide structures and within 5% down to waves of 2.7 pixels). The example uses `fit_shared` with a radius of 7. `fit` and `fit_together` stay as they are.
+- `comparisons/slant.py` has a new setting `real`: the camera noise found on the glass beside a measured vervet section (variance 0.42 times the mean, partly in common with the next pixels), and for measured maps slopes spread like those found with real tilts in sections 1, 9 and 15 of doi 10.26165/JUELICH-DATA/2C1HTE (CC0).
+- Accuracy on the six simulated tissues of row 275 with that noise, mean error of the axis in degrees (all / strong uneven / weak even / weak uneven / share off by more than 20): published way as rebuilt from the theses and helped 11.8 / 8.0 / 13.6 / 30.4 / 17%; 9 × 9 average after `align` and `upright` 3.8 / 2.5 / 4.2 / 18.9 / 1.7%; `fit` with a radius of 5 4.4 / 2.3 / 5.3 / 11.1 / 1.3%; `fit_shared` 2.7 / 1.8 / 3.2 / 8.4 / 0.2%. With the stronger noise of row 275: 17.5, 3.6, 3.2 and 2.6 for all.
+- Measured maps with an invented depth, `fit` with a radius of 5 to `fit_shared`: with real slopes and noise 4.3 to 3.5 (vervet) and 8.0 to 7.6 (human, where only 14% of the window counts because in the rest fibres cross), with the settings of row 275 6.0 to 6.1 and 2.9 to 2.7.
+- Test pieces that did not serve to design the method: twelve simulated ones, 4.3 to 2.8 with a section's noise and 3.1 to 2.6 with the stronger one; nine slices of the notebook's kind, made from a measured vervet section with real noise, 4.9 to 3.6 in the middle group and 14.1 to 10.1 in thin fibres; the same with real slopes 8.6 to 5.8 and 18.3 to 10.9.
+- Known weaknesses: in very weak tissue (retardation 0.08) thin sheets that differ in slope only are lost more often than with `fit`. Two error bars of the inclination hold for 97 to 100% of the pixels in simulated bundles, but only for 67 to 92% on measured maps. In even tissue the bars are two to four times too wide, and above 80 degrees they mean little.
+- A hostile review by GPT (Astra) found no memory error and no dependence on threads or instruction set, and all tables match their logs. It found that pixels without data changed the noise estimate for the whole section (slopes moved by up to 4 degrees), that the slope of single upright fibres came out wrong (thickness 0.1 became 0.30), that one value of 3.4e38 left 176 neighbours without a result, that equal slopes in the measured test tissue were spread by row, and several loose claims in the texts. All are fixed, the first three with tests. Two more changes came out of that: the better known part of a fibre now decides which end is up (upright fibres in weak tissue 6.4 to 2.1 degrees), and directions within a millionth of 0 no longer swap the sign of the slope. The other results stayed the same.
+- Verification: package tests in debug and release, `pli/tests/python.py` in four setups including 1 against 7 threads, `tests/example.py`, clippy, a build with Rust 1.88, `scripts/check_rust_core.sh`, `scripts/check_abi.sh`. The library and an independent prototype in Python agree within 0.05 degrees on average. Speed was not measured.
+- The picture of the front page changes in a commit of its own, because the gate accepts no binary files.
+- No measured views with tilts were at hand. Everything about them is simulated.
+- `scripts/gate.sh`: GATE PASS, 642 changed lines, load 9.30 to 8.92. No GEMM code changed:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 42.79 | 56.00 |
+| Small (1T) | 16x16x16 | f32 | 1 | 69.45 | 101.15 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.24 | 77.85 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.89 | 142.37 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.28 | 73.91 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.18 | 153.01 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.36 | 58.65 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.38 | 124.04 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 35.39 | 44.65 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.31 | 146.33 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 54.21 | 58.17 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 107.50 | 116.48 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.51 | 81.51 |
+| Large (1T) | 512x512x512 | f32 | 1 | 163.54 | 166.71 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.23 | 85.32 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 158.29 | 171.00 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 75.99 | 84.88 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 165.52 | 174.08 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 533.32 | 815.69 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1110.23 | 1233.69 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 554.71 | 825.77 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1137.65 | 1773.98 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 528.52 | 544.40 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1101.69 | 1118.59 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 500.44 | 500.38 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1159.06 | 1163.65 |
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
@@ -6060,3 +6103,6 @@ Median of 3 runs on 24 (24c), with maximum independently checked Bismuth residua
 - (APEX, D21 `4⁴` MG Blocks) `4⁴` (`192×` coarsening) two-grid MG blocks on rough `<P>=0.555` Em1/Light lattices: lost local coherence (`114` outer iters vs `52–55` with `2⁴` blocks; independently corroborated by upstream `openQCD 2.4.3` `4⁴` DFL+SAP+GCR trailing EO-SAP+GCR `5,130 vs 3,920 ms`). Pivoted to `2⁴` blocks + 2-pass `D⁻²` test vectors.
 - (APEX, D23a Strike 1 & TRSM Swap) Lowering `blis::syrk_ok` threshold (`1<<24 -> 1<<21`) regressed 24c `potrf 1024` (`1.793 -> 2.272 ms`) due to double-barrier pack overhead; switching `cholesky.rs` TRSM to `Upper, NoTrans` bypassed AVX2 `leaf8_f64` (`1.793 -> 2.167 ms`). Both killed; pivoted to single-barrier pre-packed `bismuth_ukr_f64_8x6` Atomic-DAG (`0.753 ms`, `1.128×` MKL).
 - (APEX, D25 Adaptive Poly Degree) Swept `Poly4/6/8/12/16/20/24` on Em1 Charm and Light: `Poly8` is already the unique Charm optimum (`35.33` vs `36.39–56.72 ms/RHS`) and `Poly20` saved only `3.0%` on Light (`156.5 -> 151.8 ms/RHS`). Killed adaptive degree; pivoted to L2-resident `Clover16` + `half2` vectorization (`+4.9%` operator, faster on all workloads).
+- (bismuth-pli, row 277) A map of one depth per place, as in step 11 of the lab notebook, before or instead of `upright`: better where all fibres of a place lie at one depth (thin fibres 7.7 to 6.2 and 10.0 to 7.6 degrees), no change with two or four layers, worse where bundles cross (strong uneven 3.1 to 6.4, all 2.9 to 3.7). Left out.
+- (bismuth-pli, row 277) Pooling the slope alone with a fixed neighbourhood: erased thin sheets. Replaced by neighbourhoods that grow and test again.
+- (bismuth-pli, row 277) `fit_shared` instead of `fit_together` inside `upright`: small gains and losses in turn. Left as it was.

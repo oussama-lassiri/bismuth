@@ -5,9 +5,15 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-23 · bismuth-pli learns direction and slope from the neighbours one after the other — see BENCHLOG row 277
+
+`pli-welcome` is merged and pushed. The branch `pli-share` builds in the idea of step 11 of the owner's lab notebook as `fit_shared`: neighbours help with the slope even if their fibres run in another direction. On simulated tissue with the noise of a measured section the mean error falls from 4.4 to 2.7 degrees. The notebook's depth map is left out, because it harms crossing bundles. The owner decides on the merge, and on the new picture of the front page, which the gate cannot check.
+
+Known limits: tilted views are only simulated so far. Thin sheets in very weak tissue still get lost, and error bars are too small on measured maps. Next: real tilted images from the group.
+
 ## 2026-12-22 · bismuth-pli has a front page, an installer and an example — see BENCHLOG row 276
 
-`pli-slant` is merged and pushed. The branch `pli-welcome` makes the package easy to understand and to try: a short `pli/README.md` with a picture, `pip install`, and `examples/tilted_views.py` for simulated tissue or five files of one's own. The older text is in `pli/DETAILS.md`. The owner decides on the merge, and on the picture, which the gate cannot check.
+`pli-slant` is merged and pushed. The branch `pli-welcome` makes the package easy to understand and to try: a short `pli/README.md` with a picture, `pip install`, and `examples/tilted_views.py` for simulated tissue or five files of one's own. The older text is in `pli/DETAILS.md`.
 
 ## 2026-12-22 · bismuth-pli aligns tilted views and corrects slanted light — see BENCHLOG row 275
 
