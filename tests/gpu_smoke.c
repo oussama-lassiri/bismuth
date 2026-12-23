@@ -82,6 +82,17 @@ static void dirac(int devices) {
     CHECK(dirac_gpu_solve_full_f64(ctx, 1, 0, 1e-10, 500, zero, one, xe, xo, &res, NULL, NULL, NULL) == 0 && xo[0] == 0x1p-1023);
     CHECK(dirac_gpu_solve_schur_f64(ctx, 1, 0, 1e-10, 500, one, xe, NULL, NULL, NULL) == 0 && xe[0] == 0x1p-1023);
     dirac_gpu_destroy(ctx);
+    /* Clover 2, so x = b / 2. Half of the smallest number rounds to 0, which solves nothing. */
+    for (int i = 0; i < 256; ++i) for (int h = 0; h < 12; ++h) { (&c32[i].d[0][0])[h] = 2; (&i32[i].d[0][0])[h] = 0.5f; (&c64[i].d[0][0])[h] = 2; (&i64[i].d[0][0])[h] = 0.5; }
+    ctx = dirac_gpu_create(4, 4, 4, 4, l32, c32, i32, l64, c64, i64, fwd, bwd, wrap);
+    CHECK(ctx != NULL);
+    if (!ctx) return;
+    for (int steps = 1; steps < 3; ++steps) {
+        one[0] = steps * 0x1p-1074;
+        CHECK(dirac_gpu_solve_full_f64(ctx, 1, 0, 1e-10, 500, zero, one, xe, xo, &res, NULL, NULL, NULL) == 2 - steps && xo[0] == (steps - 1) * 0x1p-1074 && res == 2 - steps);
+        CHECK(dirac_gpu_solve_schur_f64(ctx, 1, 0, 1e-10, 500, one, xe, NULL, NULL, NULL) == 2 - steps && xe[0] == (steps - 1) * 0x1p-1074);
+    }
+    dirac_gpu_destroy(ctx);
 }
 
 int main(void) {
