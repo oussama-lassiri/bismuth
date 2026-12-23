@@ -73,6 +73,17 @@ def movement(prefix, dtype, real, tol, n, ix, iy, abi):
         same(prefix + kind, abi, [n, x, ix, y, iy])
 
 
+def reductions(prefix, dtype, real, tol, n, ix, iy, abi):
+    x, name = vector(dtype, n, ix), {"c": "sc", "z": "dz"}.get(prefix, prefix)
+    for kind in ("asum", "nrm2"):
+        same(name + kind, abi, [n, x, ix], tol * n * size(x), real)
+    peaks = ((), (0,), (n // 2,), (n - 1,), (n // 3, n - 1)) if n and ix > 0 else ((),)
+    for at in peaks:  # the last entry, and a tie that the first must win
+        y = x.copy()
+        y[np.array(at, int) * abs(ix)] = -10
+        same("i" + prefix + "amax", abi, [n, y, ix], 0, ct.c_size_t if abi else ct.c_int)
+
+
 if __name__ == "__main__":
     bismuth, reference = load_libraries(sys.argv[1:])
     assert bismuth._handle != reference._handle and reference.openblas_get_config
@@ -80,4 +91,5 @@ if __name__ == "__main__":
         dots(*types, n, ix, iy, abi)
         updates(*types, n, ix, iy, abi)
         movement(*types, n, ix, iy, abi)
+        reductions(*types, n, ix, iy, abi)
     print("Level-1 CBLAS and Fortran symbols match OpenBLAS")
