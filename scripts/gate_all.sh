@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the frozen gate and then, side by side, what it leaves out: the C interface, core, campaign, pli, the build without
-# Cargo and, where nvcc is installed, the CUDA sources (compiled, not run). Arguments go to gate.sh.
+# Cargo, the build for other systems and, where nvcc is installed, the CUDA sources (compiled, not run). Arguments go to gate.sh.
 # Needs BISMUTH_LAPACK_LIB as check_abi.sh does, and numpy, h5py and hdf5plugin for Python.
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)" || exit 1
@@ -27,6 +27,12 @@ pli() {
     python3 -c 'import h5py, hdf5plugin' && "${cargo[@]}" test "${flags[@]}" "${to[@]}" && "${cargo[@]}" build "${flags[@]}" "${to[@]}" &&
         BISMUTH_LIB="$PWD/target/pli/release/libbismuth_pli.so" python3 -B pli/tests/python.py
 }
+elsewhere() { # compiles for other processors and systems, as far as their standard library is installed
+    local target; for target in aarch64-unknown-linux-gnu x86_64-apple-darwin x86_64-pc-windows-gnu; do
+        if [[ ! -d "$(rustc --print sysroot)/lib/rustlib/$target" ]]; then echo "NOT CHECKED: $target"; continue; fi
+        "${cargo[@]}" check "${flags[@]}" --manifest-path core/Cargo.toml --features capi --lib --target "$target" --target-dir target/elsewhere || return
+    done
+}
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-8}"
 check abi scripts/check_abi.sh
 check checked checked
@@ -34,12 +40,13 @@ check core "${cargo[@]}" test "${flags[@]}" --manifest-path core/Cargo.toml --fe
 check campaign "${cargo[@]}" test "${flags[@]}" --manifest-path campaign/Cargo.toml
 check pli pli
 check rustc scripts/check_rust_core.sh
+check elsewhere elsewhere
 if command -v "${NVCC:-nvcc}" >/dev/null; then check gpu env OUT=target/gpu scripts/build_gpu.sh; else echo "   NOT CHECKED: the CUDA sources, without nvcc"; fi
 wait
 
 bad=0
 for name in "${names[@]}"; do
-    if [[ "$(<"$logs/$name.status")" == 0 ]]; then echo "   $name: ok"; else bad=1; echo "   $name: FAILED"; tail -n 15 "$logs/$name.log"; fi
+    if [[ "$(<"$logs/$name.status")" == 0 ]]; then echo "   $name: ok"; grep -h "^NOT CHECKED" "$logs/$name.log"; else bad=1; echo "   $name: FAILED"; tail -n 15 "$logs/$name.log"; fi
 done
 (( bad == 0 )) || { echo "GATE ALL FAIL (logs in $logs)" >&2; exit 1; }
 echo "GATE ALL PASS (logs in $logs)"
