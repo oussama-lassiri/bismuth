@@ -2,12 +2,12 @@ use super::*;
 use super::eigen::check_nan;
 use super::super::eigen::{read_c, read_d, read_s, read_z};
 use super::super::indefinite::{factor_matrix, solve_matrix};
-use crate::indefinite::Cell;
+use crate::number::{Number, Z};
 
-unsafe fn run_indefinite<T: Copy + Default>(
+unsafe fn run_indefinite<T: Copy + Default, W: Number>(
     name: Routine, high: bool, factor: bool, order: c_int, up: c_char, n: BlasInt, a: *const T, lda: BlasInt, ipiv: *const BlasInt,
     rhs: Option<(*mut T, BlasInt, BlasInt)>, work: Option<(*mut T, BlasInt)>, one: T,
-    read: unsafe fn(*const T, bool) -> Cell, write: fn(Cell) -> T,
+    read: unsafe fn(*const T, bool) -> W, write: fn(W) -> T,
 ) -> BlasInt {
     run(name, || {
         let order = checked_layout(order)?;
@@ -89,7 +89,7 @@ macro_rules! lapacke_indefinite {
         }
     };
 }
-lapacke_indefinite!(LAPACKE_ssytrf, LAPACKE_ssytrf_work, LAPACKE_ssytrs, LAPACKE_ssytrs_work, LAPACKE_ssysv, LAPACKE_ssysv_work, f32, 1.0, read_s, |x| x[0] as f32);
-lapacke_indefinite!(LAPACKE_dsytrf, LAPACKE_dsytrf_work, LAPACKE_dsytrs, LAPACKE_dsytrs_work, LAPACKE_dsysv, LAPACKE_dsysv_work, f64, 1.0, read_d, |x| x[0]);
-lapacke_indefinite!(LAPACKE_chetrf, LAPACKE_chetrf_work, LAPACKE_chetrs, LAPACKE_chetrs_work, LAPACKE_chesv, LAPACKE_chesv_work, [f32;2], [1.0,0.0], read_c, |x| x.map(|v| v as f32));
-lapacke_indefinite!(LAPACKE_zhetrf, LAPACKE_zhetrf_work, LAPACKE_zhetrs, LAPACKE_zhetrs_work, LAPACKE_zhesv, LAPACKE_zhesv_work, [f64;2], [1.0,0.0], read_z, |x| x);
+lapacke_indefinite!(LAPACKE_ssytrf, LAPACKE_ssytrf_work, LAPACKE_ssytrs, LAPACKE_ssytrs_work, LAPACKE_ssysv, LAPACKE_ssysv_work, f32, 1.0, read_s, |x: f64| x as f32);
+lapacke_indefinite!(LAPACKE_dsytrf, LAPACKE_dsytrf_work, LAPACKE_dsytrs, LAPACKE_dsytrs_work, LAPACKE_dsysv, LAPACKE_dsysv_work, f64, 1.0, read_d, |x: f64| x);
+lapacke_indefinite!(LAPACKE_chetrf, LAPACKE_chetrf_work, LAPACKE_chetrs, LAPACKE_chetrs_work, LAPACKE_chesv, LAPACKE_chesv_work, [f32;2], [1.0,0.0], read_c, |x: Z| x.map(|v| v as f32));
+lapacke_indefinite!(LAPACKE_zhetrf, LAPACKE_zhetrf_work, LAPACKE_zhetrs, LAPACKE_zhetrs_work, LAPACKE_zhesv, LAPACKE_zhesv_work, [f64;2], [1.0,0.0], read_z, |x: Z| x);

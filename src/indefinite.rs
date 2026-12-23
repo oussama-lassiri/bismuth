@@ -6,26 +6,23 @@ pub(crate) use self::factor::factor;
 pub(crate) use self::solve::solve;
 
 use crate::Uplo;
-pub(crate) type Cell = [f64; 2];
-type Pair = [Cell; 2];
+use crate::number::{Number, Z};
 
-fn conj([r, i]: Cell) -> Cell { [r, -i] }
-fn sub([ar, ai]: Cell, [br, bi]: Cell) -> Cell { [ar-br, ai-bi] }
-fn mul([ar, ai]: Cell, [br, bi]: Cell) -> Cell { [ar*br-ai*bi, ar*bi+ai*br] }
-
-fn scaled_block(a: f64, b: Cell, d: f64) -> (f64, f64, Cell, f64, f64) {
-    let scale = a.abs().max(d.abs()).max(b[0].abs()).max(b[1].abs());
+fn scaled_block<W: Number>(a: f64, b: W, d: f64) -> (f64, f64, W, f64, f64) {
+    let [re, im] = b.pair();
+    let scale = a.abs().max(d.abs()).max(re.abs()).max(im.abs());
     let (a, d, b) = (a/scale, d/scale, b.map(|x| x/scale));
-    let det = a*d - (b[0]*b[0] + b[1]*b[1]);
+    let [re, im] = b.pair();
+    let det = a*d - (re*re + im*im);
     (a, d, b, scale, det)
 }
 
-fn block(a: f64, b: Cell, d: f64, rhs: Pair, adjoint: bool) -> Pair {
+fn block<W: Number>(a: f64, b: W, d: f64, rhs: [W; 2], adjoint: bool) -> [W; 2] {
     let (a, d, b, scale, det) = scaled_block(a,b,d);
     let rhs = rhs.map(|z| z.map(|x| x/scale));
-    let b = if adjoint { conj(b) } else { b };
-    [sub(rhs[0].map(|x| d*x), mul(rhs[1], b)).map(|x| x/det),
-     sub(rhs[1].map(|x| a*x), mul(rhs[0], conj(b))).map(|x| x/det)]
+    let b = if adjoint { b.conj() } else { b };
+    [rhs[0].map(|x| d*x).add(rhs[1].mul(b).neg()).map(|x| x/det),
+     rhs[1].map(|x| a*x).add(rhs[0].mul(b.conj()).neg()).map(|x| x/det)]
 }
 
 /// Reversing both indices maps an upper factorization to the same lower-order
@@ -34,8 +31,8 @@ pub(crate) fn index(n: usize, up: Uplo, i: usize) -> usize {
     if up == Uplo::Lower { i } else { n - 1 - i }
 }
 
-pub(crate) fn packed(n: usize, read: impl Fn(usize, usize) -> Cell) -> Vec<Cell> {
-    let mut a = vec![[0.0; 2]; n*n];
+pub(crate) fn packed<W: Number>(n: usize, read: impl Fn(usize, usize) -> W) -> Vec<W> {
+    let mut a = vec![W::default(); n*n];
     for j in 0..n { for i in j..n { a[i+j*n] = read(i,j); } }
     a
 }
@@ -68,7 +65,7 @@ macro_rules! typed {
             assert!(a.len() >= min_len(n,n,ld) && b.len() >= min_len(n,rhs,ldb) && ipiv.len() >= n, "bismuth indefinite solve: short storage");
             if n == 0 || rhs == 0 { return Ok(()) }
             let factor = packed(n, |i,j| ($read)(&a[index(n,up,i)+index(n,up,j)*ld], i == j));
-            let mut work = vec![[0.0; 2]; n*rhs];
+            let mut work = vec![Default::default(); n*rhs];
             for j in 0..rhs { for i in 0..n { work[i+j*n] = ($read)(&b[index(n,up,i)+j*ldb], false); } }
             solve(n, up, &factor, &ipiv[..n], &mut work)?;
             for j in 0..rhs { for i in 0..n { b[index(n,up,i)+j*ldb] = ($write)(work[i+j*n]); } }
@@ -83,7 +80,7 @@ macro_rules! typed {
         }
     };
 }
-typed!(ssytrf, ssytrs, ssysv, f32, |x: &f32,_| [f64::from(*x),0.0], |x: Cell| x[0] as f32);
-typed!(dsytrf, dsytrs, dsysv, f64, |x: &f64,_| [*x,0.0], |x: Cell| x[0]);
-typed!(chetrf, chetrs, chesv, [f32;2], |x: &[f32;2],d| [f64::from(x[0]),if d {0.0} else {f64::from(x[1])}], |x: Cell| x.map(|v| v as f32));
-typed!(zhetrf, zhetrs, zhesv, [f64;2], |x: &[f64;2],d| [x[0],if d {0.0} else {x[1]}], |x: Cell| x);
+typed!(ssytrf, ssytrs, ssysv, f32, |x: &f32,_| f64::from(*x), |x: f64| x as f32);
+typed!(dsytrf, dsytrs, dsysv, f64, |x: &f64,_| *x, |x: f64| x);
+typed!(chetrf, chetrs, chesv, [f32;2], |x: &[f32;2],d| [f64::from(x[0]),if d {0.0} else {f64::from(x[1])}], |x: Z| x.map(|v| v as f32));
+typed!(zhetrf, zhetrs, zhesv, [f64;2], |x: &[f64;2],d| [x[0],if d {0.0} else {x[1]}], |x: Z| x);

@@ -1,5 +1,5 @@
 //! What the factorizations in double precision compute with: `f64`, or pairs for complex matrices.
-use crate::loops::Scalar;
+use crate::loops::{add_scaled, sum, Scalar};
 use crate::{CTranspose, Diag, Layout::ColMajor, Side::Left, Transpose, Uplo};
 
 pub(crate) type Z = [f64; 2];
@@ -13,6 +13,8 @@ pub(crate) trait Number: Scalar {
     /// Solves for columns with a triangle of `a`, or with its adjoint.
     #[allow(clippy::too_many_arguments)]
     fn solve(uplo: Uplo, adjoint: bool, diag: Diag, n: usize, a: &[Self], lda: usize, b: &mut [Self], ldb: usize, columns: usize);
+    /// Replaces the lower triangle of a positive definite `a` with its factor, or returns the first bad pivot.
+    fn cholesky(n: usize, a: &mut [Self]) -> Result<(), usize>;
     /// `c = f op(a) b + g c`, where `op(a)`, `a` or its adjoint, is `m x k`.
     #[allow(clippy::too_many_arguments)]
     fn product(adjoint: bool, m: usize, n: usize, k: usize, f: f64, a: &[Self], lda: usize, b: &[Self], ldb: usize, g: f64, c: &mut [Self], ldc: usize);
@@ -26,6 +28,7 @@ impl Number for f64 {
         let trans = if adjoint { Transpose::Trans } else { Transpose::NoTrans };
         crate::trsm_f64(ColMajor, Left, uplo, trans, diag, n, columns, 1.0, a, lda, b, ldb);
     }
+    fn cholesky(n: usize, a: &mut [f64]) -> Result<(), usize> { crate::potrf_f64(Uplo::Lower, n, a, n) }
     fn product(adjoint: bool, m: usize, n: usize, k: usize, f: f64, a: &[f64], lda: usize, b: &[f64], ldb: usize, g: f64, c: &mut [f64], ldc: usize) {
         let trans = if adjoint { Transpose::Trans } else { Transpose::NoTrans };
         crate::gemm_f64(ColMajor, trans, Transpose::NoTrans, m, n, k, f, a, lda, b, ldb, g, c, ldc);
@@ -39,8 +42,55 @@ impl Number for Z {
         let trans = if adjoint { CTranspose::ConjTrans } else { CTranspose::NoTrans };
         crate::ztrsm(ColMajor, Left, uplo, trans, diag, n, columns, [1.0, 0.0], a, lda, b, ldb);
     }
+    fn cholesky(n: usize, a: &mut [Z]) -> Result<(), usize> { crate::zpotrf(Uplo::Lower, n, a, n) }
     fn product(adjoint: bool, m: usize, n: usize, k: usize, f: f64, a: &[Z], lda: usize, b: &[Z], ldb: usize, g: f64, c: &mut [Z], ldc: usize) {
         let trans = if adjoint { CTranspose::ConjTrans } else { CTranspose::NoTrans };
         crate::zgemm(ColMajor, trans, CTranspose::NoTrans, m, n, k, [f, 0.0], a, lda, b, ldb, [g, 0.0], c, ldc);
     }
+}
+
+/// `Σ conj(x[i]) y[i]`
+pub(crate) fn dot<W: Number>(x: &[W], y: &[W]) -> W {
+    // SAFETY: both slices have this length.
+    unsafe { sum(x.len().min(y.len()), (x.as_ptr(), 1), (y.as_ptr(), 1), |x, y| x.conj().mul(y)) }
+}
+
+/// `y += f x`
+pub(crate) fn axpy<W: Number>(f: W, x: &[W], y: &mut [W]) {
+    // SAFETY: both slices have this length.
+    unsafe { add_scaled(x.len().min(y.len()), f, false, (x.as_ptr(), 1), (y.as_mut_ptr(), 1)) }
+}
+
+/// The length of `x`, also where the squares overflow or vanish.
+pub(crate) fn norm<W: Number>(x: &[W]) -> f64 {
+    // SAFETY: the pointers are to the elements of x.
+    let squares = unsafe { sum(x.len(), (x.as_ptr(), 1), (x.as_ptr(), 1), |v, _| { let [a, b] = v.pair(); a * a + b * b }) };
+    if (1e-270..=f64::MAX).contains(&squares) { return squares.sqrt() }
+    let peak = largest(x);
+    if peak == 0.0 { return 0.0 }
+    peak * x.iter().map(|v| { let [a, b] = v.pair(); (a / peak).powi(2) + (b / peak).powi(2) }).sum::<f64>().sqrt()
+}
+
+pub(crate) fn largest<W: Number>(x: &[W]) -> f64 {
+    x.iter().fold(0.0, |m: f64, v| { let [a, b] = v.pair(); m.max(a.abs()).max(b.abs()) })
+}
+
+/// Columns `i < j` of a matrix with `m` rows.
+pub(crate) fn columns<W>(a: &mut [W], m: usize, i: usize, j: usize) -> (&mut [W], &mut [W]) {
+    let (left, right) = a.split_at_mut(j * m);
+    (&mut left[i * m..][..m], &mut right[..m])
+}
+
+/// Rotates two columns: `x = c x - conj(s) y` and `y = s x + c y`.
+pub(crate) fn rotate<W: Number>(x: &mut [W], y: &mut [W], c: f64, s: W) {
+    #[inline(always)]
+    fn run<W: Number>(x: &mut [W], y: &mut [W], c: f64, s: W) {
+        for (x, y) in x.iter_mut().zip(y) {
+            let (a, b) = (*x, *y);
+            *x = a.map(|v| c * v).add(s.conj().mul(b).neg());
+            *y = b.map(|v| c * v).add(s.mul(a));
+        }
+    }
+    // SAFETY: the macro checks for AVX2.
+    unsafe { fastest!(run(x, y, c, s)) }
 }

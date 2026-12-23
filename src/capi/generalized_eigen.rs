@@ -1,12 +1,13 @@
 use super::*;
 use super::complex_lapack::{argument, extent, lapack_info};
 use super::eigen::{job, read_c, read_d, read_s, read_z, workspace};
-use crate::eigen::{generalized::{factor_cells, reduce}, Complex};
+use crate::eigen::generalized::{factor_cells, reduce};
+use crate::number::{Number, Z};
 
-pub(super) unsafe fn compute<T, R: Copy>(
+pub(super) unsafe fn compute<T, W: Number, R: Copy>(
     itype: usize, order: Layout, up: Uplo, vectors: bool, n: usize, a: *mut T, lda: usize,
-    b: *mut T, ldb: usize, w: *mut R, read: unsafe fn(*const T, bool) -> Complex,
-    write: fn(Complex) -> T, real: fn(f64) -> R,
+    b: *mut T, ldb: usize, w: *mut R, read: unsafe fn(*const T, bool) -> W,
+    write: fn(W) -> T, real: fn(f64) -> R,
 ) -> BlasInt {
     let pos = |i, j, ld| if order == Layout::RowMajor { i*ld+j } else { j*ld+i };
     // SAFETY: the live triangle extents were validated; callbacks load just the
@@ -47,9 +48,9 @@ macro_rules! gen_entry {
                 let lwork = lwork.read_unaligned();
                 if lwork != -1 && lwork < need { return Err(-11) }
                 if work.is_null() { return Err(-10) }
-                let write: fn(Complex) -> $t = $write;
+                let write: fn(_) -> $t = $write;
                 let need = usize::try_from(need).map_err(|_| -11)?;
-                work.write_unaligned(write([f64::from($ceil(need)), 0.0]));
+                work.write_unaligned(write(Number::new([f64::from($ceil(need)), 0.0])));
                 if lwork == -1 || n == 0 { return Ok(0) }
                 extent(a, n, n, lda, 5)?;
                 extent(b, n, n, ldb, 7)?;
@@ -59,7 +60,7 @@ macro_rules! gen_entry {
         }
     };
 }
-gen_entry!(ssygv_, f32, f32, 3, read_s, f32_work_ceil, |x| x[0] as f32);
-gen_entry!(dsygv_, f64, f64, 3, read_d, f64_work_ceil, |x| x[0]);
-gen_entry!(chegv_, [f32; 2], f32, 2, read_c, f32_work_ceil, |x| x.map(|v| v as f32), _rwork);
-gen_entry!(zhegv_, [f64; 2], f64, 2, read_z, f64_work_ceil, |x| x, _rwork);
+gen_entry!(ssygv_, f32, f32, 3, read_s, f32_work_ceil, |x: f64| x as f32);
+gen_entry!(dsygv_, f64, f64, 3, read_d, f64_work_ceil, |x: f64| x);
+gen_entry!(chegv_, [f32; 2], f32, 2, read_c, f32_work_ceil, |x: Z| x.map(|v| v as f32), _rwork);
+gen_entry!(zhegv_, [f64; 2], f64, 2, read_z, f64_work_ceil, |x: Z| x, _rwork);

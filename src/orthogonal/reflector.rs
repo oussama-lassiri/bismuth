@@ -1,13 +1,9 @@
 use super::Qr;
-use crate::loops::{add_scaled, sum};
-use crate::number::Number;
+use crate::loops::sum;
+use crate::number::{axpy, dot, largest, Number};
 
 /// The columns that one matrix product applies at a time.
 const BLOCK: usize = 32;
-
-pub(super) fn largest<W: Number>(x: &[W]) -> f64 {
-    x.iter().fold(0.0, |m: f64, v| { let [a, b] = v.pair(); m.max(a.abs()).max(b.abs()) })
-}
 
 /// H = I - tau v vᴴ, with v[0] implied to be one. Hᴴ x = beta e₁.
 fn reflector<W: Number>(x: &mut [W]) -> W {
@@ -29,14 +25,9 @@ fn reflector<W: Number>(x: &mut [W]) -> W {
 /// Applies a reflector to one column.
 fn apply<W: Number>(tail: &[W], tau: W, col: &mut [W]) {
     let Some((head, rest)) = col.split_first_mut().filter(|_| tau != W::default()) else { return };
-    assert!(tail.len() == rest.len());
-    // SAFETY: both slices have this length.
-    unsafe {
-        let dot = sum(rest.len(), (tail.as_ptr(), 1), (rest.as_ptr(), 1), |v, x| v.conj().mul(x)).add(*head);
-        let f = tau.mul(dot).neg();
-        *head = head.add(f);
-        add_scaled(rest.len(), f, false, (tail.as_ptr(), 1), (rest.as_mut_ptr(), 1));
-    }
+    let f = tau.mul(dot(tail, rest).add(*head)).neg();
+    *head = head.add(f);
+    axpy(f, tail, rest);
 }
 
 /// The same for a column near the limits of the number range.

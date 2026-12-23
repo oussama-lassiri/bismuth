@@ -62,7 +62,7 @@ macro_rules! indefinite {
         }
     };
 }
-indefinite!(ssytrf_, ssytrs_, ssysv_, f32, 1.0, read_s, |x| x[0] as f32);
-indefinite!(dsytrf_, dsytrs_, dsysv_, f64, 1.0, read_d, |x| x[0]);
-indefinite!(chetrf_, chetrs_, chesv_, [f32;2], [1.0,0.0], read_c, |x| x.map(|v| v as f32));
-indefinite!(zhetrf_, zhetrs_, zhesv_, [f64;2], [1.0,0.0], read_z, |x| x);
+indefinite!(ssytrf_, ssytrs_, ssysv_, f32, 1.0, read_s, |x: f64| x as f32);
+indefinite!(dsytrf_, dsytrs_, dsysv_, f64, 1.0, read_d, |x: f64| x);
+indefinite!(chetrf_, chetrs_, chesv_, [f32;2], [1.0,0.0], read_c, |x: Z| x.map(|v| v as f32));
+indefinite!(zhetrf_, zhetrs_, zhesv_, [f64;2], [1.0,0.0], read_z, |x: Z| x);

@@ -1,15 +1,16 @@
 //! Symmetric and Hermitian eigensolvers. Jacobi accumulates in f64 for
 //! both precisions and touches only the selected triangle on input.
+use crate::number::{Number, Z};
 use crate::{Layout, Uplo};
 
 mod jacobi;
-pub(crate) use self::jacobi::{decompose, Complex};
+pub(crate) use self::jacobi::decompose;
 pub(crate) mod generalized;
 pub use self::generalized::{chegv, dsygv, ssygv, zhegv};
 
-fn eigen<T: Copy, R: Copy>(
+fn eigen<T: Copy, W: Number, R: Copy>(
     layout: Layout, uplo: Uplo, vectors: bool, n: usize, a: &mut [T], lda: usize, w: &mut [R],
-    input: impl Fn(&T, bool) -> Complex, output: fn(Complex) -> T, real: fn(f64) -> R,
+    input: impl Fn(&T, bool) -> W, output: fn(W) -> T, real: fn(f64) -> R,
 ) -> Result<(), usize> {
     assert!(lda >= n.max(1), "bismuth eigenvalue solve: invalid leading dimension");
     if n == 0 { return Ok(()) }
@@ -34,7 +35,7 @@ macro_rules! symmetric {
         /// # Panics
         /// On an invalid leading dimension or short matrix or output slice.
         pub fn $name(layout: Layout, uplo: Uplo, vectors: bool, n: usize, a: &mut [$t], lda: usize, w: &mut [$t]) -> Result<(), usize> {
-            eigen(layout, uplo, vectors, n, a, lda, w, |x, _| [f64::from(*x), 0.0], |x| x[0] as $t, |x| x as $t)
+            eigen(layout, uplo, vectors, n, a, lda, w, |x, _| f64::from(*x), |x| x as $t, |x| x as $t)
         }
     };
 }
@@ -50,7 +51,7 @@ macro_rules! hermitian {
         /// On an invalid leading dimension or short matrix or output slice.
         pub fn $name(layout: Layout, uplo: Uplo, vectors: bool, n: usize, a: &mut [[$t; 2]], lda: usize, w: &mut [$t]) -> Result<(), usize> {
             eigen(layout, uplo, vectors, n, a, lda, w,
-                |x, diag| [f64::from(x[0]), if diag { 0.0 } else { f64::from(x[1]) }], |x| x.map(|v| v as $t), |x| x as $t)
+                |x, diag| [f64::from(x[0]), if diag { 0.0 } else { f64::from(x[1]) }], |x: Z| x.map(|v| v as $t), |x| x as $t)
         }
     };
 }

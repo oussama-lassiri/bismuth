@@ -1,25 +1,25 @@
 use super::*;
 use super::super::eigen::{driver, job, read_c, read_d, read_s, read_z, workspace};
-use crate::eigen::Complex;
+use crate::number::{Number, Z};
 
-pub(super) unsafe fn check_nan<T: Copy + Default>(
-    a: &Matrix<T>, part: Option<Uplo>, read: unsafe fn(*const T, bool) -> Complex,
+pub(super) unsafe fn check_nan<T: Copy + Default, W: Number>(
+    a: &Matrix<T>, part: Option<Uplo>, read: unsafe fn(*const T, bool) -> W,
 ) -> Result<(), BlasInt> {
     if !nan_check() { return Ok(()) }
     for j in 0..a.n {
         for i in live_rows(part, a.m, j) {
             // SAFETY: caller provides the selected cells. Triangular diagonal readers skip imaginary storage.
             let x = unsafe { read(a.p.add(a.offset(i, j)), part.is_some() && i == j) };
-            if x.iter().any(|v| v.is_nan()) { return Err(UNREPORTED + a.arg) }
+            if x.pair().iter().any(|v| v.is_nan()) { return Err(UNREPORTED + a.arg) }
         }
     }
     Ok(())
 }
 
-unsafe fn solve<T: Copy + Default, R: Copy>(
+unsafe fn solve<T: Copy + Default, W: Number, R: Copy>(
     name: Routine, order: c_int, jobz: c_char, up: c_char, n: BlasInt, a: *mut T, ld: BlasInt, w: *mut R,
     work: Option<(*mut T, BlasInt)>, factor: BlasInt, make_work: fn(usize) -> T,
-    read: unsafe fn(*const T, bool) -> Complex, write: fn(Complex) -> T, real: fn(f64) -> R,
+    read: unsafe fn(*const T, bool) -> W, write: fn(W) -> T, real: fn(f64) -> R,
 ) -> BlasInt {
     run(name, || {
         let order = checked_layout(order)?;
@@ -65,7 +65,7 @@ macro_rules! lapacke_eigen {
         }
     };
 }
-lapacke_eigen!(LAPACKE_ssyev, LAPACKE_ssyev_work, f32, f32, 3, read_s, f32_work_ceil, |x| x[0] as f32);
-lapacke_eigen!(LAPACKE_dsyev, LAPACKE_dsyev_work, f64, f64, 3, read_d, f64_work_ceil, |x| x[0]);
-lapacke_eigen!(LAPACKE_cheev, LAPACKE_cheev_work, [f32; 2], f32, 2, read_c, |n| [f32_work_ceil(n), 0.0], |x| x.map(|v| v as f32), _rwork);
-lapacke_eigen!(LAPACKE_zheev, LAPACKE_zheev_work, [f64; 2], f64, 2, read_z, |n| [f64_work_ceil(n), 0.0], |x| x, _rwork);
+lapacke_eigen!(LAPACKE_ssyev, LAPACKE_ssyev_work, f32, f32, 3, read_s, f32_work_ceil, |x: f64| x as f32);
+lapacke_eigen!(LAPACKE_dsyev, LAPACKE_dsyev_work, f64, f64, 3, read_d, f64_work_ceil, |x: f64| x);
+lapacke_eigen!(LAPACKE_cheev, LAPACKE_cheev_work, [f32; 2], f32, 2, read_c, |n| [f32_work_ceil(n), 0.0], |x: Z| x.map(|v| v as f32), _rwork);
+lapacke_eigen!(LAPACKE_zheev, LAPACKE_zheev_work, [f64; 2], f64, 2, read_z, |n| [f64_work_ceil(n), 0.0], |x: Z| x, _rwork);

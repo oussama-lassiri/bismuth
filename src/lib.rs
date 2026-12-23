@@ -50,6 +50,9 @@ pub(crate) fn extend<T: Clone>(v: &mut Vec<T>, count: usize, value: T) {
 }
 
 pub mod reference;
+#[macro_use]
+mod loops;
+mod number;
 pub mod batch;
 pub mod complex;
 pub mod level3;
@@ -85,8 +88,6 @@ pub mod condition;
 pub mod svd;
 pub mod geev;
 mod eigen;
-mod loops;
-mod number;
 mod indefinite;
 pub use indefinite::{ssytrf, ssytrs, ssysv, dsytrf, dsytrs, dsysv, chetrf, chetrs, chesv, zhetrf, zhetrs, zhesv};
 pub use eigen::{ssyev, dsyev, cheev, zheev, ssygv, dsygv, chegv, zhegv};

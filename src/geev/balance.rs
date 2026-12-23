@@ -1,5 +1,5 @@
 use super::{Z, ZERO};
-use crate::svd::norm;
+use crate::number::norm;
 
 /// Moves eigenvalues that can be read off to the ends: rows without other entries last, such columns first.
 /// Returns the original position of each row and the range that is left.

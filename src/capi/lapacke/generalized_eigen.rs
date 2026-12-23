@@ -2,12 +2,12 @@ use super::*;
 use super::eigen::check_nan;
 use super::super::eigen::{job, read_c, read_d, read_s, read_z, workspace};
 use super::super::generalized_eigen::compute;
-use crate::eigen::Complex;
+use crate::number::{Number, Z};
 
-unsafe fn solve<T: Copy + Default, R: Copy>(
+unsafe fn solve<T: Copy + Default, W: Number, R: Copy>(
     name: Routine, order: c_int, itype: BlasInt, jobz: c_char, up: c_char, n: BlasInt, a: *mut T, lda: BlasInt, b: *mut T, ldb: BlasInt,
     w: *mut R, work: Option<(*mut T, BlasInt)>, factor: BlasInt, make_work: fn(usize) -> T,
-    read: unsafe fn(*const T, bool) -> Complex, write: fn(Complex) -> T, real: fn(f64) -> R,
+    read: unsafe fn(*const T, bool) -> W, write: fn(W) -> T, real: fn(f64) -> R,
 ) -> BlasInt {
     run(name, || {
         let order = checked_layout(order)?;
@@ -58,7 +58,7 @@ macro_rules! gen_entry {
         }
     };
 }
-gen_entry!(LAPACKE_ssygv, LAPACKE_ssygv_work, f32, f32, 3, read_s, f32_work_ceil, |x| x[0] as f32);
-gen_entry!(LAPACKE_dsygv, LAPACKE_dsygv_work, f64, f64, 3, read_d, f64_work_ceil, |x| x[0]);
-gen_entry!(LAPACKE_chegv, LAPACKE_chegv_work, [f32;2], f32, 2, read_c, |n| [f32_work_ceil(n),0.0], |x| x.map(|v| v as f32), _rwork);
-gen_entry!(LAPACKE_zhegv, LAPACKE_zhegv_work, [f64;2], f64, 2, read_z, |n| [f64_work_ceil(n),0.0], |x| x, _rwork);
+gen_entry!(LAPACKE_ssygv, LAPACKE_ssygv_work, f32, f32, 3, read_s, f32_work_ceil, |x: f64| x as f32);
+gen_entry!(LAPACKE_dsygv, LAPACKE_dsygv_work, f64, f64, 3, read_d, f64_work_ceil, |x: f64| x);
+gen_entry!(LAPACKE_chegv, LAPACKE_chegv_work, [f32;2], f32, 2, read_c, |n| [f32_work_ceil(n),0.0], |x: Z| x.map(|v| v as f32), _rwork);
+gen_entry!(LAPACKE_zhegv, LAPACKE_zhegv_work, [f64;2], f64, 2, read_z, |n| [f64_work_ceil(n),0.0], |x: Z| x, _rwork);

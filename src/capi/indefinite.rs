@@ -1,11 +1,12 @@
 use super::*;
 use super::complex_lapack::{argument, extent, lapack_info};
 use super::eigen::{read_c, read_d, read_s, read_z};
-use crate::indefinite::{factor, index, packed, solve, Cell};
+use crate::indefinite::{factor, index, packed, solve};
+use crate::number::{Number, Z};
 
-pub(super) unsafe fn factor_matrix<T>(
+pub(super) unsafe fn factor_matrix<T, W: Number>(
     order: Layout, up: Uplo, n: usize, a: *mut T, ld: usize, ipiv: *mut BlasInt,
-    read: unsafe fn(*const T, bool) -> Cell, write: fn(Cell) -> T,
+    read: unsafe fn(*const T, bool) -> W, write: fn(W) -> T,
 ) -> BlasInt {
     let pos = |i,j| offset(order, index(n,up,i), index(n,up,j), ld);
     // SAFETY: caller provides the validated selected triangle and pivot array.
@@ -19,15 +20,15 @@ pub(super) unsafe fn factor_matrix<T>(
     }
 }
 
-pub(super) unsafe fn solve_matrix<T>(
+pub(super) unsafe fn solve_matrix<T, W: Number>(
     order: Layout, up: Uplo, n: usize, nrhs: usize, a: *const T, ld: usize, ipiv: *const BlasInt,
-    b: *mut T, ldb: usize, read: unsafe fn(*const T, bool) -> Cell, write: fn(Cell) -> T,
+    b: *mut T, ldb: usize, read: unsafe fn(*const T, bool) -> W, write: fn(W) -> T,
 ) -> BlasInt {
     // SAFETY: caller provides validated factor, pivots, and initialized writable RHS cells.
     unsafe {
         let a = packed(n, |i,j| read(a.add(offset(order,index(n,up,i),index(n,up,j),ld)), i == j));
         let piv: Vec<_> = (0..n).map(|i| isize::try_from(ipiv.add(i).read_unaligned()).unwrap_or(0)).collect();
-        let mut rhs = vec![[0.0; 2]; n*nrhs];
+        let mut rhs = vec![W::default(); n*nrhs];
         let rhs_pos = |i,j| offset(order,index(n,up,i),j,ldb);
         for j in 0..nrhs { for i in 0..n { rhs[i+j*n] = read(b.add(rhs_pos(i,j)),false); } }
         if let Err(p) = solve(n, up, &a, &piv, &mut rhs) { return p as BlasInt }

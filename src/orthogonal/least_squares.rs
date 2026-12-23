@@ -1,5 +1,5 @@
-use super::{check, reflector::largest, Codec, Qr};
-use crate::number::Number;
+use super::{check, Codec, Qr};
+use crate::number::{largest, Number};
 use crate::{CTranspose::{self, NoTrans, Trans}, Diag, Uplo};
 
 /// Scales by a power of two, which it returns, only as far as needed: up to `low` if the largest entry is below it, and

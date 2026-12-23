@@ -4,8 +4,7 @@
 mod jacobi;
 mod vectors;
 
-type Z = [f64; 2];
-const ZERO: Z = [0.0, 0.0];
+use crate::number::{norm, Number, Z};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SvdVectors { None, Thin, Full }
@@ -18,33 +17,24 @@ pub struct Svd<T, R> {
     pub vh: Vec<T>,
 }
 
-fn conj([re, im]: Z) -> Z { [re, -im] }
-fn mul([a, b]: Z, [c, d]: Z) -> Z { [a * c - b * d, a * d + b * c] }
-
-pub(crate) fn norm(x: &[Z]) -> f64 {
-    let peak = x.iter().flatten().map(|q| q.abs()).fold(0.0, f64::max);
-    if peak == 0.0 { return 0.0 }
-    peak * x.iter().flatten().map(|q| (q / peak).powi(2)).sum::<f64>().sqrt()
-}
-
 fn count(job: SvdVectors, full: usize, k: usize) -> usize {
     match job { SvdVectors::None => 0, SvdVectors::Thin => k, SvdVectors::Full => full }
 }
 
-fn identity(m: usize, n: usize) -> Vec<Z> {
-    let mut q = vec![ZERO; m.checked_mul(n).expect("bismuth::svd: output extent overflow")];
-    for j in 0..n { q[j * m + j][0] = 1.0; }
+fn identity<W: Number>(m: usize, n: usize) -> Vec<W> {
+    let mut q = vec![W::default(); m.checked_mul(n).expect("bismuth::svd: output extent overflow")];
+    for j in 0..n { q[j * m + j] = W::ONE }
     q
 }
 
-fn adjoint(a: &[Z], m: usize, n: usize) -> Vec<Z> {
-    let mut out = vec![ZERO; a.len()];
-    for j in 0..n { for i in 0..m { out[i * n + j] = conj(a[j * m + i]); } }
+fn adjoint<W: Number>(a: &[W], m: usize, n: usize) -> Vec<W> {
+    let mut out = vec![W::default(); a.len()];
+    for j in 0..n { for i in 0..m { out[i * n + j] = a[j * m + i].conj(); } }
     out
 }
 
-fn solve<T: Copy, R>(m: usize, n: usize, a: &[T], lda: usize, u: SvdVectors, vh: SvdVectors,
-                     get: fn(T) -> Z, put: fn(Z) -> T, real: fn(f64) -> R) -> Result<Svd<T, R>, usize> {
+fn solve<T: Copy, W: Number, R>(m: usize, n: usize, a: &[T], lda: usize, u: SvdVectors, vh: SvdVectors,
+                     get: fn(T) -> W, put: fn(W) -> T, real: fn(f64) -> R) -> Result<Svd<T, R>, usize> {
     assert!(lda >= m.max(1));
     let (d, k) = (m.max(n), m.min(n));
     let (n_u, n_v) = (count(u, m, k), count(vh, n, k));
@@ -55,12 +45,12 @@ fn solve<T: Copy, R>(m: usize, n: usize, a: &[T], lda: usize, u: SvdVectors, vh:
     assert!(lda.checked_mul(n - 1).and_then(|v| v.checked_add(m)).is_some_and(|v| v <= a.len()));
     let wide = m < n;
     let (large, small) = if wide { (n_v, n_u) } else { (n_u, n_v) };
-    let mut b = vec![ZERO; d * k];
+    let mut b = vec![W::default(); d * k];
     for j in 0..k { for i in 0..d {
-        b[i + j * d] = if wide { conj(get(a[j + i * lda])) } else { get(a[i + j * lda]) };
+        b[i + j * d] = if wide { get(a[j + i * lda]).conj() } else { get(a[i + j * lda]) };
     }}
     let mut peak: f64 = 0.0;
-    for &v in b.iter().flatten() {
+    for v in b.iter().flat_map(|v| v.pair()) {
         if !v.is_finite() { return Err(1) }
         peak = peak.max(v.abs());
     }
@@ -69,7 +59,7 @@ fn solve<T: Copy, R>(m: usize, n: usize, a: &[T], lda: usize, u: SvdVectors, vh:
     let scale = if peak != 0.0 && peak < f64::MIN_POSITIVE.sqrt() { peak }
                 else if peak > f64::MAX / bound { bound }
                 else { 1.0 };
-    if scale != 1.0 { for v in b.iter_mut().flatten() { *v /= scale; } }
+    if scale != 1.0 { for v in &mut b { *v = v.map(|v| v / scale) } }
     let mut right = identity(k, small);
     jacobi::sweep(d, k, &mut b, &mut right)?;
     let lengths: Vec<_> = b.chunks_exact(d).map(norm).collect();
@@ -93,10 +83,10 @@ macro_rules! define_svd {
     };
 }
 
-define_svd!(sgesvd, f32, f32, |x| [x as f64, 0.0], |x| x[0] as f32, |x| x as f32);
-define_svd!(dgesvd, f64, f64, |x| [x, 0.0], |x| x[0], |x| x);
-define_svd!(cgesvd, [f32; 2], f32, |x| x.map(f64::from), |x| x.map(|q| q as f32), |x| x as f32);
-define_svd!(zgesvd, Z, f64, |x| x, |x| x, |x| x);
+define_svd!(sgesvd, f32, f32, f64::from, |x| x as f32, |x| x as f32);
+define_svd!(dgesvd, f64, f64, |x| x, |x| x, |x| x);
+define_svd!(cgesvd, [f32; 2], f32, |x| x.map(f64::from), |x: Z| x.map(|q| q as f32), |x| x as f32);
+define_svd!(zgesvd, Z, f64, |x| x, |x: Z| x, |x| x);
 
 #[test]
 fn dependent_and_subnormal_columns() {
