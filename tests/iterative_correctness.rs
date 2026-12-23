@@ -128,6 +128,14 @@ fn a_zero_right_hand_side_has_a_residual() {
         for (i, y) in rows.clone().zip(y.chunks_mut(k)) { for (y, x) in y.iter_mut().zip(&x[i * k..]) { *y = if i == 0 { 0.0 } else { 1e200 * x } } }
     };
     assert_eq!(residuals(2, 3, &second, &[0.0; 6], &[1e200, 1e-200, 1e200, 0.0, 1e-300, 1e-300]), [f64::INFINITY, 0.0, f64::INFINITY]);
+    // Without the first unknown: that does not excuse a NaN there, nor does its size decide whether the others cancel.
+    let last = |rows: core::ops::Range<usize>, k: usize, x: &[f64], y: &mut [f64]| {
+        for (i, y) in rows.clone().zip(y.chunks_mut(k)) { for (j, y) in y.iter_mut().enumerate() { *y = if i == 0 { 2.0 * x[k + j] - x[2 * k + j] } else { 0.0 } } }
+    };
+    let (large, tiny) = (2f64.powi(1000), 2f64.powi(-75));
+    let x = [f64::NAN, 0.0, 0.0, large, tiny, 2.0 * tiny, large, tiny, tiny, f64::NAN, 1.0, 1.0];
+    let got = residuals(3, 4, &last, &[[0.0; 9].as_slice(), &[1.0, 0.0, 0.0]].concat(), &x);
+    assert!(got[0].is_nan() && got[1..3] == [0.0, f64::INFINITY] && got[3].is_nan(), "{got:?}");
 }
 
 #[test]
