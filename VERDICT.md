@@ -1,5 +1,7 @@
 # VERDICT.md — Bismuth Waves 1–5 Engineering Verdict
 
+> **Record of 13 December 2026, kept as written and out of date.** The contraction figures hold for random inputs only: on structured 800 × 800 inputs oneMKL was far faster a day later ([KNECHTLI_BENCH.md](KNECHTLI_BENCH.md), section 5), and still faster after a repair (443 against 600 ms, [research report](research-report/Bismuth-Research-Report.md), section 8). In the C and NumPy tests oneMKL also won the nested C calls and the NumPy solve, not only Cholesky, as the tables below show. For current figures see the [README](README.md), [DOMINANCE.md](DOMINANCE.md) and [BREADTH.md](BREADTH.md).
+
 - **Date:** 2026-12-13
 - **Branch / Commit:** `astra-interim` at `bb21696` (docs commit follows; cumulative code diff vs `main` `600f683`: `1,941` LOC, 0 frozen files touched, `scripts/gate.sh` mode `555`, 21/21 `bismuth_ukr_*` kernels at 0 stack spills).
 - **Host:** Intel Core i9-14900KF (8 P-cores + 16 E-cores = 24 physical cores, AVX2+FMA, 36 MiB L3, PL1 96.6 W / PL2 253 W) + NVIDIA RTX 5080 (16 GiB GDDR7, CUDA 13.4 / `libcublas.so.13`).

@@ -6,7 +6,7 @@ Speed depends on the calculation, matrix dimensions, number format and CPU. The 
 
 Documentation, examples and benchmarks are on the [project website](https://oussama-lassiri.github.io/bismuth-site/).
 
-Start with the [plain-English project guide](BISMUTH_GUIDE.md). The [technical manual](BISMUTH_TECHNICAL.md) covers the Rust API, verification, storage and [offline workload analysis](comparisons/workload.py). The [17 December PLEIADES runbook](RUNBOOK-2026-12-17.md) contains the submitted jobs, log commands and acceptance criteria.
+Start with the [plain-English project guide](BISMUTH_GUIDE.md). This page shows the Rust API for matrices. The [technical manual](BISMUTH_TECHNICAL.md) covers the manager for shared and repeated work, verification, storage and [offline workload analysis](comparisons/workload.py). The [17 December PLEIADES runbook](RUNBOOK-2026-12-17.md) contains the submitted jobs, log commands and acceptance criteria.
 
 **Before benchmarking:** follow the [baseline and production evidence rules](comparisons/BASELINES.md). Verify current sources, tune the strongest compatible rivals, and separately establish what the research group used for that exact workload. The [GPU276 benchmark](comparisons/em1/gpu276/README.md) tunes direct QUDA and Bismuth on a separate gauge before comparing 800-input reports on two held-out fields.
 
@@ -159,6 +159,8 @@ The function uses f64 throughout. It computes the full residual `R = I − AX` a
 
 ## Find an operation
 
+**Not every operation is fast.** Matrix products, triangular solves with matrices, real symmetric updates, LU and real Cholesky have been tuned and timed. Vector and matrix-vector operations, `herk`, complex Cholesky, indefinite solves, QR, least squares, eigenvalues and singular values were checked for correct results only. Most of them are plain loops on one thread and can be much slower than OpenBLAS or MKL. Measure before a program depends on their speed.
+
 | Operation | Rust API |
 |---|---|
 | Matrix multiplication | `gemm_f32`, `gemm_f64`, `cgemm`, `zgemm` |
@@ -197,6 +199,19 @@ Only when neither is usable does the C ABI look for an initial desired thread co
 `OPENBLAS_NUM_THREADS`, `OPENBLAS_DEFAULT_NUM_THREADS`, then `GOTO_NUM_THREADS`, in that order.
 The setters can change the desired count up to the hard cap. The default Rust build ignores the
 OpenBLAS and GotoBLAS environment variables.
+
+Where a program can notice that it runs on Bismuth:
+
+- An illegal argument is reported to `xerbla_`, also to the program's own one, and the call returns.
+- A LAPACK or LAPACKE solver that gets no memory for a large matrix returns the status -1010 (LAPACKE: -1010 or -1011)
+  after a message on standard error. A routine without a status, such as `cblas_dgemm`, stops the program instead of
+  returning a wrong result.
+- Arrays may lie at any address. A scalar passed by reference must have the alignment of its type, or the program stops.
+- Calls work in a forked child, in exit handlers and in static destructors.
+- `LAPACKE_NANCHECK=0` in the environment switches the checks for NaN off, as in the reference LAPACKE.
+- `bismuth.h` takes the place of `cblas.h`. Include a vendor's `lapacke.h` before it.
+- `bismuth_dirac_setup` returns `NULL` for links that are off SU(3) by more than 1e-5.
+
 On Linux, `openblas_getaffinity` and `openblas_setaffinity` access native worker CPU masks
 (`_GNU_SOURCE` for C callers); the last configured thread index refers to the calling thread.
 `openblas_set_threads_callback_function` lets an application replace native parallel job

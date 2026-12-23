@@ -1,5 +1,7 @@
 # APEX_VERDICT.md — Bismuth APEX RSI Campaign Final Report
 
+> **Record of 14 December 2026, kept as written and out of date.** Its headline claims too much. Its own tables show losses to oneMKL (`zgetrf` 0.878x and 0.944x, `dpotrf 4096` 0.951x), no vendor library was raced on the GPU lattice solves, and its CPU lattice solver was then slower than openQCD ([KNECHTLI_BENCH.md](KNECHTLI_BENCH.md)). For current figures see the [README](README.md), [DOMINANCE.md](DOMINANCE.md), [BREADTH.md](BREADTH.md) and the [races of 20 December](comparisons/em1/final-20261220/results-final-20261220/RESULTS.md).
+
 > **Campaign scope:** Two-level Recursive Self-Improvement (RSI) campaign in the Bismuth repository from base tag `v2.0-dirac` (`7b9650e`) to `4c86b70` (`astra-interim` & `main` fast-forwarded, 19 consecutive `<= 118/120` LOC `gate PASS` commits).
 > **Hardware:** Intel Core i9-14900KF (24c hybrid: 8P AVX2+FMA + 16E, 53.5 GB/s DRAM) + NVIDIA RTX 5080 16 GiB GDDR7 Blackwell `sm_120` (822.2 GB/s GDDR7, 64 MiB L2, 2 async copy engines).
 > **External references (all compiled & executed live on this host):** OpenBLAS 0.3.34 (`HASWELL`), Intel oneMKL 2025.3 (`libmkl_rt.so.2`), and upstream **`openQCD 2.4.3`** (`-DAVX -DFMA3`, 24 MPI ranks via MPICH 4.2.3).

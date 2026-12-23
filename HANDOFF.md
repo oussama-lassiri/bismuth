@@ -254,7 +254,8 @@ candidate (Comet) is 1.12 to 1.21 times Duet2 on the A100, not more.
 
 State of the code. `src/` is unchanged from the entry below. The CPU
 solver of CPU278 is release/cpu278.patch, not applied: it reproduces
-the kit's source on fc75843, applies cleanly here too, and passes all
+the kit's source on fc75843, applied cleanly here too on that day (not
+since the merge of 21 December: gauge.rs and mrhs.rs reject it), and passes all
 tests in release and debug builds on both. It also removes the
 debug-build defect of the entry below. The GPU engines are CUDA
 sources in the kits. No gate pass, no BENCHLOG row, no merge.

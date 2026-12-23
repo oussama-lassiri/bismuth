@@ -2,9 +2,9 @@
 
 **Revision 263 · Linux x86-64**
 
-Historical implementation reference: `3e6afdd`. Management sections include the unmerged [campaign extension](comparisons/supervisor/MANAGER.md). For context, see the [project guide](BISMUTH_GUIDE.md).
+This manual is about the manager for shared and repeated work, its storage and its checks. For matrix routines in Rust and C see the [README](README.md), for context the [project guide](BISMUTH_GUIDE.md), and for runs that survive interruptions the [campaign package](campaign/README.md).
 
-**Revision note:** [Campaign 268](campaign/README.md) replaces the legacy busy-directory protocol and explains the separate Rust packages. Build the old single-library examples with the core feature `supervisor`.
+**Revision note, 23 December 2026:** section 6 describes the present claims in shared directories. The results in section 11 date from 16 and 17 December. The [races of 20 December](comparisons/em1/final-20261220/results-final-20261220/RESULTS.md) replace them.
 
 ## 1 · System boundaries
 
@@ -85,7 +85,7 @@ The root manifest requires the audited OpenBLAS installation. Its reference chec
 
 Two departments request (1 + 2) + 5 and (1 + 2) + 7. The builder names input matrices by their contents and records the additions in order. This example uses a single CPU device, no disk and no retained answers. It isolates sharing within a single call.
 
-Save as `example.rs`. The complete example is also in the documentation pack.
+Save as `example.rs`. The manager is an optional part of the core, so build it with the feature `supervisor`.
 
 ```rust
 use bismuth::supervisor::{
@@ -118,6 +118,7 @@ fn main() -> Result<(), &'static str> {
 ```
 
 ```bash
+cargo build --manifest-path core/Cargo.toml --release --locked --offline --features supervisor
 rustc --edition 2021 example.rs -o "$CARGO_TARGET_DIR/example" \
   --extern bismuth="$CARGO_TARGET_DIR/release/libbismuth.rlib"
 "$CARGO_TARGET_DIR/example"
@@ -197,7 +198,7 @@ These are **not a process memory limit**. Count live parents, returned reports, 
 
 A `.bismes` file starts with eight little-endian tolerance bytes. Next comes `MesonTable::encode`: `BISMES01`, a 32-byte input ID, two little-endian u64 dimensions, column-major complex f64 pairs (real then imaginary) and a CRC-32 of the table bytes before the checksum. A final 32-byte SHA-256 covers both the prefix and encoded table. Total: `100 + 16 × rows × cols` bytes. Older cached files are misses. The reader separately checks it bit for bit against the requested tolerance. Neither check authenticates the file. Only use trusted storage.
 
-One manager process atomically creates a `.busy` directory. The winner checks for an existing report after acquiring the claim. It writes verified output to a new temporary file, syncs and renames it. Other processes defer and try again. After 600 s from the first blocked observation, another busy result fails the group with `peer did not publish before timeout`. No takeover or local recompute. Retries back off independently. Avoid high-contention shared storage until measured. A hard kill can leave a claim behind. Verify the owner stopped; use a fresh directory rather than taking over a possibly live claim.
+To claim a report, a process prepares a directory with a token that names it and renames that directory to the report's `.lease` path. A rename cannot replace a directory that holds something, so one process wins. The winner checks for an existing report after acquiring the claim. It writes verified output to a new temporary file, syncs and renames it. Other processes defer and try again. After 600 s from the first blocked observation, another busy result fails the group, and the error names the claim, its process and its host. Retries back off independently. Avoid high-contention shared storage until measured. A hard kill can leave a claim behind. On the same machine and boot, Linux shows that the owner is gone, and the next process takes the claim over. In every other case the claim stays: verify that the owner stopped, then delete that one `.lease` directory. See [who may take over](campaign/README.md#who-may-take-over).
 
 ## Failure semantics
 
@@ -329,9 +330,11 @@ impl Manager {
 
 # 11 · Results and release decisions
 
+> **Out of date since 20 December 2026.** A new CPU solver then took 44% to 51% of openQCD's time in all four tests, and the GPU solver about a third of QUDA's ([record](comparisons/em1/final-20261220/results-final-20261220/RESULTS.md)). Both are research code outside the library. The tables below show the solvers that are in the library.
+
 ## PLEIADES: matched CPU259 medians
 
-Seconds per 32 generated inputs, three rounds. Method setup included. Common file handling and extra checks excluded. The [measurement log](BENCHLOG.md) has all three rounds for placement and the direct-test medians. The package file `CPU259.csv` contains all 87 transcribed run times.
+Seconds per 32 generated inputs, three rounds. Method setup included. Common file handling and extra checks excluded. The [measurement log](BENCHLOG.md) has all three rounds for placement and the direct-test medians. The file `CPU259.csv` with all 87 transcribed run times is not in this repository.
 
 | Implementation | Light | Em1 setting | Charm |
 |---|---:|---:|---:|
@@ -346,7 +349,7 @@ Seconds per 32 generated inputs, three rounds. Method setup included. Common fil
 
 Best Bismuth / best openQCD paired ratios: **1.9307, 1.8483, 2.1052** in column order. Do not pool with the separate CPU placement test. A single A100 run measured 33.94 and 168.79 ms per input for Charm and Light streaming, 64 inputs. No QUDA comparison. Ignore the obsolete 5080, 24-core and Poly4 labels in that historical build.
 
-**CPU261 follow-up:** the separate 32-input Light comparison measured 45.09756 s for shared-spread vs 38.54744 s for openQCD deflated (paired ratio 1.1702). All 18 external batches met tolerance; the excerpt omitted fallback counts. See `CPU261.csv` in the package and the [runbook](RUNBOOK-2026-12-17.md) for GPU results. Do not combine independent builds into one speedup.
+**CPU261 follow-up:** the separate 32-input Light comparison measured 45.09756 s for shared-spread vs 38.54744 s for openQCD deflated (paired ratio 1.1702). All 18 external batches met tolerance; the excerpt omitted fallback counts. See [CPU261.csv](comparisons/em1/light-20261217/CPU261.csv) and the [runbook](RUNBOOK-2026-12-17.md) for GPU results. Do not combine independent builds into one speedup.
 
 ## Local validation is separate
 
@@ -362,7 +365,7 @@ Use `manager::inbox(capacity)` when independent departments submit work over tim
 
 The owner calls `Manager::serve` with the inbox, mode, devices, maximum requests per group, gathering delay, worker initializer, inspector and statistics callback. A zero delay collects only already-waiting requests. A group can share common work. Each requester receives its own outputs in order or an error. A rejected group does not end the service.
 
-The companion file `serve.rs` demonstrates two departments, one calculation and two replies. Use the section 3 compile command with `serve.rs` instead of `example.rs`.
+The [manager's tests](src/supervisor/manager/tests.rs) contain a complete example: search for `.serve(`.
 
 ## Operational checklist
 

@@ -4831,6 +4831,9 @@ GFLOP/s: 1T f64 75.63/80.54, f32 162.29/165.07; 24 cores f64
 cumulative gate_arch.py stops at inherited bench_dirac.rs formatting.
 No historical +3% Complexity Tax approval, merge or default change.
 
+> **Rows 256 to 259 exist twice.** Two branches used the numbers independently: 16 December (PLEIADES and CPU solvers,
+> above) and 21 December (interfaces and the united baseline, from here on). Cite them with their date.
+
 ### Row 256 — 2026-12-21 · Standalone BLAS and LAPACK ABI integration
 
 - `b6fa75039342` (tree `e9bae0fc330c`), relative to coordinator tip `67e4557`: 161 code/test files, +11561/-208 (net +11353).

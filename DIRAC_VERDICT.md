@@ -1,5 +1,7 @@
 # DIRAC_VERDICT.md — Bismuth 4D Wilson-Clover mRHS Solver & Distillation Engine
 
+> **Record of 13 December 2026, kept as written and out of date.** For the comparisons with QUDA and openQCD see the [races of 20 December](comparisons/em1/final-20261220/results-final-20261220/RESULTS.md).
+
 **Branch:** `astra-interim` · **Verified code commit:** `7b9650e` (base `main` = `6cdb389`, tag `v1.0-avx2`) · **Date:** 2026-12-13  
 **Host:** Intel Core i9-14900KF (24 physical cores: 8P+16E, AVX2+FMA, **53.5 GB/s** measured DRAM) + NVIDIA RTX 5080 (16 GiB GDDR7, 84 SMs, **822.2 GB/s** measured GDDR7, CUDA `nvcc` targeting `sm_89`)  
 **Gate:** `./scripts/gate.sh` **PASS** (`6/6` frozen Phase 0 files byte-identical to `main`; **25/25 `bismuth_ukr_*` CPU kernels = 0 stack spills** [21 BLAS + 4 Dirac]; **all 24 CUDA kernels = 0 spill stores/loads**; `6/6` `dirac_correctness` pass; `CABI_CONFORMANCE_PASS`; `GPU_SOL_REPRO_PASS`; zero dense BLAS regression).
