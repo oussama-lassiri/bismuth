@@ -1,5 +1,6 @@
-"""Exact inverse-norm checks for Fortran and LAPACKE condition-number APIs."""
+"""Inverse-norm checks for Fortran and LAPACKE condition-number APIs: exact values and LAPACK's estimates."""
 import ctypes as ct
+import itertools
 import sys
 
 import numpy as np
@@ -41,7 +42,11 @@ def check(bismuth, reference, prefix, name, opt, a, factor, ord):
     for layout, mode in [(102, "fortran"), (101, "high"), (101, "work"), (102, "high"), (102, "work")]:
         rc, got = estimate(bismuth, prefix, name, opt, factor, norm, layout, mode)
         assert rc == 0, (prefix, name, layout, mode, rc)
-        np.testing.assert_allclose(got, expected, rtol=2e-6, atol=0)
+        if len(a) <= 16:  # Bismuth is exact here, and otherwise makes the same estimate as LAPACK
+            np.testing.assert_allclose(got, expected, rtol=2e-6, atol=0)
+        else:
+            assert expected * (1 - 1e-5) <= got <= expected * 3.0
+            np.testing.assert_allclose(got, ref, rtol=1e-3 if prefix in "sc" else 1e-11, atol=0)
 
 
 def edges(lib):
@@ -67,8 +72,8 @@ def edges(lib):
 if __name__ == "__main__":
     bismuth, reference = load_pair(*sys.argv[1:])
     rng = np.random.default_rng(42)
-    for prefix, dtype in zip("sdcz", (np.float32, np.float64, np.complex64, np.complex128)):
-        n = 21
+    types = zip("sdcz", (np.float32, np.float64, np.complex64, np.complex128))
+    for (prefix, dtype), n in itertools.product(types, (12, 21, 150)):
         a = rng.normal(size=(n, n))
         if prefix in "cz":
             a = a + 1j * rng.normal(size=a.shape)
