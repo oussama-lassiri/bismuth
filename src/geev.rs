@@ -38,6 +38,14 @@ impl Schur {
     fn at(&self, i: usize, j: usize) -> Z { self.h[i + j * self.n] }
 }
 
+/// Divides by the returned number: so that the largest entry is `high` if it is above, or 1 if it is tiny.
+fn rescale(h: &mut [Z], high: f64) -> f64 {
+    let peak = h.iter().flatten().fold(0.0, |m: f64, v| m.max(v.abs()));
+    let scale = if peak > high { peak / high } else if peak != 0.0 && peak < 1e-120 { peak } else { return 1.0 };
+    for v in h.iter_mut().flatten() { *v /= scale; }
+    scale
+}
+
 #[allow(clippy::too_many_arguments)]
 fn compute<T: Copy, R>(n: usize, a: &[T], lda: usize, left: bool, right: bool, real: bool,
                      get: fn(T) -> Z, put: fn(Z) -> R) -> (ComplexEigen<R>, usize) {
@@ -46,25 +54,23 @@ fn compute<T: Copy, R>(n: usize, a: &[T], lda: usize, left: bool, right: bool, r
     if n == 0 { return (empty, 0) }
     assert!(lda.checked_mul(n - 1).and_then(|v| v.checked_add(n)).is_some_and(|v| v <= a.len()));
     let mut h = vec![ZERO; n * n];
-    let mut peak: f64 = 0.0;
     for j in 0..n {
         for i in 0..n {
             let at = get(a[i + j * lda]);
             if !at.iter().all(|v| v.is_finite()) { return (empty, n) }
             h[i + j * n] = at;
-            peak = peak.max(at[0].abs()).max(at[1].abs());
         }
     }
-    // Balancing may still bring a tiny entry level with a huge one, so shrink no further than needed.
-    let scale = if peak > 1e120 { peak / 1e120 } else if peak != 0.0 && peak < 1e-120 { peak } else { 1.0 };
-    if scale != 1.0 { for v in h.iter_mut().flatten() { *v /= scale; } }
+    // Balancing can bring a tiny entry level with a huge one, so before it nothing is made smaller than its norms need.
+    let first = rescale(&mut h, 1e305);
     let (order, part) = balance::isolate(n, &mut h);
     let d = balance::balance(n, &mut h, part);
+    let second = rescale(&mut h, 1e120);
     let mut q = if left || right { vec![ZERO; n * n] } else { Vec::new() };
     for (j, col) in q.chunks_exact_mut(n).enumerate() { col[j] = ONE; }
     let mut schur = Schur { n, h, q, order, d };
     let unconverged = schur.reduce(real);
-    let values = (0..n).map(|i| put(schur.at(i, i).map(|v| v * scale))).collect();
+    let values = (0..n).map(|i| put(schur.at(i, i).map(|v| v * second * first))).collect();
     let vectors = |wanted, adjoint| -> Vec<R> {
         if wanted && unconverged == 0 {
             schur.vectors(adjoint).into_iter().map(put).collect()

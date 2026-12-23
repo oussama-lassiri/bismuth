@@ -30,8 +30,8 @@ pub(super) fn balance(n: usize, h: &mut [Z], part: std::ops::Range<usize>) -> Ve
             // The whole row and column change, not only the part that is balanced, and must stay in range.
             let peak = |row: bool| (0..n).filter(|&k| k != i).map(|k| h[if row { i + k * n } else { k + i * n }]).map(super::abs).fold(0.0, f64::max);
             let (column, row) = (peak(false), peak(true));
-            let up = |f: f64| column * f <= 1e150 && row / f >= 1e-150 && d[i] * f <= 1e290;
-            let down = |f: f64| column * f >= 1e-150 && row / f <= 1e150 && d[i] * f >= 1e-290;
+            let up = |f: f64| column * f <= 1e290 && row / f >= 1e-290 && d[i] * f <= 1e290;
+            let down = |f: f64| column * f >= 1e-290 && row / f <= 1e290 && d[i] * f >= 1e-290;
             let (mut f, before) = (1.0, c + r);
             while c < 0.5 * r && up(2.0 * f) { (c, r, f) = (2.0 * c, 0.5 * r, 2.0 * f); }
             while r < 0.5 * c && down(0.5 * f) { (c, r, f) = (0.5 * c, 2.0 * r, 0.5 * f); }
@@ -91,6 +91,26 @@ fn huge_couplings() {
                 assert!((terms.iter().sum::<f64>() - e.wr[j] * v[i]).abs() <= 1e-13 * size.max(1e-200), "{j}: {v:?}");
             }
         }
+    }
+}
+
+#[test]
+fn small_blocks_and_far_entries() {
+    // An isolated 1 beside s D^-1 M D with the M of the first test, for tiny s, and [2, p; q, 2] with p q = 1.
+    let m = [2., 1., 0., 1., 3., 1., 0., 1., 4.];
+    for (s, d) in [(1e-150, 1e60), (1e-210, 1e60), (1e-210, 1e-60), (1e-240, 1e30), (1e200, 1e40)] {
+        let mut a = vec![0.; 16];
+        a[0] = 1.;
+        for q in 0..9 { a[5 + q % 3 + q / 3 * 4] = m[q] * s * f64::powi(d, q as i32 / 3 - q as i32 % 3); }
+        let e = super::dgeev(4, &a, 4, true, true).unwrap();
+        let mut values: Vec<_> = e.wr.iter().filter(|&&v| v != 1.).map(|v| v / s).collect();
+        values.sort_by(f64::total_cmp);
+        assert!(e.wi == [0.; 4] && (0..3).all(|i| (values[i] - 3. - (i as f64 - 1.) * 3f64.sqrt()).abs() < 1e-13), "{s:e} {d:e}: {values:?}");
+    }
+    for p in [1e180, 1e220, 1e225, 1e250, 1e300, 1e307] {
+        let mut values = super::dgeev(2, &[2., 1. / p, p, 2.], 2, true, true).unwrap().wr;
+        values.sort_by(f64::total_cmp);
+        assert!((values[0] - 1.).abs().max((values[1] - 3.).abs()) < 1e-8 * f64::max(1e-6, p / 1e307), "{p:e}: {values:?}");
     }
 }
 
