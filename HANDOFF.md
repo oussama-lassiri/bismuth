@@ -7,7 +7,7 @@ step. Newest entry first.
 
 ## 2026-12-23 · The defects of the full audit are repaired — see BENCHLOG rows 280 and 281
 
-The owner asked to fix everything a full audit of the library had found on 23 December. The branch `audit-fixes` repairs the defects, adds the tests that would have caught them and corrects wrong statements in the documents. Row 280 lists every change with its size. GPT Astra then reviewed the branch twice and named 21 and 17 further points, and six more while it reviewed the branches that stand on this one; row 281 has their repairs.
+The owner asked to fix everything a full audit of the library had found on 23 December. The branch `audit-fixes` repairs the defects, adds the tests that would have caught them and corrects wrong statements in the documents. Row 280 lists every change with its size. GPT Astra then reviewed the branch twice and named 21 and 17 further points, and nine more while it reviewed the branches that stand on this one; row 281 has their repairs.
 
 What a user notices:
 
@@ -19,7 +19,7 @@ What a user notices:
 
 Not done, and why:
 
-- **On the GPU** the smoke test passed on the RTX 5080 of this computer (`scripts/build_gpu.sh --run`). A solution that rounds to zero when its scaling is undone no longer counts as solved. Nothing was timed there, and nothing ran on an A100.
+- **On the GPU** the smoke test passed on the RTX 5080 of this computer (`scripts/build_gpu.sh --run`). A solution that rounds to zero when its scaling is undone no longer counts as solved, and an error of 1e-200 is reported as such and not as none. Nothing was timed there, and nothing ran on an A100.
 - **Speed is on a branch of its own, `speed`.** On this branch vector and matrix-vector routines, QR, SVD, eigenvalues and `herk` are as slow as before; README says so.
 - **The race solvers are on branches of their own, `race-cpu` and `race-gpu`.** They are new operations and need the owner's approval.
 - **`scripts/gate.sh` still does not run the C interface, `core`, `pli` or `campaign`.** It is frozen, so adding them is the owner's decision. `scripts/gate_all.sh` runs the gate and then all of these.
