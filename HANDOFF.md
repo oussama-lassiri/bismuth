@@ -61,7 +61,9 @@ Next: tell the Fibre Architecture group about the median filter together with th
 
 The owner decided both. The agent the owner gives a piece of work to coordinates that work; the one-file limit applies only to tickets it hands to another agent (`AGENTS.md` section 1). `SPEC.md` section 5 has new targets, and `scripts/targets.py` scores them. They replace the Phase 0 targets and every fixed GFLOP/s target in the entries of 11 December, such as 950 / 1900 on 24 cores.
 
-The medians of the gate runs in BENCHLOG rows 267 to 269 meet all of them, but on a busy host that slowed OpenBLAS too. Against its quiet results of 11 December, 512³ f32 on one core is at 98.8% and misses its 100%; seven other rows are close to their limits (`SPEC.md` section 5). Next: run `scripts/gate_mt.sh` and `scripts/targets.py` when the host is quiet.
+The medians of the gate runs in BENCHLOG rows 267 to 269 meet all of them, but on a busy host that slowed OpenBLAS too. Against its quiet results of 11 December, 512³ f32 on one core is at 98.8% and misses its 100%; seven other rows are close to their limits (`SPEC.md` section 5).
+
+Settled on 23 December: three runs on a quiet host meet every target, with 512³ f32 on one core at 102.0% (BENCHLOG row 278).
 
 ## 2026-12-22 · 3D polarized light imaging and a sparse crash fix — see BENCHLOG rows 268 and 269
 

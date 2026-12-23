@@ -5623,6 +5623,44 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 500.44 | 500.38 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1159.06 | 1163.65 |
 
+### Row 278 — 2026-12-23 · The GEMM targets, measured on a quiet host
+
+- `scripts/gate_mt.sh` unmodified on `755a4fd` in a checkout of its own: GATE PASS, 0 changed lines, MULTIRUN PASS. No library code changed. `src/blis.rs`, `src/blis/`, `src/ukr.rs`, `src/pool.rs`, the benchmark and the frozen files are the same in `e0b7200`.
+- All targets of `SPEC.md` section 5 are met: T1 6/6, T2 12/12, T2 mean 123.7% (needs 120%), T3 4/4 (`scripts/targets.py --require-targets`).
+- The host was quiet: 01:10 to 01:12, load 0.66 before the start. Other processes used 0.35, 0.74 and 0.43 CPUs on average in the three runs and never more than 1.4. The rule for a quiet run was fixed beforehand and did not look at the scores. This was the first and only attempt.
+- 512³ f32 on one core, which was in doubt after rows 267 to 269, reaches 102.0% of the 100% it needs (102.6 / 102.1 / 101.9% in the three runs). Against OpenBLAS's median of 2026-12-11 (165.84) it is 100.6%. The other tight row is 1024x32x1024 f64: 106.6% of the 105% it needs (107.0 / 105.2 / 106.5%).
+- The 8 P-core rows have no target. Bismuth is at 98.6 to 102.8% there. On many cores a single run could still fall below the others, by up to 22% for OpenBLAS and 14% for Bismuth, although the host was quiet. The processor reached 100 °C in every run; whether that causes the jumps was not tested.
+- Medians of the three runs:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s | % of OpenBLAS |
+|---|---|---|--:|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 42.94 | 56.72 | 132.1% |
+| Small (1T) | 16x16x16 | f32 | 1 | 69.57 | 101.07 | 145.3% |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.08 | 68.42 | 115.8% |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.26 | 141.44 | 126.0% |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.92 | 74.16 | 117.9% |
+| Small (1T) | 64x64x64 | f32 | 1 | 132.20 | 152.36 | 115.2% |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.43 | 58.92 | 135.7% |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.25 | 128.49 | 123.3% |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 35.77 | 44.65 | 124.8% |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.50 | 147.14 | 139.5% |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 54.16 | 57.75 | 106.6% |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 107.93 | 117.62 | 109.0% |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.61 | 81.14 | 110.2% |
+| Large (1T) | 512x512x512 | f32 | 1 | 163.56 | 166.89 | 102.0% |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.30 | 85.26 | 113.2% |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 164.08 | 171.87 | 104.7% |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.03 | 85.45 | 112.4% |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 166.80 | 173.67 | 104.1% |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 533.08 | 818.25 | 153.5% |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1112.78 | 1657.13 | 148.9% |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 567.60 | 844.26 | 148.7% |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1143.45 | 1678.12 | 146.8% |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 534.20 | 548.92 | 102.8% |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1130.08 | 1127.68 | 99.8% |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 573.27 | 565.49 | 98.6% |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1178.45 | 1162.95 | 98.7% |
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
