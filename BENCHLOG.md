@@ -6152,6 +6152,52 @@ No historical +3% Complexity Tax approval, merge or default change.
 | `3aa91da` | 0 | Record the fast lattice solve in HANDOFF, and promise no speed in the header |
 | `041fb16` | 2 | Count the fixed part of the memory of the fast lattice solve |
 
+### Row 284 — 2026-12-23 · The GPU solver of the race as an optional function
+
+- Branch `race-gpu` (`e7f4cea`), on top of `audit-fixes`: `dirac_gpu_solve_duet_f64` in `libdirac_gpu`. This is a new operation (section 4 of AGENTS.md), so it has no earlier row to compare with. It needs passing conformance tests and the owner's approval. 6 commits with code, +1128/-69 lines.
+- **Not timed in the library**, and never run on an A100.
+- `scripts/gate.sh` on `e7f4cea`: `GATE PASS` with 4991 changed lines, those of `audit-fixes` included, at load 6.3 to 6.6. `scripts/gate_all.sh`: `GATE ALL PASS`. The gate ran three times and passed each time. In the first two runs other programs disturbed the rows on 8 and 24 cores, for both libraries, so this is the table of the third. This branch changes no code for the processor; the table agrees with that of row 281:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 43.04 | 56.66 |
+| Small (1T) | 16x16x16 | f32 | 1 | 68.85 | 102.40 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.23 | 68.53 |
+| Small (1T) | 32x32x32 | f32 | 1 | 110.67 | 141.46 |
+| Small (1T) | 64x64x64 | f64 | 1 | 63.03 | 74.13 |
+| Small (1T) | 64x64x64 | f32 | 1 | 132.29 | 153.92 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 42.83 | 58.82 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.33 | 127.97 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 33.68 | 42.30 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.25 | 148.46 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 54.35 | 58.19 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 108.10 | 119.53 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.39 | 81.83 |
+| Large (1T) | 512x512x512 | f32 | 1 | 160.66 | 167.77 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.47 | 85.34 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 165.11 | 171.60 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.17 | 85.61 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 166.84 | 174.57 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 530.40 | 819.08 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1111.28 | 1619.42 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 572.17 | 846.78 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1139.16 | 1777.51 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 532.63 | 542.88 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 986.17 | 984.13 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 566.72 | 561.91 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1174.44 | 1165.10 |
+
+- Conformance on an RTX 5080: `scripts/build_gpu.sh --run` passed, with `tests/gpu_smoke.c` and the new `tests/gpu_duet.c`. The latter compares with the residual computed on the processor and covers the fallback, limits on the steps, tiny numbers and errors, and right-hand sides with NaN. Two deliberate errors (the square of a tiny error taken as zero, a logarithm of a ratio out of range) each fail a test.
+
+| Commit | Net lines | Change |
+|---|--:|---|
+| `cb3fbe6` | 16 | Make the full-equation residual and its status of the GPU full solve callable |
+| `7d7c575` | 989 | Add the race's GPU solver to libdirac_gpu as dirac_gpu_solve_duet_f64 |
+| `db8ff53` | 1 | Say what the Duet call leaves after a CUDA error, and link the raced policies |
+| `163c069` | 31 | Report every lane that the GPU Duet call solves again, and accept any limit |
+| `00b9169` | 20 | Take the length of a Duet2 correction from two logarithms, and say what max_iters bounds |
+| `b20e457` | 2 | Judge the answers of the Duet2 call by the real size of their errors |
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.

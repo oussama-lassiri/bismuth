@@ -46,6 +46,25 @@ int dirac_gpu_solve_schur_f64(struct DiracGpuCtx *ctx, int R, int prec_mode, dou
     double *xe, int *matvecs, int *restarts, double *gpu_ms);
 int dirac_gpu_solve_full_f64(struct DiracGpuCtx *ctx, int R, int prec_mode, double tol, int max_iters, const double *be,
     const double *bo, double *xe, double *xo, double *max_res, int *matvecs, int *restarts, double *gpu_ms);
+/* dirac_gpu_solve_full_f64 with a second solver in front, "Duet2": half precision polynomial corrections, 16 right-hand
+   sides wide, double precision defects. A right-hand side it does not bring within tol goes to the solver of
+   dirac_gpu_solve_full_f64, from the iterate reached if that is better than zero; *fallbacks counts those. max_res and the
+   return value come from the double precision residual of the full equation at the x handed back. prec_mode selects the
+   arithmetic of the fallback and, as above, the layout. max_iters bounds the applications of Duet2 to each block of
+   up to 16 right-hand sides, and then those of the fallback, which solves all R at once, makes applications in pairs and can
+   exceed an odd limit by one. *matvecs adds up all of these, so it can be several times max_iters. The first call builds tables that the context keeps, the
+   workspace holds at least 16 right-hand sides, and the first fallback allocates room for one more solution. After BISMUTH_GPU_CUDA_ERROR the outputs hold nothing;
+   the context can be used again unless CUDA itself cannot, in which case every further call returns that error too.
+   Policy: with K = (A_ee^-1 D_eo)(A_oo^-1 D_oe) one correction starts from S = b', repeats S = b' + K (a K S + (1 - a) S)
+   and adds (1 + a K) S to x. Each repetition is a pair of applications, and the end counts as one more; there are at most
+   cap pairs, and never more than 1000. rate is the drop of the
+   residual expected per pair, as a natural logarithm. A larger a converges faster on light quarks and diverges beyond a
+   limit that depends on the field and mass. Duet2 ends a block after a first correction that gains less than half of what
+   the policy promises, of which no more than 6.6 counts, after any later one that gains nothing, and after 20. Values <= 0, or a NULL policy, mean the library's defaults, which are not tuned to any field. */
+struct DiracDuetPolicy { double a; int cap; double rate; };
+int dirac_gpu_solve_duet_f64(struct DiracGpuCtx *ctx, int R, int prec_mode, double tol, int max_iters, const double *be,
+    const double *bo, double *xe, double *xo, double *max_res, int *matvecs, int *restarts, double *gpu_ms,
+    const struct DiracDuetPolicy *policy, int *fallbacks);
 /* batches[k] = even half then odd half, for b and for x. */
 int dirac_gpu_solve_stream_f64(struct DiracGpuCtx *ctx, int n_batches, int R, int prec_mode, double tol, int max_iters,
     const double *const *b_batches, double *const *x_batches, double *max_res, double *total_ms);

@@ -239,6 +239,18 @@ A distillation series solves multiple source times using one immutable basis. Fo
 
 The [campaign API](src/supervisor/manager/campaign/mod.rs) borrows one operator and basis, shares checked strips across different requested results and schedules final assembly and meson contractions on CPU. Its separate strip session can retain the uploaded basis until worker teardown. See [execution, streaming and multi-node controls](comparisons/supervisor/MANAGER.md).
 
+## Optional Duet2 solver (C only)
+
+`dirac_gpu_solve_duet_f64` in [bismuth_gpu.h](gpu/bismuth_gpu.h) takes the arguments of `dirac_gpu_solve_full_f64`, a policy and a fallback count. It runs the engine of the race of 20 December 2026 first: half precision polynomial corrections, 16 right-hand sides wide, with double precision defects on the full equation ([source](gpu/dirac_duet.cuh)). `dirac_gpu_solve_full_f64` and everything else in the library still use the present solver.
+
+- **What is accepted:** a right-hand side counts as solved by the f64 residual of the full equation, on the context's neighbour tables, at the solution as it is handed back. The others go to the present solver, from Duet2's iterate if that is better than zero. `fallbacks` reports how many.
+- **Policy:** weight `a`, the longest correction in step pairs `cap` and the expected drop per pair `rate`. The defaults (2.0, 20, 0.2) are **not tuned** to any field or mass. A first correction that gains less than half of what the policy promises ends Duet2 for its block of 16. Of the promise at most e^6.6 counts, which is what half precision can give, so a factor of e^3.3 (27) is always enough. After that Duet2 goes on for up to 20 corrections as long as each one gains anything. The policies raced for particular cases are in the [engine notes](comparisons/em1/final-20261220/gpu278-dev/engine/README.md), which also give some a `margin` of extra pairs that this call does not have; choose and check your own.
+- **Memory:** the workspace holds at least 16 right-hand sides, also for one, and the context keeps the Duet2 tables, and room for one more solution after the first fallback, until `dirac_gpu_release_workspace`, `dirac_gpu_destroy` or a call that needs a larger workspace.
+- **Limit:** `max_iters` bounds Duet2 for each block of 16 and then the fallback for the whole batch, which can exceed an odd limit by one application.
+- **Speed:** nothing has been timed with the library build. The race timed its own kit, with fixed policies per case. The race result does not transfer to this function without a new measurement.
+
+`scripts/build_gpu.sh --run` runs its functional test, [gpu_duet.c](tests/gpu_duet.c), on small random fields.
+
 ## Rust and C contract
 
 `Series` borrows the operator, start indices and basis. Supply a batch of 1–32, a nonnegative iteration limit, valid starts in `0..Lt` and a positive vector count no larger than `3 × X × Y × Z`. The GPU mode has additional solver-specific restrictions. The Rust wrapper selects precision mode 4 (Poly8).
@@ -334,7 +346,7 @@ impl Manager {
 
 # 11 · Results and release decisions
 
-> **Out of date since 20 December 2026.** A new CPU solver then took 44% to 51% of openQCD's time in all four tests, and the GPU solver about a third of QUDA's ([record](comparisons/em1/final-20261220/results-final-20261220/RESULTS.md)). Both are research code outside the library. The tables below show the solvers that are in the library.
+> **Out of date since 20 December 2026.** A new CPU solver then took 44% to 51% of openQCD's time in all four tests, and the GPU solver about a third of QUDA's ([record](comparisons/em1/final-20261220/results-final-20261220/RESULTS.md)). Both were research code outside the library. The GPU engine has since been added as an optional call (section 8), which has not been timed; the CPU solver is not in the library. The tables below show the earlier library solvers.
 
 ## PLEIADES: matched CPU259 medians
 

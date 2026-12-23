@@ -5,6 +5,14 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-23 · The GPU solver of the race is an optional function of the CUDA library
+
+The branch `race-gpu` stands on `audit-fixes`. It adds `dirac_gpu_solve_duet_f64` to `libdirac_gpu`, a new operation that needs the owner's approval. It runs Duet2 from the GPU race of 20 December first, checks every right-hand side in double precision on the full equation, and gives the others to the present solver. Nothing that existed before calls it.
+
+`tests/gpu_duet.c` passed on the RTX 5080 of this computer, on small random fields. It never ran on an A100. GPT Astra reviewed the solver three times, and what it found is repaired.
+
+**Its speed in the library is not known**, and the default policy is tuned to no field or mass. The raced policies are linked in BISMUTH_TECHNICAL.md. Timing it is for the owner to approve.
+
 ## 2026-12-23 · The processor solver of the race is an optional function of the library
 
 The branch `race-cpu` stands on `audit-fixes`. It adds `dirac::solver::solve_mrhs_fast` (C: `bismuth_dirac_solve_mrhs_fast`), a new operation that needs the owner's approval. It takes the arguments of the present solver and runs Duet from the processor race of 20 December first. Every answer is checked in double precision, and BiCGStab solves what Duet does not bring to the tolerance. Nothing that existed before calls it.
