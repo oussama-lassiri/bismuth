@@ -55,7 +55,8 @@ fn compute<T: Copy, R>(n: usize, a: &[T], lda: usize, left: bool, right: bool, r
             peak = peak.max(at[0].abs()).max(at[1].abs());
         }
     }
-    let scale = if peak != 0.0 && !(1e-120..=1e120).contains(&peak) { peak } else { 1.0 };
+    // Balancing may still bring a tiny entry level with a huge one, so shrink no further than needed.
+    let scale = if peak > 1e120 { peak / 1e120 } else if peak != 0.0 && peak < 1e-120 { peak } else { 1.0 };
     if scale != 1.0 { for v in h.iter_mut().flatten() { *v /= scale; } }
     let (order, part) = balance::isolate(n, &mut h);
     let d = balance::balance(n, &mut h, part);

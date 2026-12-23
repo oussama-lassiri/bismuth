@@ -58,6 +58,15 @@ fn unknowns_in_different_units() {
 }
 
 #[test]
+fn entries_far_apart() {
+    for (p, q) in [(1e160, 1e-160), (1e200, 1e-200), (1e300, 1e-100), (1e-160, 1e160), (1e-300, 1e-8)] {
+        let e = super::dgeev(2, &[0., q, p, 0.], 2, false, false).unwrap();
+        let want = f64::sqrt(p) * f64::sqrt(q);
+        assert!(e.wr.iter().all(|v| (v.abs() / want - 1.).abs() < 1e-14) && e.wr[0] * e.wr[1] < 0., "{p:e} {q:e}: {:?}", e.wr);
+    }
+}
+
+#[test]
 fn isolated_values_are_exact() {
     // A triangular matrix with huge couplings, its rows and columns in another order.
     let (n, order) = (6, [3, 0, 5, 1, 4, 2]);
