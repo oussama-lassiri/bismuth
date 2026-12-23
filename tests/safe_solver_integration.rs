@@ -169,3 +169,24 @@ fn large_hermitian_updates_and_factors() {
         }
     }
 }
+
+/// The last pivot is slightly below zero, which the rounded sum of the small squares in its row would hide.
+#[test]
+fn hidden_negative_pivots_of_hermitian_matrices() {
+    for n in [48, 49, 96, 131] {
+        for (upper, gap) in [(false, 26), (true, 26), (false, 11), (true, 11)] {
+            // 1 + 2^-2gap - (1 + 31 * 2^-2(gap + 1))
+            let mut a = vec![[0.; 2]; n * n];
+            for j in 0..n { a[j * (n + 1)][0] = 1. }
+            a[n * n - 1][0] = 1. + 2f64.powi(-2 * gap);
+            for k in 0..32 { a[if upper { k + (n - 1) * n } else { n - 1 + k * n }] = if k == 0 { [0., 1.] } else { [2f64.powi(-gap - 1), 0.] } }
+            let uplo = if upper { bismuth::Uplo::Upper } else { Lower };
+            if gap == 11 {
+                let mut a: Vec<_> = a.iter().map(|x| x.map(|v| v as f32)).collect();
+                assert_eq!(bismuth::cpotrf(uplo, n, &mut a, n), Err(n - 1));
+            } else {
+                assert_eq!(bismuth::zpotrf(uplo, n, &mut a, n), Err(n - 1));
+            }
+        }
+    }
+}

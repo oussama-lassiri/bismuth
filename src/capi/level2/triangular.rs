@@ -41,8 +41,12 @@ unsafe fn apply<T: Scalar>(order: c_int, up: c_int, trans: c_int, dg: c_int, n: 
             if rows {
                 if !solve && !unit { value = diagonal().mul(value) }
                 let others = (others.0.cast_const(), step);
-                let total = if conjugate { sum(off.len(), line, others, |a, x| a.conj().mul(x)) } else { sum(off.len(), line, others, T::mul) };
-                value = value.add(if solve { total.neg() } else { total });
+                value = match (solve, conjugate) {
+                    (false, false) => sum(value, off.len(), line, others, T::mul),
+                    (false, true) => sum(value, off.len(), line, others, |a, x| a.conj().mul(x)),
+                    (true, false) => sum(value, off.len(), line, others, |a, x| a.mul(x).neg()),
+                    (true, true) => sum(value, off.len(), line, others, |a, x| a.conj().mul(x).neg()),
+                };
                 if solve && !unit { value = value.div(diagonal()) }
             } else {
                 if solve && !unit { value = value.div(diagonal()) }

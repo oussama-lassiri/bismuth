@@ -19,8 +19,8 @@ unsafe fn apply<T: Scalar, A: Copy + Default + PartialEq>(
     };
     for j in 0..tri.n {
         let (off, start) = tri.line(j);
-        // Line j of A gains f v, or f conj(v) in a row-major matrix. The factor is formed first, so that no product
-        // of two elements underflows or overflows on its own when the scaled result is representable.
+        // Line j of A gains f v, or f conj(v) in a row-major matrix. The factor with alpha is formed first, as in
+        // the loops of the reference BLAS, not the product of two elements. It can underflow or overflow itself.
         let update = |(v, sv): (*const T, isize), (w, sw): (*const T, isize), second: bool| {
             // SAFETY: all vector elements are initialized. Of a diagonal element only the real part is read.
             unsafe {

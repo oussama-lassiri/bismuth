@@ -31,13 +31,13 @@ macro_rules! reductions {
             if inc <= 0 { return 0.0 }
             let Some(v) = Vector::new(n, x, inc) else { return 0.0 };
             // SAFETY: each indexed element is initialized per the ABI; stride gaps are not read.
-            unsafe { sum(v.len, v.line(x), v.line(x), |x, _| ($abs)(x)) }
+            unsafe { sum(0.0, v.len, v.line(x), v.line(x), |x, _| ($abs)(x)) }
         }
 
         #[no_mangle] pub unsafe extern "C" fn $norm(n: BlasInt, x: *const $ty, inc: BlasInt) -> $real {
             let Some(v) = Vector::new(n, x, inc) else { return 0.0 };
             // SAFETY: each indexed element is initialized per the ABI; stride gaps are not read.
-            let squares = unsafe { sum(v.len, v.line(x), v.line(x), |x, _| ($components)(x).iter().map(|v| v * v).sum::<f64>()) };
+            let squares = unsafe { sum(0.0, v.len, v.line(x), v.line(x), |x, _| ($components)(x).iter().map(|v| v * v).sum::<f64>()) };
             // No square has overflowed, and what the tiny ones lost does not count.
             if (1e-270..=f64::MAX).contains(&squares) { return squares.sqrt() as $real }
             // SAFETY: as above.

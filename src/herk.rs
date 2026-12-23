@@ -17,7 +17,7 @@ pub fn zherk(layout: Layout, uplo: Uplo, trans: CTranspose, n: usize, k: usize, 
     herk(layout, uplo, trans, n, k, alpha, a, lda, beta, c, ldc, crate::zgemm, |x| x);
 }
 
-/// Single-complex HERK. Same contract as [`zherk`].
+/// Single-complex HERK, computed in single precision. Same contract as [`zherk`].
 pub fn cherk(layout: Layout, uplo: Uplo, trans: CTranspose, n: usize, k: usize, alpha: f32,
              a: &[[f32; 2]], lda: usize, beta: f32, c: &mut [[f32; 2]], ldc: usize) {
     herk(layout, uplo, trans, n, k, alpha.into(), a, lda, beta.into(), c, ldc, crate::cgemm, |x| x as f32);

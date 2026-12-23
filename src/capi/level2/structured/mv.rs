@@ -30,7 +30,7 @@ unsafe fn apply<T: Scalar>(tri: Triangle, n: BlasInt, alpha: T, a: *const T, x: 
                 let (len, line) = (off.len(), (a.wrapping_add(start + off.start), 1));
                 let (xj, part) = (x.offset(j as isize * sx).read_unaligned(), (x.wrapping_offset(off.start as isize * sx), sx));
                 add_scaled(len, xj, tri.row_major, line, (product[off].as_mut_ptr(), 1));
-                let across = if tri.row_major { sum(len, line, part, T::mul) } else { sum(len, line, part, |a, x| a.conj().mul(x)) };
+                let across = if tri.row_major { sum(T::default(), len, line, part, T::mul) } else { sum(T::default(), len, line, part, |a, x| a.conj().mul(x)) };
                 product[j] = product[j].add(across).add(T::read_real(a.add(start + j)).mul(xj));
             }
         }

@@ -44,7 +44,7 @@ pub(super) unsafe fn matrix_vector<T: Scalar>(
             for i in rows {
                 let part = near(i, down, right, 0..vx.len);
                 let (row, x, p) = ((element(i, part.start), 1), (x.wrapping_offset(part.start as isize * sx), sx), y.offset(i as isize * sy));
-                let ax = if conjugate { sum(part.len(), row, x, |a, x| a.conj().mul(x)) } else { sum(part.len(), row, x, T::mul) };
+                let ax = if conjugate { sum(T::default(), part.len(), row, x, |a, x| a.conj().mul(x)) } else { sum(T::default(), part.len(), row, x, T::mul) };
                 p.write_unaligned(p.read_unaligned().add(alpha.mul(ax)));
             }
         } else {

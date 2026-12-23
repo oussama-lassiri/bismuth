@@ -2,7 +2,7 @@ use crate::number::{axpy, dot, norm, Number};
 
 fn project<W: Number>(x: &mut [W], u: &[W], m: usize) {
     for col in u.chunks_exact(m) {
-        let f = dot(col, x).neg();
+        let f = dot(W::default(), col, x).neg();
         axpy(f, col, x);
     }
 }

@@ -85,10 +85,30 @@ def extremes(lib):
     a = np.array([[1., 1e308], [0., 1e-200]], order="F")
     assert call(lib, "dgeqrf", 2, 2, a, 2, np.empty(2), np.empty(2), 2) == 0 and a[1, 1] == 1e-200
     for mode, a, b, x in [(b"T", [[8e-101], [6e-101]], [1.2e208, 0.], [9.6e307, 7.2e307]),
-                          (b"N", [[1., 1e200], [0., 1e-280]], [1e200, 1e-280], [0., 1.])]:
+                          (b"N", [[1., 1e200], [0., 1e-280]], [1e200, 1e-280], [0., 1.]),
+                          (b"N", [[1e-200, 1e-200], [0., 1e-310]], [0., 1e-310], [-1., 1.]),
+                          (b"N", [[1., 1.], [0., 1e-310]], [1e-310, 1e-310], [-1., 1.])]:
         a, b = np.array(a, order="F"), np.array(b)
         assert call(lib, "dgels", mode, *a.shape, 1, a, 2, b, 2, np.empty(8), 8) == 0
         close(b / max(x), np.array(x) / max(x))
+    # The entries of A and of b span the whole range, and so does the answer. Then a system that overflows on the way,
+    # next to an entry that must not vanish when b is made smaller.
+    wide = np.array([[1e-200, 0.], [0., 1e200]], order="F"), np.array([1e-310, 1e308]), [1e-110, 1e108]
+    a = [[6.970533149892499e+42, -8.380132446989422e-267, -4.0431262353325096e+263],
+         [-1.0305748876546361e+43, 1.9264523027425967e-265, -4.614952155325518e+263],
+         [1.9678494232061522e+43, -2.8931507573750756e-265, -2.6060815079219965e+263]]
+    b = np.array([9.767552435402006e+88, -1.5071890800950906e-219, 7.193728703758092e+307])
+    for a, b, x in [wide, (np.array(a, order="F"), b, [3.1337614825892827e+44, -2.4470102128280626e+45, 3.571048269432732e+45])]:
+        assert call(lib, "dgels", b"T", len(b), len(b), 1, a, len(b), b, len(b), np.empty(12), 12) == 0
+        np.testing.assert_allclose(b, x, rtol=1e-12)
+    # What a reflector leaves of one column is subnormal, next to a one. Blocks of reflectors would lose it.
+    for n in (64, 65):
+        a, u = np.eye(n, order="F"), 5e-324
+        a[1, 1], a[32, 1], a[0, 32], a[1, 32], a[32, 32] = 3, 4, 1, 3 * u, 3 * u
+        b = a[:, 32].copy()
+        assert call(lib, "dgels", b"N", n, n, 1, a, n, b, n, np.empty(2 * n), 2 * n) == 0
+        assert a[32, 32] == -u
+        close(b, np.eye(n)[32])
 
 
 def validation(lib):

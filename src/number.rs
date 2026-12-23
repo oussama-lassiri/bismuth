@@ -49,10 +49,16 @@ impl Number for Z {
     }
 }
 
-/// `Σ conj(x[i]) y[i]`
-pub(crate) fn dot<W: Number>(x: &[W], y: &[W]) -> W {
+/// `start + Σ conj(x[i]) y[i]`
+pub(crate) fn dot<W: Number>(start: W, x: &[W], y: &[W]) -> W {
     // SAFETY: both slices have this length.
-    unsafe { sum(x.len().min(y.len()), (x.as_ptr(), 1), (y.as_ptr(), 1), |x, y| x.conj().mul(y)) }
+    unsafe { sum(start, x.len().min(y.len()), (x.as_ptr(), 1), (y.as_ptr(), 1), |x, y| x.conj().mul(y)) }
+}
+
+/// `start - Σ conj(x[i]) y[i]`
+pub(crate) fn less_dot<W: Number>(start: W, x: &[W], y: &[W]) -> W {
+    // SAFETY: both slices have this length.
+    unsafe { sum(start, x.len().min(y.len()), (x.as_ptr(), 1), (y.as_ptr(), 1), |x, y| x.conj().mul(y).neg()) }
 }
 
 /// `y += f x`
@@ -64,7 +70,7 @@ pub(crate) fn axpy<W: Number>(f: W, x: &[W], y: &mut [W]) {
 /// The length of `x`, also where the squares overflow or vanish.
 pub(crate) fn norm<W: Number>(x: &[W]) -> f64 {
     // SAFETY: the pointers are to the elements of x.
-    let squares = unsafe { sum(x.len(), (x.as_ptr(), 1), (x.as_ptr(), 1), |v, _| { let [a, b] = v.pair(); a * a + b * b }) };
+    let squares = unsafe { sum(0.0, x.len(), (x.as_ptr(), 1), (x.as_ptr(), 1), |v, _| { let [a, b] = v.pair(); a * a + b * b }) };
     if (1e-270..=f64::MAX).contains(&squares) { return squares.sqrt() }
     let peak = largest(x);
     if peak == 0.0 { return 0.0 }

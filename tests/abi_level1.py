@@ -88,6 +88,16 @@ def reductions(prefix, dtype, real, tol, n, ix, iy, abi):
         same("i" + prefix + "amax", abi, [n, y, ix], 0, ct.c_size_t if abi else ct.c_int)
 
 
+def range_limits():
+    """A sum of opposite numbers stays in the range if it is formed in the order of the elements."""
+    x, one = np.zeros(300), np.ones(300)
+    for at in (0, 4, 32, 256):
+        x[at:at + 2] = 1e308, -1e308
+    LIBS[0].cblas_ddot.restype = ct.c_double
+    for n in (8, 40, 300):
+        assert LIBS[0].cblas_ddot(ct.c_int(n), ptr(x), 1, ptr(one), 1) == 0
+
+
 if __name__ == "__main__":
     LIBS.extend(load_libraries(sys.argv[1:]))
     for types, n, (ix, iy), abi in itertools.product(TYPES, SIZES, STRIDES, (True, False)):
@@ -95,4 +105,5 @@ if __name__ == "__main__":
         updates(*types, n, ix, iy, abi)
         movement(*types, n, ix, iy, abi)
         reductions(*types, n, ix, iy, abi)
+    range_limits()
     print("Level-1 CBLAS and Fortran symbols match OpenBLAS")

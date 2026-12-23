@@ -4,9 +4,9 @@ use crate::number::{columns, dot, norm, rotate, Number};
 /// The cosine of the angle between two columns of the lengths `a` and `b`.
 fn correlation<W: Number>(x: &[W], y: &[W], a: f64, b: f64) -> W {
     let usual = 1e-140..1e140;
-    if usual.contains(&a) && usual.contains(&b) { return dot(x, y).map(|v| v / a / b) }
+    if usual.contains(&a) && usual.contains(&b) { return dot(W::default(), x, y).map(|v| v / a / b) }
     // SAFETY: the columns have the same length.
-    unsafe { sum(x.len(), (x.as_ptr(), 1), (y.as_ptr(), 1), |x, y| x.map(|q| q / a).conj().mul(y.map(|q| q / b))) }
+    unsafe { sum(W::default(), x.len(), (x.as_ptr(), 1), (y.as_ptr(), 1), |x, y| x.map(|q| q / a).conj().mul(y.map(|q| q / b))) }
 }
 
 /// For extreme norm ratios the stored rotation can underflow even though

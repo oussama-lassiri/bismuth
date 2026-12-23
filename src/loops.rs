@@ -63,14 +63,15 @@ fn ahead<T>(p: *const T) {
     }
 }
 
-/// Sums `term(x[i], y[i])` in an order that depends only on `n`.
+/// Adds every `term(x[i], y[i])` to `start` in an order that depends only on `n`. If that leaves the range of the numbers,
+/// it adds them again one after the other, as the loops in textbooks do.
 /// # Safety
 /// `n` elements, each `step` after the last, are readable and initialized in both arrays.
 pub(crate) unsafe fn sum<T: Copy, R: Scalar>(
-    n: usize, (x, sx): (*const T, isize), (y, sy): (*const T, isize), term: impl Fn(T, T) -> R + Copy,
+    start: R, n: usize, (x, sx): (*const T, isize), (y, sy): (*const T, isize), term: impl Fn(T, T) -> R + Copy,
 ) -> R {
     #[inline(always)]
-    unsafe fn run<T: Copy, R: Scalar>(n: usize, x: *const T, sx: isize, y: *const T, sy: isize, term: impl Fn(T, T) -> R) -> R {
+    unsafe fn run<T: Copy, R: Scalar>(start: R, n: usize, x: *const T, sx: isize, y: *const T, sy: isize, term: impl Fn(T, T) -> R) -> R {
         // Eight registers, then one, then single elements.
         let (wide, narrow) = (256 / size_of::<R>(), 32 / size_of::<R>());
         let mut sums = [R::default(); 64];
@@ -85,10 +86,12 @@ pub(crate) unsafe fn sum<T: Copy, R: Scalar>(
             for (k, s) in sums[..narrow].iter_mut().enumerate() { *s = s.add(at(block * narrow + k)) }
         }
         let total = sums[1..narrow].iter().fold(sums[0], |total, &s| total.add(s));
-        (n / narrow * narrow..n).fold(total, |total, i| total.add(at(i)))
+        let total = start.add((n / narrow * narrow..n).fold(total, |total, i| total.add(at(i))));
+        if total.add(total.neg()) == R::default() { return total }
+        (0..n).fold(start, |total, i| total.add(at(i)))
     }
     // SAFETY: the caller's. Adjacent elements get their own copy of the loop, which can load whole registers.
-    unsafe { if (sx, sy) == (1, 1) { fastest!(run(n, x, 1, y, 1, term)) } else { run(n, x, sx, y, sy, term) } }
+    unsafe { if (sx, sy) == (1, 1) { fastest!(run(start, n, x, 1, y, 1, term)) } else { run(start, n, x, sx, y, sy, term) } }
 }
 
 /// `y[i] += f * x[i]`, or `f * conj(x[i])`.

@@ -1,5 +1,5 @@
 use super::*;
-use crate::number::{axpy, dot};
+use crate::number::{axpy, less_dot};
 
 pub(crate) fn solve<W: Number>(n: usize, up: Uplo, a: &[W], ipiv: &[isize], b: &mut [W]) -> Result<(), usize> {
     if n == 0 { return Ok(()) }
@@ -41,7 +41,7 @@ pub(crate) fn solve<W: Number>(n: usize, up: Uplo, a: &[W], ipiv: &[isize], b: &
         }
         for &(k,next,p,_,_) in steps.iter().rev() {
             for j in k..next {
-                rhs[j] = rhs[j].add(dot(&a[j*n+next..(j+1)*n], &rhs[next..]).neg());
+                rhs[j] = less_dot(rhs[j], &a[j*n+next..(j+1)*n], &rhs[next..]);
             }
             rhs.swap(next-1,p);
         }

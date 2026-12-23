@@ -4,7 +4,7 @@ use crate::loops::{sum, Scalar};
 unsafe fn dot<T: Copy, R: Scalar>(n: BlasInt, x: *const T, ix: BlasInt, y: *const T, iy: BlasInt, term: impl Fn(T, T) -> R + Copy) -> R {
     let (Some(vx), Some(vy)) = (Vector::new(n, x, ix), Vector::new(n, y, iy)) else { return R::default() };
     // SAFETY: ABI caller provides initialized elements of X and Y at the validated live offsets.
-    unsafe { sum(vx.len, vx.line(x), vy.line(y), term) }
+    unsafe { sum(R::default(), vx.len, vx.line(x), vy.line(y), term) }
 }
 
 macro_rules! dot_wrappers { ($ty:ty, $ret:ty, $cblas:ident, $fortran:ident, $term:expr) => {

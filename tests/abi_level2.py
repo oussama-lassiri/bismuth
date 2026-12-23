@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compare matrix-vector CBLAS and Fortran symbols with OpenBLAS; NaN fills every cell that must not be read."""
 from abi_level1 import TYPES, LIBS, random, vector, size, same
-from abi_level3 import ct, itertools, np, sys, flags, ld, load_libraries, padded
+from abi_level3 import ct, itertools, np, sys, flags, ld, load_libraries, padded, ptr
 
 ABIS = ((False, False), (True, False), (True, True))  # Fortran, CBLAS column-major, CBLAS row-major
 SHAPES = (*((n, 40 - n) for n in range(41)), (1, 1), (2, 2), (33, 32), (65, 129))
@@ -84,6 +84,13 @@ def triangular(prefix, dtype, real, tol, abi, row):
             same(prefix + family + kind, abi, args, tol * 8 * size(x))
 
 
+def range_limits():
+    """1e308 - 1e308 - 1e308 stays in the range, 1e308 + 1e308 does not."""
+    a, x = np.array([[1., 0, 0], [0, 1, 0], [1, 1, 1]]), np.full(3, 1e308)
+    LIBS[0].cblas_dtrsv(101, 122, 111, 131, 3, ptr(a), 3, ptr(x), 1)
+    assert (x == [1e308, 1e308, -1e308]).all()
+
+
 if __name__ == "__main__":
     LIBS.extend(load_libraries(sys.argv[1:]))
     for types, (abi, row) in itertools.product(TYPES, ABIS):
@@ -91,4 +98,5 @@ if __name__ == "__main__":
         rank_one(*types, abi, row)
         band(*types, abi, row)
         triangular(*types, abi, row)
+    range_limits()
     print("Level-2 CBLAS and Fortran symbols match OpenBLAS")

@@ -86,10 +86,20 @@ def verify(prefix, dtype, upper, case):
             np.testing.assert_allclose(bf[:n], exact, rtol=tol, atol=tol)
 
 
+def range_limits():
+    """1e308 - 1e308 - 1e308 stays in the range, 1e308 + 1e308 does not."""
+    for prefix, dtype in (("dsy", np.float64), ("zhe", np.complex128)):
+        a = np.array([[1, 1, 1], [1, 0, 1], [1, 1, 0]], dtype, order="F")
+        b, piv = np.array([[1e308], [0], [0]], dtype, order="F"), np.zeros(3, np.int32)
+        assert call(bismuth, prefix + "trf", b"L", 3, a, piv) == 0 == call(bismuth, prefix + "trs", b"L", 3, a, piv, b)
+        np.testing.assert_allclose(b[:, 0] / 1e308, [-1, 1, 1], rtol=1e-15)
+
+
 if __name__ == "__main__":
     bismuth, reference = load_libraries(sys.argv[1:])
     assert bismuth._handle != reference._handle and reference.openblas_get_config
     for prefix, dtype in zip("sdcz", (np.float32, np.float64, np.complex64, np.complex128)):
         for upper, case in itertools.product((False, True), ("pivot", "random", "blocked", "unconditioned", "singular")):
             verify(prefix, dtype, upper, case)
+    range_limits()
     print("Bunch–Kaufman factors and solvers interoperate with OpenBLAS for both triangles")

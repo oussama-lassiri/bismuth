@@ -52,7 +52,7 @@ fn condition<T: Copy, W: Number>(kind: Factor, n: usize, a: &[T], lda: usize, an
     // but normalize a tiny A first so the identity itself retains precision.
     let anorm = rescale_tiny(kind, n, &mut factor, anorm);
     // A power of two adds no rounding, which would decide between equal columns in `estimate`.
-    let seed = 2f64.powi(anorm.log2().floor() as i32 - 512).max(f64::from_bits(1));
+    let power = anorm.log2().floor() as i32 - 512;
     // Applies the inverse or its adjoint, and returns the largest column sum. Right multiplication by the original LU
     // pivot permutation only permutes columns of the inverse and therefore preserves both supported norms. The infinity
     // norm is the one-norm of the adjoint.
@@ -65,14 +65,17 @@ fn condition<T: Copy, W: Number>(kind: Factor, n: usize, a: &[T], lda: usize, an
         for (uplo, adjoint, diag) in steps { W::solve(uplo, adjoint, diag, n, &factor, n, b, n, b.len() / n) }
         b.chunks_exact(n).map(|b| b.iter().map(|x| x.size()).sum()).fold(0.0, |m: f64, sum: f64| if sum > m || sum.is_nan() { sum } else { m })
     };
-    let inverse = if n <= 16 {
-        let mut b = vec![zero; n * n];
-        for b in b.iter_mut().step_by(n + 1) { *b = W::new([seed, 0.0]) }
-        solve(false, &mut b)
-    } else { estimate(n, seed, solve) };
-    // Factors were finite; a nonfinite solve signals insufficient
-    // representable range, never a reliable positive reciprocal.
-    if inverse == 0.0 || !inverse.is_finite() { 0.0 } else { (seed / anorm) / inverse }
+    // Factors were finite; a nonfinite solve signals insufficient representable range, never a reliable positive
+    // reciprocal. What overflows on the way to a small inverse may not do so from a smaller identity.
+    [0, 256, 512].into_iter().find_map(|less| {
+        let seed = 2f64.powi(power - less).max(f64::from_bits(1));
+        let inverse = if n <= 16 {
+            let mut b = vec![zero; n * n];
+            for b in b.iter_mut().step_by(n + 1) { *b = W::new([seed, 0.0]) }
+            solve(false, &mut b)
+        } else { estimate(n, seed, solve) };
+        (inverse != 0.0 && inverse.is_finite()).then(|| (seed / anorm) / inverse)
+    }).unwrap_or(0.0)
 }
 
 /// Estimates the one-norm of `B` from products: `apply(adjoint, x)` replaces `x` by `B x` or `Bᴴ x` and returns the sum
@@ -140,4 +143,21 @@ fn equal_columns_do_not_mislead_the_estimate() {
         u[17 * j..17 * j + 4].copy_from_slice(column);
     }
     assert!((dgecon(ConditionNorm::One, 17, &u, 17, 7.) - 6. / 91.).abs() < 1e-15);
+}
+
+/// The largest entries of the factor would overflow on the way to a small inverse.
+#[test]
+fn large_factors_do_not_hide_a_small_inverse() {
+    for (corner, last) in [(1e100, 1e300), (1e300, 1e100)] {
+        for n in [2, 17] {
+            let mut u = vec![0.; n * n];
+            for j in 0..n { u[j * (n + 1)] = 1e300 }
+            (u[0], u[n], u[n + 1]) = (corner, 1e300, last);
+            for norm in [ConditionNorm::One, ConditionNorm::Infinity] {
+                let anorm = if (norm == ConditionNorm::One) == (corner == 1e100) { 2e300 } else { 1e300 };
+                let got = dgecon(norm, n, &u, n, anorm);
+                assert!((got / 5e-201 - 1.).abs() < 1e-14, "{n} {corner} {got}");
+            }
+        }
+    }
 }

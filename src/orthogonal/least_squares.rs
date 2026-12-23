@@ -51,7 +51,7 @@ pub(super) fn gels<T: Copy, W: Number>(trans: CTranspose, m: usize, n: usize, nr
     let power_a = crate::gather(k, qr.data.chunks_exact_mut(d).map(|a| scale(a, 1e-290, 1e290)));
     let unscale = |x: &mut [W], more: i32| for (x, &power) in x.chunks_exact_mut(1).zip(&power_a) { scale_by(x, power + more) };
     if !overdetermined { rhs.chunks_exact_mut(d).for_each(|b| unscale(b, 0)); }
-    let mut power_b = crate::gather(nrhs, rhs.chunks_exact_mut(d).map(|b| scale(b, 1e-290, 1e290)));
+    let mut power_b = crate::gather(nrhs, rhs.chunks_exact_mut(d).map(|b| scale(b, 1e-290, f64::MAX)));
     let tau = qr.factor();
     let singular = (0..k).find(|&i| qr.data[i + i * d] == zero);
     if singular.is_none() {
@@ -63,7 +63,8 @@ pub(super) fn gels<T: Copy, W: Number>(trans: CTranspose, m: usize, n: usize, nr
         let given = crate::gather(d * nrhs, rhs.iter().copied());
         solve(&mut rhs, nrhs);
         for ((col, given), power) in rhs.chunks_exact_mut(d).zip(given.chunks_exact(d)).zip(&mut power_b) {
-            // What cancels in the end can overflow on the way. Then once more with less.
+            // What cancels in the end can overflow on the way. Then once more with less, but no less than needed: the small
+            // entries of a mixed column vanish first.
             let first = *power;
             for high in [1e290, 1e200, 1e100, 1.0, 1e-100, 1e-200, 1e-280] {
                 if col.iter().flat_map(|v| v.pair()).all(|v| v.is_finite()) { break }
