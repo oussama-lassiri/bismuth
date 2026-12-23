@@ -268,8 +268,21 @@ fn run_suite(suite: &Suite) {
         println!("ROW\t{}\t{m}x{n}x{k}\tf32\t{}\t{}\t{}\t{}",
             suite.title, suite.threads, flops / t_ob / 1e9, flops / t_bi / 1e9, 2.0 * peak);
     }
+    // After every row is timed, so that no timing moves: one product per shape and type against OpenBLAS.
+    for &(m, n, k) in suite.shapes {
+        let s = make_sets::<f64>((m, n, k), 0, |x| x);
+        check::same(&format!("{} {m}x{n}x{k} f64", suite.title), k, 1e-12, &vec![1.0; m * n],
+            |c| ob::dgemm(false, false, false, m, n, k, 1.0, &s.a[0], m, &s.b[0], k, 1.0, c, m),
+            |c| gemm_f64(cm, nt, nt, m, n, k, 1.0, &s.a[0], m, &s.b[0], k, 1.0, c, m));
+        let s = make_sets::<f32>((m, n, k), 0, |x| x as f32);
+        check::same(&format!("{} {m}x{n}x{k} f32", suite.title), k, 1e-4, &vec![1.0; m * n],
+            |c| ob::sgemm(false, false, false, m, n, k, 1.0, &s.a[0], m, &s.b[0], k, 1.0, c, m),
+            |c| gemm_f32(cm, nt, nt, m, n, k, 1.0, &s.a[0], m, &s.b[0], k, 1.0, c, m));
+    }
 }
 
+#[path = "bench/check.rs"]
+mod check;
 #[path = "bench/sparse.rs"]
 mod sparse;
 /// `sparse` (explicit only, needs `BISMUTH_MKL_LIB`): one pinned child per thread count, see `bench/sparse.rs`.
