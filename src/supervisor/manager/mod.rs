@@ -260,7 +260,8 @@ impl Manager {
             )?;
         }
         if stats.cpu + stats.gpu > 0 {
-            self.model.save()?;
+            // The file holds scheduling hints only, and every answer is here: a failed write must not lose them.
+            let _ = self.model.save();
         }
         let reports = plan
             .outputs

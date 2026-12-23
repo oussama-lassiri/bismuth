@@ -543,3 +543,19 @@ fn crashed_owner_is_not_displaced_or_polled_forever() {
     assert!(claim.is_dir());
     fs::remove_dir_all(path).unwrap();
 }
+
+#[test]
+fn a_timing_file_that_cannot_be_written_keeps_the_finished_run() {
+    let path = dir();
+    fs::create_dir(path.join("rates-v1-0000000000000001")).unwrap();
+    let mut m = Manager::new(1, 0, Some(path.clone()));
+    let d = m.run(
+        Mode::Auto,
+        &[leaf(0, 0)],
+        &[Device::cpu(0)],
+        |_| Ok(calculate),
+        |_, _| true,
+    );
+    assert_eq!(d.map(|d| d.stats.cpu), Ok(1));
+    fs::remove_dir_all(path).unwrap();
+}
