@@ -8,6 +8,13 @@ use std::arch::x86_64::{_mm_prefetch, _MM_HINT_T0};
 /// An element of a vector or matrix. A pair is a complex number.
 pub(crate) trait Scalar: Copy + Default + PartialEq {
     const ONE: Self;
+    /// Smaller products than this have lost digits.
+    const SMALL: f64;
+    /// A real number drops the imaginary part.
+    fn new(pair: [f64; 2]) -> Self;
+    fn pair(self) -> [f64; 2];
+    /// Not a number, infinite, or so small that digits are missing.
+    #[inline(always)] fn lost(self) -> bool { let [a, b] = self.pair().map(f64::abs); !(a.max(b) >= Self::SMALL && a + b - (a + b) == 0.0) }
     fn add(self, other: Self) -> Self;
     fn mul(self, other: Self) -> Self;
     fn div(self, other: Self) -> Self;
@@ -23,6 +30,9 @@ pub(crate) trait Scalar: Copy + Default + PartialEq {
 macro_rules! scalars { ($($t:ident)*) => { $(
     impl Scalar for $t {
         const ONE: Self = 1.0;
+        const SMALL: f64 = ($t::MIN_POSITIVE / $t::EPSILON) as f64;
+        #[inline(always)] fn new([v, _]: [f64; 2]) -> Self { v as $t }
+        #[inline(always)] fn pair(self) -> [f64; 2] { [self.into(), 0.0] }
         #[inline(always)] fn add(self, other: Self) -> Self { self + other }
         #[inline(always)] fn mul(self, other: Self) -> Self { self * other }
         fn div(self, other: Self) -> Self { self / other }
@@ -34,6 +44,9 @@ macro_rules! scalars { ($($t:ident)*) => { $(
     }
     impl Scalar for [$t; 2] {
         const ONE: Self = [1.0, 0.0];
+        const SMALL: f64 = $t::SMALL;
+        #[inline(always)] fn new(pair: [f64; 2]) -> Self { pair.map(|v| v as $t) }
+        #[inline(always)] fn pair(self) -> [f64; 2] { self.map(f64::from) }
         #[inline(always)] fn add(self, [r, i]: Self) -> Self { [self[0] + r, self[1] + i] }
         #[inline(always)] fn mul(self, [r, i]: Self) -> Self { [self[0] * r - self[1] * i, self[0] * i + self[1] * r] }
         fn div(self, other: Self) -> Self { crate::zlu::div(self.map(f64::from), other.map(f64::from)).map(|v| v as $t) }
@@ -111,4 +124,48 @@ pub(crate) unsafe fn add_scaled<T: Scalar>(n: usize, f: T, conj: bool, (x, sx): 
     }
     // SAFETY: as in `sum`.
     unsafe { if (sx, sy) == (1, 1) { fastest!(run(n, f, conj, x, 1, y, 1)) } else { run(n, f, conj, x, sx, y, sy) } }
+}
+
+/// `start + Σ f a x` over the pairs `(a, x)`, right wherever the result is in range, however large or small the products
+/// are on the way: each keeps its power of two apart. It is slow. `None` if a number is not finite.
+#[cold]
+#[inline(never)]
+pub(crate) fn wide_sum<T: Scalar>(start: T, f: T, pairs: impl Iterator<Item = (T, T)>) -> Option<T> {
+    /// `v = m 2^e` with `1 <= |m| < 2`, for a finite `v` other than zero.
+    fn split(v: f64) -> (f64, i32) {
+        let (v, e) = if v.abs() < f64::MIN_POSITIVE { (v * 2f64.powi(64), -64) } else { (v, 0) };
+        let bits = v.to_bits();
+        (f64::from_bits(bits & !(0x7ff << 52) | 1023 << 52), e + (bits >> 52 & 0x7ff) as i32 - 1023)
+    }
+    // The real and the imaginary part, each `m 2^e`.
+    let mut total = [(0.0, 0); 2];
+    let mut add = |part: usize, m: f64, e: i32| {
+        let (sum, top) = &mut total[part];
+        let shift = |by: i32| if by < -1000 { 0.0 } else { 2f64.powi(by) };
+        if *sum == 0.0 { *top = e }
+        if e > *top { *sum *= shift(*top - e); *top = e }
+        *sum += m * shift(e - *top);
+    };
+    let finite = |v: [f64; 2]| v[0].is_finite() && v[1].is_finite();
+    let (start, f) = (start.pair(), f.pair());
+    if !finite(start) || !finite(f) { return None }
+    for (part, &v) in start.iter().enumerate() { if v != 0.0 { let (m, e) = split(v); add(part, m, e) } }
+    for (a, x) in pairs {
+        let (a, x) = (a.pair(), x.pair());
+        if !finite(a) || !finite(x) { return None }
+        for k in 0..8usize {
+            let factors = [f[k & 1], a[k >> 1 & 1], x[k >> 2]];
+            if factors.contains(&0.0) { continue }
+            let [(f, i), (a, j), (x, k2)] = factors.map(split);
+            // The product of so many imaginary units.
+            let units = k.count_ones();
+            add(units as usize % 2, if units > 1 { -(f * a * x) } else { f * a * x }, i + j + k2);
+        }
+    }
+    Some(T::new(total.map(|(sum, top)| {
+        if sum == 0.0 { return 0.0 }
+        let (m, e) = split(sum);
+        let e = (e + top).clamp(-2000, 2000);
+        m * 2f64.powi(e / 2) * 2f64.powi(e - e / 2)
+    })))
 }

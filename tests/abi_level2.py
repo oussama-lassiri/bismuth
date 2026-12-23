@@ -98,14 +98,22 @@ def range_limits():
     a, x = np.array([[1., 0, 0], [0, 1, 0], [1, 1, 1]]), np.full(3, 1e308)
     LIBS[0].cblas_dtrsv(101, 122, 111, 131, 3, ptr(a), 3, ptr(x), 1)
     assert (x == [1e308, 1e308, -1e308]).all()
-    # The factor of a column or a partial sum can leave the range although the result does not.
-    for f in 1e200, 1e-200:
-        a, x, y = np.array([1 / f, 1 / f]), np.array([f]), np.zeros(2)
-        LIBS[0].cblas_dgemv(102, 111, 2, 1, ct.c_double(f), ptr(a), 2, ptr(x), 1, ct.c_double(1), ptr(y), 1)
-        np.testing.assert_allclose(y, f, rtol=1e-15)
-    a, x, y = np.ones(4), np.array([1e308, -1e308]), np.full(2, 1e308)
-    LIBS[0].cblas_dgemv(102, 111, 2, 2, ct.c_double(1), ptr(a), 2, ptr(x), 1, ct.c_double(1), ptr(y), 1)
-    assert (y == 1e308).all()
+    # The product of any two factors, or a partial sum, can leave the range although the result does not.
+    for f, trans in itertools.product((2.**660, 2.**-660), (111, 112)):
+        for a, x, al in (1 / f, f, f), (f, 1 / f, f), (f, f, 1 / f):
+            a, x, y, one = np.full(4, a), np.array([x, 0]), np.ones(2), np.ones(1, complex)
+            LIBS[0].cblas_dgemv(102, trans, 2, 2, ct.c_double(al), ptr(a), 2, ptr(x), 1, ct.c_double(0), ptr(y), 1)
+            z, u, v, al = np.array(a * 1j), np.array(x + 0j), np.ones(2, complex), np.array([al + 0j])
+            LIBS[0].cblas_zgemv(102, trans, 2, 2, ptr(al), ptr(z), 2, ptr(u), 1, ptr(one), ptr(v), 1)
+            assert (y == f).all() and (v == 1 + f * 1j).all(), (f, trans, y, v)
+    for sign, trans in itertools.product((1, -1), (111, 112)):
+        a, x, y = np.ones(4), np.array([1e308, -sign * 1e308]), np.full(2, sign * 1e308)
+        LIBS[0].cblas_dgemv(102, trans, 2, 2, ct.c_double(1), ptr(a), 2, ptr(x), 1, ct.c_double(1), ptr(y), 1)
+        assert (y == 1e308).all()
+        # An infinite entry stays one.
+        a[0], x[1], y[:] = np.inf, 1, 0
+        LIBS[0].cblas_dgemv(102, trans, 2, 2, ct.c_double(1), ptr(a), 2, ptr(x), 1, ct.c_double(1), ptr(y), 1)
+        assert y[0] == np.inf and y[1] == 1e308 + 1 or trans == 112 and y[0] == np.inf
     for order, half in itertools.product((101, 102), (121, 122)):
         a, x, y = np.array([[-1., 1, 1], [1, 0, 0], [1, 0, 0]]), np.full(3, 1e308), np.zeros(3)
         LIBS[0].cblas_dsymv(order, half, 3, ct.c_double(1), ptr(a), 3, ptr(x), 1, ct.c_double(0), ptr(y), 1)

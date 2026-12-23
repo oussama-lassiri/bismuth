@@ -1,6 +1,6 @@
 use super::{c_char, c_int, BlasInt, f_blas_tr, layout, rd_ch, storage, valid_extent, Layout, given};
 use super::level1::Vector;
-use crate::loops::{add_scaled, sum, Scalar};
+use crate::loops::{add_scaled, sum, wide_sum, Scalar};
 use super::diagnostic::{invalid, routine, Routine};
 
 fn row_major_pair<T>(order: c_int, first: T, second: T) -> (T, T) {

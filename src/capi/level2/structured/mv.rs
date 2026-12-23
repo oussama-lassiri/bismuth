@@ -34,20 +34,21 @@ unsafe fn apply<T: Scalar>(tri: Triangle, n: BlasInt, alpha: T, a: *const T, x: 
                 product[j] = product[j].add(across).add(T::read_real(a.add(start + j)).mul(xj));
             }
         }
-        for i in 0..tri.n {
-            if product[i].add(product[i].neg()) == zero { continue }
-            // Terms that cancel can leave the range of the numbers on the way. Added in their order, they may not.
-            product[i] = (0..tri.n).fold(zero, |sum, j| {
-                let own = i == j || tri.line(i).0.contains(&j);
-                let (line, k) = if own { (i, j) } else { (j, i) };
-                let (off, start) = tri.line(line);
-                if i != j && !off.contains(&k) { return sum }
-                // SAFETY: as above.
-                let (v, x) = unsafe { (if i == j { T::read_real(a.add(start + k)) } else { a.add(start + k).read_unaligned() }, x.offset(j as isize * sx).read_unaligned()) };
-                sum.add(if own == tri.row_major { v } else { v.conj() }.mul(x))
-            });
-        }
     }
+    // Products can leave the range of the numbers though the result is in it.
+    let huge = { let [a, b] = alpha.pair(); a.abs().max(b.abs()) > 1e15 };
+    let wide = |i: usize, old: T| {
+        let (x, sx) = Vector::new(n, x, ix)?.line(x);
+        wide_sum(old, alpha, (0..tri.n).filter_map(|j| {
+            let own = i == j || tri.line(i).0.contains(&j);
+            let (line, k) = if own { (i, j) } else { (j, i) };
+            let (off, start) = tri.line(line);
+            if i != j && !off.contains(&k) { return None }
+            // SAFETY: as above.
+            let (v, x) = unsafe { (if i == j { T::read_real(a.add(start + k)) } else { a.add(start + k).read_unaligned() }, x.offset(j as isize * sx).read_unaligned()) };
+            Some((if own == tri.row_major { v } else { v.conj() }, x))
+        }))
+    };
     for (i, yi) in vy.indices().enumerate() {
         // SAFETY: output cells are writable at validated offsets; only read when beta is nonzero.
         unsafe {
@@ -55,7 +56,8 @@ unsafe fn apply<T: Scalar>(tri: Triangle, n: BlasInt, alpha: T, a: *const T, x: 
             let old = if beta == zero { zero } else if beta == T::ONE { dst.read_unaligned() } else { beta.mul(dst.read_unaligned()) };
             dst.write_unaligned(if alpha == zero { old } else {
                 let term = if alpha == T::ONE { product[i] } else { alpha.mul(product[i]) };
-                if beta == zero { term } else { term.add(old) }
+                let new = if beta == zero { term } else { term.add(old) };
+                if new.add(new.neg()) != zero || huge && product[i].lost() { wide(i, old).unwrap_or(new) } else { new }
             });
         }
     }

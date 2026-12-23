@@ -2,6 +2,7 @@ use super::*;
 use super::complex_lapack::{argument, extent, lapack_info};
 use super::eigen::{job, read_c, read_d, read_s, read_z, workspace};
 use crate::eigen::generalized::{factor_cells, reduce};
+use crate::loops::Scalar;
 use crate::number::{Number, Z};
 
 pub(super) unsafe fn compute<T, W: Number, R: Copy>(
@@ -50,7 +51,7 @@ macro_rules! gen_entry {
                 if work.is_null() { return Err(-10) }
                 let write: fn(_) -> $t = $write;
                 let need = usize::try_from(need).map_err(|_| -11)?;
-                work.write_unaligned(write(Number::new([f64::from($ceil(need)), 0.0])));
+                work.write_unaligned(write(Scalar::new([f64::from($ceil(need)), 0.0])));
                 if lwork == -1 || n == 0 { return Ok(0) }
                 extent(a, n, n, lda, 5)?;
                 extent(b, n, n, ldb, 7)?;

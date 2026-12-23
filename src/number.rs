@@ -5,9 +5,6 @@ use crate::{CTranspose, Diag, Layout::ColMajor, Side::Left, Transpose, Uplo};
 pub(crate) type Z = [f64; 2];
 
 pub(crate) trait Number: Scalar {
-    /// A real matrix drops the imaginary part.
-    fn new(pair: Z) -> Self;
-    fn pair(self) -> Z;
     fn map(self, f: impl Fn(f64) -> f64) -> Self;
     fn size(self) -> f64 { let [a, b] = self.pair(); if b == 0.0 { a.abs() } else { a.hypot(b) } }
     /// Solves for columns with a triangle of `a`, or with its adjoint.
@@ -21,8 +18,6 @@ pub(crate) trait Number: Scalar {
 }
 
 impl Number for f64 {
-    fn new(pair: Z) -> f64 { pair[0] }
-    fn pair(self) -> Z { [self, 0.0] }
     fn map(self, f: impl Fn(f64) -> f64) -> f64 { f(self) }
     fn solve(uplo: Uplo, adjoint: bool, diag: Diag, n: usize, a: &[f64], lda: usize, b: &mut [f64], ldb: usize, columns: usize) {
         let trans = if adjoint { Transpose::Trans } else { Transpose::NoTrans };
@@ -35,8 +30,6 @@ impl Number for f64 {
     }
 }
 impl Number for Z {
-    fn new(pair: Z) -> Z { pair }
-    fn pair(self) -> Z { self }
     fn map(self, f: impl Fn(f64) -> f64) -> Z { [f(self[0]), f(self[1])] }
     fn solve(uplo: Uplo, adjoint: bool, diag: Diag, n: usize, a: &[Z], lda: usize, b: &mut [Z], ldb: usize, columns: usize) {
         let trans = if adjoint { CTranspose::ConjTrans } else { CTranspose::NoTrans };

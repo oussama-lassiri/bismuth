@@ -1,5 +1,6 @@
 use super::*;
 use crate::eigen::decompose;
+use crate::loops::Scalar;
 use crate::number::{Number, Z};
 
 pub(super) fn job(c: u8) -> Option<bool> {
@@ -69,7 +70,7 @@ macro_rules! eigen_entry {
                     if work.is_null() { return Err(-7) }
                     let convert: fn(_) -> $t = $write;
                     let need = usize::try_from(need).map_err(|_| -8)?;
-                    work.write_unaligned(convert(Number::new([f64::from($ceil(need)), 0.0])));
+                    work.write_unaligned(convert(Scalar::new([f64::from($ceil(need)), 0.0])));
                     if lwork == -1 || n == 0 { return Ok(0) }
                     if !valid_extent::<$t>(size, size, ld) { return Err(-5) }
                     if a.is_null() { return Err(-4) }
