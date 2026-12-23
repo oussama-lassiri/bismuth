@@ -101,19 +101,17 @@ protect the current lead, not goals.
 These targets replace those of Phase 0. That T2 asked for 2x-5x OpenBLAS, but OpenBLAS already runs these
 shapes at 38-73% of peak, so 2x is above theoretical peak on 9 of the 12 rows.
 
-| Medians of the gate runs in BENCHLOG rows 267-269 (busy host) | Lowest | Highest |
-|---|--:|--:|
-| T1 f64, % of OpenBLAS | 108.4% | 111.4% |
-| T1 f32, % of OpenBLAS | 102.1% | 106.5% |
-| T2, % of OpenBLAS (geometric mean 125.0%) | 106.8% | 143.9% |
-| T3 2048³, % of the better OpenBLAS result | 146.9% | 168.1% |
-| T3 1024³, % of OpenBLAS on 24 cores | 115.7% | 192.8% |
+Every target above was met in three runs on a quiet host on 2026-12-23 (BENCHLOG row 278):
 
-The busy host also slowed OpenBLAS. Against its quiet results of 2026-12-11 the same Bismuth medians meet
-every target except one: 512³ f32 on one core reaches 98.8% of the 100% it needs. The closest others are
-1024³ and 2048³ f32 on one core (100.7% and 101.0%), 1024x32x1024 (105.6% f64, 105.7% f32) and, on
-24 cores, 1024³ f32 (112.6%) and 2048³ (137% f64, 134% f32). Three runs on a quiet host have to settle
-these rows.
+| Medians on a quiet host | Lowest | Highest | Needed |
+|---|--:|--:|--:|
+| T1 f64, % of OpenBLAS | 110.2% | 113.2% | 105% |
+| T1 f32, % of OpenBLAS | 102.0% | 104.7% | 100% |
+| T2, % of OpenBLAS (geometric mean 123.7%, needs 120%) | 106.6% | 145.3% | 105% |
+| T3 2048³, % of the better OpenBLAS result | 142.4% | 147.3% | 130% |
+| T3 1024³, % of OpenBLAS on 24 cores | 148.9% | 153.5% | 110% |
+
+The closest rows are 512³ f32 on one core (102.0%) and 1024x32x1024 f64 (106.6%).
 
 Only the owner amends this section, and no agent may reinterpret the targets.
 
