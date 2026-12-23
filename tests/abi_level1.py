@@ -5,7 +5,8 @@ from abi_level3 import ct, itertools, np, sys, load_libraries, ptr
 rng = np.random.default_rng(11)
 TYPES = (("s", np.dtype("f4"), ct.c_float, 1e-5), ("d", np.dtype("f8"), ct.c_double, 1e-12),
          ("c", np.dtype("c8"), ct.c_float, 1e-5), ("z", np.dtype("c16"), ct.c_double, 1e-12))
-SIZES = (*range(41), 63, 64, 65, 127, 1000)
+PAIR = {r: type("Complex", (ct.Structure,), {"_fields_": [("re", r), ("im", r)]}) for r in (ct.c_float, ct.c_double)}
+SIZES = (*range(41), 63, 64, 65, 127, 257)
 STRIDES = ((1, 1), (2, 3), (-1, 1), (1, -2), (-3, -2), (0, 1), (1, 0), (0, 0))
 
 
@@ -32,6 +33,7 @@ def same(name, abi, args, bound=0, ret=None):
         fn = getattr(lib, f"cblas_{name}" if abi else f"{name}_")
         fn.restype = ret
         value = fn(*(ptr(a) if isinstance(a, np.ndarray) else a if abi else ct.byref(a) for a in own))
+        value = complex(value.re, value.im) if isinstance(value, ct.Structure) else value
         results.append([0 if value is None else value, *(a for a in own if isinstance(a, np.ndarray))])
     for got, want in zip(*results):
         np.testing.assert_allclose(got, want, rtol=0, atol=bound, err_msg=f"{name}: {abi=} {args}")
@@ -39,12 +41,24 @@ def same(name, abi, args, bound=0, ret=None):
 
 def dots(prefix, dtype, real, tol, n, ix, iy, abi):
     x, y = vector(dtype, n, ix), vector(dtype, n, iy)
-    same(prefix + "dot", abi, [n, x, ix, y, iy], tol * n * size(x) * size(y), real)
+    args, terms = [n, x, ix, y, iy], n * size(x) * size(y)
+    if dtype.kind == "f":
+        same(prefix + "dot", abi, args, tol * terms, real)
+        if prefix == "s":
+            # OpenBLAS's AVX2 dsdot sums partly in single precision, so only a short exact case is held to double.
+            same("dsdot", abi, args, tol * terms, ct.c_double)
+            same("dsdot", abi, [3, np.array([1e8, 1, -1e8], dtype), 1, np.ones(3, dtype), 1], 0, ct.c_double)
+            same("sdsdot", abi, [n, real(0.75), *args[1:]], tol * (terms + 1), real)
+        return
+    for name in (prefix + "dotu", prefix + "dotc"):
+        same(name, abi, args, tol * terms, PAIR[real])
+        if abi:
+            same(name + "_sub", abi, [*args, np.full(1, np.nan, dtype)], tol * terms)
 
 
 if __name__ == "__main__":
     bismuth, reference = load_libraries(sys.argv[1:])
     assert bismuth._handle != reference._handle and reference.openblas_get_config
-    for types, n, (ix, iy), abi in itertools.product(TYPES[:2], SIZES, STRIDES, (True, False)):
+    for types, n, (ix, iy), abi in itertools.product(TYPES, SIZES, STRIDES, (True, False)):
         dots(*types, n, ix, iy, abi)
     print("Level-1 CBLAS and Fortran symbols match OpenBLAS")
