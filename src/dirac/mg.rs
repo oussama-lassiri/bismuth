@@ -16,7 +16,12 @@ pub struct TwoGridMg {
     pub bvol: usize,
     pub nvec: usize,       // chiral pairs -> coarse DOFs per block = nc = 2 * nvec
     pub nc: usize,
-    pub blk_sites: Vec<Vec<usize>>, // [c_id] -> list of fine checkerboard ids in block
+    /// `[c_id]` -> fine checkerboard ids of the block. Private because `sap_sweep` writes through these ids from
+    /// several threads and relies on no id appearing in two blocks:
+    /// ```compile_fail
+    /// fn overlap(mg: &mut bismuth::dirac::mg::TwoGridMg) { mg.blk_sites.clear(); }
+    /// ```
+    blk_sites: Vec<Vec<usize>>,
     pub blk_of_id: Vec<usize>,      // [fine_id] -> c_id
     pub loc_of_id: Vec<usize>,      // [fine_id] -> local index 0..bvol within its block
     pub blk_color: Vec<u8>,         // [c_id] -> 0 (red) or 1 (black)
@@ -117,10 +122,13 @@ unsafe impl<T> Sync for SyncPtr<T> {}
 
 impl TwoGridMg {
     /// Build adaptive chiral-split Two-Grid MG (DD-alphaAMG style) ONCE per gauge configuration.
+    /// The result keeps no link to `op`: pass the same operator to the later calls. With another gauge field,
+    /// mass or `c_sw` it is a weak preconditioner; `solve_fgmres_precond` still checks its answer in f64.
     pub fn setup(op: &DiracOp, bdims: [usize; 4], nvec: usize, setup_sweeps: usize, seed: u64) -> Self {
         let _timer = crate::monitor::enter("mg.setup");
         let d = op.lat.dims;
-        let cdims = core::array::from_fn(|mu| { assert_eq!(d[mu] % bdims[mu], 0); d[mu] / bdims[mu] });
+        assert!(bdims.iter().zip(d).all(|(&b, d)| b > 0 && d % b == 0), "TwoGridMg::setup: each block size must be positive and divide the lattice");
+        let cdims = core::array::from_fn(|mu| d[mu] / bdims[mu]);
         let cvol = cdims[0] * cdims[1] * cdims[2] * cdims[3];
         let bvol = bdims[0] * bdims[1] * bdims[2] * bdims[3];
         let mut blk_sites = vec![Vec::with_capacity(bvol); cvol];

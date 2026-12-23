@@ -373,3 +373,19 @@ fn adaptive_build_is_transactional_and_setup_counts_stay_separate() {
         assert!(t.orthogonalize_s <= info.projection_s + 1e-6);
     }
 }
+
+#[test]
+fn a_grid_seeded_from_one_source_keeps_all_its_probes() {
+    if !has_avx2_fma() {
+        return;
+    }
+    let gf = GaugeField::thermalized(Lattice::new([8, 4, 4, 4]), 5.8, 2, 123);
+    let op = DiracOp::new(&gf, 0.15, 1.769);
+    let mut b = vec![vec![[[[0.; 2]; 3]; 4]; op.lat.vol]];
+    b[0][20][0][1][0] = 1.;
+    let mut solver = Solver::new(&op, Config::default());
+    check(&op, &b, &mut solver);
+    assert!(solver.enable_two_grid(8, true));
+    // A dropped probe leaves a zero column, which the reduced grid cannot factor.
+    assert_eq!(solver.enable_grid_schur(), Ok(()));
+}

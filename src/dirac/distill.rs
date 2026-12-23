@@ -1,4 +1,4 @@
-//! Streaming End-to-End Distillation Perambulator Builder unified with `bismuth::zgemm` and `meson_correlators`.
+//! Streaming End-to-End Distillation Perambulator Builder; the projection uses `bismuth::zgemm`.
 //! Projects tau(t_sink, t_src) = V^H(t_sink) D^{-1} V(t_src) in small streaming RHS blocks so full 4D
 //! propagators are never retained in memory.
 
@@ -8,7 +8,8 @@ use super::{cadd, cconj, cmul, csub, C64, Lattice};
 use crate::complex::{zgemm, CTranspose};
 use crate::Layout;
 
-/// Distillation eigenvectors `V(t)` per time slice: column-major `(3 * V3) x n_ev` orthonormal columns.
+/// Distillation vectors `V(t)` per time slice: column-major `(3 * V3) x n_ev` orthonormal columns. For
+/// physics fill `vecs` with the eigenvectors of the spatial Laplacian; `random_orthonormal` does not compute them.
 pub struct DistillationBasis {
     pub lt: usize,
     pub v3: usize,
@@ -81,6 +82,8 @@ pub(crate) fn stream_slice<E>(
     solve_batch: impl FnMut(&[Vec<Spinor>]) -> Result<Vec<Vec<Spinor>>, E>,
 ) -> Result<Vec<Vec<C64>>, E> {
     let _timer = crate::monitor::enter("distill.stream_slice");
+    let (lt, v3) = (op.lat.dims[0], op.lat.vol / op.lat.dims[0]);
+    assert!(basis.lt == lt && basis.v3 == v3, "perambulator: the basis was built for another lattice");
     stream_columns(
         op,
         basis.n_ev,
@@ -120,6 +123,7 @@ pub fn stream_columns<'a, E>(
         }
     };
     let nrow = 3 * v3;
+    assert!((0..lt).all(|t| basis(t).len() == nrow * n_ev), "perambulator: a basis slice needs 3 * V3 * n_ev entries");
     let dim = 4 * n_ev;
     let mut taus = vec![vec![[0.0; 2]; dim * total_rhs]; lt];
     let mut x_slice = vec![[0.0; 2]; nrow * batch_size];
@@ -141,6 +145,8 @@ pub fn stream_columns<'a, E>(
         }
         // Solve batch of b_cur RHS (CPU AVX2 or RTX 5080 GPU!) and immediately discard full 4D propagators after projection!
         let xs = solve_batch(&bs)?;
+        let full = xs.len() == b_cur && xs.iter().all(|x| x.len() == lat.vol);
+        assert!(full, "perambulator: solve_batch must return one full solution per source (did the solve fail?)");
         for t_sink in 0..lt {
             for sp_sink in 0..4 {
                 for j in 0..b_cur {
