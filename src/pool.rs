@@ -75,15 +75,16 @@ fn first_env_limit(names: &[&str]) -> Option<usize> {
     })
 }
 
-struct Limits {
+struct Limits { // calculated anew in a forked child, which would wait forever for a thread that had only begun
     hard: usize,
     #[cfg(feature = "capi")]
     initial: usize,
 }
 
-fn limits() -> &'static Limits {
-    static LIMITS: OnceLock<Limits> = OnceLock::new();
-    LIMITS.get_or_init(|| {
+static LIMITS: PerProcess<Limits> = PerProcess::new();
+fn limits() -> &'static Limits { &LIMITS }
+impl Default for Limits {
+    fn default() -> Self {
         let available = untied(|| std::thread::available_parallelism().map_or(1, |n| n.get()));
         // These settings cap both worker creation and dispatch, including custom C schedulers.
         let explicit = first_env_limit(&["BISMUTH_NUM_THREADS", "OMP_NUM_THREADS"]);
@@ -97,7 +98,7 @@ fn limits() -> &'static Limits {
             #[cfg(feature = "capi")]
             initial,
         }
-    })
+    }
 }
 
 /// The CPUs of the main thread, if the current one is tied to fewer. Such a thread, for example a worker of another
@@ -284,14 +285,15 @@ pub(crate) mod cancel;
 #[cfg(feature = "capi")]
 #[allow(clippy::manual_c_str_literals)] // C-string literals do not parse in the bare rustc build (edition 2015).
 mod capi {
-    use super::{cpus, limits, AtomicUsize, OnceLock, Relaxed};
+    use super::{cpus, limits, AtomicUsize, Relaxed};
     use std::ffi::{c_char, c_int};
 
     fn max_threads() -> usize { cpus().min(u16::MAX as usize) }
 
     fn configured_limit() -> &'static AtomicUsize {
-        static LIMIT: OnceLock<AtomicUsize> = OnceLock::new();
-        LIMIT.get_or_init(|| AtomicUsize::new(limits().initial.min(max_threads())))
+        static LIMIT: AtomicUsize = AtomicUsize::new(0); // not set yet; a forked child keeps what was set
+        if LIMIT.load(Relaxed) == 0 { let _ = LIMIT.compare_exchange(0, limits().initial.min(max_threads()), Relaxed, Relaxed); }
+        &LIMIT
     }
 
     pub(super) fn limit() -> usize { configured_limit().load(Relaxed) }

@@ -24,7 +24,7 @@ unsafe fn ukr_edge<T: Copy + PartialEq + From<i8>, const MR: usize, const NR: us
     }
 }
 use std::cell::RefCell;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{atomic::{AtomicPtr, Ordering::{Acquire, Release}}, Mutex};
 use crate::pool::PerProcess;
 #[cfg(target_arch = "x86_64")]
 use std::sync::{atomic::{AtomicUsize, Ordering::Relaxed}, TryLockError};
@@ -210,8 +210,10 @@ mod wide;
 
 /// Select a supported GEMM backend once per process; RVV also checks each calling thread.
 fn ops() -> &'static ArchOps {
-    static OPS: OnceLock<&'static ArchOps> = OnceLock::new();
-    OPS.get_or_init(|| {
+    static OPS: AtomicPtr<ArchOps> = AtomicPtr::new(std::ptr::null_mut());
+    // SAFETY: the pointer is null or comes from one of the static tables below.
+    if let Some(known) = unsafe { OPS.load(Acquire).as_ref() } { return known }
+    let choose = || -> &'static ArchOps {
         #[cfg(any(
             all(target_arch = "x86_64", any(feature = "avx512", feature = "capi")),
             target_arch = "aarch64",
@@ -222,7 +224,10 @@ fn ops() -> &'static ArchOps {
         #[cfg(target_arch = "x86_64")]
         if crate::avx2_fma() { return &AVX2_FMA }
         &REFERENCE
-    })
+    };
+    let chosen = choose();
+    OPS.store(chosen as *const _ as *mut _, Release);
+    chosen
 }
 /// Demand-zero growth (`calloc`) so parallel workers first-touch packed panels onto their local NUMA node.
 #[cfg(target_arch = "x86_64")]

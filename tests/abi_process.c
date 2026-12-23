@@ -1,6 +1,7 @@
 /* Calls at the edges of a process: in exit handlers and after fork, or first from a thread tied to one CPU; and a
  * program that brings its own xerbla_, or another function with a name of the library. */
 #include "bismuth.h"
+#include <dlfcn.h>
 #include <malloc.h>
 #include <math.h>
 #include <pthread.h>
@@ -78,6 +79,33 @@ static int threads_of(void *tied) {
     return waitpid(child, &status, 0) == child && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
 
+/* A thread that the library starts waits here while hold is 2, so that a fork can catch the first call halfway. */
+static atomic_int hold;
+int pthread_create(pthread_t *thread, const pthread_attr_t *attributes, void *(*run)(void *), void *data) {
+    static int (*real)(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *);
+    if (!real) *(void **)&real = dlsym(RTLD_NEXT, "pthread_create");
+    if (hold == 1) for (hold = 2; hold == 2;) usleep(50);
+    return real(thread, attributes, run, data);
+}
+static void *begin(void *unused) {
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    CPU_SET(sched_getcpu(), &set);
+    pthread_setaffinity_np(pthread_self(), sizeof set, &set);
+    hold = 1;
+    openblas_get_num_threads();
+    hold = 0;
+    return unused;
+}
+static int forks_during_first_call(void) {
+    pthread_t caller;
+    if (pthread_create(&caller, NULL, begin, NULL) != 0) return 0;
+    while (hold != 2 && pthread_tryjoin_np(caller, NULL) != 0) usleep(50);
+    int held = hold == 2, good = forks(1);
+    hold = 0;
+    return good && (!held || pthread_join(caller, NULL) == 0);
+}
+
 /* The library may use this many more MiB. Products do without their fast paths, solvers may say that they cannot work. */
 static int answered(int info) { return info == 0 || info == LAPACK_WORK_MEMORY_ERROR || info == LAPACK_TRANSPOSE_MEMORY_ERROR; }
 static int survives_lack_of_memory(int room) {
@@ -127,6 +155,10 @@ void dgesv_(const int *n, const int *nrhs, double *a, const int *lda, int *ipiv,
 int main(void) {
     mallopt(M_ARENA_MAX, 1), mallopt(M_MMAP_THRESHOLD, 1 << 17); /* no reserves that hide a lack of memory */
     pthread_t other;
+    int early = 1;
+    pid_t child = fork();
+    if (child == 0) _exit(forks_during_first_call() ? 0 : 1);
+    if (child < 0 || waitpid(child, &early, 0) != child || early != 0) return fputs("no result in a child forked during the first call\n", stderr), 1;
     int bad = -1, one = 1, info;
     double x = 0;
     cblas_dgemm(CblasColMajor, CblasNoTrans, CblasNoTrans, bad, 1, 1, 1, &x, 1, &x, 1, 0, &x, 1);
