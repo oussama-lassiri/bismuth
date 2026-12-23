@@ -6,23 +6,26 @@ set -uo pipefail
 cd "$(git rev-parse --show-toplevel)" || exit 1
 scripts/gate.sh "$@" || exit 1
 
-logs=target/gate/all
-mkdir -p "$logs"
+mkdir -p target/gate
+logs=$(mktemp -d "$PWD/target/gate/all-XXXXXX") || exit 1 # one for each run, so that none reads the results of another
+unset PYTHONOPTIMIZE BISMUTH_LIB                           # they would switch the assertions off, or test another library
 cargo=(nice -n 10 cargo)
 flags=(--release --locked --offline)
 names=()
 check() { # check NAME COMMAND...: runs it in the background with its own log and exit status
     names+=("$1")
-    rm -f "$logs/$1.status"
     ( "${@:2}" >"$logs/$1.log" 2>&1; echo $? >"$logs/$1.status" ) &
 }
 checked() { # aborts on arrays read at an address that their type does not allow
     RUSTFLAGS="-C debug-assertions" "${cargo[@]}" build "${flags[@]}" --manifest-path core/Cargo.toml --features capi --target-dir target/checked &&
-        for test in unaligned dirac; do python3 -B "tests/abi_$test.py" target/checked/release/libbismuth.so || return; done
+        for test in unaligned dirac; do python3 -B "tests/abi_$test.py" target/checked/release/libbismuth.so || return; done &&
+        cc -std=c11 -D_GNU_SOURCE -Iinclude tests/abi_sparse.c -Ltarget/checked/release -lbismuth -Wl,-rpath,"$PWD/target/checked/release" -lm -o target/checked/sparse &&
+        target/checked/sparse
 }
 pli() {
-    "${cargo[@]}" test "${flags[@]}" --manifest-path pli/Cargo.toml && "${cargo[@]}" build "${flags[@]}" --manifest-path pli/Cargo.toml &&
-        python3 -B pli/tests/python.py
+    local to=(--manifest-path pli/Cargo.toml --target-dir target/pli)
+    python3 -c 'import h5py, hdf5plugin' && "${cargo[@]}" test "${flags[@]}" "${to[@]}" && "${cargo[@]}" build "${flags[@]}" "${to[@]}" &&
+        BISMUTH_LIB="$PWD/target/pli/release/libbismuth_pli.so" python3 -B pli/tests/python.py
 }
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-8}"
 check abi scripts/check_abi.sh
