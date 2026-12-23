@@ -1,11 +1,12 @@
 use super::{check, conj, Codec, Qr, Z, ONE, ZERO};
 use crate::{CTranspose::{self, ConjTrans, NoTrans, Trans}, Diag, Layout, Side, Uplo};
 
-/// Power-of-two scaling preserves all normal components before QR or LQ.
-fn scale(x: &mut [Z]) -> i32 {
+/// Scales by a power of two, which it returns, only as far as needed: up to 1 if the largest entry is below `low`, and
+/// down to `high` if it is above. More than that would lose small entries next to a huge one.
+fn scale(x: &mut [Z], low: f64, high: f64) -> i32 {
     let max = x.iter().flatten().map(|v| v.abs()).fold(0.0, f64::max);
-    if max == 0.0 || !max.is_finite() || (1e-150..=1e150).contains(&max) { return 0 }
-    let power = -(max.log2().floor() as i32);
+    if max == 0.0 || !max.is_finite() || (low..=high).contains(&max) { return 0 }
+    let power = (if max < low { 0.0 } else { high.log2().floor() } - max.log2().floor()) as i32;
     scale_by(x, power);
     power
 }
@@ -29,7 +30,7 @@ pub(super) fn gels<T: Copy>(trans: CTranspose, m: usize, n: usize, nrhs: usize, 
     if nrhs == 0 || d == 0 { return Ok(()) }
     let lq = m < n;
     let conjugate_rhs = |x| if trans == Trans { conj(x) } else { x };
-    let (rhs_rows, out_rows) = if trans == NoTrans { (m, n) } else { (n, m) };
+    let rhs_rows = if trans == NoTrans { m } else { n };
     let mut qr = Qr::new(lq, m, n, a, lda, get);
     if k == 0 || qr.data.iter().all(|&x| x == ZERO) {
         for j in 0..nrhs { b[j * ldb..j * ldb + d].fill(put(ZERO)); }
@@ -40,26 +41,31 @@ pub(super) fn gels<T: Copy>(trans: CTranspose, m: usize, n: usize, nrhs: usize, 
     for j in 0..nrhs {
         for i in 0..rhs_rows { rhs[i + j * d] = conjugate_rhs(get(b[i + j * ldb])); }
     }
-    let power_a = scale(&mut qr.data);
-    let power_b = scale(&mut rhs);
-    let tau = qr.factor();
-    qr.store(lq, a, lda, put);
     // In the QR view, op(A) is either Q R (least squares) or Rᴴ Qᴴ
     // (minimum norm), independent of whether the source was QR or LQ.
     let overdetermined = (trans == NoTrans) != lq;
-    if overdetermined { qr.apply_q(true, &tau, &mut rhs, d, nrhs); }
-    if let Some(i) = (0..k).find(|&i| qr.data[i + i * d] == ZERO) { return Err(i) }
-    crate::ztrsm(Layout::ColMajor, Side::Left, Uplo::Upper,
-                 if overdetermined { NoTrans } else { ConjTrans }, Diag::NonUnit,
-                 k, nrhs, ONE, &qr.data, d, &mut rhs, d);
-    if !overdetermined { qr.apply_q(false, &tau, &mut rhs, d, nrhs); }
-    for j in 0..nrhs {
-        let col = &mut rhs[j * d..][..d];
-        // The rows below the solution hold the residual, which is on the scale of B alone.
-        let (x, residual) = col.split_at_mut(out_rows);
-        scale_by(x, power_a - power_b);
-        scale_by(residual, -power_b);
-        for (dst, &src) in b[j * ldb..][..d].iter_mut().zip(col.iter()) { *dst = put(conjugate_rhs(src)); }
+    // With D for the scaling of the view's columns, (A D) y = b gives x = D y, and (A D)ᴴ x = D b keeps x.
+    let power_a: Vec<i32> = qr.data.chunks_exact_mut(d).map(|a| scale(a, 1e-150, 1e150)).collect();
+    let unscale = |x: &mut [Z], more: i32| for (x, &power) in x.chunks_exact_mut(1).zip(&power_a) { scale_by(x, power + more) };
+    if !overdetermined { rhs.chunks_exact_mut(d).for_each(|b| unscale(b, 0)); }
+    let power_b: Vec<i32> = rhs.chunks_exact_mut(d).map(|b| scale(b, 1e-290, 1e290)).collect();
+    let tau = qr.factor();
+    let singular = (0..k).find(|&i| qr.data[i + i * d] == ZERO);
+    if singular.is_none() {
+        if overdetermined { qr.apply_q(true, &tau, &mut rhs, d, nrhs); }
+        crate::ztrsm(Layout::ColMajor, Side::Left, Uplo::Upper,
+                     if overdetermined { NoTrans } else { ConjTrans }, Diag::NonUnit,
+                     k, nrhs, ONE, &qr.data, d, &mut rhs, d);
+        if !overdetermined { qr.apply_q(false, &tau, &mut rhs, d, nrhs); }
+        for ((j, col), &power) in rhs.chunks_exact_mut(d).enumerate().zip(&power_b) {
+            // The rows below the solution hold the residual, which is on the scale of B alone.
+            let (x, rest) = col.split_at_mut(if overdetermined { k } else { 0 });
+            unscale(x, -power);
+            scale_by(rest, -power);
+            for (dst, &src) in b[j * ldb..][..d].iter_mut().zip(col.iter()) { *dst = put(conjugate_rhs(src)); }
+        }
     }
-    Ok(())
+    for (j, &power) in power_a.iter().enumerate() { scale_by(&mut qr.data[j * d..][..=j], -power); }
+    qr.store(lq, a, lda, put);
+    singular.map_or(Ok(()), Err)
 }

@@ -80,3 +80,24 @@ fn least_squares_residual_rows_keep_the_scale_of_b() {
         }
     }
 }
+
+#[test]
+fn least_squares_keeps_unknowns_in_different_units_apart() {
+    use bismuth::orthogonal::{dgelqf, dgels, dgeqrf};
+    // diag(p, q) with a row or column of zeros, and right-hand sides made for x = [1, 2] and [1e-100, 1].
+    for (p, q) in [(1e200, 1e-200), (1e-200, 1e200), (1e300, 1.0), (1.0, 1e-300)] {
+        for (trans, m, n) in [(CTranspose::NoTrans, 3, 2), (CTranspose::ConjTrans, 3, 2), (CTranspose::NoTrans, 2, 3), (CTranspose::ConjTrans, 2, 3)] {
+            let mut a = [0.0; 6];
+            (a[0], a[m + 1]) = (p, q);
+            let (mut factors, mut tau) = (a, [0.0; 2]);
+            if m > n { dgeqrf(m, n, &mut factors, m, &mut tau) } else { dgelqf(m, n, &mut factors, m, &mut tau) }
+            let mut b = [p, 2.0 * q, 0.0, 1e-100 * p, q, 0.0];
+            dgels(trans, m, n, 2, &mut a, m, &mut b, 3).unwrap();
+            for (x, want) in b.iter().zip([1.0, 2.0, 0.0, 1e-100, 1.0, 0.0]) { assert!((x - want).abs() <= 1e-14 * want, "{p:e} {q:e} {m} x {n}: {b:?}") }
+            assert_eq!(a, factors);
+        }
+    }
+    let (mut a, mut b) = ([1.0, 0.0], [1e200, 1e200, 1e-200, 1e-200]);
+    dgels(CTranspose::NoTrans, 2, 1, 2, &mut a, 2, &mut b, 2).unwrap();
+    assert_eq!(b, [1e200, 1e200, 1e-200, 1e-200]);
+}
