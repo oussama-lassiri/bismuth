@@ -29,7 +29,10 @@ fn sweep(h: &mut [Complex], basis: &mut Option<Vec<Complex>>, n: usize) -> bool 
             let t = if gap == 0.0 { 1.0 } else { off.copysign(gap)/(gap.abs() + gap.hypot(off)) };
             if t == 0.0 { continue }
             let c = 1.0 / 1.0_f64.hypot(t);
-            let s = b.map(|x| (x/off) * (c*t));
+            // A subnormal size is too coarse to give b/off the size one, so the phase comes from a larger b.
+            let b = if off < 1e-290 { b.map(|x| x * 2f64.powi(100)) } else { b };
+            let size = b[0].hypot(b[1]);
+            let s = b.map(|x| (x/size) * (c*t));
             let w = t * off;
             h[pp] = [a-w, 0.0];
             h[qq] = [d+w, 0.0];

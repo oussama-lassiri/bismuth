@@ -75,6 +75,16 @@ def verify(family, dtype, api, upper, vectors, n, case):
     np.testing.assert_allclose(*out, atol=tol, rtol=tol)
 
 
+def tiny_block():
+    """The phase of the smallest complex numbers, next to a large eigenvalue that forbids scaling the matrix."""
+    tiny = complex(5e-324, 5e-324)
+    for upper in (False, True):
+        a, w = np.zeros((3, 3), np.complex128, order="F"), np.empty(3)
+        a[0, 1], a[1, 0], a[2, 2] = tiny, tiny.conjugate(), 1
+        assert call(bismuth, "zheev", "col", 3, upper, True, a, w, None, 0, None) == 0
+        np.testing.assert_allclose(a.conj().T @ a, np.eye(3), atol=1e-15)
+
+
 def large_queries():
     for name, dtype, factor in (("ssyev", np.float32, 3), ("dsyev", np.float64, 3),
                                 ("cheev", np.complex64, 2), ("zheev", np.complex128, 2)):
@@ -96,4 +106,5 @@ if __name__ == "__main__":
                 ("random", "repeated", "zero", "scaled")):
             verify(family, np.dtype(dtype), api, upper, vectors, 9, case)
     large_queries()
+    tiny_block()
     print("SYEV/HEEV values, eigenvectors, layout guards, and workspace queries passed")

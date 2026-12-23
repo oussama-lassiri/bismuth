@@ -65,7 +65,7 @@ pub(super) fn gels<T: Copy>(trans: CTranspose, m: usize, n: usize, nrhs: usize, 
         for ((col, given), power) in rhs.chunks_exact_mut(d).zip(given.chunks_exact(d)).zip(&mut power_b) {
             // What cancels in the end can overflow on the way. Then once more with less.
             let first = *power;
-            for high in [1e100, 1e-90, 1e-280] {
+            for high in [1e290, 1e200, 1e100, 1.0, 1e-100, 1e-200, 1e-280] {
                 if col.iter().flatten().all(|v| v.is_finite()) { break }
                 col.copy_from_slice(given);
                 *power = first + scale(col, 0.0, high);
