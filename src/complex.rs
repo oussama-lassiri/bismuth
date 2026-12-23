@@ -143,7 +143,7 @@ fn packed3m(m: usize, n: usize, k: usize, a: &[[f64;2]], lda: usize, c: &mut [[f
     let (m8, n16) = (m.next_multiple_of(8), n.next_multiple_of(16));
     let (sa, sb, h) = (m8*k, n16*k, if m*n < 32768 { 16 } else { 32 });
     crate::pool::with_scratch(&S64, |s| {
-        if s.len() < 3*(sa+sb) { s.resize(3*(sa+sb), 0.) }
+        if s.len() < 3*(sa+sb) { crate::extend(s, 3*(sa+sb), 0.) }
         let (pa, pb) = s[..3*(sa+sb)].split_at_mut(3*sa);
         // Planes re, im, re+im: A panel P holds (i, l) at 8l+i, B column j holds l at jk+l.
         let mut it: Vec<_> = pa.chunks_mut(sa).chain(pb.chunks_mut(sb)).map(|p| p.chunks_mut(8*k)).collect();
@@ -546,8 +546,24 @@ fn gemm3m<T>(real: Real<T>, scratch: &'static std::thread::LocalKey<RefCell<Vec<
     let cw = |cols: usize, len: usize| if big && len >= 16384 { cols.div_ceil(4 * crate::pool::threads()) } else { cols }; // columns per chunk
     let (sa, sb, mn, cn) = (ar * ac, br * bc, m * n, cw(n, m * n));
     let len = if prod { 3 * (sa + sb + mn) } else { 0 };
+    // Give buffers back if the memory for the planes is missing, and halve the product if that is not enough. The real
+    // products pack at most a third of the planes, into a buffer that doubles when it grows.
+    let tight = || !crate::room::<T>(2 * len);
+    let small = len >= 1 << 17 && scratch.try_with(|s| s.borrow().len() < len).unwrap_or(true) && tight() && {
+        crate::blis::trim_local();
+        crate::blis::trim_shared();
+        tight()
+    };
+    if small && m.max(n) > 64 && shared.is_none() && upper_width == 0 {
+        let (i, j) = if m >= n { ((m / 2).next_multiple_of(16), 0) } else { (0, (n / 2).next_multiple_of(16)) };
+        for (i, j, m, n) in [(0, 0, if j == 0 { i } else { m }, if j == 0 { n } else { j }), (i, j, m - i, n - j)] {
+            gemm3m(real, scratch, [lim, kf], 0, None, Layout::ColMajor, ta, tb, m, n, k, alpha, &a[at(i, 0)..], lda,
+                &b[bt(0, j)..], ldb, beta, &mut c[i + j * ldc..], ldc);
+        }
+        return;
+    }
     crate::pool::with_scratch(scratch, |s| {
-        if s.len() < len { s.resize(len, zero); }
+        if s.len() < len { crate::extend(s, len, zero); }
         let (pa, rest) = s[..len].split_at_mut(3 * sa.min(len));
         let (pb, pc) = rest.split_at_mut(3 * sb.min(len));
         // A single worker converts four interleaved complex entries per step.

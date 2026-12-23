@@ -12,7 +12,7 @@ pub struct RealEigen<T> {
 
 /// The Schur form leaves pairs side by side as exact conjugates and real values without an imaginary part.
 fn pack<T>(n: usize, values: &[Z], src: &[Z], put: fn(f64) -> T) -> Vec<T> {
-    let mut out = Vec::with_capacity(src.len());
+    let mut out = crate::gather(src.len(), None);
     for (j, z) in values.iter().enumerate().take(src.len()) {
         let (col, part) = if z[1] < 0.0 { (j - 1, 1) } else { (j, 0) };
         let col = &src[n * col..][..n];

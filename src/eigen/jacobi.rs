@@ -85,7 +85,7 @@ pub(crate) fn decompose(
             let mut order: Vec<_> = (0..n).collect();
             order.sort_by(|&i, &j| h[i+i*n][0].total_cmp(&h[j+j*n][0]));
             let eig = order.iter().map(|&i| h[i+i*n][0] * scale).collect();
-            let basis = basis.map(|v| order.iter().flat_map(|&i| v[i*n..(i+1)*n].iter().copied()).collect());
+            let basis = basis.map(|v| crate::gather(len, order.iter().flat_map(|&i| &v[i*n..(i+1)*n]).copied()));
             return Ok((eig, basis));
         }
     }

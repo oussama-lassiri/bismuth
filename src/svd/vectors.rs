@@ -18,7 +18,7 @@ fn project(x: &mut [Z], u: &[Z], m: usize) {
 
 pub(super) fn left(m: usize, count: usize, b: &[Z], norms: &[f64], order: &[usize]) -> Vec<Z> {
     if count == 0 { return Vec::new() }
-    let mut basis = Vec::with_capacity(m.checked_mul(count).expect("bismuth::svd: output extent overflow"));
+    let mut basis = crate::gather(m.checked_mul(count).expect("bismuth::svd: output extent overflow"), None);
     let mut unused = vec![1.0; m];
     let mut x = vec![ZERO; m];
     for j in 0..count {

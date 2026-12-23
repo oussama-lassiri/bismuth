@@ -29,7 +29,7 @@ impl Rect {
     /// The live cells are initialized at p, with the validated extent.
     unsafe fn pack<T: Copy>(self, p: *const T, t: bool, map: impl Fn(T) -> T) -> Vec<T> {
         let (m, n) = if t { (self.n, self.m) } else { (self.m, self.n) };
-        let mut out = Vec::with_capacity(m * n);
+        let mut out = crate::gather(m * n, None);
         for j in 0..n {
             for i in 0..m {
                 let (r, c) = if t { (j, i) } else { (i, j) };

@@ -37,7 +37,7 @@ pub unsafe extern "C" fn $name(
             Csr::$build(n, n, &entries)
         };
         let Ok(a) = a else { code = -4; return };
-        let mut rhs = Vec::with_capacity(n * nrhs);
+        let mut rhs = crate::gather(n * nrhs, None);
         // SAFETY: `b` holds nrhs columns of n numbers, ldb apart. They are copied before anything is written to `x`.
         if size[0] > 0 { for l in 0..nrhs { rhs.extend_from_slice(unsafe { from_raw_parts(b.add(l * ldb), n) }) } }
         let (answer, report, _) = a.solve(nrhs, &rhs, &Settings { tol, max_steps: max_steps as usize, whole: false });

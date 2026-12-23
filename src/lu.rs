@@ -233,7 +233,7 @@ where T: Copy + Send + Sync + Into<f64> + PartialOrd + Sub<Output = T> + Mul<Out
         } else { trtri(o, s, n, a, lda, None); }
         // Wider panels let many threads share the trailing update. Limit scratch to n × 512.
         let nb = if crate::pool::threads() > 1 { (n / 128 * 32).clamp(64, 512).min(n) } else { n.min(192) };
-        if s.len() < n * nb { s.resize(n * nb, zero) }
+        if s.len() < n * nb { crate::extend(s, n * nb, zero) }
         let mut j = (n - 1) / nb * nb;
         loop { // X[:, j..j+jb] = (U^-1[:, j..j+jb] - X[:, j+jb..] L[j+jb.., j..j+jb]) L[j..j+jb, j..j+jb]^-1
             let jb = nb.min(n - j);
@@ -306,7 +306,7 @@ where T: Copy + Send + Sync + Into<f64> + PartialOrd + Sub<Output = T> + Mul<Out
     let n2 = n - n1;
     let (l, r) = a.split_at_mut(n1 * lda);
     trsm(ColMajor, Left, Uplo::Upper, NoTrans, Diag::NonUnit, n1, n2, zero - one, l, lda, r, lda, None);
-    if s.len() < n2 * n2 { s.resize(n2 * n2, zero) }
+    if s.len() < n2 * n2 { crate::extend(s, n2 * n2, zero) }
     // U22 shares columns with U12. Copy only its upper triangle.
     if n2 >= 512 && crate::pool::threads() > 1 {
         let jobs = std::sync::Mutex::new(s[..n2*n2].chunks_mut(16*n2).enumerate());

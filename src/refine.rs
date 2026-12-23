@@ -256,7 +256,7 @@ fn solve(n: usize, nrhs: usize, a: &[f64], b: &[f64], inverse: bool) -> Result<(
         if let Some(res) = refine(n, nrhs, a, b, na, &mut x, inverse, &mut solve) { return Ok((x, res, false)) }
     }
     drop(a32);
-    let mut lu = a.to_vec(); // fallback: f64 LU; its singular pivot is the real one
+    let mut lu = crate::gather(a.len(), a.iter().copied()); // fallback: f64 LU; its singular pivot is the real one
     getrf_f64(n, n, &mut lu, n, &mut ipiv)?;
     x.fill(0.0);
     let mut solve = |r: &mut [f64], it: usize, _: f64| {

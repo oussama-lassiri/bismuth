@@ -26,7 +26,7 @@ unsafe fn rankk<T: Copy + Default + PartialEq, Tr: Copy>(
         // SAFETY: same invariants as for sa; only rank-2k references the second input.
         let sb = b.map(|(b, ldb, _)| unsafe { rect_ref(b, minor, major, ldb) });
         let rhs = sb.as_deref().unwrap_or(&sa);
-        result.resize(n * n, zero);
+        crate::extend(&mut result, n * n, zero);
         gemm(lay, ta, tb, n, n, k, alpha, &sa, minor, rhs, minor, zero, &mut result, n);
         if let Some((_, _, alpha2)) = b {
             gemm(lay, ta, tb, n, n, k, alpha2, rhs, minor, &sa, minor, one, &mut result, n);

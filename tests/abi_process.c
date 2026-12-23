@@ -1,6 +1,7 @@
 /* Calls at the edges of a process: in exit handlers and after fork, or first from a thread tied to one CPU; and a
  * program that brings its own xerbla_, or another function with a name of the library. */
 #include "bismuth.h"
+#include <malloc.h>
 #include <math.h>
 #include <pthread.h>
 #include <sched.h>
@@ -77,20 +78,36 @@ static int threads_of(void *tied) {
     return waitpid(child, &status, 0) == child && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
 
-/* Without memory for their fast paths products use slower ones. A solver says so, and the program goes on. */
-static int survives_lack_of_memory(void) {
-    enum { LARGE = 1500 };
-    double *a = calloc(LARGE * LARGE, sizeof *a), *b = calloc(LARGE * LARGE, sizeof *b), w[LARGE];
+/* The library may use this many more MiB. Products do without their fast paths, solvers may say that they cannot work. */
+static int answered(int info) { return info == 0 || info == LAPACK_WORK_MEMORY_ERROR || info == LAPACK_TRANSPOSE_MEMORY_ERROR; }
+static int survives_lack_of_memory(int room) {
+    enum { LARGE = 1500, SMALL = 300, HALF = 700 };
+    size_t bytes = sizeof(double[LARGE * LARGE]);
+    double *a = calloc(1, bytes), *b = malloc(bytes), *c = malloc(bytes), *w = malloc(bytes), two[2] = {2, 0};
     long pages = 0;
-    works();
+    openblas_set_num_threads(2); /* each thread keeps a few hundred KiB of its own */
+    if (!a || !b || !c || !w || !works()) return 0;
+    for (int i = 0; i < LARGE * LARGE; i++) b[i] = i % 1009;
+    for (int i = 0; i < LARGE; i++) a[i * (LARGE + 1)] = 1;
+    memset(c, 0, bytes), memset(w, 0, bytes);
     FILE *used = fopen("/proc/self/statm", "r");
-    if (!a || !b || !used || fscanf(used, "%ld", &pages) != 1) return 0;
+    if (!used || fscanf(used, "%ld", &pages) != 1) return 0;
     fclose(used);
-    struct rlimit limit = {(rlim_t)pages * (rlim_t)sysconf(_SC_PAGESIZE) + (16 << 20), RLIM_INFINITY};
+    struct rlimit limit = {(rlim_t)pages * (rlim_t)sysconf(_SC_PAGESIZE) + ((rlim_t)room << 20), RLIM_INFINITY};
     if (setrlimit(RLIMIT_AS, &limit) != 0) return 0;
-    int n = LARGE, first = LAPACKE_dsyev(LAPACK_COL_MAJOR, 'V', 'L', n, a, n, w), info = 0;
-    dgeqrf_(&n, &n, a, &n, w, (double[LARGE]){0}, &n, &info);
-    return first <= LAPACK_WORK_MEMORY_ERROR && info == LAPACK_WORK_MEMORY_ERROR && works();
+    int n = SMALL, good = 1, info = 0;
+    good &= answered(LAPACKE_dsyev(LAPACK_COL_MAJOR, 'V', 'L', n, a, LARGE, w));
+    good &= answered(LAPACKE_dgeev(LAPACK_COL_MAJOR, 'V', 'V', n, a, LARGE, w, w + n, c, n, c + n * n, n));
+    good &= answered(LAPACKE_dgesvd(LAPACK_COL_MAJOR, 'A', 'A', n, n, a, LARGE, w, c, n, c + n * n, n, w + n));
+    if (room < 16) return good;
+    n = LARGE;
+    cblas_dgemm(CblasColMajor, CblasNoTrans, CblasNoTrans, n, n, n, 1, a, n, b, n, 0, c, n); /* would like 37 MB */
+    good &= memcmp(b, c, bytes) == 0;
+    for (int i = 0; i < HALF; i++) for (int j = 0; j < HALF; j++) a[2 * (i + j * HALF)] = i == j, a[2 * (i + j * HALF) + 1] = 0;
+    cblas_zgemm(CblasColMajor, CblasNoTrans, CblasNoTrans, HALF, HALF, HALF, two, a, HALF, b, HALF, (double[2]){0}, c, HALF); /* 35 MB */
+    for (int i = 0; i < 2 * HALF * HALF; i++) good &= c[i] == 2 * b[i];
+    n = LARGE, dgeqrf_(&n, &n, b, &n, w, w + n, &n, &info);
+    return good && info == LAPACK_WORK_MEMORY_ERROR && works();
 }
 
 /* The library reports illegal arguments to the program's own routine of this name, if there is one. */
@@ -108,6 +125,7 @@ void dgesv_(const int *n, const int *nrhs, double *a, const int *lda, int *ipiv,
 }
 
 int main(void) {
+    mallopt(M_ARENA_MAX, 1), mallopt(M_MMAP_THRESHOLD, 1 << 17); /* no reserves that hide a lack of memory */
     pthread_t other;
     int bad = -1, one = 1, info;
     double x = 0;
@@ -125,9 +143,12 @@ int main(void) {
     stop = 1;
     pthread_join(other, NULL);
     if (!good) return fputs("no result in a child forked during a call\n", stderr), 1;
-    pid_t child = fork();
-    if (child == 0) _exit(survives_lack_of_memory() ? 0 : 1);
-    if (child < 0 || waitpid(child, &status, 0) != child || status != 0) return fputs("no answer without memory\n", stderr), 1;
+    for (int room = 1; room <= 16; room += room < 8 ? 1 : 8) {
+        pid_t child = fork();
+        if (child == 0) _exit(survives_lack_of_memory(room) ? 0 : 1);
+        if (child < 0 || waitpid(child, &status, 0) != child || status != 0)
+            return fprintf(stderr, "no answer with %d MiB: status %x\n", room, status), 1;
+    }
     puts("Process edge checks passed");
     return 0;
 }

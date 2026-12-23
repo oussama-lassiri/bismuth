@@ -77,9 +77,7 @@ fn solve<T: Copy, R>(m: usize, n: usize, a: &[T], lda: usize, u: SvdVectors, vh:
     order.sort_by(|&i, &j| lengths[j].total_cmp(&lengths[i]));
     let values = order.iter().map(|&j| real(lengths[j] * scale)).collect();
     let left = vectors::left(d, large, &b, &lengths, &order);
-    let vr: Vec<_> = if small == 0 { Vec::new() } else {
-        order.iter().flat_map(|&j| right[j * k..][..k].iter().copied()).collect()
-    };
+    let vr = if small == 0 { Vec::new() } else { crate::gather(k * k, order.iter().flat_map(|&j| &right[j * k..][..k]).copied()) };
     let (uc, vc) = if wide { (vr, adjoint(&left, d, large)) } else { (left, adjoint(&vr, k, small)) };
     Ok(Svd { values, u: uc.into_iter().map(put).collect(), vh: vc.into_iter().map(put).collect() })
 }
