@@ -67,8 +67,8 @@ pub(super) fn gels<T: Copy, W: Number>(trans: CTranspose, m: usize, n: usize, nr
         for ((col, given), power) in rhs.chunks_exact_mut(d).zip(given.chunks_exact(d)).zip(&mut power_b) {
             let finite = |x: &[W]| x.iter().flat_map(|v| v.pair()).all(|v| v.is_finite());
             if finite(col) || !finite(given) { continue }
-            // What cancels in the end can overflow on the way. Then again with a smaller right-hand side, at most 2^8 times
-            // smaller than needed, for the same reason.
+            // What cancels in the end can overflow on the way. Then again with a smaller right-hand side, but no smaller
+            // than needed, for the same reason.
             let attempt = |less: i32, col: &mut [W]| {
                 col.copy_from_slice(given);
                 scale_by(col, -less);
@@ -76,9 +76,9 @@ pub(super) fn gels<T: Copy, W: Number>(trans: CTranspose, m: usize, n: usize, nr
                 finite(col)
             };
             let most = (largest(given).log2() as i32 + 1022).max(0);
-            let (mut low, mut high) = (0, most.min(8));
+            let (mut low, mut high) = (0, most.min(1));
             while !attempt(high, col) && high < most { (low, high) = (high, most.min(2 * high)) }
-            while high - low > 8 {
+            while high - low > 1 {
                 let middle = (low + high) / 2;
                 if attempt(middle, col) { high = middle } else { low = middle }
             }

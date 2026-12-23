@@ -74,7 +74,9 @@ fn condition<T: Copy, W: Number>(kind: Factor, n: usize, a: &[T], lda: usize, an
             for b in b.iter_mut().step_by(n + 1) { *b = W::new([seed, 0.0]) }
             solve(false, &mut b)
         } else { estimate(n, seed, solve) };
-        (inverse != 0.0 && inverse.is_finite()).then(|| seed / inverse / anorm)
+        // Numbers below one divide first, so that no quotient on the way is smaller than the result.
+        let unit = 2f64.powi(anorm.min(1.0).log2().floor() as i32).max(f64::from_bits(1));
+        (inverse != 0.0 && inverse.is_finite()).then(|| seed / unit / inverse / (anorm / unit))
     }).unwrap_or(0.0)
 }
 
@@ -160,11 +162,15 @@ fn large_factors_do_not_hide_a_small_inverse() {
             }
         }
     }
-    for n in [2, 17] {
-        let mut u = vec![0.; n * n];
-        for j in 0..n { u[j * (n + 1)] = 1e307 }
-        (u[0], u[n]) = (0.001, 1e307);
-        let got = dgecon(ConditionNorm::Infinity, n, &u, n, 1e307);
-        assert!((got / 5e-311 - 1.).abs() < 1e-12, "{n} {got:e}");
+    // The reciprocal of the inverse alone is out of range in the second matrix.
+    let tiny = [-750, -300, -900].map(|e| 2f64.powi(e));
+    for (first, corner, last, want) in [(0.001, 1e307, 1e307, 5e-311), (tiny[0], tiny[1], tiny[0], tiny[2])] {
+        for n in [2, 17] {
+            let mut u = vec![0.; n * n];
+            for j in 2..n { u[j * (n + 1)] = corner }
+            (u[0], u[n], u[n + 1]) = (first, corner, last);
+            let got = dgecon(ConditionNorm::Infinity, n, &u, n, corner);
+            assert!((got / want - 1.).abs() < 1e-12, "{n} {got:e}");
+        }
     }
 }

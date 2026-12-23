@@ -104,6 +104,7 @@ def extremes(lib):
     # A column or a right-hand side is made no smaller than needed, or the last entry would vanish.
     for a, b, x in [([[1., 1e308], [0., 1e-305]], [1e308, 1e-305], [0., 1.]),
                     ([[1e160, 1e160, 0.], [0., 1., 0.], [0., 0., 1e-300]], [0., 1e150, 1e-300], [-1e150, 1e150, 1.]),
+                    ([[2.**60, 2.**60, 0.], [0., 1., 0.], [0., 0., 2.**-1073]], [0., 2.**964, 2.**-1073], [-2.**964, 2.**964, 1.]),
                     ([[1e290, 1e290], [0., 1e-320]], [0., 1e-290], [-1e-290 / 1e-320, 1e-290 / 1e-320])]:
         for dtype in float, complex:
             f, v, n = np.array(a, dtype, order="F"), np.array(b, dtype), len(b)
