@@ -353,6 +353,12 @@ static void limits(void) {
     k = block(&f, 1);
     memset(k.b, 0, 2 * k.n * sizeof(double));
     k.b[0] = 1.0; k.b[1] = 1e-200;
+    for (int half = 2; half < 4; ++half) { /* the size of such an error decides, relative to b */
+        k.b[0] = half / 2.0;
+        o = duet_at(&f, &k, 0, 1e-180, 10, NULL);
+        CHECK(o.rc == 0 && o.fallbacks == 0 && fabs(o.res * k.b[0] / 1e-200 - 1.0) < 1e-12 && k.x[1] == 0.0);
+    }
+    k.b[0] = 1.0;
     o = duet_at(&f, &k, 0, 1e-320, 10, NULL);
     CHECK(o.rc == 0 && o.fallbacks == 1 && k.x[0] == 0.5 && fabs(k.x[1] / 0.5e-200 - 1.0) < 1e-15 && cpu_residual(&f, &k) < 1e-210);
     const struct DiracDuetPolicy fast = {2.0, 20, 100.0};

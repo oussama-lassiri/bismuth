@@ -493,7 +493,7 @@ static int duet_solve_locked(DiracGpuCtx *ctx, DiracDuetPolicy p, int R, int pre
     unsigned gv = (unsigned)((nf + 255) / 256);
     cudaStream_t st = ctx->stream;
     double *be = ctx->ws_be64, *bo = ctx->ws_bo64, *xe = ctx->ws_xe64, *xo = ctx->ws_xo64, *to64 = (double*)ctx->ws_pool;
-    double sc[32], unsc[32], bn2[32], rn2[32], mx[32], worst = 0.0;
+    double sc[32], unsc[32], bn2[32], rn[32], bn[32], mx[32], worst = 0.0;
     auto scale = [&](const double *by, double *x, double *y) { // lane r of x and y times by[r]
         cudaError_t e = cudaMemcpyAsync(ctx->ws_sc, by, R * 8, cudaMemcpyHostToDevice, st);
         f64_scale_rhs_k<<<gv, 256, 0, st>>>(hv, R, soa, x, ctx->ws_sc); f64_scale_rhs_k<<<gv, 256, 0, st>>>(hv, R, soa, y, ctx->ws_sc);
@@ -505,11 +505,7 @@ static int duet_solve_locked(DiracGpuCtx *ctx, DiracDuetPolicy p, int R, int pre
     auto judge = [&]() -> cudaError_t {
         cudaError_t e = scale(unsc, xe, xo);
         if (!e) e = scale(sc, xe, xo);
-        if (e) return e;
-        full_resid_locked(ctx, R, rt);
-        if ((e = cudaGetLastError()) || (e = cudaMemcpyAsync(rn2, ctx->ws_n2, R * 8, cudaMemcpyDeviceToHost, st))
-            || (e = cudaMemcpyAsync(bn2, ctx->ws_red, R * 8, cudaMemcpyDeviceToHost, st))) return e;
-        return cudaStreamSynchronize(st);
+        return e ? e : full_resid_locked(ctx, R, rt, rn, bn);
     };
 
     auto load = [&]() -> cudaError_t {
@@ -530,8 +526,8 @@ static int duet_solve_locked(DiracGpuCtx *ctx, DiracDuetPolicy p, int R, int pre
     by_rt(rt, [&](auto tag) { constexpr int RT = decltype(tag)::value;
         apply_cl_inv_t_k<double, Clover64, RT><<<grd, 128, 0, st>>>(hv, R, ctx->d_cl64_inv + hv, bo, ctx->ws_bt64);
         cudaMemsetAsync(ctx->ws_red, 0, R * 8, st);
-        f64_norm2_acc_k<RT><<<grd_red, 256, 0, st>>>(hv, R, be, nullptr, ctx->ws_red);
-        f64_norm2_acc_k<RT><<<grd_red, 256, 0, st>>>(hv, R, bo, nullptr, ctx->ws_red); });
+        f64_norm2_acc_k<RT><<<grd_red, 256, 0, st>>>(hv, R, be, nullptr, ctx->ws_red, 1.0);
+        f64_norm2_acc_k<RT><<<grd_red, 256, 0, st>>>(hv, R, bo, nullptr, ctx->ws_red, 1.0); });
     CK_CLEAN(cudaGetLastError());
     CK_CLEAN(cudaMemcpyAsync(bn2, ctx->ws_red, R * 8, cudaMemcpyDeviceToHost, st));
     CK_CLEAN(cudaStreamSynchronize(st));
@@ -549,7 +545,7 @@ static int duet_solve_locked(DiracGpuCtx *ctx, DiracDuetPolicy p, int R, int pre
         DuetLanes lanes = {};
         double loosest = 0.0; // the largest residual the present solver starts from, relative to b
         for (int r = 0; r < R; ++r) {
-            double rel = bn2[r] > 0.0 ? sqrt(rn2[r] / bn2[r]) : (rn2[r] == 0.0 ? 0.0 : INFINITY);
+            double rel = bn[r] > 0.0 ? rn[r] / bn[r] : (rn[r] == 0.0 ? 0.0 : INFINITY);
             lanes.how[r] = rel <= tol ? DUET_DONE : rel < 1.0 ? DUET_WARM : DUET_COLD;
             if (rel <= tol) continue;
             ++*fallbacks;
@@ -573,7 +569,7 @@ static int duet_solve_locked(DiracGpuCtx *ctx, DiracDuetPolicy p, int R, int pre
             CK_CLEAN(judge());
         }
     }
-    rc = full_status(R, rn2, bn2, tol, &worst);
+    rc = full_status(R, rn, bn, tol, &worst);
     if (max_res) *max_res = worst;
     CK_CLEAN(scale(unsc, xe, xo));
 cleanup:
