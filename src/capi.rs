@@ -737,7 +737,7 @@ pub unsafe extern "C" fn bismuth_dirac_setup(
 ) -> *mut BismuthDirac {
     let mut out = core::ptr::null_mut();
     ffi(|| unsafe {
-        // SAFETY: validated even dims >= 2; if links18_lex is non-null it holds vol*4*18 finite f64s.
+        // SAFETY: validated even dims >= 2; if links18_lex is non-null it holds vol*4*18 f64s.
         if [lt, lx, ly, lz].iter().any(|&d| d < 2 || d % 2 != 0) || !m0.is_finite() || !c_sw.is_finite() { return; }
         let lat = crate::dirac::Lattice::new([lt as usize, lx as usize, ly as usize, lz as usize]);
         let mut gf = crate::dirac::GaugeField::unit(lat.clone());
@@ -750,7 +750,11 @@ pub unsafe extern "C" fn bismuth_dirac_setup(
                     for r in 0..3 { for c in 0..3 {
                         u[r][c] = [*links18_lex.add(base + (r*3 + c)*2), *links18_lex.add(base + (r*3 + c)*2 + 1)];
                     }}
-                    gf.links[id * 4 + mu] = crate::dirac::su3_project(u);
+                    let v = crate::dirac::su3_project(u);
+                    // Refuse instead of replacing: only rounding noise (f32 or 6-digit storage, below 1e-5) is projected away.
+                    let mut diff = u.iter().flatten().flatten().zip(v.iter().flatten().flatten());
+                    if !diff.all(|(a, b)| (a - b).abs() <= 1e-5) { return; }
+                    gf.links[id * 4 + mu] = v;
                 }
             }
         }
