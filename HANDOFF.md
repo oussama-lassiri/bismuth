@@ -5,6 +5,14 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-23 · The processor solver of the race is an optional function of the library
+
+The branch `race-cpu` stands on `audit-fixes`. It adds `dirac::solver::solve_mrhs_fast` (C: `bismuth_dirac_solve_mrhs_fast`), a new operation that needs the owner's approval. It takes the arguments of the present solver and runs Duet from the processor race of 20 December first. Every answer is checked in double precision, and BiCGStab solves what Duet does not bring to the tolerance. Nothing that existed before calls it.
+
+GPT Astra reviewed it three times. What it found is repaired: long lattices whose sites fell on each other, good columns that were thrown away when the steps ran out, and too low an estimate of the memory. A Claude Sonnet agent read the threads and the `unsafe` blocks.
+
+**Its speed in the library is not known.** The race figures belong to the raced program. Timing it needs `bench_dirac`, which the owner has to approve. With very light quarks most columns can end up in BiCGStab, and then the call takes longer than the present solver alone.
+
 ## 2026-12-23 · The slow routines of the C library are up to 43 times faster — see BENCHLOG row 282
 
 The branch `speed` stands on `audit-fixes`. It moves the routines that were plain loops to two shared vector loops (`src/loops.rs`), sends `zherk` and `zpotrf` through the fast complex products, factors QR in blocks, estimates condition numbers as LAPACK does, and computes real matrices in real arithmetic (`src/number.rs`). `dpocon` at 400 × 400 gained most: 43 times, on one thread and with 24.

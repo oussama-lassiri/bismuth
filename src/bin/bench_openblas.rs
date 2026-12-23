@@ -397,6 +397,12 @@ fn main() {
         let (x64, mut y64, mut t64) = (bismuth::dirac::mrhs::MrhsHalf::<f64, 4>::zeros(8), bismuth::dirac::mrhs::MrhsHalf::<f64, 4>::zeros(8), bismuth::dirac::mrhs::MrhsHalf::<f64, 4>::zeros(8));
         op.apply_schur_f64_w4(black_box(&x64), &mut y64, &mut t64);
         black_box((y32.data[0], y64.data[0]));
+        // Links the Duet kernels in for the spill scan.
+        let gf = bismuth::dirac::GaugeField::unit(bismuth::dirac::Lattice::new([8, 2, 2, 2]));
+        let op = bismuth::dirac::op::DiracOp::new(&gf, 0.1, 1.0);
+        let mut b = vec![bismuth::dirac::op::Spinor::default(); op.lat.vol];
+        b[1][2][0][0] = 1.;
+        assert!(bismuth::dirac::solver::solve_mrhs_fast(&op, &[b], 1e-10, 500).1.stats.converged);
     }
     println!("# bismuth bench_openblas");
     println!("openblas_get_corename()     = {}", ob::corename());

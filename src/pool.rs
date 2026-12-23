@@ -105,7 +105,7 @@ impl Default for Limits {
 
 /// The CPUs of the main thread, if the current one is tied to fewer. Such a thread, for example a worker of another
 /// library, does not speak for the process, but the workers it starts would inherit its CPUs.
-fn main_cpus() -> Option<[u64; 16]> {
+pub(crate) fn main_cpus() -> Option<[u64; 16]> {
     #[cfg(target_os = "linux")]
     {
         extern "C" {

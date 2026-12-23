@@ -191,6 +191,16 @@ Rust pivot and failure indices are zero-based unless documented otherwise. The i
 factorizations use signed, one-based LAPACK `IPIV` entries to encode 1×1 and 2×2 pivots.
 Complex values use interleaved `[real, imaginary]` pairs. Floating-point reduction order can vary with shape and thread count. The optional `capi` feature exports the CBLAS, Fortran and Dirac entry points declared in [bismuth.h](include/bismuth.h).
 
+### Lattice Dirac solves
+
+[`dirac`](src/dirac) builds the Wilson-Clover operator. `dirac::solver::solve_mrhs_bicgstab` solves it for many
+right-hand sides. `solve_mrhs_fast` (C: `bismuth_dirac_solve_mrhs_fast`) takes the same arguments and is an option that
+is meant to be faster. On x86-64 Linux with AVX2 and FMA and at least 8 time slices it uses the Duet solver from the
+CPU race, checks every answer with the operator in double precision and hands what misses the tolerance, and everything
+it does not support, to BiCGStab; `FastStats::fallback` says how many right-hand sides that were. Very light quarks
+can take the fallback. The library build of it has not been timed, so measure on your own lattice before relying on
+it for speed.
+
 ### C, Fortran and LAPACKE ABI
 
 The optional [C header](include/bismuth.h) lists the supported routines. The shared library includes

@@ -810,14 +810,36 @@ pub unsafe extern "C" fn bismuth_dirac_solve_mrhs(
     op: *const BismuthDirac, nrhs: c_int, rhs_lex: *const f64, sol_lex: *mut f64,
     tol: f64, max_iters: c_int, out_iters: *mut c_int, out_max_res: *mut f64,
 ) -> c_int {
+    // SAFETY: the caller keeps the contract of the header, which is that of `dirac_solve`.
+    unsafe { dirac_solve(false, op, nrhs, rhs_lex, sol_lex, tol, max_iters, out_iters, out_max_res) }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bismuth_dirac_solve_mrhs_fast(
+    op: *const BismuthDirac, nrhs: c_int, rhs_lex: *const f64, sol_lex: *mut f64,
+    tol: f64, max_iters: c_int, out_iters: *mut c_int, out_max_res: *mut f64,
+) -> c_int {
+    // SAFETY: as above.
+    unsafe { dirac_solve(true, op, nrhs, rhs_lex, sol_lex, tol, max_iters, out_iters, out_max_res) }
+}
+
+/// # Safety
+/// `op` is null or from `bismuth_dirac_setup`; the arrays are null or hold what `include/bismuth.h` says.
+#[allow(clippy::too_many_arguments)]
+unsafe fn dirac_solve(
+    fast: bool, op: *const BismuthDirac, nrhs: c_int, rhs_lex: *const f64, sol_lex: *mut f64,
+    tol: f64, max_iters: c_int, out_iters: *mut c_int, out_max_res: *mut f64,
+) -> c_int {
     let mut rc: c_int = -1;
     attempt(|| unsafe {
         // SAFETY: validates all pointers/bounds; reads rhs into fresh Rust Vecs and writes sol via raw ptr (uninit/alias safe).
         if op.is_null() || rhs_lex.is_null() || sol_lex.is_null() || nrhs <= 0 || max_iters <= 0 || !(tol > 0.0 && tol.is_finite()) { rc = -2; return; }
         let dop = &(*op).0;
         let (vol, nr) = (dop.lat.vol, nrhs as usize);
-        // Above the measured peaks: 1300 bytes per site and column and 700 per site; rc stays -1.
-        if !dirac_fits(nr.checked_mul(1300).and_then(|b| (b + 700).checked_mul(vol))) { return; }
+        // Above the measured peaks: 1300 bytes per site and column, more while two solvers hold an answer, 700 per site,
+        // and 64 KB. The work of the fast call takes no less for one or two columns than for three; rc stays -1.
+        let columns = if fast { nr.max(3).checked_mul(1700) } else { nr.checked_mul(1300) };
+        if !dirac_fits(columns.and_then(|b| (b + 700).checked_mul(vol)?.checked_add(1 << 16))) { return; }
         let mut bs = vec![vec![[[[0.0; 2]; 3]; 4]; vol]; nr];
         for r in 0..nr {
             let r_base = r * vol * 24;
@@ -830,7 +852,10 @@ pub unsafe extern "C" fn bismuth_dirac_solve_mrhs(
                 }}
             }
         }
-        let (xs, st) = if nr == 1 {
+        let (xs, st) = if fast {
+            let (x, info) = crate::dirac::solver::solve_mrhs_fast(dop, &bs, tol, max_iters as usize);
+            (x, info.stats)
+        } else if nr == 1 {
             let (x, s) = crate::dirac::solver::solve_single_bicgstab(dop, &bs[0], tol, max_iters as usize);
             (vec![x], s)
         } else {

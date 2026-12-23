@@ -116,6 +116,18 @@ BismuthDirac *bismuth_dirac_setup(int lt, int lx, int ly, int lz, double m0, dou
    out_iters and out_max_res may be NULL. Memory per site: setup about 3100 bytes (2500 stay with the operator), solve about 1000 to 1300 per
    column (1900 for a single column). Setup returns NULL and the solve -1 when the system refuses slightly more at once. */
 int bismuth_dirac_solve_mrhs(const BismuthDirac *op, int nrhs, const double *rhs_lex, double *sol_lex, double tol, int max_iters, int *out_iters, double *out_max_res);
+/* bismuth_dirac_solve_mrhs with a solver that is meant to be faster for many columns, which has not been measured here:
+   the same arguments, arrays and return codes, and every returned column is checked the same way. On x86-64 Linux with
+   AVX2 and FMA, lattices with lt >= 8 are solved eight columns at a time by the Duet solver. What it cannot bring to
+   tol goes on to BiCGStab, as do all other lattices and processors and columns holding NaN or Inf; how many columns did
+   is not reported here (in Rust: solve_mrhs_fast). Duet uses at most as many threads as the library may, and they have
+   ended when the call returns. max_iters bounds Duet to 2*max_iters operator applications per group of eight, and to a
+   limit of its own, and then BiCGStab in full, which may run twice for a column. out_iters adds up the applications of
+   all of these, so it can exceed 2*max_iters. A column that misses tol holds the best of the answers that these solvers
+   ended with, never one worse than x = 0. Duet needs about 5000 bytes per site besides the operator and the columns; if
+   the system refuses them, BiCGStab solves. While BiCGStab corrects or replaces an answer, the call takes up to 1700
+   bytes per site and column, 700 per site, and 64 KB, and as much for one or two columns as for three. */
+int bismuth_dirac_solve_mrhs_fast(const BismuthDirac *op, int nrhs, const double *rhs_lex, double *sol_lex, double tol, int max_iters, int *out_iters, double *out_max_res);
 void bismuth_dirac_destroy(BismuthDirac *op);
 size_t bismuth_trim_scratch(void);
 /* Solves A X = B for a sparse n x n matrix without tuning. Row i owns the entries start[i]..start[i+1]-1 of col and val.
