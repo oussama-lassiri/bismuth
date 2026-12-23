@@ -52,6 +52,8 @@ pub unsafe extern "C" fn xerbla_(name: *const c_char, info: *const BlasInt, len:
     0
 }
 
+static ENTRY: unsafe extern "C" fn(*const c_char, *const BlasInt, BlasInt) -> c_int = xerbla_;
+
 pub(super) const fn routine(symbol: &str) -> Routine {
     let source = symbol.as_bytes();
     let start = if source[0] == b'c' && source[1] == b'b' { 6 } else { 0 };
@@ -77,9 +79,13 @@ pub(super) const fn routine_with_space(symbol: &str) -> Routine {
 }
 
 #[cold]
-pub(super) fn report((name, len): Routine, info: BlasInt) {
-    // SAFETY: the local name and info cover their entire extents until the callback returns.
-    unsafe { dispatch(name.as_ptr().cast(), &info, len) };
+pub(super) fn report((mut name, len): Routine, info: BlasInt) {
+    name[len..].fill(0);
+    // SAFETY: the address of a function. A volatile read keeps the compiler from assuming that it is the one above:
+    // the dynamic linker puts the program's own `xerbla_` here if it has one, as BLAS promises.
+    let entry = unsafe { std::ptr::read_volatile(&ENTRY) };
+    // SAFETY: the local name, which ends with NUL, and info live until the callback returns.
+    unsafe { entry(name.as_ptr().cast(), &info, len as BlasInt) };
 }
 
 /// Tests OpenBLAS argument conditions in priority order, using its one-based Fortran

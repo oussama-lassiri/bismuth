@@ -1,4 +1,5 @@
-/* Calls at the edges of a process: in exit handlers and after fork, or first from a thread tied to one CPU. */
+/* Calls at the edges of a process: in exit handlers and after fork, or first from a thread tied to one CPU; and a
+ * program that brings its own xerbla_. */
 #include "bismuth.h"
 #include <math.h>
 #include <pthread.h>
@@ -6,6 +7,7 @@
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -74,8 +76,21 @@ static int threads_of(void *tied) {
     return waitpid(child, &status, 0) == child && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
 
+/* The library reports illegal arguments to the program's own routine of this name, if there is one. */
+static char reported[64];
+int xerbla_(char *name, int *info, int length) {
+    size_t used = strlen(reported);
+    snprintf(reported + used, sizeof reported - used, "%s%d;", name, length < 6 ? -1 : *info);
+    return 0;
+}
+
 int main(void) {
     pthread_t other;
+    int bad = -1, one = 1, info;
+    double x = 0;
+    cblas_dgemm(CblasColMajor, CblasNoTrans, CblasNoTrans, bad, 1, 1, 1, &x, 1, &x, 1, 0, &x, 1);
+    dgetrf_(&bad, &one, &x, &one, &one, &info);
+    if (strcmp(reported, "DGEMM 3;DGETRF1;") != 0) return fprintf(stderr, "xerbla_ got \"%s\"\n", reported), 1;
     int all = threads_of(NULL), tied = threads_of(&other);
     if (all < 1 || tied != all) return fprintf(stderr, "%d threads, but %d after a call from a tied one\n", all, tied), 1;
     if (atexit(late) != 0 || !works()) return 1;
