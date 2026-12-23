@@ -7,9 +7,9 @@ step. Newest entry first.
 
 ## 2026-12-23 · The race solvers are timed, and the processor one leaves room for other programs — see BENCHLOG row 285
 
-The branch `race-timing` adds `bench_dirac --fast`, which times both optional solvers against the present ones on the same systems. On an i9-14900KF `solve_mrhs_fast` took 28 to 52% of the time of `solve_mrhs_bicgstab`, with all processors. On an RTX 5080 `dirac_gpu_solve_duet_f64` took 53 to 91% of the time of `dirac_gpu_solve_full_f64` with its defaults, and 45 to 75% with the policies of the race. All of this is for 16 right-hand sides on generated fields. Nothing was timed on an A100.
+The branch `race-timing` adds `bench_dirac --fast`, which times both optional solvers against the present ones on the same systems. On an i9-14900KF `solve_mrhs_fast` took 28 to 52% of the time of `solve_mrhs_bicgstab`, with all processors. On an RTX 5080 `dirac_gpu_solve_duet_f64` took 53 to 91% of the time of `dirac_gpu_solve_full_f64` (mode 4, Poly8) with its defaults, and 45 to 75% with the policies of the race. All of this is for 16 right-hand sides on generated fields. Nothing was timed on an A100.
 
-**The timing found a defect**, which is in `f148fc7` and repaired here. `solve_mrhs_fast` tied a worker to every hardware thread. The workers wait for each other, so another program on one of these stopped them all: a small solve took 12 times as long as with BiCGStab, with right answers. There is now one worker per core. On nodes without hyperthreading nothing changes, so there the cores must still be free.
+**The timing found a defect**, which is in `f148fc7` and repaired here. `solve_mrhs_fast` tied a worker to every hardware thread. The workers wait for each other, so another program on one of these stopped them all: a small solve took 12 times as long as with BiCGStab, with right answers. There is now one worker per core. That helps only where a core has a second hardware thread. Without one, two busy programs on its eight cores still made it about 2.7 times slower than BiCGStab (55 to 62 ms, 5 when quiet), so there it needs the cores to itself. What was tried against that is under "Killed hypotheses".
 
 Next: the largest gaps to OpenBLAS (symmetric eigenvalues, and vector and matrix-vector routines on many threads), and a run of both solvers on a cluster node.
 

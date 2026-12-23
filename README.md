@@ -199,8 +199,9 @@ is usually faster. On x86-64 Linux with AVX2 and FMA and at least 8 time slices 
 CPU race, checks every answer with the operator in double precision and hands what misses the tolerance, and everything
 it does not support, to BiCGStab; `FastStats::fallback` says how many right-hand sides that were. Very light quarks
 can take the fallback. For 16 right-hand sides on generated fields it took 28 to 52% of the time of
-`solve_mrhs_bicgstab` on an i9-14900KF ([BENCHLOG](BENCHLOG.md) row 285). Measure on your own lattice before relying on
-it for speed, and leave it the cores: its workers wait for each other.
+`solve_mrhs_bicgstab` on an i9-14900KF ([BENCHLOG](BENCHLOG.md) row 285). Its workers
+wait for each other, so keep other programs off its cores: without hyperthreading, two busy programs on its eight cores
+made it about 2.7 times slower than `solve_mrhs_bicgstab`. Measure on your own lattice before relying on it for speed.
 
 ### C, Fortran and LAPACKE ABI
 

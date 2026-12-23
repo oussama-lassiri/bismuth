@@ -17,10 +17,11 @@ pub struct FastStats {
 ///
 /// On x86-64 Linux with AVX2 and FMA, lattices with at least 8 time slices go to the Duet solver, eight right-hand
 /// sides at a time. It starts one thread per core, at most as many as the library may use (`BISMUTH_NUM_THREADS`),
-/// all gone when this returns. They wait for each other, so leave them the cores. Every answer is checked with
-/// [`true_rel_residual`]. What misses `tol` goes to `solve_mrhs_bicgstab`, from Duet's answer if that came close; so do
-/// all other lattices, processors and systems, and right-hand sides with NaN or Inf. The fallback count says how often
-/// that happened. A column that nothing brings to `tol` gets the best of the answers that these solvers ended with.
+/// all gone when this returns. They wait for each other, so other programs on their cores can make this slower than
+/// `solve_mrhs_bicgstab`, most of all without hyperthreading. Every answer is checked with [`true_rel_residual`]. What
+/// misses `tol` goes to `solve_mrhs_bicgstab`, from Duet's answer if that came close; so do all other lattices,
+/// processors and systems, and right-hand sides with NaN or Inf. The fallback count says how often that happened. A
+/// column that nothing brings to `tol` gets the best of the answers that these solvers ended with.
 ///
 /// `max_iters` bounds Duet to `2 * max_iters` operator applications per group of eight, and to a limit of its own, and
 /// then applies to each call of `solve_mrhs_bicgstab` in full (two calls at most per right-hand side).
