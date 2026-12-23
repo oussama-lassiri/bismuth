@@ -144,6 +144,8 @@ pub fn stream_columns<'a, E>(
         }
         // Solve batch of b_cur RHS (CPU AVX2 or RTX 5080 GPU!) and immediately discard full 4D propagators after projection!
         let xs = solve_batch(&bs)?;
+        let full = xs.len() == b_cur && xs.iter().all(|x| x.len() == lat.vol);
+        assert!(full, "perambulator: solve_batch must return one full solution per source (did the solve fail?)");
         for t_sink in 0..lt {
             for sp_sink in 0..4 {
                 for j in 0..b_cur {

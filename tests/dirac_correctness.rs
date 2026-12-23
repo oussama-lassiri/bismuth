@@ -480,3 +480,12 @@ fn perambulators_refuse_a_basis_built_for_another_lattice() {
         stream_columns(&op, 2, |t| &larger.vecs[t][..], 0, 0..8, 8, false, |b| Ok::<_, ()>(b.to_vec()))
     }).is_err());
 }
+
+#[test]
+#[should_panic(expected = "did the solve fail?")]
+fn perambulators_name_a_failed_solve() {
+    use bismuth::dirac::distill::{build_perambulator_slice, DistillationBasis};
+    let lat = Lattice::new([4, 4, 4, 4]);
+    let op = DiracOp::new(&GaugeField::unit(lat.clone()), 0.1, 1.0);
+    build_perambulator_slice(&op, &DistillationBasis::random_orthonormal(&lat, 2, 1), 0, 8, |_| Vec::new());
+}
