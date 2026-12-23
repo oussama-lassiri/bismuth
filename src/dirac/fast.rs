@@ -172,3 +172,6 @@ fn duet(
 ) -> (Vec<Option<Vec<Spinor>>>, usize) {
     (columns.iter().map(|_| None).collect(), 0)
 }
+
+#[cfg(test)]
+mod tests;

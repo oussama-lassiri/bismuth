@@ -18,9 +18,17 @@ use std::sync::{Mutex, TryLockError};
 mod grid;
 mod kernel;
 mod team;
+#[cfg(test)]
+mod tests;
 use self::grid::{Field, Grid, Near, CLOVER, LINKS, SITE};
 use self::kernel::*;
 use self::team::{pause, Counter, Team};
+
+#[cfg(test)]
+thread_local! {
+    /// Makes a worker of this thread's next solve panic.
+    pub(super) static FAIL_NEXT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
 /// Number of inputs solved side by side.
 const WIDTH: usize = LANES;
@@ -388,7 +396,11 @@ impl<'a> Solver<'a> {
             Stage { parity: 0, src: short(2), extra: rhs, w: [1.0, 1.0], out: sum },
         ];
         let start = self.clock;
+        #[cfg(test)]
+        let fail = FAIL_NEXT.with(|fail| fail.get());
         self.team.run(|me| {
+            #[cfg(test)]
+            assert!(!(fail && me + 1 == self.progress.len()), "test: a worker fails");
             let mut now = start;
             let mut acc = Scratch([0.0f32; SITE]);
             for _ in 0..pairs {
