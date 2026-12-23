@@ -2,7 +2,8 @@
 // with the present solver behind it. Included by dirac_gpu.cu.
 //
 // With K = (A_ee^-1 D_eo)(A_oo^-1 D_oe) the even half of D x = b reads (I - K) x_e = b'. One correction builds
-// S = b' + K (a K S + (1 - a) S), `pairs` times over, then adds (1 + a K) S to x_e; b' = A_ee^-1 r_e. It runs in half
+// S = b' + K (a K S + (1 - a) S), from S = b' and `pairs` - 1 times over, then adds (1 + a K) S to x_e; b' = A_ee^-1 r_e.
+// These are 2 `pairs` - 1 applications of K. It runs in half
 // precision, 16 right-hand sides wide. The defect r_e is formed in double precision on the full equation. What this
 // does not bring to the tolerance, the present solver finishes.
 
@@ -455,7 +456,7 @@ static int duet_tile(DiracGpuCtx *ctx, DiracDuetPolicy p, DuetView view, const d
         if (cycle == 1 && !(log(last / rel) >= 0.5 * fmin(expected, 6.6))) break;
         if (!(rel < last) || cycle == 20) break; // a short last correction may gain little; no gain at all is a stall
         last = rel;
-        double want = !(rel > 0.0) ? 1.0 : stop > 0.0 ? ceil(log(rel / stop) / p.rate) : (double)p.cap;
+        double want = !(rel > 0.0) ? 1.0 : stop > 0.0 ? ceil((log(rel) - log(stop)) / p.rate) : (double)p.cap;
         int pairs = want >= p.cap ? p.cap : want > 1.0 ? (int)want : 1;
         int room = limit - used;
         pairs = std::min(pairs, room / 2 + room % 2); // 2 pairs - 1 applications

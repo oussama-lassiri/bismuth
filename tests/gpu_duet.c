@@ -117,8 +117,8 @@ static double worse(double a, double b) { return isnan(a) || b <= a ? a : b; }
 static double top(const Block *k, const double *v, int r) { double m = 0.0; for (size_t i = r; i < 2 * k->n; i += k->R) m = worse(m, fabs(v[i])); return m; }
 static double norm(const Block *k, const double *v, const double *w, int r, double unit) {
     double s = 0.0;
-    for (size_t i = r; i < 2 * k->n; i += k->R) { double d = v[i] / unit - (w ? w[i] / unit : 0.0); s += d * d; }
-    return sqrt(s);
+    for (size_t i = r; i < 2 * k->n; i += k->R) s = hypot(s, v[i] / unit - (w ? w[i] / unit : 0.0));
+    return s;
 }
 
 /* Largest ||b - D x|| / ||b|| over the lanes, with the hop written out from the projection tables of the kernels.
@@ -184,11 +184,12 @@ static double cpu_residual(const Field *f, const Block *k) {
 }
 
 typedef struct { int rc, matvecs, restarts, fallbacks; double res, ms; } Result;
-static Result duet(const Field *f, Block *k, int prec_mode, int max_iters, const struct DiracDuetPolicy *p) {
+static Result duet_at(const Field *f, Block *k, int prec_mode, double tol, int max_iters, const struct DiracDuetPolicy *p) {
     Result o = {0, -1, -1, -1, -1.0, -1.0};
-    o.rc = dirac_gpu_solve_duet_f64(f->ctx, k->R, prec_mode, TOL, max_iters, k->b, k->b + k->n, k->x, k->x + k->n, &o.res, &o.matvecs, &o.restarts, &o.ms, p, &o.fallbacks);
+    o.rc = dirac_gpu_solve_duet_f64(f->ctx, k->R, prec_mode, tol, max_iters, k->b, k->b + k->n, k->x, k->x + k->n, &o.res, &o.matvecs, &o.restarts, &o.ms, p, &o.fallbacks);
     return o;
 }
+static Result duet(const Field *f, Block *k, int prec_mode, int max_iters, const struct DiracDuetPolicy *p) { return duet_at(f, k, prec_mode, TOL, max_iters, p); }
 
 /* Largest ||x - old|| / ||old|| over the lanes; a zero right-hand side must have exactly zero answers. */
 static double distance(const Block *k) {
@@ -332,7 +333,12 @@ static void limits(void) {
     f = field(4, 4, 4, 4, 4.5, 0.4, 1, 0);
     k = block(&f, 1);
     o = duet(&f, &k, 0, 1, NULL);
-    CHECK(o.rc == 1 && o.fallbacks == 1 && o.matvecs <= 3 && fabs(o.res / cpu_residual(&f, &k) - 1.0) < 1e-6);
+    CHECK(o.rc == 1 && o.fallbacks == 1 && o.matvecs == 3 && fabs(o.res / cpu_residual(&f, &k) - 1.0) < 1e-6);
+    done(&k);
+    /* one limit for each block of 16 and one for the fallback: 1 + 1 + 2 applications */
+    k = block(&f, 17);
+    o = duet(&f, &k, 0, 1, NULL);
+    CHECK(o.rc == 1 && o.fallbacks == 17 && o.matvecs == 4);
     done(&k); drop(&f);
     /* clover 2: half of the smallest number rounds to zero. Only the last right-hand side fails, and that is reported. */
     f = field(4, 4, 4, 4, 2.0, 0.0, 7, 1);
@@ -340,7 +346,19 @@ static void limits(void) {
     memset(k.b, 0, 2 * k.n * sizeof(double));
     for (int r = 0; r < 18; ++r) k.b[r] = r < 17 ? 1.0 : 0x1p-1074;
     o = duet(&f, &k, 0, 10, NULL);
-    CHECK(o.rc == 1 && o.res == 1.0 && cpu_residual(&f, &k) == 1.0 && k.x[0] == 0.5 && k.x[17] == 0.0);
+    CHECK(o.rc == 1 && o.res == 1.0 && o.fallbacks == 1 && cpu_residual(&f, &k) == 1.0 && k.x[0] == 0.5 && k.x[17] == 0.0);
+    done(&k);
+    /* An error of 1e-200 is not zero because its square is: the fallback removes it. A tolerance next to the smallest
+       number, for which one correction of 8 pairs is due, is no reason for more of them. */
+    k = block(&f, 1);
+    memset(k.b, 0, 2 * k.n * sizeof(double));
+    k.b[0] = 1.0; k.b[1] = 1e-200;
+    o = duet_at(&f, &k, 0, 1e-320, 10, NULL);
+    CHECK(o.rc == 0 && o.fallbacks == 1 && k.x[0] == 0.5 && fabs(k.x[1] / 0.5e-200 - 1.0) < 1e-15 && cpu_residual(&f, &k) < 1e-210);
+    const struct DiracDuetPolicy fast = {2.0, 20, 100.0};
+    k.b[1] = 0.0;
+    o = duet_at(&f, &k, 0, 1e-320, 100, &fast);
+    CHECK(o.rc == 0 && o.fallbacks == 0 && o.matvecs == 15 && k.x[0] == 0.5);
     done(&k); drop(&f);
 }
 
