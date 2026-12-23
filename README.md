@@ -313,7 +313,9 @@ chmod 555 scripts/gate.sh
 ./scripts/gate_mt.sh
 ```
 
-The wrapper runs the frozen gate once, then repeats the complete throughput suite twice. Look for `MULTIRUN PASS` after the table of 26 medians. The three raw logs stay in the directory printed under `target/gate/`. This checks completeness and correctness. A pass alone says nothing about which library was faster.
+Before a merge, run `./scripts/gate_all.sh` instead of the gate alone: it also tests the C interface and the packages `core`, `campaign` and `pli`, which the frozen gate leaves out, and ends with `GATE ALL PASS`.
+
+`gate_mt.sh` runs the frozen gate once, then repeats the complete throughput suite twice. Look for `MULTIRUN PASS` after the table of 26 medians. The three raw logs stay in the directory printed under `target/gate/`. This checks completeness and correctness. A pass alone says nothing about which library was faster.
 
 Use `python3 -I scripts/targets.py --require-targets LOG_DIRECTORY` to score the three logs against the i9 targets in [SPEC.md](SPEC.md) section 5. Use the specified 5.7 GHz P-core for the 1-thread peak check.
 
