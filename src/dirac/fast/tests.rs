@@ -210,6 +210,8 @@ fn a_tiny_tolerance_does_not_shorten_the_corrections() {
     let (_, reference) = solve_mrhs_bicgstab(&op, &[b], 1e-320, 20);
     let bound = if duet_runs() { 1e-15 } else { reference.max_true_rel_res };
     assert!(!info.stats.converged && info.stats.max_true_rel_res <= bound, "{:?}", info);
+    // Nor may it try once more when no pace would be enough.
+    assert!(!duet_runs() || info.stats.inner_matvecs <= 90, "{:?}", info);
 }
 
 /// What the correction leaves of the residual is just below the tolerance, however far off the answer was.
