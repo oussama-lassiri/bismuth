@@ -35,7 +35,7 @@ fn fourier [] [] (images: &[f32], pixels: usize, first: usize, waves: &[[f64; 2]
         for (l, ((t, d), r)) in t.iter_mut().zip(d).zip(r).enumerate() {
             let half = (if angle[l] < 0.0 { 0.5 * angle[l] + PI } else { 0.5 * angle[l] }) as f32;
             *t = (2.0 * mean[l] / n) as f32;
-            *d = if f64::from(half) < PI { half } else { 0.0 };
+            *d = if f64::from(half) >= PI { 0.0 } else { half }; // NaN stays NaN
             *r = size[l] as f32;
         }
     }

@@ -397,4 +397,9 @@ assert "ImportError: BISMUTH_LIB" in imported("/nonexistent/libbismuth_pli.so")
 # A library without the number of this interface, as older builds are, is not called. NumPy's own stands in for one.
 other = next(p for p in Path(np.__file__).parent.rglob("_multiarray_umath*") if p.suffix in (".so", ".pyd"))
 assert "built from another version" in (told := imported(other)), told
+
+# A pixel without a number has no direction either.
+waves = np.stack([500 * (1 + 0.5 * np.sin(2 * (np.pi * i / 9 - 1.2))) * np.ones(20) for i in range(9)])
+waves[4, 11] = np.nan
+assert all(np.isnan(v[11]) and np.isfinite(v[10]) for v in pli.modalities(waves))
 print("pli_python: all passed")
