@@ -35,8 +35,10 @@ fn count_forks() {
         extern "C" { fn pthread_atfork(prepare: Handler, parent: Handler, child: Handler) -> std::ffi::c_int; }
         extern "C" fn child() { FORKS.fetch_add(1, Relaxed); }
         static KNOWN: AtomicUsize = AtomicUsize::new(0);
+        // Every thread that comes before the first handler is in place adds its own, because a fork can happen while another
+        // thread is still at it. Counting a fork twice does no harm, missing one does.
         // SAFETY: the handler lives as long as this library and only touches an atomic number.
-        if KNOWN.swap(1, Relaxed) == 0 { unsafe { pthread_atfork(None, None, Some(child)) }; }
+        if KNOWN.load(Acquire) == 0 && unsafe { pthread_atfork(None, None, Some(child)) } == 0 { KNOWN.store(1, Release); }
     }
 }
 #[derive(Default)]
@@ -296,13 +298,14 @@ mod capi {
         &LIMIT
     }
 
-    pub(super) fn limit() -> usize { configured_limit().load(Relaxed) }
+    /// What was set, but no more than this process can use: a forked child may be tied to fewer CPUs than its parent.
+    pub(super) fn limit() -> usize { configured_limit().load(Relaxed).min(max_threads()) }
 
     #[no_mangle]
     pub extern "C" fn openblas_set_num_threads_local(threads: c_int) -> c_int {
         if threads <= 0 { return limit() as c_int }
         let next = (threads as usize).min(max_threads());
-        configured_limit().swap(next, Relaxed) as c_int
+        configured_limit().swap(next, Relaxed).min(max_threads()) as c_int
     }
 
     #[no_mangle]
