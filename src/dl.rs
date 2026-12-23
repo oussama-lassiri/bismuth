@@ -90,6 +90,17 @@ impl Lib {
             lib
         })
     }
+    /// The C library of Bismuth that is measured through its own interface: `$BISMUTH_CABI_LIB`.
+    pub fn cabi() -> &'static Lib {
+        static CABI: OnceLock<Lib> = OnceLock::new();
+        CABI.get_or_init(|| {
+            let path = var("BISMUTH_CABI_LIB").expect("BISMUTH_CABI_LIB must name a libbismuth.so");
+            let lib = Lib { handle: open(&path, RTLD_NOW | RTLD_LOCAL | RTLD_DEEPBIND), path, is_mkl: false };
+            assert!(!lib.handle.is_null(), "dlopen({}) failed: {}", lib.path, dl_err());
+            let _ = lib.find("bismuth_trim_scratch").unwrap_or_else(|e| panic!("{e}: not Bismuth"));
+            lib
+        })
+    }
     /// Clears `dlerror`, then looks up `name`; the error carries the loader's diagnostic.
     fn find(&self, name: &str) -> Result<*mut c_void, String> {
         let (c, _) = (CString::new(name).expect("symbol name contains NUL"), dl_err());
