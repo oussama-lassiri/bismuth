@@ -402,4 +402,19 @@ assert "built from another version" in (told := imported(other)), told
 waves = np.stack([500 * (1 + 0.5 * np.sin(2 * (np.pi * i / 9 - 1.2))) * np.ones(20) for i in range(9)])
 waves[4, 11] = np.nan
 assert all(np.isnan(v[11]) and np.isfinite(v[10]) for v in pli.modalities(waves))
+
+# Three filter angles give no scatter around the sine curve, so the example cannot measure the camera's gain from them.
+try:
+    import matplotlib  # noqa: F401
+except ImportError:
+    print("pli_python: matplotlib is missing, the example was not tested")
+else:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "examples"))
+    import tilted_views
+    try:
+        tilted_views.camera_gain(np.full((3, 8, 8), 100, np.float32))
+    except SystemExit as stop:
+        assert "--gain" in str(stop)
+    else:
+        raise AssertionError("a gain was measured from three angles")
 print("pli_python: all passed")
