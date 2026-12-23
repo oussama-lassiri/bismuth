@@ -130,8 +130,8 @@ macro_rules! cblas_gemm_impl {
 }
 cblas_gemm_impl!(cblas_dgemm, f64, gemm_f64, trans, D, 0.0, 1.0, f64, f64, |x| x, |x| x, |b, x| b * x);
 cblas_gemm_impl!(cblas_sgemm, f32, gemm_f32, trans, S, 0.0, 1.0, f32, f32, |x| x, |x| x, |b, x| b * x);
-cblas_gemm_impl!(cblas_zgemm, [f64; 2], zgemm, ctrans, Z, [0.0; 2], [1.0, 0.0], *const [f64; 2], *const [f64; 2], |p| unsafe { read_c(p) }, |p| unsafe { read_c(p) }, |b: [f64; 2], x: [f64; 2]| [b[0]*x[0] - b[1]*x[1], b[0]*x[1] + b[1]*x[0]]);
-cblas_gemm_impl!(cblas_cgemm, [f32; 2], cgemm, ctrans, C, [0.0; 2], [1.0, 0.0], *const [f32; 2], *const [f32; 2], |p| unsafe { read_c(p) }, |p| unsafe { read_c(p) }, |b: [f32; 2], x: [f32; 2]| [b[0]*x[0] - b[1]*x[1], b[0]*x[1] + b[1]*x[0]]);
+cblas_gemm_impl!(cblas_zgemm, [f64; 2], zgemm, ctrans, Z, [0.0; 2], [1.0, 0.0], *const [f64; 2], *const [f64; 2], |p| unsafe { read_c(p) }, |p| unsafe { read_c(p) }, |b: [f64; 2], x: [f64; 2]| [b[0]*x[0] - b[1]*x[1], b[0]*x[1] + b[1]*x[0]]); // SAFETY: read_c takes null or an initialized scalar.
+cblas_gemm_impl!(cblas_cgemm, [f32; 2], cgemm, ctrans, C, [0.0; 2], [1.0, 0.0], *const [f32; 2], *const [f32; 2], |p| unsafe { read_c(p) }, |p| unsafe { read_c(p) }, |b: [f32; 2], x: [f32; 2]| [b[0]*x[0] - b[1]*x[1], b[0]*x[1] + b[1]*x[0]]); // SAFETY: read_c takes null or an initialized scalar.
 fn storage(lay: Layout, m: usize, n: usize) -> (usize, usize) {
     if lay == Layout::ColMajor { (m, n) } else { (n, m) }
 }
@@ -222,7 +222,7 @@ macro_rules! cblas_syrk_impl {
 }
 cblas_syrk_impl!(cblas_dsyrk, f64, syrk_f64);
 cblas_syrk_impl!(cblas_ssyrk, f32, syrk_f32);
-unsafe fn rd_ch(p: *const c_char) -> u8 { if p.is_null() { 0 } else { unsafe { *p as u8 }.to_ascii_uppercase() } }
+unsafe fn rd_ch(p: *const c_char) -> u8 { if p.is_null() { 0 } else { unsafe { *p as u8 }.to_ascii_uppercase() } } // SAFETY: not null, and the caller passes a character.
 fn f_tr(c: u8) -> Option<c_int> { match c { b'N' => Some(111), b'T' => Some(112), b'C' => Some(113), _ => None } }
 /// BLAS can additionally request conjugation without transposition; LAPACK cannot.
 fn f_blas_tr(c: u8) -> Option<c_int> { if c == b'R' { Some(114) } else { f_tr(c) } }

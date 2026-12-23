@@ -114,7 +114,7 @@ macro_rules! define_avx2_kernels {
             q0_sp: usize, q1_sp: usize, pmode0: u8, pmode1: u8, rmode0: u8, rmode1: u8,
         ) {
             let proj_c = |sp_hi: usize, sp_lo: usize, mode: u8, c: usize| -> ($V, $V) {
-                let (pr, pi) = unsafe { ($load(src.add((sp_hi*3 + c)*2*$W)), $load(src.add(((sp_hi*3 + c)*2 + 1)*$W))) };
+                let (pr, pi) = unsafe { ($load(src.add((sp_hi*3 + c)*2*$W)), $load(src.add(((sp_hi*3 + c)*2 + 1)*$W))) }; // SAFETY: spins below 4 and c < 3 stay inside the 24 * W numbers of src.
                 let (qr, qi) = unsafe { ($load(src.add((sp_lo*3 + c)*2*$W)), $load(src.add(((sp_lo*3 + c)*2 + 1)*$W))) };
                 match mode {
                     0 => ($add(pr, qr), $add(pi, qi)),
@@ -128,19 +128,19 @@ macro_rules! define_avx2_kernels {
                 let (h1r, h1i) = proj_c(half_sp, q_sp, pmode, 1);
                 let (h2r, h2i) = proj_c(half_sp, q_sp, pmode, 2);
                 for ci in 0..3usize {
-                    let row = unsafe { u.add(ci * 6) };
+                    let row = unsafe { u.add(ci * 6) }; // SAFETY: ci < 3: the row covers six of the 18 numbers of u.
                     let (u0r, u0i) = unsafe { ($set1(*row), $set1(*row.add(1))) };
                     let mut ar = $fnmadd(u0i, h0i, $mul(u0r, h0r));
                     let mut ai = $fmadd(u0i, h0r, $mul(u0r, h0i));
                     let (u1r, u1i) = unsafe { ($set1(*row.add(2)), $set1(*row.add(3))) };
                     ar = $fmadd(u1r, h1r, ar); ar = $fnmadd(u1i, h1i, ar);
                     ai = $fmadd(u1r, h1i, ai); ai = $fmadd(u1i, h1r, ai);
-                    let (u2r, u2i) = unsafe { ($set1(*row.add(4)), $set1(*row.add(5))) };
+                    let (u2r, u2i) = unsafe { ($set1(*row.add(4)), $set1(*row.add(5))) }; // SAFETY: six numbers per row, see above.
                     ar = $fmadd(u2r, h2r, ar); ar = $fnmadd(u2i, h2i, ar);
                     ai = $fmadd(u2r, h2i, ai); ai = $fmadd(u2i, h2r, ai);
                     let p_hi = (half_sp*3 + ci)*2*$W;
                     let p_lo = (q_sp*3 + ci)*2*$W;
-                    unsafe {
+                    unsafe { // SAFETY: these offsets stay inside the 24 * W numbers of dst.
                         $store(dst.add(p_hi), $add($load(dst.add(p_hi)), ar));
                         $store(dst.add(p_hi + $W), $add($load(dst.add(p_hi + $W)), ai));
                         let (lr, li) = ($load(dst.add(p_lo)), $load(dst.add(p_lo + $W)));
@@ -164,7 +164,7 @@ macro_rules! define_avx2_kernels {
         #[inline(never)]
         #[target_feature(enable = "avx2,fma")]
         pub unsafe fn $clover(src: *const $T, dst: *mut $T, cl: *const $Cl, beta: $T) {
-            let cl = unsafe { &*cl };
+            let cl = unsafe { &*cl }; // SAFETY: the caller passes a live clover block.
             let vb = $set1(beta);
             for h in 0..2usize {
                 let base_sp = h * 2;
@@ -172,7 +172,7 @@ macro_rules! define_avx2_kernels {
                 for r in 0..6usize {
                     let dr = $set1(cl.d[h][r]);
                     let pr = off(r);
-                    let (mut ar, mut ai) = unsafe {
+                    let (mut ar, mut ai) = unsafe { // SAFETY: r < 6 keeps both loads inside the 24 * W numbers of src.
                         ($mul(dr, $load(src.add(pr))), $mul(dr, $load(src.add(pr + $W))))
                     };
                     if beta != 0.0 as $T {
@@ -186,7 +186,7 @@ macro_rules! define_avx2_kernels {
                         let idx = c * 5 - (c * c.saturating_sub(1)) / 2 + (r - c - 1);
                         let (mr, mi) = ($set1(cl.u[h][idx][0]), $set1(-cl.u[h][idx][1]));
                         let pc = off(c);
-                        let (vr, vi) = unsafe { ($load(src.add(pc)), $load(src.add(pc + $W))) };
+                        let (vr, vi) = unsafe { ($load(src.add(pc)), $load(src.add(pc + $W))) }; // SAFETY: c < 6 keeps both loads inside the 24 * W numbers of src.
                         ar = $fmadd(mr, vr, ar); ar = $fnmadd(mi, vi, ar);
                         ai = $fmadd(mr, vi, ai); ai = $fmadd(mi, vr, ai);
                     }
@@ -196,7 +196,7 @@ macro_rules! define_avx2_kernels {
                         let idx = base_u + (c - r - 1);
                         let (mr, mi) = ($set1(cl.u[h][idx][0]), $set1(cl.u[h][idx][1]));
                         let pc = off(c);
-                        let (vr, vi) = unsafe { ($load(src.add(pc)), $load(src.add(pc + $W))) };
+                        let (vr, vi) = unsafe { ($load(src.add(pc)), $load(src.add(pc + $W))) }; // SAFETY: c < 6 keeps both loads inside the 24 * W numbers of src.
                         ar = $fmadd(mr, vr, ar); ar = $fnmadd(mi, vi, ar);
                         ai = $fmadd(mr, vi, ai); ai = $fmadd(mi, vr, ai);
                     }
@@ -272,7 +272,7 @@ fn prep_u_f64(p: &[f64; 12], dag: bool, s: f64) -> [f64; 18] {
 
 #[derive(Clone, Copy)] struct SendPtr<T>(*mut T);
 impl<T> SendPtr<T> { #[inline(always)] fn ptr(self) -> *mut T { self.0 } }
-unsafe impl<T> Send for SendPtr<T> {}
+unsafe impl<T> Send for SendPtr<T> {} // SAFETY: threads write disjoint sites, and the borrowed memory outlives the parallel call.
 unsafe impl<T> Sync for SendPtr<T> {}
 
 /// Portable lane-by-lane fallbacks for CPUs without AVX2+FMA; callers have validated the operator and all lengths.

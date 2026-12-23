@@ -12,7 +12,7 @@ use std::sync::Mutex;
 
 #[derive(Clone, Copy)] struct SyncPtr<T>(*mut T);
 impl<T> SyncPtr<T> { #[inline(always)] fn ptr(self) -> *mut T { self.0 } }
-unsafe impl<T> Send for SyncPtr<T> {}
+unsafe impl<T> Send for SyncPtr<T> {} // SAFETY: threads write disjoint sites, and the borrowed memory outlives the parallel call.
 unsafe impl<T> Sync for SyncPtr<T> {}
 
 /// Operator applications without halving a residual after which a solve counts as stagnant and stops.

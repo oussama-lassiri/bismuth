@@ -36,7 +36,7 @@ impl GpuLib {
     fn load() -> Result<Self, String> {
         let path = "target/release/libdirac_gpu.so";
         let p = CString::new(path).unwrap();
-        let h = unsafe { dlopen(p.as_ptr(), 2) };
+        let h = unsafe { dlopen(p.as_ptr(), 2) }; // SAFETY: a NUL-terminated path, to a library of this repository.
         if h.is_null() {
             // SAFETY: dlerror returns null or a valid C string, copied here before any further dl* call.
             let msg = unsafe {
@@ -45,7 +45,7 @@ impl GpuLib {
             };
             return Err(format!("cannot open {path}: {}", msg.unwrap_or_else(|| "no dlerror".into())));
         }
-        let sym = |n: &str| { let s = CString::new(n).unwrap(); unsafe { dlsym(h, s.as_ptr()) } };
+        let sym = |n: &str| { let s = CString::new(n).unwrap(); unsafe { dlsym(h, s.as_ptr()) } }; // SAFETY: h is the open library, s a NUL-terminated name.
         let required = ["dirac_gpu_create", "dirac_gpu_destroy", "dirac_gpu_bench_schur", "dirac_gpu_solve_schur_f64"];
         let [c, d, b, slv] = required.map(sym);
         let missing: Vec<&str> = required.into_iter().zip([c, d, b, slv]).filter(|(_, f)| f.is_null()).map(|(n, _)| n).collect();
@@ -103,7 +103,7 @@ fn solve_gpu_mixed(
     let mut h_xe64 = vec![0.0f64; h * 24 * nrhs];
     let (mut mv, mut rst, mut gms) = (0 as c_int, 0 as c_int, 0.0f64);
     let t_wall = Instant::now();
-    let rc = unsafe { (gpu.solve)(ctx, nrhs as c_int, prec_mode, tol, max_iters as c_int, h_bt64.as_ptr(), h_xe64.as_mut_ptr(), &mut mv, &mut rst, &mut gms) };
+    let rc = unsafe { (gpu.solve)(ctx, nrhs as c_int, prec_mode, tol, max_iters as c_int, h_bt64.as_ptr(), h_xe64.as_mut_ptr(), &mut mv, &mut rst, &mut gms) }; // SAFETY: ctx was built from op and is alive; both arrays hold 24 * h * nrhs numbers.
     assert_eq!(rc, 0, "dirac_gpu_solve_schur_f64 failed");
     let wall_ms = t_wall.elapsed().as_secs_f64() * 1e3;
 
@@ -164,7 +164,7 @@ fn bench_solvers(dims: [usize; 4], m0: f64, regime: &str, tol: f64, run_mg: bool
 
     // 4. GPU Fair R=1 vs mRHS-16 (FP32 & Scaled-FP16) — 100% On-GPU f64/f32/f16!
     if let Some(gpu) = gpu {
-        let ctx = unsafe { gpu.make_ctx(&op) };
+        let ctx = unsafe { gpu.make_ctx(&op) }; // SAFETY: the library is loaded, and create copies the arrays of op before it returns.
         println!("  GPU timing: call = host elapsed of the Schur solve call (incl. transfers, any workspace setup; excl. host even-odd prep,");
         println!("              reconstruction, residual check, which CPU times include); device = CUDA event span inside that call");
         let (_, mv1, r1, res1, gms1, wms1) = solve_gpu_mixed(gpu, ctx, &op, &bs[..1], 2, tol, 1500);
@@ -174,7 +174,7 @@ fn bench_solvers(dims: [usize; 4], m0: f64, regime: &str, tol: f64, run_mg: bool
             println!("  {lbl}    : {:8.2} ms/RHS call (device={:6.2} ms/RHS) | iters={:<4} rst={} res={:.2e} ({:.2}x device vs R=1)",
                      wms / nrhs as f64, gms / nrhs as f64, mv, rst, res, gms1 / (gms / nrhs as f64));
         }
-        unsafe { (gpu.destroy)(ctx) };
+        unsafe { (gpu.destroy)(ctx) }; // SAFETY: ctx came from create and is not used again.
     }
 }
 
@@ -191,7 +191,7 @@ fn verify_gpu_vs_cpu(gpu: &GpuLib) {
     for r in 0..16 { op.apply_schur_ee(&xs[r], &mut refs[r], &mut t1, &mut t2); }
 
     // SAFETY: pointers valid for duration of dirac_gpu_create.
-    let ctx = unsafe { gpu.make_ctx(&op) };
+    let ctx = unsafe { gpu.make_ctx(&op) }; // SAFETY: the library is loaded, and create copies the arrays of op before it returns.
 
     // 1. Verify R=16 FP32 and Scaled-FP16
     let mut hx = vec![0.0f32; h * 24 * 16];
@@ -202,7 +202,7 @@ fn verify_gpu_vs_cpu(gpu: &GpuLib) {
     for (name, mode, tol) in [("GPU FP32 R=16", 0, 2e-6), ("GPU Scaled-FP16 R=16", 1, 2e-3)] {
         let mut hy = vec![0.0f32; h * 24 * 16];
         let mut ms = 0.0;
-        let rc = unsafe { (gpu.bench)(ctx, 16, mode, 1, hx.as_ptr(), hy.as_mut_ptr(), &mut ms) };
+        let rc = unsafe { (gpu.bench)(ctx, 16, mode, 1, hx.as_ptr(), hy.as_mut_ptr(), &mut ms) }; // SAFETY: ctx is alive; input and output hold 24 * h numbers per column.
         assert_eq!(rc, 0);
         let (mut num, mut den) = (0.0f64, 0.0f64);
         for s in 0..h { for sp in 0..4 { for c in 0..3 { let k = (sp*3+c)*2; for r in 0..16 {
@@ -223,7 +223,7 @@ fn verify_gpu_vs_cpu(gpu: &GpuLib) {
     }}}
     let mut y1 = vec![0.0f32; 24 * h];
     let mut ms = 0.0;
-    let rc = unsafe { (gpu.bench)(ctx, 1, 2, 1, x1.as_ptr(), y1.as_mut_ptr(), &mut ms) };
+    let rc = unsafe { (gpu.bench)(ctx, 1, 2, 1, x1.as_ptr(), y1.as_mut_ptr(), &mut ms) }; // SAFETY: ctx is alive; input and output hold 24 * h numbers per column.
     assert_eq!(rc, 0);
     let (mut num, mut den) = (0.0f64, 0.0f64);
     for s in 0..h { for sp in 0..4 { for c in 0..3 { let k = (sp*3+c)*2;
@@ -235,7 +235,7 @@ fn verify_gpu_vs_cpu(gpu: &GpuLib) {
     let rel1 = (num / den).sqrt();
     println!("[VERIFY] GPU Fair R=1 SoA       vs FP64 CPU ref: rel_err = {rel1:.3e} (tol 2e-6)");
     assert!(rel1 < 2e-6);
-    unsafe { (gpu.destroy)(ctx) };
+    unsafe { (gpu.destroy)(ctx) }; // SAFETY: ctx came from create and is not used again.
 }
 
 fn bench_lattice(dims: [usize; 4], iters_cpu: usize, iters_gpu: usize, gpu: Option<&GpuLib>) {
@@ -275,11 +275,11 @@ fn bench_lattice(dims: [usize; 4], iters_cpu: usize, iters_gpu: usize, gpu: Opti
 
     // GPU benchmarks (CUDA event time of the Schur kernels, excluding transfers)
     if let Some(gpu) = gpu {
-        let ctx = unsafe { gpu.make_ctx(&op) };
+        let ctx = unsafe { gpu.make_ctx(&op) }; // SAFETY: the library is loaded, and create copies the arrays of op before it returns.
 
         let hx1 = vec![0.5f32; h * 24];
         let mut gpu_r1_ms = 0.0;
-        assert_eq!(unsafe { (gpu.bench)(ctx, 1, 2, iters_gpu as c_int, hx1.as_ptr(), std::ptr::null_mut(), &mut gpu_r1_ms) }, 0);
+        assert_eq!(unsafe { (gpu.bench)(ctx, 1, 2, iters_gpu as c_int, hx1.as_ptr(), std::ptr::null_mut(), &mut gpu_r1_ms) }, 0); // SAFETY: ctx is alive, the input holds all its columns, and the library skips a null output.
         let gpu_r1_gf = flops_per_rhs / (gpu_r1_ms * 1e6);
         // Ideal minimum bytes for R=1 fused Schur (48 gauge + 72 clover + 48 spinor per full site = 168 floats * 4 B * V)
         let bw_r1 = (lat.vol as f64 * (48.0 + 72.0 + 48.0) * 4.0) / (gpu_r1_ms * 1e6);
@@ -289,7 +289,7 @@ fn bench_lattice(dims: [usize; 4], iters_cpu: usize, iters_gpu: usize, gpu: Opti
             for &r_cnt in &[8usize, 16, 32] {
                 let hx = vec![0.5f32; h * 24 * r_cnt];
                 let mut ms = 0.0;
-                assert_eq!(unsafe { (gpu.bench)(ctx, r_cnt as c_int, mode, iters_gpu as c_int, hx.as_ptr(), std::ptr::null_mut(), &mut ms) }, 0);
+                assert_eq!(unsafe { (gpu.bench)(ctx, r_cnt as c_int, mode, iters_gpu as c_int, hx.as_ptr(), std::ptr::null_mut(), &mut ms) }, 0); // SAFETY: ctx is alive, the input holds all its columns, and the library skips a null output.
                 let ms_per_rhs = ms / r_cnt as f64;
                 let gf = (flops_per_rhs * r_cnt as f64) / (ms * 1e6);
                 let bytes_min = lat.vol as f64 * ((48.0 * bytes_sp) + (72.0 * 4.0) + (48.0 * r_cnt as f64 * bytes_sp) + if mode == 1 { 2.0 * r_cnt as f64 * 4.0 } else { 0.0 });
@@ -297,7 +297,7 @@ fn bench_lattice(dims: [usize; 4], iters_cpu: usize, iters_gpu: usize, gpu: Opti
                 println!("  GPU      {label} mRHS R={:<2}: {:7.3} device ms/op | {:7.3} ms/RHS | {:7.1} GFLOP/s (~{:.0} GB/s est. minimum, {:.2}x vs R=1)", r_cnt, ms, ms_per_rhs, gf, bw, gpu_r1_ms / ms_per_rhs);
             }
         }
-        unsafe { (gpu.destroy)(ctx) };
+        unsafe { (gpu.destroy)(ctx) }; // SAFETY: ctx came from create and is not used again.
     }
 }
 
@@ -348,7 +348,7 @@ fn bench_distill(dims: [usize; 4], n_ev: usize, m0: f64, run_cpu: bool, gpu: Opt
     } else { (None, None) };
 
     if let Some(gpu) = gpu {
-        let ctx = unsafe { gpu.make_ctx(&op) };
+        let ctx = unsafe { gpu.make_ctx(&op) }; // SAFETY: the library is loaded, and create copies the arrays of op before it returns.
         if let Some(distill_fn) = gpu.distill_slice {
             let v_all: Vec<f64> = basis.vecs.iter().flat_map(|s| s.iter().flat_map(|z| [z[0], z[1]])).collect();
             let dim = 4 * n_ev;
@@ -356,9 +356,9 @@ fn bench_distill(dims: [usize; 4], n_ev: usize, m0: f64, run_cpu: bool, gpu: Opt
             let mut h_tau1 = vec![0.0f64; dims[0] * dim * dim * 2];
             let (mut mres0, mut ms0, mut mres1, mut ms1) = (0.0, 0.0, 0.0, 0.0);
             // Slice 0 (includes one-time cuBLAS + workspace init) and slice 1 (warm steady-state!)
-            let rc0 = unsafe { distill_fn(ctx, 0, n_ev as c_int, 16, 4, 1e-10, 600, v_all.as_ptr(), h_tau0.as_mut_ptr(), &mut mres0, &mut ms0) };
+            let rc0 = unsafe { distill_fn(ctx, 0, n_ev as c_int, 16, 4, 1e-10, 600, v_all.as_ptr(), h_tau0.as_mut_ptr(), &mut mres0, &mut ms0) }; // SAFETY: ctx is alive; v_all holds the vectors of every slice, the output lt * dim * dim complex numbers.
             assert_eq!(rc0, 0, "dirac_gpu_distill_slice(0) failed: rc={rc0} res={mres0:.2e}");
-            let rc1 = unsafe { distill_fn(ctx, 1, n_ev as c_int, 16, 4, 1e-10, 600, v_all.as_ptr(), h_tau1.as_mut_ptr(), &mut mres1, &mut ms1) };
+            let rc1 = unsafe { distill_fn(ctx, 1, n_ev as c_int, 16, 4, 1e-10, 600, v_all.as_ptr(), h_tau1.as_mut_ptr(), &mut mres1, &mut ms1) }; // SAFETY: ctx is alive; v_all holds the vectors of every slice, the output lt * dim * dim complex numbers.
             assert_eq!(rc1, 0, "dirac_gpu_distill_slice(1) failed: rc={rc1} res={mres1:.2e}");
             let slice_c64 = |buf: &[f64], t: usize| -> Vec<[f64; 2]> {
                 let off = t * dim * dim * 2;
@@ -374,8 +374,8 @@ fn bench_distill(dims: [usize; 4], n_ev: usize, m0: f64, run_cpu: bool, gpu: Opt
             println!("  GPU Poly8 Distill (warm): {:7.1} ms call elapsed ({:5.2} ms/RHS, vs CPU: {}) | g5_err={g5_err:.2e} | cpu_vs_gpu={diff} | res={mres1:.2e} | VmHWM={:.1} MiB",
                      ms1, ms1 / total_rhs as f64, speedup(ms1), read_vm_hwm_mib());
         } else { println!("  GPU Distill: n/a (library lacks optional symbol dirac_gpu_distill_slice)"); }
-        if let Some(rel) = gpu.release_ws { unsafe { rel(ctx) }; }
-        unsafe { (gpu.destroy)(ctx) };
+        if let Some(rel) = gpu.release_ws { unsafe { rel(ctx) }; } // SAFETY: ctx is alive; it only gives its work arrays back.
+        unsafe { (gpu.destroy)(ctx) }; // SAFETY: ctx came from create and is not used again.
     }
 }
 
@@ -393,25 +393,25 @@ fn bench_stream_em1(m0: f64, regime: &str, tol: f64, gpu: &GpuLib) {
     let mut h_bs = Vec::with_capacity(nb);
     let mut h_xs = Vec::with_capacity(nb);
     for _ in 0..nb {
-        let pb = unsafe { alloc_pin(2 * nf * 8) } as *mut f64;
-        let px = unsafe { alloc_pin(2 * nf * 8) } as *mut f64;
+        let pb = unsafe { alloc_pin(2 * nf * 8) } as *mut f64; // SAFETY: takes any size; null is checked below.
+        let px = unsafe { alloc_pin(2 * nf * 8) } as *mut f64; // SAFETY: takes any size; null is checked below.
         assert!(!pb.is_null() && !px.is_null());
-        let sb = unsafe { core::slice::from_raw_parts_mut(pb, 2 * nf) };
+        let sb = unsafe { core::slice::from_raw_parts_mut(pb, 2 * nf) }; // SAFETY: pinned just above for 2 * nf numbers, and nothing else uses them yet.
         for v in sb.iter_mut() { *v = rng.sym(); }
         h_bs.push(pb as *const f64); h_xs.push(px);
     }
-    let ctx = unsafe { gpu.make_ctx(&op) };
+    let ctx = unsafe { gpu.make_ctx(&op) }; // SAFETY: the library is loaded, and create copies the arrays of op before it returns.
     let (mut mres, mut tot_ms) = (0.0, 0.0);
     // Warmup 1 batch so persistent workspace is allocated, then time 4-batch (64 RHS) overlapped stream!
-    assert_eq!(unsafe { stream_fn(ctx, 1, r_cnt as c_int, 4, tol, 1500, h_bs.as_ptr(), h_xs.as_ptr(), &mut mres, &mut tot_ms) }, 0);
-    let rc = unsafe { stream_fn(ctx, nb as c_int, r_cnt as c_int, 4, tol, 1500, h_bs.as_ptr(), h_xs.as_ptr(), &mut mres, &mut tot_ms) };
+    assert_eq!(unsafe { stream_fn(ctx, 1, r_cnt as c_int, 4, tol, 1500, h_bs.as_ptr(), h_xs.as_ptr(), &mut mres, &mut tot_ms) }, 0); // SAFETY: ctx is alive; every pointer covers 2 * nf pinned numbers, one per batch.
+    let rc = unsafe { stream_fn(ctx, nb as c_int, r_cnt as c_int, 4, tol, 1500, h_bs.as_ptr(), h_xs.as_ptr(), &mut mres, &mut tot_ms) }; // SAFETY: ctx is alive; every pointer covers 2 * nf pinned numbers, one per batch.
     assert_eq!(rc, 0, "Em1 stream failed: rc={rc} mres={mres:.2e}");
     let ms_rhs = tot_ms / (nb * r_cnt) as f64;
     println!("[EM1 STREAM {regime}] GPU Poly8 tol={tol:.0e} 4x16=64 RHS: call elapsed={tot_ms:.1} ms ({ms_rhs:.2} ms/RHS) | max_true_f64_res={mres:.2e} | 38,400 RHS estimate={:.1} min (linear extrapolation, not measured)",
              ms_rhs * 38400.0 / 60000.0);
-    if let Some(rel) = gpu.release_ws { unsafe { rel(ctx) }; }
-    unsafe { (gpu.destroy)(ctx) };
-    for b in 0..nb { unsafe { free_pin(h_bs[b] as *mut c_void); free_pin(h_xs[b] as *mut c_void); } }
+    if let Some(rel) = gpu.release_ws { unsafe { rel(ctx) }; } // SAFETY: ctx is alive; it only gives its work arrays back.
+    unsafe { (gpu.destroy)(ctx) }; // SAFETY: ctx came from create and is not used again.
+    for b in 0..nb { unsafe { free_pin(h_bs[b] as *mut c_void); free_pin(h_xs[b] as *mut c_void); } } // SAFETY: pinned above, and freed once after the last use.
 }
 
 fn main() {
