@@ -434,4 +434,13 @@ for call in (pli.colours, pli.unit_vectors, pli.histogram, lambda d, i, mask: pl
             warnings.simplefilter("always")
             call(level, steep, mask=found["mask"])
         assert len(told) == warned, (call, warned, len(told))
+
+# A transmittance that was not divided by the light of the glass slide gets a warning, from the whole and in strips.
+for factor, warned in ((3000, 1), (1, 0)):
+    for call in (pli.section, lambda t, r, mask: pli.strips(t, r, mask=mask, height=64)):
+        for mask in (None, kinds):
+            with warnings.catch_warnings(record=True) as told:
+                warnings.simplefilter("always")
+                call(light * factor, delay, mask=mask)
+            assert len(told) == warned, (factor, len(told))
 print("pli_python: all passed")

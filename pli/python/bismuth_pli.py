@@ -274,6 +274,13 @@ LEVELS = ("background", "reference", "transmittance", "transmittance_above", "tr
 _IMAGES, _MARKS = ("transmittance", "retardation", "probability", "inclination"), ("mask", "saturation", "fibreless")
 
 
+def _normalised(levels):
+    """Warns if the level between glass and gray matter, near 1 for a relative transmittance, is far above it."""
+    if levels[0] > 2:
+        warnings.warn(f"the transmittance is not relative to the light without tissue (the glass begins at {levels[0]:.4g}): "
+                      "divide it by that of the empty slide, or the masks and inclinations are wrong", stacklevel=3)
+
+
 def _analyse(transmittance, retardation, mask, run):
     """Calls run with the inputs and with memory for the results, and returns these."""
     (transmittance, retardation), mask, address = _images(transmittance, retardation, mask=mask)
@@ -308,6 +315,7 @@ def section(transmittance, retardation, background=None, reference=None, transmi
     """
     levels = _given(background, reference, transmittance_threshold, retardation_threshold)
     out = _analyse(transmittance, retardation, mask, lambda images, results: _lib.bismuth_pli_section(*images, radius, region, part, draws, seed, levels.ctypes.data, *results))
+    _normalised(levels)
     out["levels"] = {**dict(zip(LEVELS, levels.tolist())), "radius": radius}
     return out
 
@@ -361,6 +369,7 @@ def strips(transmittance, retardation, background=None, reference=None, transmit
     if errors:
         raise errors[0]
     _check(code)
+    _normalised(levels)
     return {**dict(zip(LEVELS, levels.tolist())), "radius": radius}
 
 
