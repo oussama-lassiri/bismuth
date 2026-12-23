@@ -40,7 +40,23 @@ unsafe fn scale_tri<T: Copy>(l: Layout, u: Uplo, n: usize, ld: usize, dst: *mut 
     for j in 0..n { let rng = if upper { 0..j + 1 } else { j..n };
         for i in rng { unsafe { let p = dst.add(j * ld + i); if is_zero { p.write(zero) } else { *p = mul(*p) } } } }
 }
-fn ffi(f: impl FnOnce()) { let _ = catch_unwind(AssertUnwindSafe(f)); }
+/// For routines without a status: their unfinished output must not pass for a result.
+fn ffi(f: impl FnOnce()) {
+    if !attempt(f) {
+        eprintln!("bismuth: a call failed inside and cannot report it, so the program stops");
+        std::process::abort();
+    }
+}
+/// For routines that report a failure themselves.
+fn attempt(f: impl FnOnce()) -> bool { catch_unwind(AssertUnwindSafe(f)).is_ok() }
+#[test]
+fn failed_call_without_status_stops() {
+    if std::env::var_os("BISMUTH_FFI_TEST_CHILD").is_some() { ffi(|| panic!("inside")); return }
+    let run = std::process::Command::new(std::env::current_exe().unwrap()).arg("failed_call_without_status_stops")
+        .env("BISMUTH_FFI_TEST_CHILD", "1").output().unwrap();
+    assert!(!run.status.success());
+    assert!(!attempt(|| panic!("inside")) && attempt(|| ()));
+}
 unsafe fn read_c<T: Copy + Default>(p: *const T) -> T {
     // SAFETY: caller provides any non-null scalar; packed or unaligned, it is initialized.
     if p.is_null() { T::default() } else { unsafe { p.read_unaligned() } }
@@ -736,7 +752,7 @@ pub unsafe extern "C" fn bismuth_dirac_setup(
     lt: c_int, lx: c_int, ly: c_int, lz: c_int, m0: f64, c_sw: f64, links18_lex: *const f64,
 ) -> *mut BismuthDirac {
     let mut out = core::ptr::null_mut();
-    ffi(|| unsafe {
+    attempt(|| unsafe {
         // SAFETY: validated even dims >= 2; if links18_lex is non-null it holds vol*4*18 finite f64s.
         if [lt, lx, ly, lz].iter().any(|&d| d < 2 || d % 2 != 0) || !m0.is_finite() || !c_sw.is_finite() { return; }
         let lat = crate::dirac::Lattice::new([lt as usize, lx as usize, ly as usize, lz as usize]);
@@ -763,12 +779,12 @@ pub unsafe extern "C" fn bismuth_dirac_setup(
 pub unsafe extern "C" fn bismuth_dirac_destroy(op: *mut BismuthDirac) {
     if op.is_null() { return; }
     // SAFETY: pointer was created by Box::into_raw in bismuth_dirac_setup.
-    ffi(|| unsafe { drop(Box::from_raw(op)); });
+    attempt(|| unsafe { drop(Box::from_raw(op)); });
 }
 #[no_mangle]
 pub extern "C" fn bismuth_trim_scratch() -> usize {
     let mut b = 0;
-    ffi(|| { b = crate::trim_scratch(); });
+    attempt(|| { b = crate::trim_scratch(); });
     b
 }
 
@@ -778,7 +794,7 @@ pub unsafe extern "C" fn bismuth_dirac_solve_mrhs(
     tol: f64, max_iters: c_int, out_iters: *mut c_int, out_max_res: *mut f64,
 ) -> c_int {
     let mut rc: c_int = -1;
-    ffi(|| unsafe {
+    attempt(|| unsafe {
         // SAFETY: validates all pointers/bounds; reads rhs into fresh Rust Vecs and writes sol via raw ptr (uninit/alias safe).
         if op.is_null() || rhs_lex.is_null() || sol_lex.is_null() || nrhs <= 0 || max_iters <= 0 || !(tol > 0.0 && tol.is_finite()) { rc = -2; return; }
         let dop = &(*op).0;

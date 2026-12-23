@@ -1,5 +1,5 @@
 //! One-call sparse solver for C and Fortran.
-use super::{dims, ffi, BlasInt};
+use super::{attempt, dims, BlasInt};
 use crate::{iterative::Settings, sparse::Csr};
 use core::slice::from_raw_parts;
 use std::ffi::c_int;
@@ -12,7 +12,7 @@ pub unsafe extern "C" fn $name(
     x: *mut $t, ldx: BlasInt, tol: f64, max_steps: BlasInt, out_steps: *mut BlasInt, out_max_res: *mut f64,
 ) -> c_int {
     let mut code: c_int = -99;
-    ffi(|| {
+    attempt(|| {
         let least = n.max(1);
         let wrong = [n < 0, nrhs < 0, start.is_null(), false, false, false, ldb < least, false, ldx < least, !(tol > 0.0 && tol.is_finite()), max_steps < 0];
         if let Some(i) = wrong.iter().position(|&w| w) { code = -1 - i as c_int; return }
