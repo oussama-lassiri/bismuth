@@ -730,7 +730,7 @@ def _main():
     for names, text in ((("--tthres", "--ilower"), "transmittance between white and gray matter"), (("--rthres",), "retardation between white and gray matter"),
                         (("--tref", "--irmax"), "transmittance of the region with the strongest retardation"), (("--tback", "--iupper"), "transmittance between gray matter and background")):
         parser.add_argument(*names, type=float, help=text)
-    parser.add_argument("--memory", type=float, metavar="GB", help="compute larger sections in strips, with the same results (default: three quarters of the free memory)")
+    parser.add_argument("--memory", type=float, metavar="GB", help="compute larger sections in strips, with the same results (default: three quarters of the free memory on Linux, no limit elsewhere)")
     parser.add_argument("--seed", type=int, default=1, help="seed of the random draws")
     args = parser.parse_args()
     if len(args.itra) != len(args.iret):
