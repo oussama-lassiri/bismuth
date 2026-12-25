@@ -3,6 +3,7 @@ use super::super::{
     storage,
 };
 use super::lease;
+use super::model::Model;
 use super::roster::Roster;
 use super::service::{Duty, Outcome, Packet};
 use super::{Batch, Device, Duration, Instant, Job, Manager, Mode, Plan, Route, Stats, Task, Work};
@@ -156,6 +157,88 @@ impl Manager {
             };
             dispatch.drive()
         })
+    }
+}
+
+/// What the choice of a device reads, apart from the task itself.
+pub(super) struct State<'a> {
+    pub model: &'a Model,
+    pub devices: &'a [Device],
+    pub running: &'a [Option<(Job, usize, Instant)>],
+    pub active: bool,
+    pub auto: bool,
+    /// Tasks still to be assigned.
+    pub ahead: usize,
+}
+
+impl State<'_> {
+    pub fn choose(
+        &self,
+        job: Job,
+        tried: &[usize],
+        elapsed: impl Fn(Instant) -> Duration,
+    ) -> Option<usize> {
+        let model = self.model;
+        let known = !self.auto
+            || !tried.is_empty()
+            || self
+                .devices
+                .iter()
+                .filter(|d| d.route == job.preferred)
+                .all(|d| model.cost(job, *d).is_some());
+        let eligible = |i: usize| {
+            !tried.contains(&i)
+                && (self.devices[i].route == job.preferred
+                    || self.active
+                        && job.flexible
+                        && known
+                        && (!self.auto
+                            || !tried.is_empty()
+                            || model.cost(job, self.devices[i]).is_some()
+                            || self.devices.iter().all(|d| d.route != job.preferred)))
+        };
+        let idle = (0..self.devices.len()).filter(|&i| eligible(i) && self.running[i].is_none());
+        let ordinary = idle
+            .clone()
+            .min_by_key(|&i| self.devices[i].route != job.preferred)?;
+        if !self.active {
+            return Some(ordinary);
+        }
+
+        let mut winner = ordinary;
+        let Some(mut best) = model.cost(job, self.devices[winner]) else {
+            return Some(ordinary);
+        };
+        for i in idle {
+            if let Some(cost) = model.cost(job, self.devices[i]) {
+                if cost < best.mul_f64(0.9) {
+                    best = cost;
+                    winner = i;
+                }
+            }
+        }
+        // Avoid assigning a slow worker the last chunk if a much faster
+        // teammate could finish it sooner, even after its current batch.
+        for (i, busy) in self.running.iter().enumerate() {
+            if !eligible(i) {
+                continue;
+            }
+            if let Some((running, count, start)) = busy {
+                if let (Some(a), Some(b)) = (
+                    model.cost(*running, self.devices[i]),
+                    model.cost(job, self.devices[i]),
+                ) {
+                    let wait = a
+                        .saturating_mul(*count as u32)
+                        .saturating_sub(elapsed(*start));
+                    let ahead = self.ahead.min(u32::MAX as usize);
+                    if wait.saturating_add(b.saturating_mul(ahead as u32)) < best.mul_f64(0.9) {
+                        return None;
+                    }
+                }
+            }
+        }
+        Some(winner)
     }
 }
 
@@ -436,73 +519,17 @@ impl Dispatch<'_, '_> {
     }
 
     fn choose(&self, p: &Packet) -> Option<usize> {
-        let job = p.job;
-        let tried = &self.plan.nodes[p.id].attempts;
-        let model = &self.manager.model;
-        let known = !self.auto
-            || !tried.is_empty()
-            || self
-                .devices
-                .iter()
-                .filter(|d| d.route == job.preferred)
-                .all(|d| model.cost(job, *d).is_some());
-        let eligible = |i: usize| {
-            !tried.contains(&i)
-                && (self.devices[i].route == job.preferred
-                    || self.active
-                        && job.flexible
-                        && known
-                        && (!self.auto
-                            || !tried.is_empty()
-                            || model.cost(job, self.devices[i]).is_some()
-                            || self.devices.iter().all(|d| d.route != job.preferred)))
-        };
-        let idle = (0..self.devices.len()).filter(|&i| eligible(i) && self.running[i].is_none());
-        let ordinary = idle
-            .clone()
-            .min_by_key(|&i| self.devices[i].route != job.preferred)?;
-        if !self.active {
-            return Some(ordinary);
+        State {
+            model: &self.manager.model,
+            devices: self.devices,
+            running: &self.running,
+            active: self.active,
+            auto: self.auto,
+            ahead: self.prepared.len().saturating_add(self.waiting.len()),
         }
-
-        let mut winner = ordinary;
-        let Some(mut best) = model.cost(job, self.devices[winner]) else {
-            return Some(ordinary);
-        };
-        for i in idle {
-            if let Some(cost) = model.cost(job, self.devices[i]) {
-                if cost < best.mul_f64(0.9) {
-                    best = cost;
-                    winner = i;
-                }
-            }
-        }
-        // Avoid assigning a slow worker the last chunk if a much faster
-        // teammate could finish it sooner, even after its current batch.
-        for (i, busy) in self.running.iter().enumerate() {
-            if !eligible(i) {
-                continue;
-            }
-            if let Some((running, count, start)) = busy {
-                if let (Some(a), Some(b)) = (
-                    model.cost(*running, self.devices[i]),
-                    model.cost(job, self.devices[i]),
-                ) {
-                    let wait = a
-                        .saturating_mul(*count as u32)
-                        .saturating_sub(start.elapsed());
-                    let ahead = self
-                        .prepared
-                        .len()
-                        .saturating_add(self.waiting.len())
-                        .min(u32::MAX as usize);
-                    if wait.saturating_add(b.saturating_mul(ahead as u32)) < best.mul_f64(0.9) {
-                        return None;
-                    }
-                }
-            }
-        }
-        Some(winner)
+        .choose(p.job, &self.plan.nodes[p.id].attempts, |start| {
+            start.elapsed()
+        })
     }
 
     fn send_workers(&mut self) -> Result<(), &'static str> {
