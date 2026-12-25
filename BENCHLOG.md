@@ -6408,6 +6408,54 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 561.15 | 560.11 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1170.93 | 1019.73 |
 
+### Row 289 — 2026-12-25 · Packed operands of symm, complex trsm and herk are used in place
+
+- Branch `trim-packed-copies` (`fed3f47`), on top of row 288. +12 net lines of library code and a 17-line test.
+- **What was copied for nothing**: `symm`, `hemm`, complex `trsm`, `herk` and Cholesky copied operands into compact buffers, also when the caller's storage could be used as it is.
+- **Same bits**: 75,008 calls against the library of `258f594`, with 1 and with 24 threads, padding, overlap, NaN, infinity and signed zeros included: 0 differ. The new test fails when a copy that is needed is left out.
+- **Before and after**, category `cabi` of `bench_dominance`, i9-14900KF, two runs each in the order old, new, new, old under the exclusive machine lock. Load 2.0 to 6.3 with one thread, 9.7 to 31 with 24. A star marks rows in which every new run beat every old one:
+
+| Routine | Shape | 1 thread before, ms | after | 24 threads before, ms | after |
+|---|---|--:|--:|--:|--:|
+| `dsymm` | 100x100 | 0.0424 to 0.0431 | 0.0341 to 0.0341 * | 0.0289 to 0.0373 | 0.0201 to 0.0261 * |
+| `dsymm` | 400x400 | 1.77 to 1.98 | 1.59 to 1.81 | 0.474 to 0.610 | 0.336 to 0.351 * |
+| `ztrsm` | 600x600 | 17.9 to 18.2 | 16.5 to 17.5 * | 4.23 to 4.29 | 3.94 to 4.00 * |
+| `zherk` | 600x600 | 12.3 to 13.6 | 11.9 to 11.9 * | 5.42 to 6.68 | 5.33 to 6.16 |
+| `zpotrf` | 600x600 | 8.30 to 8.68 | 8.37 to 8.49 | 5.21 to 6.22 | 4.69 to 4.73 * |
+| `ztrsm` | 100x100 | 0.230 to 0.241 | 0.222 to 0.234 | 0.120 to 0.125 | 0.109 to 0.323 |
+
+- One of the two new `ztrsm` 100x100 runs with 24 threads took 0.32 ms. OpenBLAS took 6.0 instead of 0.03 ms in the same row, so other work on the machine disturbed it.
+- `scripts/gate.sh` on `fed3f47`: `GATE PASS`, load 7.9 before and 6.7 after. The code of the matrix products did not change:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 43.01 | 56.39 |
+| Small (1T) | 16x16x16 | f32 | 1 | 70.39 | 103.16 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.37 | 78.18 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.96 | 142.45 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.12 | 73.94 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.66 | 154.99 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.56 | 58.93 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.78 | 126.76 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 35.14 | 45.43 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.14 | 146.58 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 54.12 | 58.80 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 108.50 | 119.48 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.58 | 81.68 |
+| Large (1T) | 512x512x512 | f32 | 1 | 163.45 | 167.47 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.28 | 84.14 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 158.09 | 171.93 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.13 | 85.45 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 166.78 | 173.55 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 532.60 | 817.93 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 830.24 | 1674.61 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 568.46 | 843.89 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1140.23 | 1776.38 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 524.81 | 527.22 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 981.72 | 989.79 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 556.88 | 557.26 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1158.82 | 1152.12 |
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
