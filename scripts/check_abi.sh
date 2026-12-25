@@ -38,34 +38,59 @@ print("Reference:", name.strip(), flush=True)
 PY
 
 build=(cargo build --release --locked --offline --manifest-path core/Cargo.toml)
-"${build[@]}" --features capi --target-dir "$lp64_dir"
+"${build[@]}" --features capi --target-dir "$lp64_dir" &
 "${build[@]}" --features ilp64 --target-dir "$ilp64_dir"
+wait $!
+
+logs=$(mktemp -d "$output/logs-XXXXXX")
+trap 'rm -rf -- "$logs"' EXIT
+running=0
+failed=0
+finish() { wait -n || failed=1; running=$((running - 1)); }
+start() { # start NAME COMMAND...: runs a test next to the others, at most ABI_JOBS (4) at a time
+    if ((running >= ${ABI_JOBS:-4})); then finish; fi
+    (
+        code=0
+        "${@:2}" >"$logs/$1" 2>&1 || code=$?
+        flock 9 # one report at a time
+        if ((code == 0)); then cat "$logs/$1"; else echo "FAILED: $1"; tail -n 40 "$logs/$1"; fi
+        exit "$code"
+    ) 9>"$logs/.lock" &
+    running=$((running + 1))
+}
+finish_all() { while ((running > 0)); do finish; done; }
 
 compiler=("${CC:-cc}" -std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror -Iinclude)
-for test in tests/capi_test.c tests/abi_errors.c tests/abi_process.c tests/abi_sparse.c; do
-    binary="$output/$(basename -- "$test" .c)"
-    "${compiler[@]}" "$test" -L"$lp64_dir/release" -lbismuth \
-        -Wl,-rpath,"$lp64_dir/release" -lm -pthread -o "$binary"
-    "$binary"
+linked() { # linked BINARY DIRECTORY SOURCE FLAG...: builds a C caller of the library and runs it
+    "${compiler[@]}" "${@:4}" "$3" -L"$2/release" -lbismuth -Wl,-rpath,"$2/release" -lm -pthread -o "$1" && "$1"
+}
+compared() { # compared BINARY SOURCE: builds a C program that loads both libraries and runs it
+    "${compiler[@]}" "$2" -ldl -lm -o "$1" && "$1" "$lp64_lib" "$reference"
+}
+for test in tests/capi_test.c tests/abi_errors.c tests/abi_sparse.c; do
+    name=$(basename -- "$test" .c)
+    start "$name" linked "$output/$name" "$lp64_dir" "$test"
 done
-
 for test in tests/capi_vectors.c tests/capi_banded.c; do
-    binary="$output/$(basename -- "$test" .c)"
-    "${compiler[@]}" "$test" -ldl -lm -o "$binary"
-    "$binary" "$lp64_lib" "$reference"
+    name=$(basename -- "$test" .c)
+    start "$name" compared "$output/$name" "$test"
 done
 for test in tests/*_ilp64.c tests/abi_errors.c tests/abi_sparse.c; do
-    binary="$output/$(basename -- "$test" .c)"
-    if [[ "$test" == tests/abi_errors.c || "$test" == tests/abi_sparse.c ]]; then
-        binary="${binary}_ilp64"
-    fi
-    "${compiler[@]}" -DBISMUTH_ILP64 "$test" -L"$ilp64_dir/release" -lbismuth \
-        -Wl,-rpath,"$ilp64_dir/release" -lm -pthread -o "$binary"
-    "$binary"
+    name="$(basename -- "$test" .c)"
+    [[ "$name" == *_ilp64 ]] || name="${name}_ilp64"
+    start "$name" linked "$output/$name" "$ilp64_dir" "$test" -DBISMUTH_ILP64
 done
 for test in tests/abi_*.py; do
-    python3 -B "$test" "$lp64_lib" "$reference"
+    [[ "$test" == tests/abi_threads.py ]] || start "$(basename -- "$test")" python3 -B "$test" "$lp64_lib" "$reference"
 done
-python3 -B tests/abi_threads.py "$ilp64_lib" --ilp64
+finish_all
 
+# These count threads, fork or wait for each other, so each has the machine to itself.
+ABI_JOBS=1
+start abi_process linked "$output/abi_process" "$lp64_dir" tests/abi_process.c
+start abi_threads.py python3 -B tests/abi_threads.py "$lp64_lib" "$reference"
+start abi_threads_ilp64 python3 -B tests/abi_threads.py "$ilp64_lib" --ilp64
+finish_all
+
+((failed == 0)) || exit 1
 echo 'ABI CONFORMANCE PASS'
