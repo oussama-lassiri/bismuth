@@ -41,13 +41,13 @@ macro_rules! complex_pot_matrix {
                     let mut factor = ColMut::new(a, Some(u), n, n, lda, false);
                     return Ok($func(u, n, factor.slice(), n).map_or_else(|j| (j + 1) as BlasInt, |()| 0));
                 }
-                let mut factor = vec![[0.0; 2]; n * n];
-                for j in 0..n {
-                    factor[j * n + j][0] = a.add(j * lda + j).cast::<$t>().read_unaligned();
-                    let rows = if u == Uplo::Lower { j + 1..n } else { 0..j };
-                    for i in rows { factor[j * n + i] = a.add(j * lda + i).read_unaligned(); }
-                }
+                let mut factor = tri_ref(a, n, lda, u, true);
+                for j in 0..n { factor[j * n + j][0] = a.add(j * lda + j).cast::<$t>().read_unaligned(); }
                 let completed = $func(u, n, &mut factor, n).err().unwrap_or(n);
+                if completed == n {
+                    copy_cols(factor.as_ptr(), n, a, lda, Some(u), n, n);
+                    return Ok(0);
+                }
                 for j in 0..n {
                     for i in live_rows(Some(u), n, j) {
                         if i.min(j) < completed || (i == j && i == completed) {
@@ -55,7 +55,7 @@ macro_rules! complex_pot_matrix {
                         }
                     }
                 }
-                Ok(if completed == n { 0 } else { (completed + 1) as BlasInt })
+                Ok((completed + 1) as BlasInt)
             }) };
         }
     };
