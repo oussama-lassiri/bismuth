@@ -6503,6 +6503,51 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 556.09 | 557.07 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1175.18 | 1021.56 |
 
+### Row 291 — 2026-12-25 · Rows for solves with one right-hand side, dgels and dgelqf
+
+- Branch `trim-bench-solves` (`922e6b4`), on top of row 290. Only the benchmark changes: the category `cabi` of `bench_dominance` now also times `dsytrs` and `zgetrs` with one right-hand side, `dgels` and a wide `dgelqf`. +26 net lines, no change to the library.
+- **What the new rows show**, for the library of `0cb42a6`. Milliseconds on an i9-14900KF, one run under the exclusive machine lock, load 1.6 to 7.4. The last number of a shape is the number of right-hand sides:
+
+| Routine | Shape | OpenBLAS, 1 thread | Bismuth, 1 thread |
+|---|---|--:|--:|
+| `dsytrs` | 1000x1000, 1 | 0.1926 | 0.8881 |
+| `zgetrs` | 1000x1000, 1 | 0.6623 | 1.3638 |
+| `dgels` | 1000x100, 1 | 1.1230 | 1.5916 |
+| `dgelqf` | 500x5000 | 82.3781 | 70.5151 |
+
+- **Solves with one right-hand side stand out**: with factors that already exist, `dsytrs` takes more than four times as long as in OpenBLAS and `zgetrs` twice as long.
+- **Not kept**: clearing C on all threads for a product with beta 0. `dgemm` 1000x1000 with 24 threads: 2.61 to 2.63 ms before, 2.58 to 2.85 after; 23.5 and 23.4 to 23.7 with one.
+- `scripts/gate.sh` on `922e6b4`: `GATE PASS`. The code of the matrix products did not change:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 43.16 | 56.41 |
+| Small (1T) | 16x16x16 | f32 | 1 | 70.46 | 102.03 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.34 | 77.91 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.85 | 159.08 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.26 | 73.89 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.38 | 154.66 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.48 | 59.00 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.34 | 127.65 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 34.83 | 45.19 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.13 | 147.24 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 54.27 | 58.80 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 108.31 | 119.68 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.64 | 81.49 |
+| Large (1T) | 512x512x512 | f32 | 1 | 165.95 | 167.14 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.33 | 85.45 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 160.24 | 171.60 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.03 | 85.65 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 166.55 | 172.14 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 532.21 | 812.96 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1104.80 | 1647.19 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 565.46 | 839.00 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1136.16 | 1355.28 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 530.35 | 537.52 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1115.22 | 1104.36 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 559.38 | 554.28 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1168.18 | 1022.12 |
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
