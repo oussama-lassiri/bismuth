@@ -239,11 +239,13 @@ fn small_values_of_tall_matrices() {
     // Rows of very different length: the first two are proportional, so the third holds all of the smallest value.
     for (large, small) in [(1e20, 1e-20), (1e3, 1e-7), (2f64.powi(600), 1e-100)] {
         let mut a = vec![0.; 80 * 4];
+        // The product of the two values is the determinant, and the other one is the length of both columns together.
+        let least = small / (1f64 + 1. / large / large).sqrt();
         a[0] = large; a[1] = 52. * large; a[80] = 1.; a[81] = 52.; a[82] = small; a[2 * 80 + 5] = 1.; a[3 * 80 + 70] = 1.;
         for wide in [false, true] {
             let (m, n) = if wide { (4, 80) } else { (80, 4) };
             let s = dgesvd(m, n, &if wide { adjoint(&a, 80, 4) } else { a.clone() }, m, SvdVectors::None, SvdVectors::None).unwrap_or_else(|_| panic!("no convergence"));
-            assert!((s.values[3] / small - 1.).abs() < 1e-14, "{large:e} {small:e}: {:?}", s.values);
+            assert!((s.values[3] / least - 1.).abs() < 1e-14, "{large:e} {small:e}: {:?}", s.values);
         }
     }
 }
