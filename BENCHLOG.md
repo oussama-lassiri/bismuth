@@ -6330,7 +6330,7 @@ No historical +3% Complexity Tax approval, merge or default change.
 | `dtrsm` | 16 × 1000 | 0.019 | 0.00918 | 0.00944 | 0.97× | 0.00973 | 0.0233 | 0.0157 | 1.49× |
 
 - The number of threads never decides which pieces are solved, so the results have the same bits: 1292 solves of all four types, with 1, 2, 4 and 24 threads, give the same hashes before and after.
-- Slightly slower on 24 threads: 64 unknowns with 1000 right-hand sides, 25.8 instead of 23.9 microseconds (medians of five runs, alone on the machine).
+- About 5% slower on 24 threads: 16 unknowns from the right with 1000 rows, 15.4 instead of 14.6 microseconds, now on one thread; and 64 unknowns with 1000 right-hand sides, 25.8 instead of 24.2, on as many threads as before. With pauses of a millisecond between the calls, 14.8 instead of 14.0, and 26.5 instead of 26.4. Medians of five runs, alone on the machine.
 - When other programs keep the cores busy, waking the threads costs far more: beside other programs the median of the 1 × 128 solve fell from 205 to 0.6 microseconds, that of `dgetrs` with one unknown from 288 to 1.1.
 - `scripts/gate.sh` on `16d1178`: `GATE PASS`, 22 changed lines, load 1.60 before and 5.87 after. The products of the table below run code that this branch does not change:
 
