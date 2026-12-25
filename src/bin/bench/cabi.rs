@@ -97,6 +97,12 @@ pub(super) fn rows(th: &str) {
         let order = n.min(200);
         row("dtrsm 0.5", &format!("{order}x{n} of {lead}"), th, &c, 1e-12, |lib| { let f: Trsm = unsafe { lib.sym("cblas_dtrsm") }; let a = &solid; move |out| unsafe { f(102, 141, 122, 111, 131, order as I, d, 0.5, a.as_ptr(), ld, out.as_mut_ptr(), ld) } });
     }
+    // Few unknowns and many right-hand sides: less work than it takes to wake a thread.
+    for (m, n) in [(1, 128), (4, 128), (16, 1000)] {
+        let (mut t, b) = (rand(m * m, 10), rand(m * n, 11));
+        for j in 0..m { t[j + j * m] = m as f64 }
+        row("dtrsm", &format!("{m}x{n}"), th, &b, 1e-12, |lib| { let f: Trsm = unsafe { lib.sym("cblas_dtrsm") }; let t = &t; move |out| unsafe { f(102, 141, 122, 111, 131, m as I, n as I, 1.0, t.as_ptr(), m as I, out.as_mut_ptr(), m as I) } });
+    }
     // Complex numbers are pairs, so a matrix of n complex rows has 2n numbers per column.
     for n in [100, 600] {
         let (d, shape) = (n as I, format!("{n}x{n}"));
