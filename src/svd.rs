@@ -199,6 +199,7 @@ fn dependent_and_subnormal_columns() {
 
 #[test]
 fn full_bases_of_tall_and_wide_matrices() {
+    use crate::loops::Scalar;
     let mut seed = 5u64;
     let mut draw = || { seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (seed >> 11) as f64 / 2f64.powi(52) - 1. };
     for (m, n, kind) in [(300, 40, 0), (40, 300, 0), (90, 60, 0), (100, 7, 1), (7, 100, 1), (150, 70, 2), (100, 9, 3), (64, 4, 4), (40, 1, 0), (1, 40, 4)] {
