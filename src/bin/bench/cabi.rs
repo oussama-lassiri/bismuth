@@ -76,6 +76,12 @@ pub(super) fn rows(th: &str) {
         row("dger", &shape, th, &a[..n * lead], 1e-14, |lib| { let f: Ger = unsafe { lib.sym("cblas_dger") }; let (x, y) = (&x, &y); move |out| unsafe { f(102, d, d, 1e-9, x.as_ptr(), 1, y.as_ptr(), 1, out.as_mut_ptr(), ld) } });
         row("dtrsv", &shape, th, &x, 1e-12, |lib| { let f: Trsv = unsafe { lib.sym("cblas_dtrsv") }; let a = &solid; move |out| unsafe { f(102, 122, 111, 131, d, a.as_ptr(), ld, out.as_mut_ptr(), 1) } });
     }
+    type Geadd = unsafe extern "C" fn(I, I, I, I, I, f64, P, I, f64, M, I);
+    type Omatcopy = unsafe extern "C" fn(I, I, I, I, f64, P, I, M, I);
+    let (n, d) = (2048, 2048);
+    let (x, y, shape) = (rand(n * n, 13), rand(n * n, 14), format!("{n}x{n} by rows"));
+    row("dgeadd", &shape, th, &y, 1e-15, |lib| { let f: Geadd = unsafe { lib.sym("cblas_dgeadd") }; let x = &x; move |out| unsafe { f(101, 111, 111, d, d, 0.5, x.as_ptr(), d, 1.0, out.as_mut_ptr(), d) } });
+    row("domatcopy", &shape, th, &y, 1e-15, |lib| { let f: Omatcopy = unsafe { lib.sym("cblas_domatcopy") }; let x = &x; move |out| unsafe { f(101, 111, d, d, 2.0, x.as_ptr(), d, out.as_mut_ptr(), d) } });
     type Gemm = unsafe extern "C" fn(I, I, I, I, I, I, f64, P, I, P, I, f64, M, I);
     type Syrk = unsafe extern "C" fn(I, I, I, I, I, f64, P, I, f64, M, I);
     type Trsm = unsafe extern "C" fn(I, I, I, I, I, I, I, f64, P, I, M, I);
