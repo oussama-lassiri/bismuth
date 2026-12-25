@@ -6314,6 +6314,100 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 288.13 | 557.55 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1011.83 | 1011.38 |
 
+### Row 287 — 2026-12-25 · The eigenvalue solver rotates only what it still reads
+
+- Branch `trim-geev-work` (`deb207a`), on top of `main` (`a0f4926`). +33 net lines of code, of which 15 are a test.
+- **What was wasted**: the QR sweeps rotated rows past the end of the active block and below the subdiagonal, where the solver never reads again or the entries are known zeros. When only eigenvalues are asked for, rows and columns outside the active block are no longer updated.
+- **Same bits**: 15,776 matrices of all four types against the library of `258f594`, with and without vectors, signed zeros included: 0 differ. The new test fails when a range is one row too short.
+- **Before and after**, category `cabi` of `bench_dominance`, one thread, i9-14900KF, two runs each in the order old, new, new, old under the exclusive machine lock, load 5.7 to 10.6. OpenBLAS is the fastest of the four runs:
+
+| Routine | Shape | Before, ms | After, ms | Throughput | OpenBLAS, ms |
+|---|---|--:|--:|--:|--:|
+| `dgeev N` | 100x100 | 6.99 to 7.00 | 4.40 to 4.54 | +56% | 1.70 |
+| `dgeev V` | 100x100 | 12.41 to 12.66 | 10.15 to 10.43 | +22% | 2.85 |
+
+- The solver runs on one thread, so there is no separate 24-thread measurement.
+- `dnrm2` of 1000 numbers went from 41 to 46 nanoseconds and `dgemv` 100x100 from 1.64 to 1.51 microseconds. Their source did not change. The compiler places and inlines them differently whenever the library changes, and the same shift shows with three unrelated changes.
+- `scripts/gate.sh` on `deb207a`: `GATE PASS`, 60 changed lines, load 3.2 before and 7.3 after. All 233 tests that ran on this and the next two changes together passed. The code of the matrix products did not change:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 42.94 | 56.38 |
+| Small (1T) | 16x16x16 | f32 | 1 | 69.22 | 103.10 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.42 | 77.82 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.79 | 142.44 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.28 | 73.86 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.35 | 155.07 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.12 | 58.78 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.11 | 125.49 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 35.38 | 45.87 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.13 | 146.78 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 54.24 | 58.69 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 108.00 | 118.52 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.69 | 81.93 |
+| Large (1T) | 512x512x512 | f32 | 1 | 163.72 | 167.62 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.22 | 85.18 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 161.29 | 171.70 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.02 | 85.80 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 165.60 | 173.73 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 531.20 | 816.02 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1106.12 | 1643.76 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 566.43 | 638.46 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1159.10 | 1772.60 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 528.56 | 538.58 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1121.86 | 1117.55 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 561.42 | 494.00 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1037.13 | 1167.22 |
+
+### Row 288 — 2026-12-25 · Sparse solves repeat no residual and no preconditioner step
+
+- Branch `trim-sparse-repeats` (`7e22118`), on top of row 287. +10 net lines of library code and a 15-line test.
+- **What was repeated**: `Csr::solve` multiplied by the matrix again to get a residual it had just measured, once at the start of every phase and once after a phase that changed nothing. Conjugate gradients applied the preconditioner after the last step, where nothing reads the result.
+- **Same bits**: 1,200 solves through `Csr` and 3,000 through the iterative solvers against the library of `258f594`: 0 differ, step counts included.
+- **Before and after**: products with the matrix per solve, counted, not timed. The allowed benchmarks have no sparse category.
+
+| System | Products before | after | Preconditioner cycles before | after |
+|---|--:|--:|--:|--:|
+| Easy, symmetric | 47 | 43 | - | - |
+| Easy, with wind | 72 | 68 | - | - |
+| Flat grid | 63 | 57 | 23 | 21 |
+| Flat grid, varied coefficients | 79 | 73 | 39 | 37 |
+| Flat grid, with wind | 132 | 127 | 62 | 61 |
+| Cube | 60 | 54 | 20 | 18 |
+| Cube, varied coefficients | 63 | 57 | 23 | 21 |
+
+- The new test counts preconditioner calls: 45 for 44 steps before, 44 now.
+- `scripts/gate.sh` on `7e22118`: `GATE PASS`, load 7.4 before and 9.8 after. The code of the matrix products did not change:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 43.08 | 56.50 |
+| Small (1T) | 16x16x16 | f32 | 1 | 70.30 | 102.49 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.23 | 68.66 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.35 | 141.45 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.71 | 74.06 |
+| Small (1T) | 64x64x64 | f32 | 1 | 131.35 | 153.65 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.49 | 59.06 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.39 | 127.89 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 35.04 | 45.52 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.29 | 164.04 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 54.00 | 58.29 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 108.87 | 119.15 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.73 | 81.66 |
+| Large (1T) | 512x512x512 | f32 | 1 | 162.95 | 167.97 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.50 | 85.53 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 165.38 | 172.02 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.23 | 85.66 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 166.69 | 174.14 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 533.91 | 818.07 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1113.89 | 1662.09 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 569.15 | 844.97 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1137.92 | 1350.57 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 531.15 | 541.16 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1125.20 | 1115.09 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 561.15 | 560.11 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1170.93 | 1019.73 |
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
