@@ -6456,6 +6456,49 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 556.88 | 557.26 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1158.82 | 1152.12 |
 
+### Row 296 — 2026-12-25 · Sparse systems with one unknown coupled to all others keep multigrid
+
+- Branch `10wh/sparse-common-unknown` (`b4fedd7`), on top of `main` (`0cb42a6`). When one unknown is coupled to all others, such as the air around a body, the smaller matrices of the multigrid preconditioner filled in, and `Csr::solve` went on without it. An unknown with more than 500 couplings, and ten times as many as the average, now stays one of its own in every smaller matrix. +16 net lines, 11 of them tests.
+- `bismuth_dsparse_solve` on a 1000 × 1000 grid with one such unknown, coupled weakly (1e-4 of the couplings in the grid), to a residual of 1e-10, in milliseconds, medians of three runs, before and after in turn, alone on an i9-14900KF. The program for this is not in the repository, but the test of step counts has three new systems like it, one of them with strong couplings and one with two such unknowns:
+
+| System | Steps before | after | 1 thread, before | after | | 24 threads, before | after | |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|
+| one common unknown | 3369 | 58 | 12444 | 1041 | **12×** | 4897 | 465 | **10.5×** |
+| none, for comparison | 44 | 44 | 680 | 679 | 1.00× | 260 | 267 | 0.97× |
+
+- Matrices without such an unknown take exactly the same steps as before.
+- `scripts/gate.sh` on `b4fedd7`: `GATE PASS`, 26 changed lines, load 10.16 before and 9.31 after. The products of the table below run code that this branch does not change:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 42.94 | 56.43 |
+| Small (1T) | 16x16x16 | f32 | 1 | 70.32 | 103.03 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.38 | 78.14 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.83 | 142.51 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.28 | 73.87 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.58 | 154.94 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.02 | 58.88 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.60 | 126.27 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 35.19 | 45.48 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.14 | 147.20 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 53.89 | 58.76 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 107.32 | 119.17 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.39 | 81.61 |
+| Large (1T) | 512x512x512 | f32 | 1 | 164.13 | 167.60 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.25 | 85.24 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 159.58 | 171.34 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.03 | 85.56 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 166.52 | 174.14 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 534.07 | 816.56 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1105.57 | 1612.22 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 563.79 | 677.67 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 574.62 | 1214.38 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 534.16 | 536.59 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1124.23 | 1103.03 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 560.09 | 556.05 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1137.92 | 1011.99 |
+- The other checks of `scripts/gate_all.sh`, run on their own: all pass.
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
