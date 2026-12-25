@@ -164,9 +164,10 @@ The function uses f64 throughout. It computes the full residual `R = I − AX` a
 - vector operations: 0.2 to 0.7 times as long for `dnrm2`, 0.9 to 1.3 for `ddot`, 1.0 to 1.7 for `daxpy`;
 - matrix-vector operations: 1.0 to 1.4 times as long for `dger` and `dtrsv`, 1.3 to 2.6 for `dgemv`, 1.8 to 3.7 for `dsymv`;
 - QR 1.2 to 1.3 times, complex `herk` and Cholesky 1.1 to 2.6 times, condition estimates 2.3 to 3.7 times as long;
-- singular values 1.5 times and symmetric eigenvalues 4 times as long at 100 × 100, the only size timed. Both use Jacobi rotations, so expect larger gaps for larger matrices.
+- symmetric eigenvalues 0.6 times as long with vectors and 1.5 times without. Matrices whose diagonal spans more than a factor of 4096 still take Jacobi rotations, which are many times slower but keep the digits of small eigenvalues;
+- singular values 1.5 times as long at 100 × 100, the only size timed. They use Jacobi rotations, so expect larger gaps for larger matrices.
 
-On many threads the gaps can be larger, because vector operations, most matrix-vector operations, condition estimates, eigenvalues and singular values run on one thread here. The largest that were measured with 24 threads are 10 to 13 times, for `ddot` with a million numbers and `dsymv` at 2000 × 2000. Indefinite solves and nonsymmetric eigenvalues are not timed. The `cabi` category of `bench_dominance` measures all this on your machine.
+On many threads the gaps can be larger, because vector operations, most matrix-vector operations, condition estimates, eigenvalues without vectors and singular values run on one thread here. The largest that were measured with 24 threads are 10 to 13 times, for `ddot` with a million numbers and `dsymv` at 2000 × 2000. Indefinite solves and nonsymmetric eigenvalues are not timed. The `cabi` category of `bench_dominance` measures all this on your machine.
 
 | Operation | Rust API |
 |---|---|

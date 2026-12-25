@@ -6314,6 +6314,53 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 288.13 | 557.55 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1011.83 | 1011.38 |
 
+### Row 290 — 2026-12-25 · Symmetric eigenvalues through a tridiagonal matrix
+
+- Branch `10wh/eigen-tridiagonal` (`268b298`), on top of `main` (`a0f4926`). Symmetric and Hermitian eigenvalues came from Jacobi rotations of the whole matrix, over and over. From 8 rows on, blocked reflections now make the matrix tridiagonal, the implicit QL method finds its eigenvalues, and the vectors are turned back in blocks. +297 net lines, 71 of them tests.
+- `bench_dominance cabi`, which now times values alone (`N`) as well as vectors (`V`), and 400 × 400: milliseconds, medians of three runs, before and after in turn, alone on an i9-14900KF:
+
+| Routine | Size | OpenBLAS, 1 thread | before | after | | OpenBLAS, 24 threads | before | after | |
+|---|---|--:|--:|--:|--:|--:|--:|--:|--:|
+| `dsyev N` | 100 × 100 | 0.212 | 3.89 | 0.324 | **12×** | 0.217 | 3.78 | 0.311 | **12.1×** |
+| `dsyev V` | 100 × 100 | 1.17 | 4.81 | 0.652 | **7.38×** | 1.16 | 4.52 | 0.635 | **7.12×** |
+| `dsyev N` | 400 × 400 | 4.23 | 550 | 6.2 | **88.7×** | 3.87 | 494 | 6 | **82.4×** |
+| `dsyev V` | 400 × 400 | 37.3 | 625 | 23.8 | **26.2×** | 38.8 | 592 | 12.1 | **48.9×** |
+
+- A local sweep, three runs each while other programs were running: at 1000 × 1000 without vectors 9.6 seconds became 0.071 on one thread and 8.7 became 0.067 on 24, with vectors 11.4 became 0.34 and 10.1 became 0.13. No size from 10 × 10 on became slower.
+- **Accuracy.** 408,000 random matrices of up to 20 kinds (dependent, repeated, clustered, near the ends of the number range): residuals and orthogonality within 2.5 units of order × rounding error, OpenBLAS up to 2.5. **Graded matrices**, whose small eigenvalues rotations find to all digits and the new method would not, are recognized by their diagonal and still take the old way. They are correct as before, and as slow. A matrix just below that limit keeps at least eleven digits of its smallest eigenvalue, where the rotations kept nearly all.
+- What is left to OpenBLAS is the reduction for values alone, which runs on one thread and takes 1.4 to 1.6 times as long.
+- `scripts/gate.sh` on `268b298`: `GATE PASS`, 319 changed lines, load 2.12 before and 6.91 after. The products of the table below run code that this branch does not change:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 43.04 | 56.44 |
+| Small (1T) | 16x16x16 | f32 | 1 | 69.10 | 102.04 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.33 | 67.88 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.33 | 140.95 |
+| Small (1T) | 64x64x64 | f64 | 1 | 63.00 | 74.14 |
+| Small (1T) | 64x64x64 | f32 | 1 | 132.58 | 154.43 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.39 | 59.03 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.33 | 127.15 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 34.98 | 45.12 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.33 | 148.49 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 54.19 | 57.97 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 108.41 | 118.47 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.69 | 81.55 |
+| Large (1T) | 512x512x512 | f32 | 1 | 163.64 | 167.26 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.33 | 85.45 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 163.16 | 171.73 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.10 | 85.40 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 166.87 | 174.49 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 529.87 | 812.40 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1104.88 | 1642.08 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 569.03 | 840.77 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1138.30 | 1765.74 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 474.77 | 539.47 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1101.51 | 979.17 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 575.83 | 559.66 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1173.24 | 1148.51 |
+- The other checks of `scripts/gate_all.sh`, run on their own: all pass.
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
