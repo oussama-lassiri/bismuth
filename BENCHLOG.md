@@ -6314,6 +6314,50 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 288.13 | 557.55 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1011.83 | 1011.38 |
 
+### Row 293 — 2026-12-25 · Matrices are added and copied along memory
+
+- Branch `10wh/row-major-copies` (`63921fe`), on top of `main` (`a0f4926`). `?geadd` and `?omatcopy`/`?imatcopy` walked row-major matrices across their rows' storage, so that nearly every entry of a large matrix came from main memory, and called a function for each entry. They now walk along memory, in tiles of 8 × 8 for transposes, with vector instructions. +111 net lines, 54 of them tests.
+- `bench_dominance cabi`, which now has rows for both: milliseconds, medians of three runs, before and after in turn, alone on an i9-14900KF:
+
+| Routine | Size | OpenBLAS, 1 thread | before | after | | OpenBLAS, 24 threads | before | after | |
+|---|---|--:|--:|--:|--:|--:|--:|--:|--:|
+| `dgeadd` | 2048 × 2048 by rows | 2.98 | 47.3 | 2.53 | **18.7×** | 3 | 49.3 | 2.48 | **19.9×** |
+| `domatcopy` | 2048 × 2048 by rows | 2.79 | 58.2 | 2.67 | **21.8×** | 2.83 | 52.8 | 2.66 | **19.9×** |
+
+- A local sweep, three runs each while other programs were running, one thread: 2.8 to 19 times faster at 30 × 30 to 500 × 500, in both storage orders and for transposes. No size became slower.
+- The arithmetic of each entry is the same, so the results have the same bits. Tests compare every storage order, transpose, factor and overlap with the definition.
+- `scripts/gate.sh` on `63921fe`: `GATE PASS`, 159 changed lines, load 5.87 before and 6.00 after. The products of the table below run code that this branch does not change:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 42.89 | 56.34 |
+| Small (1T) | 16x16x16 | f32 | 1 | 69.05 | 101.99 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.20 | 67.88 |
+| Small (1T) | 32x32x32 | f32 | 1 | 111.72 | 140.53 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.84 | 74.12 |
+| Small (1T) | 64x64x64 | f32 | 1 | 132.37 | 154.48 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.06 | 59.15 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.22 | 127.22 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 35.32 | 45.15 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.29 | 147.55 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 54.10 | 57.84 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 108.19 | 118.73 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.58 | 80.85 |
+| Large (1T) | 512x512x512 | f32 | 1 | 165.63 | 166.68 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.37 | 85.19 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 166.44 | 171.71 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.07 | 85.68 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 166.80 | 173.90 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 530.79 | 815.20 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1111.32 | 1637.58 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 451.75 | 846.42 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1143.30 | 1773.50 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 515.12 | 540.05 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1103.46 | 1107.74 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 494.43 | 571.29 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1174.22 | 1155.76 |
+- The other checks of `scripts/gate_all.sh`, run on their own: all pass.
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
