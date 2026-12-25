@@ -6262,6 +6262,56 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 556.92 | 559.06 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1139.19 | 1151.57 |
 
+### Row 286 — 2026-12-25 · Small jobs leave the other workers asleep
+
+- Branch `compute/pool-sleep` (`abfd0b0`), on top of `main` (`258f594`). A job for a few threads used to wake every worker of the pool, and each then spun for 100 microseconds. Now `run` wakes only the workers that take part, and the others go to sleep even while small jobs keep coming.
+- **C interface**, `bench_dominance cabi` with 24 threads on the 24 cores of the i9-14900KF, other programs below 0.4 processors, medians of three runs each. Processor time is the time of all threads together:
+
+| Routine | Time before, ms | after | Processor time before, ms | after |
+|---|--:|--:|--:|--:|
+| `dgemm` 100 × 100 | 0.032 | 0.026 | 0.69 | 0.44 |
+| `dsyrk` 100 × 100 | 0.041 | 0.030 | 0.82 | 0.24 |
+| `dgemv` N 2000 × 2000 | 0.307 | 0.172 | 3.96 | 1.37 |
+| `zpotrf` 600 × 600 | 4.94 | 4.74 | 82.1 | 55.0 |
+| `zherk` 600 × 600 | 5.90 | 5.72 | 117 | 106 |
+| `dgeqrf` 400 × 400 | 1.98 | 2.05 | 30.3 | 25.6 |
+| `dgemm` 1000 × 1000 | 4.04 | 4.10 | 59.3 | 57.6 |
+| `dsyrk` 1000 × 1000 | 4.25 | 4.35 | 43.8 | 44.0 |
+
+  Routines that use one thread did not change beyond the noise. The slowest change is `dgemv` T 2000 × 2000, 4% (0.065 to 0.068 ms).
+- **Tests of `core`** with all 32 hardware threads, two runs each, before and after in turn: the sparse tests 89 and 88 to 48 and 42 seconds of processor time, the unit tests 528 and 451 to 413 and 416.
+- **Complexity Tax.** +32 net lines, below the limit.
+- `scripts/gate.sh`: `GATE PASS`, 96 changed lines, load 6.9 before and 5.5 after. `scripts/check_abi.sh`, which covers forked processes, thread limits and affinity: `ABI CONFORMANCE PASS`. The matrix products, also compared with `main` in three quiet runs each: no row became slower by more than 0.9%. Some rows with several threads measured faster, but they jump as much from run to run with `main`.
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 43.13 | 56.61 |
+| Small (1T) | 16x16x16 | f32 | 1 | 69.94 | 102.42 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.11 | 68.68 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.15 | 141.45 |
+| Small (1T) | 64x64x64 | f64 | 1 | 63.04 | 74.13 |
+| Small (1T) | 64x64x64 | f32 | 1 | 132.44 | 153.60 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.23 | 57.94 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.37 | 128.54 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 33.63 | 44.39 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.24 | 148.29 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 53.39 | 57.09 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 107.06 | 117.20 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.48 | 81.92 |
+| Large (1T) | 512x512x512 | f32 | 1 | 162.27 | 166.35 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.16 | 84.60 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 161.07 | 170.33 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 75.86 | 84.29 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 165.10 | 172.71 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 535.20 | 812.39 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1114.79 | 1637.77 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 569.98 | 835.08 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1136.39 | 1293.17 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 531.63 | 544.31 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1126.33 | 1117.18 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 564.03 | 559.77 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1175.44 | 1017.31 |
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
