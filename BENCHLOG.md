@@ -6456,6 +6456,53 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 556.88 | 557.26 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1158.82 | 1152.12 |
 
+### Row 290 — 2026-12-25 · Condition estimates read the factor in place
+
+- Branch `trim-condition-copies` (`9e60d04`), on top of row 289. +28 net lines of code, 19 of them a test.
+- **What was copied**: `dgecon`, `dpocon`, `zgecon` and `zpocon` copied the whole factor before they read it. They now read the caller's storage. A copy is made only when a tiny norm calls for a scaled factor. The f32 routines still copy, because they work in f64.
+- **Same bits**: 57,600 calls of all eight routines against the library of `258f594`, 7,106 of them with a norm below 2^-510: 0 differ.
+- **Before and after**, category `cabi` of `bench_dominance`, one thread, i9-14900KF, two runs each in the order old, new, new, old under the exclusive machine lock, load 1.2 to 7.1:
+
+| Routine | Shape | Before, ms | After, ms | Throughput | OpenBLAS, ms |
+|---|---|--:|--:|--:|--:|
+| `dgecon` | 400x400 | 0.526 to 0.529 | 0.416 to 0.422 | +26% | 0.159 |
+| `dpocon` | 400x400 | 0.457 to 0.466 | 0.379 to 0.380 | +22% | 0.138 |
+| `dgecon` | 100x100 | 0.0461 to 0.0468 | 0.0391 to 0.0396 | +18% | 0.0169 |
+| `dpocon` | 100x100 | 0.0416 to 0.0427 | 0.0377 to 0.0382 | +11% | 0.0169 |
+
+- The estimate runs on one thread, so there is no separate 24-thread measurement.
+- **Not kept**: scaling the right-hand sides of `trsm` inside the workers instead of before them. With 24 threads, `dtrsm` 200x1000 with alpha 0.5 went from 0.400 to 0.403 ms to 0.388 to 0.397 ms, which is inside the spread between unrelated builds (3 to 8% in the same series), and nothing changed on one thread. Keeping the column lengths in `dgesvd` instead of measuring them for every pair saved a counted 11 to 16% of the arithmetic but no time: 3.85 ms before and after at 100x100.
+- `scripts/gate.sh` on `9e60d04`: `GATE PASS`, 84 changed lines, load 7.05 before and 8.27 after. The code of the matrix products did not change:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 43.16 | 56.41 |
+| Small (1T) | 16x16x16 | f32 | 1 | 70.46 | 103.12 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.37 | 78.01 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.88 | 142.36 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.37 | 73.93 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.42 | 155.00 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.23 | 58.92 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.48 | 126.54 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 34.98 | 45.63 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.11 | 147.19 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 53.91 | 58.62 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 108.08 | 119.38 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.49 | 81.48 |
+| Large (1T) | 512x512x512 | f32 | 1 | 165.28 | 167.39 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.19 | 85.28 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 158.61 | 171.65 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 75.89 | 85.85 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 165.95 | 174.09 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 532.50 | 817.92 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1113.39 | 1650.65 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 570.46 | 843.19 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1141.73 | 1306.18 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 532.13 | 538.63 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1121.96 | 1115.37 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 556.09 | 557.07 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1175.18 | 1021.56 |
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
