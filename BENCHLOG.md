@@ -6314,6 +6314,50 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 288.13 | 557.55 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1011.83 | 1011.38 |
 
+### Row 294 — 2026-12-25 · Band matrices are factored along their columns
+
+- Branch `10wh/band-lu-columns` (`ff315bf`), on top of `main` (`a0f4926`). The LU factorization and the solve of band matrices read one matrix entry at a time, across the storage order. They now work along the stored columns with vector instructions. +164 net lines, 110 of them tests.
+- `bench_dominance cabi`, which now has rows for `dgbsv`: milliseconds, medians of three runs, before and after in turn, alone on an i9-14900KF:
+
+| Routine | Size | OpenBLAS, 1 thread | before | after | | OpenBLAS, 24 threads | before | after | |
+|---|---|--:|--:|--:|--:|--:|--:|--:|--:|
+| `dgbsv` | 10000, 20 + 20 diagonals | 2.39 | 15 | 3.24 | **4.63×** | 2.29 | 13.5 | 3.04 | **4.45×** |
+| `dgbsv` | 10000, 200 + 200 diagonals | 37.4 | 1059 | 104 | **10.2×** | 32 | 1077 | 99.2 | **10.9×** |
+
+- The factorization has the same bits as before, which a test checks against the plain loops for real, complex, narrow, wide and singular matrices. In 16,000 random matrices with zeros, infinities and NaN the factors are the same except for the bits of some NaN. The solve adds in another order: 20,229 random solves have backward errors of the same size as before (largest 2.6 units, before 2.5).
+- What is left to OpenBLAS (2.8 times at 200 + 200 diagonals) is its blocked factorization. The solve alone gains 1.2 to 1.5 times.
+- `scripts/gate.sh` on `ff315bf`: `GATE PASS`, 230 changed lines, load 13.49 before and 13.83 after. The products of the table below run code that this branch does not change:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 43.07 | 56.45 |
+| Small (1T) | 16x16x16 | f32 | 1 | 69.09 | 102.05 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.17 | 67.96 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.25 | 140.96 |
+| Small (1T) | 64x64x64 | f64 | 1 | 63.02 | 74.14 |
+| Small (1T) | 64x64x64 | f32 | 1 | 132.60 | 154.45 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.23 | 58.85 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 103.94 | 126.62 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 35.15 | 44.80 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.41 | 148.34 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 53.89 | 57.82 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 108.37 | 118.80 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.70 | 81.46 |
+| Large (1T) | 512x512x512 | f32 | 1 | 166.01 | 167.60 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.45 | 84.81 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 162.14 | 171.40 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.13 | 85.95 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 167.02 | 174.88 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 533.70 | 814.39 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1103.67 | 1634.85 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 455.91 | 847.88 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1142.60 | 1769.37 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 524.95 | 534.50 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1111.65 | 1106.14 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 501.24 | 494.72 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1171.45 | 1145.49 |
+- The other checks of `scripts/gate_all.sh`, run on their own: all pass.
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
