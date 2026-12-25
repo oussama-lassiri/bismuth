@@ -6314,6 +6314,55 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 288.13 | 557.55 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1011.83 | 1011.38 |
 
+### Row 292 — 2026-12-25 · Small triangular solves leave the other threads asleep
+
+- Branch `10wh/small-trsm` (`16d1178`), on top of `main` (`a0f4926`). A triangular solve with 128 or more right-hand sides woke all threads, even for one unknown. Waking them took 10 microseconds, the solve a quarter of one. Now one thread takes part for every 2^17 multiply-adds. +18 net lines.
+- `bench_dominance cabi`, which now has rows for few unknowns: milliseconds, medians of three runs, before and after in turn, alone on an i9-14900KF:
+
+| Routine | Size | OpenBLAS, 1 thread | before | after | | OpenBLAS, 24 threads | before | after | |
+|---|---|--:|--:|--:|--:|--:|--:|--:|--:|
+| `dtrsm` | 100 × 100 of 300 | 0.0259 | 0.0319 | 0.032 | 1.00× | 0.0124 | 0.0598 | 0.0357 | **1.67×** |
+| `dtrsm 0.5` | 100 × 100 of 300 | 0.0271 | 0.033 | 0.0334 | 0.99× | 0.014 | 0.0377 | 0.035 | 1.08× |
+| `dtrsm` | 1000 × 1000 of 2100 | 14.7 | 15.3 | 15.7 | 0.98× | 2.54 | 6.34 | 6.4 | 0.99× |
+| `dtrsm 0.5` | 200 × 1000 of 2100 | 0.97 | 0.923 | 0.934 | 0.99× | 0.14 | 0.494 | 0.418 | 1.18× |
+| `dtrsm` | 1 × 128 | 0.000159 | 0.000206 | 0.000202 | 1.02× | 0.000171 | 0.00951 | 0.000252 | **37.7×** |
+| `dtrsm` | 4 × 128 | 0.000528 | 0.00115 | 0.00115 | 1.00× | 0.000539 | 0.0101 | 0.0012 | **8.4×** |
+| `dtrsm` | 16 × 1000 | 0.019 | 0.00918 | 0.00944 | 0.97× | 0.00973 | 0.0233 | 0.0157 | 1.49× |
+
+- The number of threads never decides which pieces are solved, so the results have the same bits: 1292 solves of all four types, with 1, 2, 4 and 24 threads, give the same hashes before and after.
+- When other programs keep the cores busy, waking the threads costs far more: beside other programs the median of the 1 × 128 solve fell from 205 to 0.6 microseconds, that of `dgetrs` with one unknown from 288 to 1.1.
+- `scripts/gate.sh` on `16d1178`: `GATE PASS`, 22 changed lines, load 1.60 before and 5.87 after. The products of the table below run code that this branch does not change:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 42.94 | 56.32 |
+| Small (1T) | 16x16x16 | f32 | 1 | 69.19 | 102.01 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.03 | 67.86 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.21 | 141.02 |
+| Small (1T) | 64x64x64 | f64 | 1 | 63.03 | 74.15 |
+| Small (1T) | 64x64x64 | f32 | 1 | 132.66 | 154.47 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 42.45 | 58.81 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 103.92 | 126.53 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 34.45 | 44.68 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.37 | 148.26 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 53.99 | 57.72 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 108.33 | 117.86 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.49 | 81.55 |
+| Large (1T) | 512x512x512 | f32 | 1 | 163.67 | 166.68 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.44 | 84.82 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 165.96 | 168.69 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 75.81 | 85.50 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 167.04 | 173.96 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 532.92 | 812.47 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1114.75 | 1625.45 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 567.96 | 844.97 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1140.58 | 1765.12 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 467.79 | 538.69 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1121.93 | 1115.00 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 560.70 | 544.65 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1154.06 | 1154.54 |
+- The other checks of `scripts/gate_all.sh`, run on their own: all pass.
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
