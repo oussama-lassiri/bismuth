@@ -131,18 +131,20 @@ pub(super) fn rows(th: &str) {
         let mut tau = vec![0.0; n];
         row("dgeqrf", &shape, th, &m, 1e-11, |lib| { let f: Geqrf = unsafe { lib.sym("LAPACKE_dgeqrf") }; let mut tau = tau.clone(); move |out| assert_eq!(unsafe { f(102, d, d, out.as_mut_ptr(), d, tau.as_mut_ptr()) }, 0) });
         tau.clear();
-        if n > 200 { continue }
         // Vectors are computed too, but only the values are compared: `out` holds these and then the matrix, which the
         // routine overwrites. Clearing what it leaves there takes a few microseconds of each call.
         let both: Vec<f64> = vec![0.0; n].into_iter().chain(m.iter().copied()).collect();
-        row("dsyev", &shape, th, &both, 1e-12, |lib| {
-            let f: Syev = unsafe { lib.sym("LAPACKE_dsyev") };
-            move |out| {
-                let (w, m) = out.split_at_mut(n);
-                assert_eq!(unsafe { f(102, b'V' as i8, b'L' as i8, d, m.as_mut_ptr(), d, w.as_mut_ptr()) }, 0);
-                m.fill(0.0);
-            }
-        });
+        for (name, job) in [("dsyev N", b'N'), ("dsyev V", b'V')] {
+            row(name, &shape, th, &both, 1e-12, |lib| {
+                let f: Syev = unsafe { lib.sym("LAPACKE_dsyev") };
+                move |out| {
+                    let (w, m) = out.split_at_mut(n);
+                    assert_eq!(unsafe { f(102, job as i8, b'L' as i8, d, m.as_mut_ptr(), d, w.as_mut_ptr()) }, 0);
+                    m.fill(0.0);
+                }
+            });
+        }
+        if n > 200 { continue }
         // The order of the eigenvalues is free, so their real parts are compared in sorted order.
         let general: Vec<f64> = vec![0.0; n].into_iter().chain(b).collect();
         for (name, job) in [("dgeev N", b'N' as i8), ("dgeev V", b'V' as i8)] {
