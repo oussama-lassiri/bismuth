@@ -22,10 +22,10 @@ fn check(len: usize, ld: usize, rows: usize, cols: usize) {
 }
 
 /// The packed QR view of A or its adjoint (for LQ).
-struct Qr<W> {
-    rows: usize,
-    cols: usize,
-    data: Vec<W>,
+pub(crate) struct Qr<W> {
+    pub(crate) rows: usize,
+    pub(crate) cols: usize,
+    pub(crate) data: Vec<W>,
 }
 
 impl<W: Number> Qr<W> {
