@@ -4,7 +4,7 @@
 mod jacobi;
 mod vectors;
 
-use crate::number::{norm, Number, Z};
+use crate::number::{axpy, dot, norm, Number, Z};
 use crate::orthogonal::Qr;
 use crate::{Diag, Uplo};
 
@@ -35,36 +35,91 @@ fn adjoint<W: Number>(a: &[W], m: usize, n: usize) -> Vec<W> {
     out
 }
 
-/// Replaces the d x k matrix B = Q R by R and returns Q, unless rotations of B itself could give more correct digits.
+/// The values in descending order, `large` left vectors with a length of `d`, and the k right vectors, if `small` is not zero.
+type Parts<W> = (Vec<f64>, Vec<W>, Vec<W>);
+
+/// Rotations of the columns of B itself, which has `d` rows.
+fn rotated<W: Number>(d: usize, k: usize, mut b: Vec<W>, large: usize, small: usize) -> Result<Parts<W>, usize> {
+    let mut right = identity(k, small);
+    jacobi::sweep(d, k, &mut b, &mut right)?;
+    let lengths: Vec<_> = b.chunks_exact(d).map(norm).collect();
+    let mut order: Vec<_> = (0..k).collect();
+    order.sort_by(|&i, &j| lengths[j].total_cmp(&lengths[i]));
+    let left = vectors::left(d, large, &b, &lengths, &order);
+    let vr = if small == 0 { Vec::new() } else { crate::gather(k * k, order.iter().flat_map(|&j| &right[j * k..][..k]).copied()) };
+    Ok((order.iter().map(|&j| lengths[j]).collect(), left, vr))
+}
+
+/// The same from B = Q R and rotations of R, which is faster, or nothing where it could cost digits or does not pass its checks.
 /// Both ways make an error in every column that is small next to the length of this column. With all lengths scaled to one, it
 /// changes the singular values by a relative error of at most its own size times the norm of R⁻¹, however long the columns were.
-/// Rotations also make a small error in every row next to that row, which Q R does not. So R⁻¹ may only be large if
-/// the rows are of similar size (then the errors are, too) and no entry is zero or tiny in its column. Of dependent columns R would
-/// leave rounding errors, but rotations of B often nothing at all, which keeps the smallest columns next to them correct.
-fn reduce<W: Number>(d: usize, k: usize, b: &mut Vec<W>) -> Option<(Qr<W>, Vec<W>)> {
+/// So this way is only taken for a small norm. With a larger one both are less exact, but not in the same values.
+fn factored<W: Number>(d: usize, k: usize, b: &[W], large: usize, small: usize) -> Option<Parts<W>> {
     let lengths: Vec<_> = b.chunks_exact(d).map(norm).collect();
     if lengths.contains(&0.0) { return None }
-    let mut qr = Qr { rows: d, cols: k, data: b.clone() };
+    let mut qr = Qr { rows: d, cols: k, data: b.to_vec() };
     for (col, length) in qr.data.chunks_exact_mut(d).zip(&lengths) { for v in col { *v = v.map(|v| v / length) } }
+    let x = direction(k);
+    let before = norm(&times(d, &qr.data, &x));
     let tau = qr.factor();
     let mut r = vec![W::default(); k * k];
     for j in 0..k { r[j * k..][..=j].copy_from_slice(&qr.data[j * d..][..=j]) }
     let mut inverse = identity(k, k);
     W::solve(Uplo::Upper, false, Diag::NonUnit, k, &r, k, &mut inverse, k, k);
     let squares: f64 = inverse.iter().map(|v| { let [a, b] = v.pair(); a * a + b * b }).sum();
-    if squares.is_nan() || squares > 1e20 { return None }
-    if squares > 100.0 * k as f64 {
-        let (mut rows, mut least, usual) = (vec![0.0f64; d], 1.0f64, 1.0 / (d as f64).sqrt());
-        for (col, length) in b.chunks_exact(d).zip(&lengths) { for (row, v) in rows.iter_mut().zip(col) {
-            let size = v.map(|v| v / length).size();
-            *row = row.max(size);
-            least = least.min(size);
-        }}
-        if least < 1e-8 * usual || rows.iter().any(|&v| v < 0.1 * usual) { return None }
-    }
+    // Written so that infinities and NaN, from a zero on the diagonal, do not pass either.
+    if !(squares <= 100.0 * k.max(100) as f64 && (norm(&times(k, &r, &x)) - before).abs() <= slack(d)) { return None }
+    let volume: f64 = r.iter().step_by(k + 1).zip(&lengths).map(|(v, length)| v.size().ln() + length.ln()).sum();
     for (col, length) in r.chunks_exact_mut(k).zip(&lengths) { for v in col { *v = v.map(|v| v * length) } }
-    *b = r;
-    Some((qr, tau))
+    let (values, top, right) = rotated(k, k, r, large.min(k), small).ok()?;
+    let left = expand(&qr, &tau, &top, large.saturating_sub(k));
+    let same_volume = (values.iter().map(|v| v.ln()).sum::<f64>() - volume).abs() <= slack(d);
+    if same_volume && agrees(d, b, norm(&lengths), &values, &left, &right) { Some((values, left, right)) } else { None }
+}
+
+/// What rounding may change in the checks of results that are of size one: much less than a fault, much more than usual.
+fn slack(d: usize) -> f64 { 1e-13 * (d + 100) as f64 }
+
+/// A vector of length one with entries that no matrix is made for.
+fn direction<W: Number>(n: usize) -> Vec<W> {
+    let mut seed = 1u64;
+    let mut draw = || { seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (seed >> 11) as f64 / 2f64.powi(52) - 1.0 };
+    let mut x: Vec<_> = (0..n).map(|_| W::new([draw(), draw()])).collect();
+    let length = norm(&x);
+    for v in &mut x { *v = v.map(|v| v / length) }
+    x
+}
+
+/// A x, where A has `d` rows.
+fn times<W: Number>(d: usize, a: &[W], x: &[W]) -> Vec<W> {
+    let mut y = vec![W::default(); d];
+    for (col, &x) in a.chunks_exact(d).zip(x) { axpy(x, col, &mut y) }
+    y
+}
+
+/// Whether the columns of Q, if there are any, keep the length of a vector, as orthonormal ones do.
+fn keeps_length<W: Number>(d: usize, q: &[W]) -> bool {
+    q.is_empty() || (norm(&times(d, q, &direction(q.len() / d))) - 1.0).abs() <= slack(d)
+}
+
+/// Checks the parts of B in one direction, so that a fault costs time and not a wrong answer. `total` is the length of all of B.
+fn agrees<W: Number>(d: usize, b: &[W], total: f64, values: &[f64], left: &[W], right: &[W]) -> bool {
+    let (k, near) = (values.len(), |a: f64, b: f64| (a / total - b / total).abs() <= slack(d));
+    let stretched = |x: &[W]| -> Vec<W> { x.iter().zip(values).map(|(x, s)| x.map(|x| x * s)).collect() };
+    if !near(norm(values), total) || !keeps_length(k, right) { return false }
+    if left.is_empty() {
+        let x = direction(k);
+        return right.is_empty() || near(norm(&times(d, b, &times(k, right, &x))), norm(&stretched(&x)));
+    }
+    // Bᴴ U x = V S x, or only the lengths of both sides without V.
+    let x = direction(left.len() / d);
+    let y = times(d, left, &x);
+    let (mut z, x) = (b.chunks_exact(d).map(|col| dot(W::default(), col, &y)).collect::<Vec<_>>(), stretched(&x));
+    let same = if right.is_empty() { near(norm(&z), norm(&x)) } else {
+        for (z, t) in z.iter_mut().zip(times(k, right, &x)) { *z = z.add(t.neg()) }
+        near(norm(&z), 0.0)
+    };
+    same && (norm(&y) - 1.0).abs() <= slack(d)
 }
 
 /// Q times the columns of `top`, which only have the first k rows, and then `more` of the columns of Q after the first k.
@@ -111,27 +166,24 @@ fn solve<T: Copy, W: Number, R>(m: usize, n: usize, a: &[T], lda: usize, u: SvdV
                 else if peak > f64::MAX / bound { bound }
                 else { 1.0 };
     if scale != 1.0 { for v in &mut b { *v = v.map(|v| v / scale) } }
-    let mut right = identity(k, small);
     // For small or nearly square matrices the factorization costs as much as it saves.
     let tall = k >= 4 && d >= 64 && 2 * d >= 3 * k;
-    let factored = if tall { reduce(d, k, &mut b) } else { None };
-    let rows = b.len() / k;
-    jacobi::sweep(rows, k, &mut b, &mut right)?;
-    let lengths: Vec<_> = b.chunks_exact(rows).map(norm).collect();
-    let mut order: Vec<_> = (0..k).collect();
-    order.sort_by(|&i, &j| lengths[j].total_cmp(&lengths[i]));
-    let values = order.iter().map(|&j| real(lengths[j] * scale)).collect();
-    let more = if factored.is_some() || d >= 32.max(2 * k) { large.saturating_sub(k) } else { 0 };
-    let mut left = vectors::left(rows, large - more, &b, &lengths, &order);
-    if let Some((q, tau)) = factored {
-        left = expand(&q, &tau, &left, more);
-    } else if more != 0 {
-        // The reflectors that turn the k vectors into unit vectors turn the other unit vectors into the rest of the basis.
-        let mut q = Qr { rows: d, cols: k, data: left.clone() };
-        let tau = q.factor();
-        left.extend(expand(&q, &tau, &[], more));
-    }
-    let vr = if small == 0 { Vec::new() } else { crate::gather(k * k, order.iter().flat_map(|&j| &right[j * k..][..k]).copied()) };
+    let (values, left, vr) = match if tall { factored(d, k, &b, large, small) } else { None } {
+        Some(parts) => parts,
+        None => {
+            let more = if d >= 32.max(2 * k) { large.saturating_sub(k) } else { 0 };
+            let (values, mut left, vr) = rotated(d, k, b, large - more, small)?;
+            if more != 0 {
+                // The reflectors that turn the k vectors into unit vectors turn the other unit vectors into the rest of the basis.
+                let mut q = Qr { rows: d, cols: k, data: left.clone() };
+                let tau = q.factor();
+                left.extend(expand(&q, &tau, &[], more));
+                if !keeps_length(d, &left) { left = vectors::left(d, large, &left[..d * k], &vec![1.0; k], &(0..k).collect::<Vec<_>>()) }
+            }
+            (values, left, vr)
+        }
+    };
+    let values = values.iter().map(|v| real(v * scale)).collect();
     let (uc, vc) = if wide { (vr, adjoint(&left, d, large)) } else { (left, adjoint(&vr, k, small)) };
     Ok(Svd { values, u: uc.into_iter().map(put).collect(), vh: vc.into_iter().map(put).collect() })
 }
@@ -247,5 +299,61 @@ fn small_values_of_tall_matrices() {
             let s = dgesvd(m, n, &if wide { adjoint(&a, 80, 4) } else { a.clone() }, m, SvdVectors::None, SvdVectors::None).unwrap_or_else(|_| panic!("no convergence"));
             assert!((s.values[3] / least - 1.).abs() < 1e-14, "{large:e} {small:e}: {:?}", s.values);
         }
+    }
+}
+
+/// Tall matrices with nearly dependent columns: some are the one before with a little noise. Then also with columns of very
+/// different length (1) and with rows of different length (2).
+#[cfg(test)]
+fn nearly_dependent(kind: i32, d: usize, k: usize, seed: &mut u64) -> Vec<f64> {
+    let mut draw = || { *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (*seed >> 11) as f64 / 2f64.powi(53) };
+    let mut a: Vec<f64> = (0..d * k).map(|_| draw() - draw()).collect();
+    for j in 1..k { if draw() < 0.5 {
+        let noise = 10f64.powf(-3. * draw());
+        for i in 0..d { a[i + j * d] = a[i + (j - 1) * d] + noise * a[i + j * d] }
+    } }
+    let cols: Vec<_> = (0..k).map(|_| if kind == 1 { 10f64.powf(-40. * draw()) } else { 1. }).collect();
+    let rows: Vec<_> = (0..d).map(|_| if kind == 2 { 10f64.powf(-3. * draw()) } else { 1. }).collect();
+    for j in 0..k { for i in 0..d { a[i + j * d] *= cols[j] * rows[i] } }
+    a
+}
+
+#[test]
+fn nearly_dependent_columns_keep_their_small_values() {
+    let (mut seed, mut fast) = (11, 0);
+    for round in 0..600 {
+        let (kind, d, k) = (round % 3, 64 + round as usize % 70, 4 + round as usize % 9);
+        let b = nearly_dependent(kind, d, k, &mut seed);
+        let old = rotated(d, k, b.clone(), 0, 0).unwrap().0;
+        if let Some((new, _, _)) = factored(d, k, &b, 0, 0) {
+            fast += 1;
+            for (x, y) in new.iter().zip(&old) { assert!((x / y - 1.).abs() < 5e-14, "{kind}, {d} x {k}: {new:?} {old:?}") }
+        }
+    }
+    assert!(fast > 60 && fast < 540, "{fast}");
+}
+
+#[test]
+fn a_fault_after_the_factorization_is_found() {
+    let (d, k, mut seed) = (90, 6, 3);
+    let b: Vec<Z> = nearly_dependent(0, 2 * d, k, &mut seed).chunks_exact(2).enumerate().map(|(q, v)| [v[0] + f64::from(u8::from(q % (d + 1) == 0)), v[1]]).collect();
+    let total = norm(&b);
+    let (values, left, right) = rotated(d, k, b.clone(), d, k).unwrap();
+    assert!(agrees(d, &b, total, &values, &left, &right) && agrees(d, &b, total, &values, &[], &[]));
+    assert!(agrees(d, &b, total, &values, &left[..d * k], &[]) && agrees(d, &b, total, &values, &[], &right));
+    for wrong in [1e-6, f64::NAN] {
+        for q in [0, k - 1] {
+            let mut values = values.clone();
+            values[q] += wrong * total;
+            assert!(!agrees(d, &b, total, &values, &left, &right) && !agrees(d, &b, total, &values, &left, &[]) && !agrees(d, &b, total, &values, &[], &right));
+        }
+        for q in [0, d * k - 1, d * d - 1] {
+            let mut left = left.clone();
+            left[q][1] += wrong;
+            assert!(!agrees(d, &b, total, &values, &left, &right) && !agrees(d, &b, total, &values, &left, &[]));
+        }
+        let mut right = right.clone();
+        right[1][0] += wrong;
+        assert!(!agrees(d, &b, total, &values, &left, &right) && !agrees(d, &b, total, &values, &[], &right));
     }
 }
