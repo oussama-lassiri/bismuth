@@ -126,11 +126,11 @@ where T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output
     solve_strip(g, s, p, d, o, a, lda, b, ldb, o)
 }
 
-/// Participants for a split solve: one per 2^16 multiply-adds (`d * d * o`) and at most one per piece, so that a small
+/// Participants for a split solve: one per 2^17 multiply-adds (`d * d * o`) and at most one per piece, so that a small
 /// solve stays on the calling thread and wakes nobody. One participant still solves the same pieces as a pool job,
 /// so the count never changes the arithmetic.
 fn team(d: usize, o: usize, pieces: usize, threads: usize) -> usize {
-    (d.saturating_mul(d).saturating_mul(o) >> 16).min(threads.min(pieces)).max(1)
+    (d.saturating_mul(d).saturating_mul(o) >> 17).min(threads.min(pieces)).max(1)
 }
 
 /// The direct update's K partition depends on the unsplit RHS width. A narrow
@@ -794,4 +794,15 @@ fn scaled_diagonal_preserves_finite_cancellations() {
     let mut c = [-f,f*0.3125,-7.,-7.,0.];
     syrk_f64(Layout::ColMajor,Uplo::Lower,NoTrans,2,513,f,&a,2,1.,&mut c,3);
     assert_eq!(c, [f.mul_add(0.25,f/2.),off,-7.,-7.,f.mul_add(0.0625,f*0.5625)]);
+}
+
+#[test]
+fn small_solves_stay_on_the_calling_thread() {
+    // (d, o, pieces): solves that end before a woken worker could take its share.
+    for (d, o, n) in [(1, 128, 2), (4, 128, 2), (4, 1000, 16), (16, 128, 11), (16, 1000, 16)] {
+        assert_eq!(team(d, o, n, 24), 1, "{} x {}", d, o);
+    }
+    assert_eq!(team(64, 1000, 16, 24), 16); // no more participants than pieces
+    assert_eq!(team(1000, 1000, 72, 24), 24);
+    assert_eq!(team(usize::MAX, usize::MAX, 72, 24), 24);
 }
