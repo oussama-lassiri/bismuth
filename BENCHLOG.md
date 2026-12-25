@@ -6262,6 +6262,58 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 556.92 | 559.06 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1139.19 | 1151.57 |
 
+### Row 286 — 2026-12-25 · The benchmark of the C library covers more routines
+
+- Branch `trim-bench-rows` (`b3534af`), on top of `main` (`258f594`). Only the benchmark changes: the category `cabi` of `bench_dominance` now also times `dtrmm`, `dsymm`, `ztrsm`, `dtrsm` with alpha 0.5 and many right-hand sides, `dgeev` and a row-major `LAPACKE_dgetrf`. +26 net lines, no change to the library.
+- **What the new rows show**, for the library of `258f594`. Milliseconds on an i9-14900KF, one run with no other measurement or build of ours beside it, load 3.9 to 6.3. Repeated runs of the same library differ by up to about a tenth:
+
+| Routine | Shape | OpenBLAS, 1 thread | Bismuth, 1 thread |
+|---|---|--:|--:|
+| `dtrmm` | 100x100 of 300 | 0.01782 | 1.1503 |
+| `dgetrf rows` | 100x100 of 300 | 0.03766 | 0.05270 |
+| `dtrsm 0.5` | 100x100 of 300 | 0.02687 | 0.03277 |
+| `dtrmm` | 1000x1000 of 2100 | 14.0149 | 1126.8219 |
+| `dgetrf rows` | 1000x1000 of 2100 | 12.0713 | 12.8289 |
+| `dtrsm 0.5` | 200x1000 of 2100 | 0.9649 | 0.9132 |
+| `ztrsm` | 100x100 | 0.08974 | 0.2297 |
+| `ztrsm` | 600x600 | 12.5344 | 17.8851 |
+| `dsymm` | 100x100 | 0.03007 | 0.04308 |
+| `dgeev N` | 100x100 | 1.6978 | 7.0002 |
+| `dgeev V` | 100x100 | 2.8448 | 12.4232 |
+| `dsymm` | 400x400 | 1.7323 | 1.9814 |
+
+- **`dtrmm` stands out**: at 1000 × 1000 it takes about 80 times as long as in OpenBLAS on one thread, and it uses one thread only.
+- `scripts/gate.sh` on `b3534af`: `GATE PASS`, 27 changed lines, load 6.7 before and 6.5 after. The code of the matrix products did not change:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 42.94 | 56.36 |
+| Small (1T) | 16x16x16 | f32 | 1 | 69.26 | 103.00 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.41 | 77.73 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.81 | 142.36 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.22 | 73.87 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.40 | 154.97 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.11 | 58.25 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.05 | 125.88 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 34.32 | 43.12 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.11 | 147.23 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 53.68 | 57.24 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 106.28 | 118.06 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.44 | 82.14 |
+| Large (1T) | 512x512x512 | f32 | 1 | 164.58 | 166.10 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.13 | 84.29 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 159.78 | 171.15 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.12 | 83.69 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 165.58 | 172.23 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 531.71 | 801.63 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 879.95 | 1247.37 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 568.98 | 833.81 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1149.15 | 1777.86 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 526.03 | 543.28 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 762.68 | 971.15 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 288.13 | 557.55 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1011.83 | 1011.38 |
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
