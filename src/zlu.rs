@@ -68,11 +68,42 @@ fn short_left(lower: bool, unit: bool, n: usize, nrhs: usize, a: &[C], lda: usiz
     }
     short_left(lower, unit, m, nrhs, &a[dst * (lda + 1)..], lda, &mut b[dst..], ldb);
 }
+/// Untransposed substitution for a few right-hand sides. Forward, it sweeps the columns. Backward, each sum must
+/// still run upwards, so it gathers 32 rows of the triangle at a time into `rows` and runs the row sums there.
+fn few(rows: &mut Vec<C>, lower: bool, unit: bool, n: usize, nrhs: usize, a: &[C], lda: usize, b: &mut [C], ldb: usize) {
+    if lower {
+        for x in b.chunks_mut(ldb).take(nrhs) {
+            for j in 0..n {
+                let col = &a[j * lda..][..n];
+                let f = if unit { x[j] } else { div(x[j], col[j]) }; x[j] = f;
+                for (y, &v) in x[j + 1..n].iter_mut().zip(&col[j + 1..]) { *y = sub(*y, mul(v, f)) }
+            }
+        }
+        return;
+    }
+    // An odd number of cache lines from row to row: with a power of two the rows would evict each other.
+    let step = (n.div_ceil(4) | 1) * 4;
+    if rows.len() < 32 * step { rows.resize(32 * step, ZERO) }
+    for start in (0..n).step_by(32).rev() {
+        let end = n.min(start + 32);
+        for j in start..n {
+            for (row, &v) in rows.chunks_mut(step).zip(&a[j * lda..][start..end.min(j + 1)]) { row[j] = v }
+        }
+        for x in b.chunks_mut(ldb).take(nrhs) {
+            for i in (start..end).rev() {
+                let row = &rows[(i - start) * step..][..n];
+                let v = row[i + 1..].iter().zip(&x[i + 1..n]).fold(x[i], |v, (&t, &y)| sub(v, mul(t, y)));
+                x[i] = if unit { v } else { div(v, row[i]) };
+            }
+        }
+    }
+}
 /// Solves `op(T) X = B` in place, `T` the `n x n` lower (`lower`) or upper triangle of `a`, unit diagonal if `unit`.
 /// Precondition (unchecked; callers validate): `n >= 1`, `nrhs >= 1`, `lda >= n`, `ldb >= n`,
 /// `a.len() >= (n - 1) * lda + n` and `b.len() >= (nrhs - 1) * ldb + n`. `scratch` is reusable workspace.
 pub(crate) fn trs(scratch: &mut Vec<C>, lower: bool, unit: bool, t: CTranspose, n: usize, nrhs: usize, a: &[C], lda: usize, b: &mut [C], ldb: usize) {
     let (nt, fwd) = (t == NoTrans, lower == (t == NoTrans)); // fwd: op(T) is lower triangular, substitute forward
+    if nt && n > 32 && nrhs < 4 { return few(scratch, fwd, unit, n, nrhs, a, lda, b, ldb) }
     if n <= 16 || nrhs < 4 {
         let get = |i: usize, j: usize| match t { NoTrans => a[i + j * lda], Trans => a[j + i * lda],
                                                  ConjTrans => [a[j + i * lda][0], -a[j + i * lda][1]] };
@@ -503,6 +534,26 @@ fn grouped_and_scalar_columns_agree() {
         for col in single.chunks_mut(ld) { zgetrs(op, n, 1, &a, ld, &piv, col, ld) }
         zgetrs(op, n, cols, &a, ld, &piv, &mut b, ld);
         assert!(b == single);
+    }
+}
+
+#[test]
+fn few_right_hand_sides_match_the_row_loop() {
+    let mut seed = 1u64;
+    // Small values, mostly zeros of both signs.
+    let mut z = || { seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1); [0., -0., 0., -0., 0., -0., 1., -1.][(seed >> 61) as usize] };
+    for (n, lower, unit) in [33, 40, 70].into_iter().flat_map(|n| [(n, true, true), (n, true, false), (n, false, true), (n, false, false)]) {
+        let (ld, nrhs) = (n + 3, 1 + n % 3);
+        let a: Vec<C> = (0..ld * n).map(|i| if i % (ld + 1) == 0 { [1., -0.] } else { [z(), z()] }).collect();
+        let mut b: Vec<C> = (0..ld * nrhs).map(|_| [z(), z()]).collect();
+        let mut want = b.clone();
+        for x in want.chunks_mut(ld) { for s in 0..n {
+                let i = if lower { s } else { n - 1 - s };
+                let v = (if lower { 0..i } else { i + 1..n }).fold(x[i], |v, j| sub(v, mul(a[i + j * ld], x[j])));
+                x[i] = if unit { v } else { div(v, a[i * (ld + 1)]) };
+        } }
+        trs(&mut Vec::new(), lower, unit, NoTrans, n, nrhs, &a, ld, &mut b, ld);
+        assert!(b.iter().flatten().map(|v| v.to_bits()).eq(want.iter().flatten().map(|v| v.to_bits())), "{n} {lower} {unit}");
     }
 }
 
