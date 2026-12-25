@@ -4,7 +4,8 @@ use crate::number::{Number, Z};
 use crate::{Layout, Uplo};
 
 mod jacobi;
-pub(crate) use self::jacobi::decompose;
+mod tridiagonal;
+pub(crate) use self::tridiagonal::decompose;
 pub(crate) mod generalized;
 pub use self::generalized::{chegv, dsygv, ssygv, zhegv};
 
