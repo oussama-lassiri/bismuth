@@ -6262,6 +6262,51 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 556.92 | 559.06 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1139.19 | 1151.57 |
 
+### Row 286 — 2026-12-25 · Lighter builds for tests and benchmarks
+
+- Branch `compute/lighter-builds` (`1fdeaa9`), on top of `main` (`258f594`). Only `Cargo.toml` changes: no link-time optimisation, line tables instead of full debug information, and no empty test programs for the three benchmarks. With link-time optimisation each of the 17 test programs optimised the whole library again. The C library is built from `core/Cargo.toml`, which never used it.
+- `cargo test --release --no-run` from an empty folder, 8 jobs, before and after in turn, medians of three:
+
+| | before | after |
+|---|--:|--:|
+| Processor time | 295 s | 103 s |
+| Elapsed time | 78 s | 45 s |
+| Memory of the largest process | 2.10 GB | 0.98 GB |
+| Build folder | 434 MB | 332 MB |
+
+- **Speed of the benchmark program**, three quiet runs each (other programs below 1.5 processors): of the 18 rows with one thread, 16³ f32 loses 4.2% (103.1 to 98.8 GFLOP/s, the same in all three runs) and 32³ f32 1.3%; the others stay between -0.6% and +1.4%. No row with several threads became slower by more than 0.1%. Some of them measured faster, up to 25% (1024³ f32 with 24 threads), but with `main` that row jumps between about 1240 and 1650 GFLOP/s from run to run, so it does not count as a gain.
+- Backtraces keep file and line. A debugger no longer shows local variables of a release build; `CARGO_PROFILE_RELEASE_DEBUG=true` brings them back.
+- `scripts/gate.sh`: `GATE PASS`, 18 changed lines, no spills. Other programs disturbed its benchmark, in which OpenBLAS ran at half its usual speed. So the table is the median of the three quiet runs instead:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 42.70 | 56.22 |
+| Small (1T) | 16x16x16 | f32 | 1 | 67.98 | 98.78 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.36 | 77.99 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.72 | 140.54 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.17 | 73.85 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.31 | 154.36 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.34 | 58.89 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.92 | 128.22 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 34.90 | 45.29 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.15 | 146.64 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 53.97 | 58.17 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 107.80 | 118.64 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.48 | 81.53 |
+| Large (1T) | 512x512x512 | f32 | 1 | 163.38 | 167.11 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.16 | 85.06 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 159.13 | 171.24 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.04 | 85.18 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 164.33 | 173.63 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 531.84 | 816.84 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1113.32 | 1647.01 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 568.15 | 844.20 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1148.83 | 1781.37 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 533.79 | 544.05 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1126.73 | 1117.28 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 502.32 | 558.63 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1182.12 | 1162.60 |
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
