@@ -80,6 +80,7 @@ pub(super) fn rows(th: &str) {
     type Syrk = unsafe extern "C" fn(I, I, I, I, I, f64, P, I, f64, M, I);
     type Trsm = unsafe extern "C" fn(I, I, I, I, I, I, I, f64, P, I, M, I);
     type Herk = unsafe extern "C" fn(I, I, I, I, I, f64, P, I, f64, M, I);
+    type Getrf = unsafe extern "C" fn(I, I, I, M, I, *mut I) -> I;
     type Symm = unsafe extern "C" fn(I, I, I, I, I, f64, P, I, P, I, f64, M, I);
     type Ztrsm = unsafe extern "C" fn(I, I, I, I, I, I, I, P, P, I, M, I);
     type Potrf = unsafe extern "C" fn(I, i8, I, M, I) -> I;
@@ -92,6 +93,7 @@ pub(super) fn rows(th: &str) {
         row("dsyrk", &shape, th, &c, 1e-12, |lib| { let f: Syrk = unsafe { lib.sym("cblas_dsyrk") }; let a = &a; move |out| unsafe { f(102, 122, 111, d, d, 1.0, a.as_ptr(), ld, 1.0, out.as_mut_ptr(), ld) } });
         row("dtrsm", &shape, th, &c, 1e-12, |lib| { let f: Trsm = unsafe { lib.sym("cblas_dtrsm") }; let a = &solid; move |out| unsafe { f(102, 141, 122, 111, 131, d, d, 1.0, a.as_ptr(), ld, out.as_mut_ptr(), ld) } });
         row("dtrmm", &shape, th, &c, 1e-12, |lib| { let f: Trsm = unsafe { lib.sym("cblas_dtrmm") }; let a = &solid; move |out| unsafe { f(102, 141, 122, 111, 131, d, d, 1.0, a.as_ptr(), ld, out.as_mut_ptr(), ld) } });
+        row("dgetrf rows", &shape, th, &solid, 1e-12, |lib| { let f: Getrf = unsafe { lib.sym("LAPACKE_dgetrf") }; let mut piv = vec![0; n]; move |out| assert_eq!(unsafe { f(101, d, d, out.as_mut_ptr(), ld, piv.as_mut_ptr()) }, 0) });
         let order = n.min(200);
         row("dtrsm 0.5", &format!("{order}x{n} of {lead}"), th, &c, 1e-12, |lib| { let f: Trsm = unsafe { lib.sym("cblas_dtrsm") }; let a = &solid; move |out| unsafe { f(102, 141, 122, 111, 131, order as I, d, 0.5, a.as_ptr(), ld, out.as_mut_ptr(), ld) } });
     }
