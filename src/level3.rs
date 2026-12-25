@@ -126,12 +126,10 @@ where T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output
     solve_strip(g, s, p, d, o, a, lda, b, ldb, o)
 }
 
-/// Participants for a split solve: one per 2^17 multiply-adds (`d * d * o`) and at most one per piece, so that a small
-/// solve stays on the calling thread and wakes nobody. One participant still solves the same pieces as a pool job,
-/// so the count never changes the arithmetic.
-fn team(d: usize, o: usize, pieces: usize, threads: usize) -> usize {
-    (d.saturating_mul(d).saturating_mul(o) >> 17).min(threads.min(pieces)).max(1)
-}
+/// Participants for a split solve: one per 2^17 multiply-adds (`d * d * o`), so that a small solve stays on the calling
+/// thread and wakes nobody. A large one wakes all, even if it has fewer pieces: the fastest cores then take most of them.
+/// One participant still solves the same pieces as a pool job, so the count never changes the arithmetic.
+fn team(d: usize, o: usize, threads: usize) -> usize { (d.saturating_mul(d).saturating_mul(o) >> 17).clamp(1, threads) }
 
 /// The direct update's K partition depends on the unsplit RHS width. A narrow
 /// worker slice must not turn a single dot into two independently rounded sums.
@@ -148,7 +146,7 @@ where T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output
         let cap = if ta == NoTrans && direct.is_some_and(|(mr, ..)| o % mr != 0) { 48 } else { 64 };
         let h = (o / (3 * t)).clamp(16, cap) / 16 * 16;
         let cols = std::sync::Mutex::new(b.chunks_mut(ldb).take(d).map(|c| c[..o].chunks_mut(h)).collect::<Vec<_>>());
-        return crate::pool::run(team(d, o, o.div_ceil(h), t), &|| { let (mut s, mut w) = (Vec::new(), Vec::new()); loop {
+        return crate::pool::run(team(d, o, t), &|| { let (mut s, mut w) = (Vec::new(), Vec::new()); loop {
             let x: Vec<&mut [T]> = { let mut c = cols.lock().unwrap(); c.iter_mut().map_while(Iterator::next).collect() };
             let Some(r) = x.first().map(|c| c.len()) else { break }; // lock released before solving; r rows here
             w.clear();
@@ -173,7 +171,7 @@ where T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output
     if t > 1 { // columns of B are independent: solve column chunks in parallel, each participant with its own scratch
         let cw = if d > 256 { o.div_ceil(3 * t).clamp(12, 64).next_multiple_of(12) } else { left_width(d, o, t) };
         let pieces = std::sync::Mutex::new(b.chunks_mut(cw * ldb).take(o.div_ceil(cw)).enumerate());
-        return crate::pool::run(team(d, o, o.div_ceil(cw), t), &|| { let mut s = Vec::new(); loop {
+        return crate::pool::run(team(d, o, t), &|| { let mut s = Vec::new(); loop {
             let Some((i, x)) = ({ let x = pieces.lock().unwrap().next(); x }) else { break }; // lock released before solving
             solve_strip(g, &mut s, p, d, cw.min(o - i * cw), a, lda, x, ldb, width);
         } });
@@ -798,11 +796,7 @@ fn scaled_diagonal_preserves_finite_cancellations() {
 
 #[test]
 fn small_solves_stay_on_the_calling_thread() {
-    // (d, o, pieces): solves that end before a woken worker could take its share.
-    for (d, o, n) in [(1, 128, 2), (4, 128, 2), (4, 1000, 16), (16, 128, 11), (16, 1000, 16)] {
-        assert_eq!(team(d, o, n, 24), 1, "{} x {}", d, o);
-    }
-    assert_eq!(team(64, 1000, 16, 24), 16); // no more participants than pieces
-    assert_eq!(team(1000, 1000, 72, 24), 24);
-    assert_eq!(team(usize::MAX, usize::MAX, 72, 24), 24);
+    // These end before a woken worker could take its share.
+    for (d, o) in [(1, 128), (4, 128), (4, 1000), (16, 128), (16, 1000)] { assert_eq!(team(d, o, 24), 1, "{} x {}", d, o) }
+    for (d, o) in [(64, 1000), (1000, 1000), (usize::MAX, usize::MAX)] { assert_eq!(team(d, o, 24), 24) }
 }
