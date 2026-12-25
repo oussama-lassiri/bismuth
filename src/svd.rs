@@ -1,10 +1,12 @@
 //! Dense SVD using one-sided Jacobi rotations on a tall matrix or its adjoint.
-//! No normal equations are formed or diagonalized.
+//! No normal equations are formed or diagonalized. A tall matrix is first replaced by the triangle of its QR factorization.
 
 mod jacobi;
 mod vectors;
 
 use crate::number::{norm, Number, Z};
+use crate::orthogonal::Qr;
+use crate::{Diag, Uplo};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SvdVectors { None, Thin, Full }
@@ -30,6 +32,55 @@ fn identity<W: Number>(m: usize, n: usize) -> Vec<W> {
 fn adjoint<W: Number>(a: &[W], m: usize, n: usize) -> Vec<W> {
     let mut out = vec![W::default(); a.len()];
     for j in 0..n { for i in 0..m { out[i * n + j] = a[j * m + i].conj(); } }
+    out
+}
+
+/// Replaces the d x k matrix B = Q R by R and returns Q, unless rotations of B itself could give more correct digits.
+/// Both ways make an error in every column that is small next to the length of this column. With all lengths scaled to one, it
+/// changes the singular values by a relative error of at most its own size times the norm of R⁻¹, however long the columns were.
+/// Rotations also make a small error in every row next to that row, which Q R does not. So R⁻¹ may only be large if
+/// the rows are of similar size (then the errors are, too) and no entry is zero or tiny in its column. Of dependent columns R would
+/// leave rounding errors, but rotations of B often nothing at all, which keeps the smallest columns next to them correct.
+fn reduce<W: Number>(d: usize, k: usize, b: &mut Vec<W>) -> Option<(Qr<W>, Vec<W>)> {
+    let lengths: Vec<_> = b.chunks_exact(d).map(norm).collect();
+    if lengths.contains(&0.0) { return None }
+    let mut qr = Qr { rows: d, cols: k, data: b.clone() };
+    for (col, length) in qr.data.chunks_exact_mut(d).zip(&lengths) { for v in col { *v = v.map(|v| v / length) } }
+    let tau = qr.factor();
+    let mut r = vec![W::default(); k * k];
+    for j in 0..k { r[j * k..][..=j].copy_from_slice(&qr.data[j * d..][..=j]) }
+    let mut inverse = identity(k, k);
+    W::solve(Uplo::Upper, false, Diag::NonUnit, k, &r, k, &mut inverse, k, k);
+    let squares: f64 = inverse.iter().map(|v| { let [a, b] = v.pair(); a * a + b * b }).sum();
+    if squares.is_nan() || squares > 1e20 { return None }
+    if squares > 100.0 * k as f64 {
+        let (mut rows, mut least, usual) = (vec![0.0f64; d], 1.0f64, 1.0 / (d as f64).sqrt());
+        for (col, length) in b.chunks_exact(d).zip(&lengths) { for (row, v) in rows.iter_mut().zip(col) {
+            let size = v.map(|v| v / length).size();
+            *row = row.max(size);
+            least = least.min(size);
+        }}
+        if least < 1e-8 * usual || rows.iter().any(|&v| v < 0.1 * usual) { return None }
+    }
+    for (col, length) in r.chunks_exact_mut(k).zip(&lengths) { for v in col { *v = v.map(|v| v * length) } }
+    *b = r;
+    Some((qr, tau))
+}
+
+/// Q times the columns of `top`, which only have the first k rows, and then `more` of the columns of Q after the first k.
+fn expand<W: Number>(q: &Qr<W>, tau: &[W], top: &[W], more: usize) -> Vec<W> {
+    let (d, k) = (q.rows, q.cols);
+    let own = top.len() / k;
+    let count = d.checked_mul(own + more).expect("bismuth::svd: output extent overflow");
+    if count == 0 { return Vec::new() }
+    let mut out = crate::gather(count, None);
+    out.resize(count, W::default());
+    // Without entries near the end of the number range, which do not matter next to the others here, Q is applied in blocks.
+    for (out, top) in out.chunks_exact_mut(d).zip(top.chunks_exact(k)) {
+        for (out, v) in out.iter_mut().zip(top) { *out = v.map(|v| if v.abs() < 1e-290 { 0.0 } else { v }) }
+    }
+    for j in 0..more { out[(own + j) * d + k + j] = W::ONE }
+    q.apply_q(false, false, tau, &mut out, d, own + more);
     out
 }
 
@@ -61,12 +112,25 @@ fn solve<T: Copy, W: Number, R>(m: usize, n: usize, a: &[T], lda: usize, u: SvdV
                 else { 1.0 };
     if scale != 1.0 { for v in &mut b { *v = v.map(|v| v / scale) } }
     let mut right = identity(k, small);
-    jacobi::sweep(d, k, &mut b, &mut right)?;
-    let lengths: Vec<_> = b.chunks_exact(d).map(norm).collect();
+    // For small or nearly square matrices the factorization costs as much as it saves.
+    let tall = k >= 4 && d >= 64 && 2 * d >= 3 * k;
+    let factored = if tall { reduce(d, k, &mut b) } else { None };
+    let rows = b.len() / k;
+    jacobi::sweep(rows, k, &mut b, &mut right)?;
+    let lengths: Vec<_> = b.chunks_exact(rows).map(norm).collect();
     let mut order: Vec<_> = (0..k).collect();
     order.sort_by(|&i, &j| lengths[j].total_cmp(&lengths[i]));
     let values = order.iter().map(|&j| real(lengths[j] * scale)).collect();
-    let left = vectors::left(d, large, &b, &lengths, &order);
+    let more = if factored.is_some() || d >= 32.max(2 * k) { large.saturating_sub(k) } else { 0 };
+    let mut left = vectors::left(rows, large - more, &b, &lengths, &order);
+    if let Some((q, tau)) = factored {
+        left = expand(&q, &tau, &left, more);
+    } else if more != 0 {
+        // The reflectors that turn the k vectors into unit vectors turn the other unit vectors into the rest of the basis.
+        let mut q = Qr { rows: d, cols: k, data: left.clone() };
+        let tau = q.factor();
+        left.extend(expand(&q, &tau, &[], more));
+    }
     let vr = if small == 0 { Vec::new() } else { crate::gather(k * k, order.iter().flat_map(|&j| &right[j * k..][..k]).copied()) };
     let (uc, vc) = if wide { (vr, adjoint(&left, d, large)) } else { (left, adjoint(&vr, k, small)) };
     Ok(Svd { values, u: uc.into_iter().map(put).collect(), vh: vc.into_iter().map(put).collect() })
@@ -130,5 +194,55 @@ fn dependent_and_subnormal_columns() {
     for tiny in [1e-300, 1e-310, 1e-318, 1e-322] {
         let a: Vec<f64> = (0..12 * 9).map(|q| draw() * if q < 12 * 5 { 1. } else { tiny }).collect();
         check(12, 9, &a, 5);
+    }
+}
+
+#[test]
+fn full_bases_of_tall_and_wide_matrices() {
+    let mut seed = 5u64;
+    let mut draw = || { seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (seed >> 11) as f64 / 2f64.powi(52) - 1. };
+    for (m, n, kind) in [(300, 40, 0), (40, 300, 0), (90, 60, 0), (100, 7, 1), (7, 100, 1), (150, 70, 2), (100, 9, 3), (64, 4, 4), (40, 1, 0), (1, 40, 4)] {
+        let k = m.min(n);
+        let mut a: Vec<Z> = (0..m * n).map(|_| [draw(), draw()]).collect();
+        for j in 0..n { for i in 0..m {
+            let (long, short) = if m > n { (i, j) } else { (j, i) };
+            let factor = match kind {
+                1 => 10f64.powi(-3 * long as i32),
+                2 if short % 3 == 1 => 1e-300,
+                3 if short % 4 == 2 => 0.,
+                4 => 0.,
+                _ => 1.,
+            };
+            a[i + j * m] = a[i + j * m].map(|v| v * factor);
+        } }
+        let s = zgesvd(m, n, &a, m, SvdVectors::Full, SvdVectors::Full).unwrap_or_else(|_| panic!("{m} x {n}: no convergence"));
+        let near = |x: Z, y: Z| assert!((x[0] - y[0]).hypot(x[1] - y[1]) < 1e-12, "{m} x {n}, {kind}: {x:?} {y:?}");
+        let v = adjoint(&s.vh, n, n);
+        for (q, d) in [(&s.u, m), (&v, n)] { for (i, x) in q.chunks_exact(d).enumerate() { for (j, y) in q.chunks_exact(d).enumerate() {
+            near(crate::number::dot([0.; 2], x, y), [f64::from(u8::from(i == j)), 0.]);
+        } } }
+        for i in 0..m { for j in 0..n {
+            near((0..k).fold([0.; 2], |t, q| t.add(s.u[i + q * m].map(|x| x * s.values[q]).mul(s.vh[q + j * n]))), a[i + j * m]);
+        } }
+    }
+}
+
+#[test]
+fn small_values_of_tall_matrices() {
+    // Columns of very different length: orthogonal ones, each added to all that follow it.
+    let (d, k) = (64, 7);
+    let sign = |i: usize, j: usize| if (i & j).count_ones() % 2 == 0 { 1. } else { -1. };
+    let a: Vec<f64> = (0..d * k).map(|q| (0..=q / d).map(|j| sign(q % d, j)).sum::<f64>() * 10f64.powi(-40 * (q / d) as i32)).collect();
+    let s = dgesvd(d, k, &a, d, SvdVectors::Thin, SvdVectors::Thin).unwrap_or_else(|_| panic!("no convergence"));
+    for (j, v) in s.values.iter().enumerate() { assert!((v / (8. * 10f64.powi(-40 * j as i32)) - 1.).abs() < 1e-14, "{:?}", s.values) }
+    // Rows of very different length: the first two are proportional, so the third holds all of the smallest value.
+    for (large, small) in [(1e20, 1e-20), (1e3, 1e-7), (2f64.powi(600), 1e-100)] {
+        let mut a = vec![0.; 80 * 4];
+        a[0] = large; a[1] = 52. * large; a[80] = 1.; a[81] = 52.; a[82] = small; a[2 * 80 + 5] = 1.; a[3 * 80 + 70] = 1.;
+        for wide in [false, true] {
+            let (m, n) = if wide { (4, 80) } else { (80, 4) };
+            let s = dgesvd(m, n, &if wide { adjoint(&a, 80, 4) } else { a.clone() }, m, SvdVectors::None, SvdVectors::None).unwrap_or_else(|_| panic!("no convergence"));
+            assert!((s.values[3] / small - 1.).abs() < 1e-14, "{large:e} {small:e}: {:?}", s.values);
+        }
     }
 }
