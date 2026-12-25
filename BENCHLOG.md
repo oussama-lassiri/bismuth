@@ -6359,6 +6359,55 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 561.42 | 494.00 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1037.13 | 1167.22 |
 
+### Row 288 — 2026-12-25 · Sparse solves repeat no residual and no preconditioner step
+
+- Branch `trim-sparse-repeats` (`7e22118`), on top of row 287. +10 net lines of library code and a 15-line test.
+- **What was repeated**: `Csr::solve` multiplied by the matrix again to get a residual it had just measured, once at the start of every phase and once after a phase that changed nothing. Conjugate gradients applied the preconditioner after the last step, where nothing reads the result.
+- **Same bits**: 1,200 solves through `Csr` and 3,000 through the iterative solvers against the library of `258f594`: 0 differ, step counts included.
+- **Before and after**: products with the matrix per solve, counted, not timed. The allowed benchmarks have no sparse category.
+
+| System | Products before | after | Preconditioner cycles before | after |
+|---|--:|--:|--:|--:|
+| Easy, symmetric | 47 | 43 | - | - |
+| Easy, with wind | 72 | 68 | - | - |
+| Flat grid | 63 | 57 | 23 | 21 |
+| Flat grid, varied coefficients | 79 | 73 | 39 | 37 |
+| Flat grid, with wind | 132 | 127 | 62 | 61 |
+| Cube | 60 | 54 | 20 | 18 |
+| Cube, varied coefficients | 63 | 57 | 23 | 21 |
+
+- The new test counts preconditioner calls: 45 for 44 steps before, 44 now.
+- `scripts/gate.sh` on `7e22118`: `GATE PASS`, load 7.4 before and 9.8 after. The code of the matrix products did not change:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 43.08 | 56.50 |
+| Small (1T) | 16x16x16 | f32 | 1 | 70.30 | 102.49 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.23 | 68.66 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.35 | 141.45 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.71 | 74.06 |
+| Small (1T) | 64x64x64 | f32 | 1 | 131.35 | 153.65 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.49 | 59.06 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.39 | 127.89 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 35.04 | 45.52 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.29 | 164.04 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 54.00 | 58.29 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 108.87 | 119.15 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.73 | 81.66 |
+| Large (1T) | 512x512x512 | f32 | 1 | 162.95 | 167.97 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.50 | 85.53 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 165.38 | 172.02 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.23 | 85.66 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 166.69 | 174.14 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 533.91 | 818.07 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1113.89 | 1662.09 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 569.15 | 844.97 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1137.92 | 1350.57 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 531.15 | 541.16 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1125.20 | 1115.09 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 561.15 | 560.11 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1170.93 | 1019.73 |
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
