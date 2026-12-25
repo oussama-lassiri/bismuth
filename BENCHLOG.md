@@ -6592,6 +6592,54 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 558.37 | 555.35 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1170.99 | 1159.14 |
 
+### Row 293 — 2026-12-25 · Keep the block factors of a least-squares solve
+
+- Branch `trim-gels-factors` (`39c907f`), on top of row 292. +41 net lines of code, 27 of them a test.
+- **What was computed twice**: `gels` factors its matrix in blocks of 32 columns and computes for each block the triangular factor T that applies its reflectors together. The solve then computed the same T again. It is now kept.
+- **Same bits**: 5,008 calls with four seeds against the library of `0cb42a6`, and the 18,096 mixed calls of row 292: 0 differ.
+- **Before and after**, category `cabi` of `bench_dominance`, `dgels` with one right-hand side, i9-14900KF, builds in turn under the exclusive machine lock. 1000x100: two runs each, load 1.4 to 13.6. The smaller shapes come from a scratch copy of the benchmark with more sizes, three runs each, load 2.3 to 3.5:
+
+| Shape | Threads | Before, ms | After, ms | Throughput | OpenBLAS, ms |
+|---|--:|--:|--:|--:|--:|
+| 1000x100 | 1 | 1.549 to 1.551 | 1.419 to 1.422 | +9% | 1.083 |
+| 1000x100 | 24 | 1.410 to 1.469 | 1.316 to 1.375 | +7% | 2.167 |
+| 200x100 | 1 | 0.298 to 0.300 | 0.268 to 0.272 | +11% | 0.209 |
+| 100x50 | 1 | 0.0690 to 0.0693 | 0.0692 to 0.0693 | 0% | 0.0320 |
+| 60x40 | 1 | 0.0344 to 0.0346 | 0.0351 to 0.0352 | -2% | 0.0166 |
+| 20x10 | 1 | 0.00320 to 0.00323 | 0.00318 to 0.00320 | +1% | 0.00184 |
+
+- Differences of 1 to 2% in either direction also show between builds that do not touch `gels`.
+- `scripts/gate.sh` on the branch merged with row 292: `GATE PASS`, 71 changed lines, load 9.7 before and 6.9 after. The code of the matrix products did not change:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 43.02 | 56.14 |
+| Small (1T) | 16x16x16 | f32 | 1 | 70.46 | 103.05 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.37 | 77.78 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.96 | 142.38 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.32 | 73.75 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.81 | 154.94 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 42.67 | 58.73 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.02 | 120.36 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 32.62 | 40.76 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.08 | 146.33 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 53.56 | 56.85 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 105.66 | 117.33 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.20 | 80.60 |
+| Large (1T) | 512x512x512 | f32 | 1 | 161.63 | 162.94 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.10 | 84.29 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 156.86 | 169.15 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 75.64 | 85.17 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 164.30 | 171.31 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 525.35 | 794.04 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1092.05 | 1530.31 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 552.13 | 817.92 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1129.25 | 1296.94 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 521.19 | 530.48 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 258.71 | 1098.57 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 548.05 | 542.78 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1012.42 | 1004.68 |
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
