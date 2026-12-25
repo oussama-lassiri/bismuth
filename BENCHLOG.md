@@ -6274,7 +6274,7 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Memory of the largest process | 2.10 GB | 0.98 GB |
 | Build folder | 434 MB | 332 MB |
 
-- **Speed of the benchmark program**, three quiet runs each (other programs below 1.5 processors): of the 18 rows with one thread, 16³ f32 loses 4.2% (103.1 to 98.8 GFLOP/s, the same in all three runs) and 32³ f32 1.3%; the others stay between -0.6% and +1.4%. No row with several threads became slower by more than 0.1%. Some of them measured faster, up to 25% (1024³ f32 with 24 threads), but with `main` that row jumps between about 1240 and 1650 GFLOP/s from run to run, so it does not count as a gain.
+- **Speed of the benchmark program**, three quiet runs each (other programs below 1.5 processors): of the 18 rows with one thread, 16³ f32 loses 4.2% (103.1 to 98.8 GFLOP/s, the same in all three runs) and 32³ f32 1.3%; the others stay between -0.6% and +1.4%. No row with several threads became slower by more than 0.1%. Some of them measured faster, up to 25% (1024³ f32 with 24 threads), but with `main` that row jumps between about 1240 and 1650 GFLOP/s from run to run, so it does not count as a gain. `bench_dominance` and `bench_dirac` are built from the same `Cargo.toml` and were not compared.
 - Backtraces keep file and line. A debugger no longer shows local variables of a release build; `CARGO_PROFILE_RELEASE_DEBUG=true` brings them back.
 - `scripts/gate.sh`: `GATE PASS`, 18 changed lines, no spills. Other programs disturbed its benchmark, in which OpenBLAS ran at half its usual speed. So the table is the median of the three quiet runs instead:
 
