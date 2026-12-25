@@ -6314,6 +6314,51 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 288.13 | 557.55 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1011.83 | 1011.38 |
 
+### Row 291 — 2026-12-25 · Tall matrices are factored before their singular values are found
+
+- Branch `10wh/svd-qr-first` (`6e9f2bf`), on top of `main` (`a0f4926`). The Jacobi rotations ran over the whole length of a tall matrix, and a full basis of left vectors was completed one vector at a time against all others. Now a matrix with at least 1.5 times as many rows as columns (and 64 or more) is first replaced by the triangle of its QR factorization, and reflectors complete the basis. Wide matrices gain in the same way. +131 net lines, 53 of them tests.
+- `bench_dominance cabi`, which now has rows for tall matrices (`A`: all vectors, `N`: only values): milliseconds, medians of three runs, before and after in turn, alone on an i9-14900KF:
+
+| Routine | Size | OpenBLAS, 1 thread | before | after | | OpenBLAS, 24 threads | before | after | |
+|---|---|--:|--:|--:|--:|--:|--:|--:|--:|
+| `dgesvd` | 100 × 100 | 2.53 | 3.74 | 3.74 | 1.00× | 2.66 | 3.64 | 3.69 | 0.98× |
+| `dgesvd A` | 2000 × 50 | 73.4 | 1836 | 21.2 | **86.5×** | 12.9 | 1681 | 8.16 | **206×** |
+| `dgesvd N` | 10000 × 100 | 16.6 | 181 | 19.9 | **9.12×** | 8.38 | 208 | 18.8 | **11.1×** |
+
+- **Accuracy.** One-sided Jacobi keeps small singular values next to huge ones, and QR first can lose that. The code therefore goes back to rotations of the whole matrix where columns are zero or nearly dependent and rows or entries differ much in size. Against quadruple precision, 10,482 tall and wide matrices of 22 kinds (graded rows and columns, copied and tiny columns, near the ends of the number range): 19 kinds are as accurate as before. **In the three kinds with nearly dependent columns, about one small value in a hundred has lost a digit or more, and a single one nearly four.** Others have gained as much, and the average is unchanged. OpenBLAS is no better there. The error next to the largest value stays below 2e-15.
+- Square matrices gain nothing: `dgesvd` 400 × 400 without vectors still takes about 20 times as long as in OpenBLAS.
+- `scripts/gate.sh` on `6e9f2bf`: `GATE PASS`, 153 changed lines, load 7.53 before and 8.46 after. The products of the table below run code that this branch does not change:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 42.96 | 56.49 |
+| Small (1T) | 16x16x16 | f32 | 1 | 69.07 | 102.07 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.30 | 67.87 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.38 | 141.03 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.95 | 74.18 |
+| Small (1T) | 64x64x64 | f32 | 1 | 132.52 | 154.46 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.30 | 58.81 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.41 | 127.79 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 35.28 | 44.49 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.27 | 147.74 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 53.97 | 57.52 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 108.30 | 118.35 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.35 | 81.70 |
+| Large (1T) | 512x512x512 | f32 | 1 | 163.20 | 167.93 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.46 | 85.41 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 165.41 | 171.35 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.13 | 85.08 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 167.11 | 173.76 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 532.70 | 812.30 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1096.27 | 1656.56 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 450.71 | 851.42 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1136.55 | 1763.29 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 526.02 | 529.85 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1117.90 | 1102.50 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 501.85 | 498.62 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1174.63 | 1145.64 |
+- The other checks of `scripts/gate_all.sh`, run on their own: all pass.
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
