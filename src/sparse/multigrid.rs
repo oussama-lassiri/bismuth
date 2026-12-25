@@ -48,31 +48,41 @@ impl Stages {
         // the memory, and slow coarsening would double the visits too often.
         let (most, room, mut held, mut visits, mut cost) = (64 * finest.stored(), 3 * finest.stored(), 0, 1, 0);
         // How much of each row of the current matrix may be nothing but rounding: where rows add up to 0, as without any
-        // fixed point, nothing else is left of a part of the system that has shrunk to one unknown.
-        let mut noise = vec![0.0; finest.rows];
+        // fixed point, nothing else is left of a part of the system that has shrunk to one unknown. This is a guess, so it
+        // counts only for matrices that have an empty row or cannot be inverted in the end.
+        let (mut noise, mut idle, mut empty) = (vec![0.0; finest.rows], Vec::new(), false);
         loop {
             let a = stages.last().map_or(finest, |s| &s.coarse);
             if a.rows <= SMALL { break }
             let mut next = || {
                 let mut up = interpolation(a, symmetric, weak).filter(|up| up.cols > 0 && up.cols * 10 <= a.rows * 8)?;
                 // An unknown that others refer to, but whose own row is empty, stays 0.
-                for v in up.val.iter_mut().filter(|v| v.is_nan()) { *v = 0.0 }
+                let mut lost = false;
+                for v in up.val.iter_mut().filter(|v| v.is_nan()) { (*v, lost) = (0.0, true) }
                 let down = transpose(&up);
                 let coarse = multiply(&down, &multiply(a, &up, most)?, most)?;
                 let mut weight = vec![0.0; a.rows];
-                each(weight.chunks_mut(CHUNK).zip(noise.chunks_mut(CHUNK)).enumerate(), |(c, (w, noise))| for (i, (w, noise)) in w.iter_mut().zip(noise).enumerate() {
+                let mut rest = vec![None; a.rows];
+                let rows = weight.chunks_mut(CHUNK).zip(noise.chunks_mut(CHUNK)).zip(rest.chunks_mut(CHUNK));
+                each(rows.enumerate(), |(c, ((w, noise), rest))| for (i, ((w, noise), rest)) in w.iter_mut().zip(noise).zip(rest).enumerate() {
                     let (mut d, mut squares, mut size) = (0.0, 0.0, 0.0);
                     for (j, v) in a.row(c * CHUNK + i) { squares += v * v; size += v.abs(); if j == c * CHUNK + i { d = v } }
                     // The best multiple of the residual in the row's own norm, and none of it for an empty row.
-                    *w = if size <= *noise { 0.0 } else { d / squares };
+                    *w = if size == 0.0 { 0.0 } else { d / squares };
+                    if size <= *noise { *rest = Some(size == 0.0) }
                     *noise += f64::EPSILON * size;
                 });
                 let mut passed = vec![0.0; down.rows];
                 each(passed.chunks_mut(CHUNK).enumerate(), |(c, p)| for (g, p) in p.iter_mut().enumerate() {
                     *p = down.row(c * CHUNK + g).map(|(i, v)| v.abs() * noise[i]).sum();
                 });
-                let usable = held + coarse.stored() <= room && weight.iter().all(|w| w.is_finite());
-                if usable { noise = passed } // or this matrix stays the last one
+                let hole = rest.contains(&Some(true));
+                let usable = held + coarse.stored() <= room && weight.iter().all(|w| w.is_finite()) && (hole || !lost);
+                if usable { // or this matrix stays the last one
+                    noise = passed;
+                    empty |= hole;
+                    idle.push(rest);
+                }
                 usable.then_some(Stage { up, down, coarse, weight, twice: false })
             };
             let mut stage = match next() {
@@ -93,17 +103,20 @@ impl Stages {
         let mut last = vec![0.0; a.rows * a.rows];
         for i in 0..a.rows { for (j, v) in a.row(i) { last[i + j * a.rows] = v } }
         let size = a.rows;
-        Some(Self { last: invert(size, last, &noise, symmetric)?, stages, size })
+        let most = |v: &[f64]| v.iter().fold(0.0, |m: f64, v| m.max(v.abs()));
+        let known = |x: &[f64]| x.chunks(size.max(1)).zip(&noise).map(|(x, noise)| most(x) * noise).sum::<f64>() < 1.0;
+        let last = match crate::invert_f64_checked(size, &last) {
+            Ok((x, _)) if !empty || known(&x) => x,
+            _ => { empty = true; pseudoinverse(size, last, &noise, symmetric)? }
+        };
+        if empty { for (s, idle) in stages.iter_mut().zip(&idle) { for (w, i) in s.weight.iter_mut().zip(idle) { if i.is_some() { *w = 0.0 } } } }
+        Some(Self { stages, last, size })
     }
 }
 
-/// The inverse of a matrix whose rows are known up to `noise`. If it is singular within that, the solver only asks for
-/// solutions that exist, and gets the smallest one: directions that the matrix maps to 0 are left out.
-fn invert(n: usize, mut a: Vec<f64>, noise: &[f64], symmetric: bool) -> Option<Vec<f64>> {
-    let most = |v: &[f64]| v.iter().fold(0.0, |m: f64, v| m.max(v.abs()));
-    if let Ok((x, _)) = crate::invert_f64_checked(n, &a) {
-        if x.chunks(n.max(1)).zip(noise).map(|(x, noise)| most(x) * noise).sum::<f64>() < 1.0 { return Some(x) }
-    }
+/// Replaces the inverse of a matrix that is singular within the `noise` of its rows. The solver only asks for solutions
+/// that exist, and gets the smallest one: directions that the matrix maps to 0 are left out.
+fn pseudoinverse(n: usize, mut a: Vec<f64>, noise: &[f64], symmetric: bool) -> Option<Vec<f64>> {
     // Separate parts of the system may have very different units, so every unknown gets its own.
     let mut unit = vec![0.0; n];
     for (j, a) in a.chunks(n).enumerate() { for (i, v) in a.iter().enumerate() { for k in [i, j] { unit[k] = v.abs().max(unit[k]) } } }
