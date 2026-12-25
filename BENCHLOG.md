@@ -6456,6 +6456,52 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 556.88 | 557.26 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1158.82 | 1152.12 |
 
+### Row 290 — 2026-12-25 · trmm multiplies in tiles, on all threads
+
+- Branch `trim-trmm-order` (`ed7bacc`), on top of row 289. +91 net lines of code, 42 of them a test.
+- **What was slow**: `trmm` of the C interface fetched every element on its own, with long strides, on one thread. It now packs the triangle and the right-hand sides into tiles, uses AVX2 and shares the columns between threads.
+- **Same bits**: every element is still summed in the same order, each product and each sum rounded on its own. 145,360 calls against the library of `258f594`, half with 1 and half with 24 threads, with padding, unaligned arrays, NaN in the unread half, infinities and signed zeros: 0 differ. The payload of a NaN is not compared.
+- **Before and after**, category `cabi` of `bench_dominance`, i9-14900KF. With one thread three runs each, taken in turn while other work ran on the machine. With 24 threads two runs each under the exclusive machine lock, load 5.6 to 8.0. "Faster" compares the fastest runs:
+
+| Routine | Shape | Threads | Before, ms | After, ms | Faster | OpenBLAS, ms |
+|---|---|--:|--:|--:|--:|--:|
+| `dtrmm` | 100x100 of 300 | 1 | 1.15 to 1.57 | 0.0488 to 0.0511 | 23x | 0.0180 |
+| `dtrmm` | 1000x1000 of 2100 | 1 | 1193 to 1804 | 23.6 to 24.4 | 51x | 14.1 |
+| `dtrmm` | 100x100 of 300 | 24 | 1.03 to 1.06 | 0.0462 to 0.0469 | 22x | 0.0194 |
+| `dtrmm` | 1000x1000 of 2100 | 24 | 1086 to 1100 | 2.92 to 2.94 | 372x | 2.51 |
+
+- An earlier idea, halving the triangle and using the matrix product, was dropped before it was built: it changes last digits, can turn a valid result into infinity or NaN, and depends on the number of threads.
+- `scripts/gate.sh` on `ed7bacc`: `GATE PASS`, 175 changed lines, load 8.1 before and 8.8 after. The code of the matrix products did not change:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 43.04 | 56.42 |
+| Small (1T) | 16x16x16 | f32 | 1 | 69.87 | 103.11 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.33 | 78.01 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.86 | 142.46 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.33 | 73.89 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.40 | 154.93 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.49 | 58.88 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.97 | 124.96 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 35.10 | 45.24 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.12 | 146.61 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 53.85 | 58.50 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 108.20 | 119.15 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.55 | 80.86 |
+| Large (1T) | 512x512x512 | f32 | 1 | 162.89 | 166.91 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.22 | 85.36 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 162.50 | 171.40 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 75.89 | 85.70 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 165.15 | 173.75 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 533.47 | 814.18 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1112.87 | 1633.53 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 563.50 | 836.22 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 912.92 | 1795.09 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 529.86 | 539.96 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1111.80 | 1118.17 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 556.72 | 557.89 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1032.86 | 1024.68 |
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
