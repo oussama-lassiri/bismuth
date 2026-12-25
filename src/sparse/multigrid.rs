@@ -2,7 +2,7 @@
 //! It is built from the matrix alone. The cycles work in f32 where that is enough; the solver around them measures and
 //! corrects in f64.
 use super::{coarsen::{interpolation, multiply, transpose}, slices::Slices, Csr};
-use crate::iterative::{each, CHUNK};
+use crate::{iterative::{each, CHUNK}, Layout::ColMajor, Transpose::Trans, Uplo::Lower};
 use core::ops::{Add, Mul, Sub};
 use std::sync::Mutex;
 
@@ -32,7 +32,7 @@ impl<T: Copy + Default + PartialEq + Into<f64> + Send + Sync + 'static, F: Fn(f6
 
 /// The way from one matrix to the next smaller one. `twice`: every visit of the larger one visits the smaller one twice.
 struct Stage { up: Csr<f64>, down: Csr<f64>, coarse: Csr<f64>, weight: Vec<f64>, twice: bool }
-/// Everything that depends on the matrix only. `last` is the inverse of the smallest matrix, of order `size`.
+/// Everything that depends on the matrix only. `last` is the inverse or pseudoinverse of the smallest matrix, of order `size`.
 pub(super) struct Stages { stages: Vec<Stage>, last: Vec<f64>, size: usize }
 
 /// Systems this small are inverted, and larger ones up to `MIDDLE` if they cannot be made smaller.
@@ -47,20 +47,32 @@ impl Stages {
         // Normal systems need less than half of these limits. Without them, graphs whose coarse matrices fill in would exhaust
         // the memory, and slow coarsening would double the visits too often.
         let (most, room, mut held, mut visits, mut cost) = (64 * finest.stored(), 3 * finest.stored(), 0, 1, 0);
+        // How much of each row of the current matrix may be nothing but rounding: where rows add up to 0, as without any
+        // fixed point, nothing else is left of a part of the system that has shrunk to one unknown.
+        let mut noise = vec![0.0; finest.rows];
         loop {
             let a = stages.last().map_or(finest, |s| &s.coarse);
             if a.rows <= SMALL { break }
-            let next = || {
-                let up = interpolation(a, symmetric, weak).filter(|up| up.cols > 0 && up.cols * 10 <= a.rows * 8)?;
+            let mut next = || {
+                let mut up = interpolation(a, symmetric, weak).filter(|up| up.cols > 0 && up.cols * 10 <= a.rows * 8)?;
+                // An unknown that others refer to, but whose own row is empty, stays 0.
+                for v in up.val.iter_mut().filter(|v| v.is_nan()) { *v = 0.0 }
                 let down = transpose(&up);
                 let coarse = multiply(&down, &multiply(a, &up, most)?, most)?;
                 let mut weight = vec![0.0; a.rows];
-                each(weight.chunks_mut(CHUNK).enumerate(), |(c, w)| for (i, w) in w.iter_mut().enumerate() {
-                    let (mut d, mut squares) = (0.0, 0.0);
-                    for (j, v) in a.row(c * CHUNK + i) { squares += v * v; if j == c * CHUNK + i { d = v } }
-                    *w = d / squares; // the best multiple of the residual in the row's own norm
+                each(weight.chunks_mut(CHUNK).zip(noise.chunks_mut(CHUNK)).enumerate(), |(c, (w, noise))| for (i, (w, noise)) in w.iter_mut().zip(noise).enumerate() {
+                    let (mut d, mut squares, mut size) = (0.0, 0.0, 0.0);
+                    for (j, v) in a.row(c * CHUNK + i) { squares += v * v; size += v.abs(); if j == c * CHUNK + i { d = v } }
+                    // The best multiple of the residual in the row's own norm, and none of it for an empty row.
+                    *w = if size <= *noise { 0.0 } else { d / squares };
+                    *noise += f64::EPSILON * size;
+                });
+                let mut passed = vec![0.0; down.rows];
+                each(passed.chunks_mut(CHUNK).enumerate(), |(c, p)| for (g, p) in p.iter_mut().enumerate() {
+                    *p = down.row(c * CHUNK + g).map(|(i, v)| v.abs() * noise[i]).sum();
                 });
                 let usable = held + coarse.stored() <= room && weight.iter().all(|w| w.is_finite());
+                if usable { noise = passed } // or this matrix stays the last one
                 usable.then_some(Stage { up, down, coarse, weight, twice: false })
             };
             let mut stage = match next() {
@@ -80,10 +92,39 @@ impl Stages {
         let a = stages.last().map_or(finest, |s| &s.coarse);
         let mut last = vec![0.0; a.rows * a.rows];
         for i in 0..a.rows { for (j, v) in a.row(i) { last[i + j * a.rows] = v } }
-        let (last, _) = crate::invert_f64_checked(a.rows, &last).ok()?;
         let size = a.rows;
-        Some(Self { stages, last, size })
+        Some(Self { last: invert(size, last, &noise, symmetric)?, stages, size })
     }
+}
+
+/// The inverse of a matrix whose rows are known up to `noise`. If it is singular within that, the solver only asks for
+/// solutions that exist, and gets the smallest one: directions that the matrix maps to 0 are left out.
+fn invert(n: usize, mut a: Vec<f64>, noise: &[f64], symmetric: bool) -> Option<Vec<f64>> {
+    let most = |v: &[f64]| v.iter().fold(0.0, |m: f64, v| m.max(v.abs()));
+    if let Ok((x, _)) = crate::invert_f64_checked(n, &a) {
+        if x.chunks(n.max(1)).zip(noise).map(|(x, noise)| most(x) * noise).sum::<f64>() < 1.0 { return Some(x) }
+    }
+    // Separate parts of the system may have very different units, so every unknown gets its own.
+    let mut unit = vec![0.0; n];
+    for (j, a) in a.chunks(n).enumerate() { for (i, v) in a.iter().enumerate() { for k in [i, j] { unit[k] = v.abs().max(unit[k]) } } }
+    for (u, noise) in unit.iter_mut().zip(noise) { *u = if *u <= *noise { 0.0 } else { 1.0 / u.sqrt() } }
+    let turned = |a: &[f64]| (0..n * n).map(|at| a[at / n + at % n * n]).collect::<Vec<_>>();
+    let scale = |a: &mut [f64]| for (a, u) in a.chunks_mut(n).zip(&unit) { for (a, v) in a.iter_mut().zip(&unit) { *a *= u * v } };
+    scale(&mut a);
+    // (A^T A + e)^-1 A^T has s / (s^2 + e) for every singular value s: 1 / s, but next to nothing where s is rounding.
+    let norm = (0..n).map(|i| a.iter().skip(i).step_by(n).map(|v| v.abs()).sum()).fold(0.0, f64::max);
+    let mut square = vec![0.0; n * n];
+    crate::syrk_f64(ColMajor, Lower, Trans, n, n, 1.0, &a, n, 0.0, &mut square, n);
+    for d in square.iter_mut().step_by(n + 1) { *d += 1e-13 * norm * norm + f64::MIN_POSITIVE }
+    crate::potrf_f64(Lower, n, &mut square, n).ok()?;
+    let mut x = turned(&a);
+    crate::potrs_f64(Lower, n, n, &square, n, &mut x, n);
+    scale(&mut x);
+    if symmetric { // exactly, because conjugate gradients rely on it
+        let other = turned(&x);
+        for (x, y) in x.iter_mut().zip(other) { *x = 0.5 * (*x + y) }
+    }
+    x.iter().all(|v| v.is_finite()).then_some(x)
 }
 
 struct Level<T, F> { a: Fast<T, F>, up: Fast<T, F>, down: Fast<T, F>, weight: Vec<T>, twice: bool }
@@ -162,3 +203,103 @@ fn inverse [T: Copy + Default + Add<Output = T> + Mul<Output = T>] [T] (a: &[T],
         else { for (x, a) in x.iter_mut().skip(l).step_by(k).zip(&a[j * n..][..n]) { *x = *x + *a * v } }
     } }
 } }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{dirac::gauge::Rng, iterative::Settings};
+    type Entries = Vec<(usize, usize, f64)>;
+
+    fn numbers(n: usize, seed: u64) -> Vec<f64> { let mut r = Rng(seed); (0..n).map(|_| r.sym()).collect() }
+    /// Diffusion on a box, stored from unknown `first` on. With a free edge every row adds up to 0.
+    fn diffusion(first: usize, size: [usize; 3], fixed: bool) -> Entries {
+        let step = [1, size[0], size[0] * size[1]];
+        let mut e = Vec::new();
+        for i in 0..size.iter().product() { for d in 0..3 {
+            let inside = i / step[d] % size[d] + 1 < size[d];
+            if inside { for (i, j) in [(i, i + step[d]), (i + step[d], i)] { e.extend([(first + i, first + j, -1.0), (first + i, first + i, 1.0)]) } }
+            else if fixed && size[d] > 1 { e.push((first + i, first + i, 1.0)) }
+        } }
+        e
+    }
+    /// A flow around the centre of a square, with the coupling taken from upstream. Rows add up to 0, columns do not.
+    fn swirl(m: usize, speed: f64) -> Entries {
+        let mut e = Vec::new();
+        for i in 0..m * m {
+            let along = |at: usize| (at as f64 / m as f64 - 0.5) * 2.0 * speed;
+            let (u, v) = (-along(i / m), along(i % m));
+            let sides = [(i % m > 0, i.wrapping_sub(1), u), (i % m + 1 < m, i + 1, -u), (i >= m, i.wrapping_sub(m), v), (i + m < m * m, i + m, -v)];
+            for (inside, j, flow) in sides { if inside { let c = 1.0 + f64::max(flow, 0.0); e.extend([(i, i, c), (i, j, -c)]) } }
+        }
+        e
+    }
+    /// Moves unknown `at` and all after it back by one, so that `at` is not used.
+    fn insert(e: &Entries, at: usize) -> Entries { let to = |i| if i < at { i } else { i + 1 }; e.iter().map(|e| (to(e.0), to(e.1), e.2)).collect() }
+    fn times(a: &Csr<f64>, x: &[f64]) -> Vec<f64> { (0..a.rows).map(|i| a.row(i).map(|(j, v)| v * x[j]).sum()).collect() }
+    fn norm(v: &[f64]) -> f64 { v.iter().map(|v| v * v).sum::<f64>().sqrt() }
+
+    /// Without multigrid all of these need several hundred steps or more.
+    #[test]
+    fn singular_systems_and_empty_rows_keep_multigrid() {
+        let (flat, n) = ([150, 150, 1], 150 * 150);
+        let grid = diffusion(0, flat, true);
+        let both = |mut a: Entries, b: Entries| { a.extend(b); a };
+        // Every unknown next to the unused one refers to it, but its own row stays empty.
+        let referred = both(insert(&grid, n / 2), (1..5).map(|d| (n / 2 + d, n / 2, -1.0)).collect());
+        // Free parts of three unknowns shrink to one each, with nothing but rounding in its row.
+        let small = |parts: usize| {
+            let c = numbers(2 * parts, 8);
+            (0..2 * parts).flat_map(|e| { let (i, c) = (n + e / 2 * 3 + e % 2, 1.5 + c[e]); [(i, i, c), (i + 1, i + 1, c), (i, i + 1, -c), (i + 1, i, -c)] }).collect()
+        };
+        let cases = [("free edge", n, diffusion(0, flat, false), 90), ("free edge in 3D", 27_000, diffusion(0, [30, 30, 30], false), 90),
+            ("free chain", 20_000, diffusion(0, [20_000, 1, 1], false), 90),
+            ("two free grids", n + 14_000, both(diffusion(0, flat, false), diffusion(n, [140, 100, 1], false)), 90),
+            ("free grid and small parts", n + 9000, both(diffusion(0, flat, false), small(3000)), 90),
+            ("fixed grid and small parts", n + 60, both(grid.clone(), small(20)), 90),
+            ("empty row in the middle", n + 1, insert(&grid, n / 2), 90), ("empty row at the end", n + 1, grid.clone(), 90),
+            ("empty row with a used column", n + 1, referred, 90), ("empty row and free edge", n + 1, insert(&diffusion(0, flat, false), 7), 90),
+            ("weak free flow", n, swirl(150, 0.1), 90), ("free flow", n, swirl(150, 3.0), 90)];
+        for (name, n, entries, most) in cases {
+            let a = Csr::from_entries(n, n, &entries).unwrap();
+            for nrhs in [1, 3] {
+                let b: Vec<f64> = (0..nrhs).flat_map(|l| times(&a, &numbers(n, 5 + l))).collect(); // so there is a solution
+                let (x, report, method) = a.solve(nrhs as usize, &b, &Settings { max_steps: 400, ..Settings::default() });
+                println!("{name}: {} steps for {nrhs}, {method:?}, {:?}", report.steps, report.residuals);
+                assert!(report.converged && report.steps <= most, "{name} with {nrhs}: {method:?} {report:?}");
+                for (b, x) in b.chunks(n).zip(x.chunks(n)) {
+                    let r: Vec<f64> = times(&a, x).iter().zip(b).map(|(y, b)| b - y).collect();
+                    assert!(norm(&r) <= 1.01e-10 * norm(b), "{name}");
+                }
+            }
+        }
+    }
+
+    /// Where no solution exists, the answer must say so.
+    #[test]
+    fn inconsistent_systems_are_reported() {
+        let (a, n) = (Csr::from_entries(10_001, 10_001, &diffusion(0, [100, 100, 1], false)).unwrap(), 10_000);
+        let (fine, mut wrong, mut used) = (times(&a, &numbers(n + 1, 5)), numbers(n, 6), vec![0.0; n + 1]);
+        wrong.push(0.0);
+        used[n] = 1.0; // the row is empty
+        let (_, report, _) = a.solve(3, &[&fine[..], &wrong, &used].concat(), &Settings { max_steps: 500, ..Settings::default() });
+        assert!(!report.converged && report.residuals[0] <= 1e-10 && report.residuals[1..].iter().all(|&r| r > 1e-3 && r.is_finite()), "{report:?}");
+    }
+
+    /// `A X A = A` for a small matrix, which is kept whole. The parts have very different units, and one is empty.
+    #[test]
+    fn small_singular_matrices_get_a_pseudoinverse() {
+        for flow in [false, true] {
+            let part = |first: usize, unit: f64| if flow { swirl(9, 2.0) } else { diffusion(0, [9, 9, 1], false) }.into_iter().map(move |e| (first + e.0, first + e.1, unit * e.2));
+            let n = 244;
+            let a = Csr::from_entries(n, n, &part(0, 1.0).chain(part(82, 1e-12)).chain(part(163, 1e9)).collect::<Vec<_>>()).unwrap();
+            let stages = Stages::new(&a, !flow).unwrap();
+            assert!(stages.size == n && a.is_symmetric() != flow);
+            for unit in 0..n {
+                let mut x = vec![0.0; n];
+                let column = times(&a, &(0..n).map(|i| f64::from(u8::from(i == unit))).collect::<Vec<_>>());
+                inverse(&stages.last, 1, &column, &mut x);
+                assert!(times(&a, &x).iter().zip(&column).all(|(y, b)| (y - b).abs() <= 1e-8 * norm(&column)), "column {unit}, flow {flow}");
+            }
+        }
+    }
+}
