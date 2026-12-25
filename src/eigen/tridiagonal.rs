@@ -4,15 +4,15 @@ use crate::number::{axpy, columns, dot, norm, rotate, Number};
 use crate::Uplo;
 use std::sync::Mutex;
 
-/// Below this size the rotations are as fast.
-const SMALL: usize = 12;
+/// Below about this size the rotations are as fast.
+const SMALL: usize = 8;
 /// The reflectors that one matrix product applies at a time.
 const BLOCK: usize = 32;
 /// The rows of eigenvectors that stay in the cache while many rotations pass over them.
 const ROWS: usize = 64;
-/// The error of the reduction is a rounding error of the largest eigenvalue. That of the rotations belongs to
-/// each eigenvalue of a definite D B D, where B has a unit diagonal, and does not grow with D. So the reduction can lose the
-/// factor (max D / min D)² of the relative accuracy. This limit allows for units that differ by 64 and leaves twelve digits.
+/// The rotations find each eigenvalue of a definite D B D, where B has a unit diagonal, with a relative error that does not
+/// depend on D. The reduction makes a rounding error of the largest one, which can be (max D / min D)² times as much. This
+/// limit for that factor admits units that differ by up to 64 and leaves the smallest eigenvalue eleven digits.
 const SPREAD: f64 = 4096.0;
 /// In a matrix with entries around one, what is smaller than this counts as zero. Squares of the others do not vanish.
 const TINY: f64 = 1e-100;
@@ -90,8 +90,8 @@ fn reduce<W: Number>(n: usize, a: &mut [W]) -> (Vec<f64>, Vec<f64>, Vec<W>) {
     (d, e, tau)
 }
 
-/// The implicit QL method for a tridiagonal matrix: replaces `d` with the eigenvalues and hands every rotation of the
-/// columns i and i + 1 to `turn`. Returns whether it converged.
+/// The implicit QL method for a tridiagonal matrix: replaces `d` with the eigenvalues, in no order, and hands every rotation
+/// of the columns i and i + 1 to `turn`. Returns whether it converged.
 fn iterate(d: &mut [f64], e: &mut [f64], mut turn: impl FnMut(usize, f64, f64)) -> bool {
     let n = d.len();
     for l in 0..n {
@@ -251,7 +251,7 @@ mod tests {
 
     #[test]
     fn eigenvectors_of_every_kind_of_matrix() {
-        for n in [12, 33, 64, 97, 300] {
+        for n in [8, 33, 64, 97, 300] {
             let limit = 1e-15 * n as f64 * (n as f64).sqrt();
             for uplo in [Uplo::Lower, Uplo::Upper] {
                 let real = |peak: f64, entry: &dyn Fn(usize, usize) -> f64| {
