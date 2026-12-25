@@ -3,6 +3,7 @@
 use crate::number::{Number, Z};
 use crate::{Layout, Uplo};
 
+mod accuracy;
 mod jacobi;
 mod tridiagonal;
 pub(crate) use self::tridiagonal::decompose;
