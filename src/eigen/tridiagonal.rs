@@ -193,7 +193,7 @@ pub(crate) fn decompose<W: Number>(
     for x in &mut a { *x = x.map(|v| v / scale) }
 
     let (mut d, mut e, tau) = reduce(n, &mut a);
-    let mut turns = Vec::new();
+    let mut turns = crate::gather(if vectors { 16 * n } else { 0 }, None);
     // The eigenvectors of the tridiagonal matrix, which are real, in blocks of rows.
     let mut z = vec![0.0; if vectors { len } else { 0 }];
     for (b, block) in z.chunks_mut(ROWS * n).enumerate() {
@@ -219,4 +219,76 @@ pub(crate) fn decompose<W: Number>(
         b
     });
     Ok((order.iter().map(|&i| d[i] * scale).collect(), basis))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::number::Z;
+
+    /// Numbers in -1..1 without a pattern.
+    fn noise(i: usize) -> f64 { ((i as f64 + 1.0) * 12.9898).sin() * 43758.5453 % 1.0 }
+
+    /// The larger of the errors of A V = V L and Vᴴ V = I, relative to `peak`, for the lower triangle that `entry` gives.
+    fn error<W: Number>(n: usize, uplo: Uplo, peak: f64, entry: impl Fn(usize, usize) -> W) -> f64 {
+        let full = |i, j| if i >= j { entry(i, j) } else { entry(j, i).conj() };
+        let read = |i, j| { assert!(if uplo == Uplo::Lower { i >= j } else { i <= j }); full(i, j) };
+        let (values, basis) = decompose(n, uplo, true, read).unwrap();
+        let (alone, none) = decompose(n, uplo, false, read).unwrap();
+        assert!(none.is_none() && values.windows(2).all(|w| w[0] <= w[1]));
+        let apart = values.iter().zip(&alone).fold(0.0, |m: f64, (x, y)| m.max((x / peak - y / peak).abs()));
+        let v = basis.unwrap();
+        let a: Vec<W> = (0..n * n).map(|k| full(k % n, k / n).map(|x| x / peak)).collect();
+        let (mut gram, mut rest) = (vec![W::default(); n * n], vec![W::default(); n * n]);
+        for j in 0..n {
+            gram[j + j * n] = W::ONE;
+            for i in 0..n { rest[i + j * n] = v[i + j * n].map(|x| x * (values[j] / peak)) }
+        }
+        W::product(true, n, n, n, 1.0, &v, n, &v, n, -1.0, &mut gram, n);
+        W::product(false, n, n, n, 1.0, &a, n, &v, n, -1.0, &mut rest, n);
+        gram.iter().chain(&rest).fold(apart, |m, x| m.max(x.size()))
+    }
+
+    #[test]
+    fn eigenvectors_of_every_kind_of_matrix() {
+        for n in [12, 33, 64, 97, 300] {
+            let limit = 1e-15 * n as f64 * (n as f64).sqrt();
+            for uplo in [Uplo::Lower, Uplo::Upper] {
+                let real = |peak: f64, entry: &dyn Fn(usize, usize) -> f64| {
+                    let e = error(n, uplo, peak, |i, j| peak * entry(i, j));
+                    assert!(e < limit, "{} at {}", e, n);
+                };
+                let random = |i: usize, j: usize| noise(i * n + j);
+                for peak in [1.0, 1e300, 1e-300] { real(peak, &random) }
+                real(1.0, &|_, _| 1.0); // rank one, and n - 1 times the same eigenvalue
+                real(1.0, &|i, j| if i == j { 2.0 } else if i == j + 1 { -1.0 } else { 0.0 });
+                real(1.0, &|i, j| if i % 3 == 0 || j % 3 == 0 { 0.0 } else { random(i, j) });
+                real(1.0, &|i, j| if (i < n / 2) != (j < n / 2) { 0.0 } else { random(i, j) });
+                real(1.0, &|i, j| if i == j { 1.0 } else if i == j + 1 { 1e-170 } else { 0.0 });
+                real(1.0, &|i, j| if i == j { 1.0 + random(i, i) } else { 5e-324 });
+                let e = error(n, uplo, 1.0, |i, j| -> Z { [random(i, j), if i == j { 0.0 } else { noise(i + j * n + 7) }] });
+                assert!(e < limit, "{} at {}, complex", e, n);
+            }
+        }
+    }
+
+    #[test]
+    fn small_eigenvalues_next_to_large_entries() {
+        // D B D with a well-conditioned B: every eigenvalue has a relative error of a few roundings, as from the rotations.
+        let n = 40;
+        let read = |i: usize, j: usize| (if i == j { 2.0 } else { noise(i * j) / n as f64 }) * 2f64.powi(-((i + j) as i32));
+        let (values, _) = decompose(n, Uplo::Lower, false, read).unwrap();
+        // The determinant from the Cholesky factor is as exact.
+        let mut a: Vec<f64> = (0..n * n).map(|k| read(k % n, k / n)).collect();
+        crate::potrf_f64(Uplo::Lower, n, &mut a, n).unwrap();
+        let determinant: f64 = (0..n).map(|i| 2.0 * a[i + i * n].ln()).sum();
+        assert!((values.iter().map(|x| x.ln()).sum::<f64>() - determinant).abs() < 1e-11);
+    }
+
+    #[test]
+    fn numbers_that_are_not_finite() {
+        for bad in [f64::NAN, f64::INFINITY] {
+            assert!(decompose(20, Uplo::Lower, true, |i, j| if (i, j) == (15, 3) { bad } else { 1.0 }).is_err());
+        }
+    }
 }
