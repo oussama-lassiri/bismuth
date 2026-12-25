@@ -67,7 +67,8 @@ macro_rules! typed {
             let factor = packed(n, |i,j| ($read)(&a[index(n,up,i)+index(n,up,j)*ld], i == j));
             let mut work = vec![Default::default(); n*rhs];
             for j in 0..rhs { for i in 0..n { work[i+j*n] = ($read)(&b[index(n,up,i)+j*ldb], false); } }
-            solve(n, up, &factor, &ipiv[..n], &mut work)?;
+            // SAFETY: `factor` holds n columns of n values.
+            unsafe { solve(n, up, factor.as_ptr(), n, &ipiv[..n], &mut work)? };
             for j in 0..rhs { for i in 0..n { b[index(n,up,i)+j*ldb] = ($write)(work[i+j*n]); } }
             Ok(())
         }
