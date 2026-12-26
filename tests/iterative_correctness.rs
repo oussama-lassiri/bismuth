@@ -197,6 +197,17 @@ fn a_second_attempt_counts_its_steps_and_keeps_what_was_solved() {
     }
 }
 
+/// More than eight columns are solved in groups, and a group does not know how many columns were asked for.
+#[test]
+fn right_hand_sides_of_the_wrong_length_are_rejected() {
+    let real = |rows: std::ops::Range<usize>, k: usize, x: &[f64], y: &mut [f64]| y.copy_from_slice(&x[rows.start * k..rows.end * k]);
+    let complex = |rows: std::ops::Range<usize>, k: usize, x: &[Z], y: &mut [Z]| y.copy_from_slice(&x[rows.start * k..rows.end * k]);
+    for (nrhs, len) in [(20, 0), (20, 100), (20, 210), (5, 30)] {
+        assert!(std::panic::catch_unwind(|| bicgstab(10, nrhs, &real, &vec![1.0; len], &SET)).is_err(), "{len} numbers for {nrhs} columns");
+        assert!(std::panic::catch_unwind(|| zbicgstab(10, nrhs, &complex, &vec![[1.0; 2]; len], &SET)).is_err(), "{len} complex numbers for {nrhs} columns");
+    }
+}
+
 #[test]
 fn the_preconditioner_runs_once_per_step() {
     use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
