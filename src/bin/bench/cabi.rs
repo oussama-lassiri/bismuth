@@ -181,6 +181,20 @@ pub(super) fn rows(th: &str) {
             }
         });
     }
+    // Tall matrices: all left vectors, and only the values.
+    for (m, n, job) in [(2000, 50, b'A'), (10_000, 100, b'N')] {
+        let (rows, cols, all) = (m as I, n as I, job == b'A');
+        let both: Vec<f64> = vec![0.0; n].into_iter().chain(rand(m * n, 10)).collect();
+        row(if all { "dgesvd A" } else { "dgesvd N" }, &format!("{m}x{n}"), th, &both, 1e-12, |lib| {
+            let f: Gesvd = unsafe { lib.sym("LAPACKE_dgesvd") };
+            let (mut u, mut v, mut w) = (vec![0.0; if all { m * m } else { 1 }], vec![0.0; n * n], vec![0.0; n]);
+            move |out| {
+                let (s, a) = out.split_at_mut(n);
+                assert_eq!(unsafe { f(102, job as i8, job as i8, rows, cols, a.as_mut_ptr(), rows, s.as_mut_ptr(), u.as_mut_ptr(), rows, v.as_mut_ptr(), cols, w.as_mut_ptr()) }, 0);
+                a.fill(0.0);
+            }
+        });
+    }
     // One right-hand side and factors that OpenBLAS computed, so the time is that of the triangular solves.
     type Sytrf = unsafe extern "C" fn(I, i8, I, M, I, *mut I) -> I;
     type Solve = unsafe extern "C" fn(*const i8, *const I, *const I, P, *const I, *const I, M, *const I, *mut I);
