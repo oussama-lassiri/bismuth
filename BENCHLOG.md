@@ -6640,6 +6640,60 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 548.05 | 542.78 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1012.42 | 1004.68 |
 
+### Row 302 — 2026-12-26 · Parallel calls do not wait for workers that never began
+
+- Branch `10wh/pool-late-workers` (`23b649f`), on top of `main` (`28e3395`). A parallel call waited until every worker of the pool had taken part, also workers that had not begun because another program held their core. On a busy machine the caller then slept until the system scheduled each of them, long after all work was done. Now the caller closes the job when nothing is left to do, and waits only for the workers that have begun. +23 net lines in the library, +120 with the tests.
+- C library, 24 threads, microseconds, medians of three rounds in turn, with other work on the machine:
+
+| Other load | Call | OpenBLAS | before | after | |
+|---|---|--:|--:|--:|--:|
+| 7 more processes with the same call | `dgemm` T 100³ | 37 | 1602 | 27 | **59×** |
+| 3 more processes | `dgemm` T 100³ | 34 | 650 | 22 | **30×** |
+| 7 more processes | `dpotrf` L 300 | 293 | 10832 | 1228 | **8.8×** |
+| 3 more processes | `dpotrf` L 300 | 301 | 3551 | 844 | **4.2×** |
+| 1 more process | `dgetrf` 300 | 516 | 2744 | 963 | **2.8×** |
+| 4 busy cores | `dgemm` T 64³ | 22 | 813 | 9 | **90×** |
+| 4 busy cores | `zgemm` 64³ | 18 | 1180 | 51 | **23×** |
+| 4 busy cores | `dpotrf` L 300 | 280 | 6191 | 689 | **9.0×** |
+| none, 1 ms pause before each call | `dtrsm` L 8 × 1000 | 4.9 | 274 | 15 | **18×** |
+| none, 1 ms pause before each call | `dgemm` T 64³ | 8.6 | 124 | 13 | **9.5×** |
+
+- On a quiet machine, `dgemm`, `dgetrf`, `dpotrf` and `dgemv` in 88 sizes and thread counts take 0.99 times as long as before on average. The smallest jobs (`dgemm` 64³ and 65³ on 24 threads) take 1 to 2 µs longer, up to 9%, in 35 rounds alone on the machine.
+- 560 calls of 12 kinds in all four number types at 1, 2, 4 and 24 threads, alone and in three processes at once: no bit differs.
+- A model of the handover in every order of steps (three workers, four jobs), 3 million random jobs with panics and nested calls, and 3,584 forks: no error. A fault put in on purpose was found by the model and by the random jobs. ARM was not run.
+- Left: a worker that has begun and then loses its core still holds the caller. A large job beside a small one of another thread still runs on one thread.
+- `scripts/gate.sh` on `23b649f`: `GATE PASS`, 176 changed lines, load 7.56 before and 9.34 after. The products of the table below run code that this branch does not change:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 43.15 | 56.50 |
+| Small (1T) | 16x16x16 | f32 | 1 | 70.28 | 101.97 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.16 | 68.05 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.31 | 141.04 |
+| Small (1T) | 64x64x64 | f64 | 1 | 63.06 | 74.20 |
+| Small (1T) | 64x64x64 | f32 | 1 | 132.52 | 154.18 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 42.90 | 58.77 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.26 | 128.00 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 35.22 | 44.70 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.37 | 148.49 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 54.12 | 57.83 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 108.21 | 118.88 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.35 | 81.35 |
+| Large (1T) | 512x512x512 | f32 | 1 | 164.67 | 167.69 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.09 | 85.26 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 164.70 | 171.77 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.17 | 85.84 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 166.27 | 173.88 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 531.42 | 816.06 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1114.42 | 1647.12 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 571.16 | 843.55 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1149.29 | 1765.21 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 535.32 | 545.17 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1129.20 | 1125.15 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 567.09 | 559.39 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 914.72 | 987.36 |
+- The other checks of `scripts/gate_all.sh`, run on their own: all pass.
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
