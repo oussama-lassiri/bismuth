@@ -6467,6 +6467,7 @@ No historical +3% Complexity Tax approval, merge or default change.
 | none, for comparison | 44 | 44 | 680 | 679 | 1.00× | 260 | 267 | 0.97× |
 
 - Matrices without such an unknown take exactly the same steps as before.
+- **Complexity Tax:** it does not apply to 16 net lines, and GFLOP/s do not fit. The gain comes from 58 steps instead of 3369, which is less arithmetic and not faster arithmetic, and no row of the benchmarks solves a sparse system. Offered instead: the steps and times above, and the three new systems in the test of step counts.
 - `scripts/gate.sh` on `b4fedd7`: `GATE PASS`, 26 changed lines, load 10.16 before and 9.31 after. The products of the table below run code that this branch does not change:
 
 | Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
