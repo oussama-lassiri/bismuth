@@ -6691,6 +6691,55 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 503.76 | 551.20 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1167.64 | 1144.22 |
 
+### Row 295 — 2026-12-26 · Search the largest element with lanes in idamax
+
+- Branch `trim-idamax-lanes` (`87b0209`, `b52ae16`), on top of row 294. +81 net lines: 16 for two benchmark rows, about 35 for a test, 30 for the search.
+- **What was slow**: `idamax` and its relatives compared one element after the other, and every comparison waited for the one before it. From 16 elements on, sixteen lanes now find the largest value of each block of 512, and only the first block that holds the largest is read again to find its place. Shorter vectors keep the old loop.
+- **Same results**: the first of equal elements still wins, a first element that is not a number still wins, and later ones still do not count. A test checks this for all four types, 47 lengths, two steps and ties at every pair of eleven places. Random calls of the level 1, level 2 and band routines against the library of `f3b7269`, four seeds: 0 differ. Two deliberate errors in the search were caught.
+- **Before and after**, category `cabi` of `bench_dominance`, i9-14900KF, builds in turn, two runs each. One thread: load 52 at the start of the run and 2.3 at the end. The rows with 1,000 and 1,000,000 elements are in the benchmark; the others come from a scratch copy with more sizes:
+
+| Elements | Before, us | After, us | Times as fast | OpenBLAS, us |
+|--:|--:|--:|--:|--:|
+| 4 | 0.0026 | 0.0024 | 1.1 | 0.0036 |
+| 16 | 0.0070 to 0.0075 | 0.0058 | 1.3 | 0.0046 |
+| 32 | 0.0128 | 0.0063 to 0.0064 | 2.0 | 0.0049 |
+| 100 | 0.0602 to 0.0609 | 0.0097 | 6.3 | 0.0087 |
+| 1,000 | 0.696 to 0.697 | 0.0641 to 0.0642 | 10.9 | 0.0879 |
+| 1,000, step 2 | 0.697 | 0.174 to 0.176 | 4.0 | 0.186 |
+| 1,000,000 | 704 to 706 | 113 to 120 | 6.1 | 105 |
+
+- The routine uses one thread at every setting; a second pair of runs with 24 threads allowed gave the same picture (1,000 elements: 0.670 to 0.685 before, 0.061 after).
+- `scripts/gate.sh` on the branch merged with row 294: `GATE PASS`, 81 changed lines, load 5.0 before and 8.5 after. The code of the matrix products did not change:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 43.06 | 56.45 |
+| Small (1T) | 16x16x16 | f32 | 1 | 69.90 | 103.06 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.29 | 78.08 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.99 | 142.51 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.20 | 73.91 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.80 | 155.02 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.35 | 59.04 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.69 | 124.52 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 34.28 | 45.28 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.17 | 146.98 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 54.36 | 58.33 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 108.24 | 119.22 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.75 | 82.03 |
+| Large (1T) | 512x512x512 | f32 | 1 | 163.29 | 167.45 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.25 | 84.77 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 158.08 | 171.51 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.16 | 85.55 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 166.62 | 174.47 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 535.16 | 817.50 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1111.51 | 1655.28 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 566.59 | 845.09 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1138.40 | 1334.21 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 529.61 | 542.66 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1111.24 | 1114.53 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 559.28 | 560.80 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1155.25 | 1024.18 |
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
