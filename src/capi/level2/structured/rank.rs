@@ -37,7 +37,14 @@ unsafe fn apply<T: Scalar, A: Copy + Default + PartialEq>(
                 d.write_unaligned(T::read_real(d).add(f.mul(if tri.row_major { vj.conj() } else { vj })).real());
             }
         };
-        let Some(y) = y else { update(x, x, false); continue };
+        let Some(y) = y else {
+            // As in OpenBLAS, 0 leaves its line as it is, also next to infinite elements, but not in a Hermitian update,
+            // whose alpha has another type.
+            // SAFETY: all vector elements are initialized.
+            let zero = size_of::<A>() == size_of::<T>() && unsafe { x.0.offset(j as isize * x.1).read_unaligned() } == T::default();
+            if !zero { update(x, x, false) }
+            continue
+        };
         update(if tri.row_major { y } else { x }, if tri.row_major { x } else { y }, false);
         update(if tri.row_major { x } else { y }, if tri.row_major { y } else { x }, true);
     }
