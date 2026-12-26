@@ -6594,7 +6594,7 @@ No historical +3% Complexity Tax approval, merge or default change.
 
 ### Row 296 — 2026-12-26 · The task manager keeps as many results as its budget allows
 
-- Branch `10wh/keep-results` (`c85870a`), on top of `main` (`8acdad4`). The task manager and the supervisor kept at most 256 finished results, whatever their memory budget, and found them by walking through a list. A list of 300 tasks that was run again reused nothing. The limit is now one result per KiB of budget, at least 256, and results are found by a hash. +200 net lines, 170 of them tests.
+- Branch `10wh/keep-results` (`c85870a`), on top of `main` (`8acdad4`). The task manager and the supervisor kept at most 256 finished results, whatever their memory budget, and found them by walking through a list. A list of 300 tasks that was run again reused nothing. The limit is now one result per KiB of budget, at least 256, and results are found by a hash. +174 net lines, 144 of them tests.
 - Rows of the task manager, built for this measurement and not part of the branch: the same list again, tasks of 0.2 ms, µs per task, medians of three rounds, before and after in turn, with other work on the machine:
 
 | Tasks | before | after | |
