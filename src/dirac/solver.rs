@@ -734,7 +734,9 @@ where
             }
             let h_next = spinor_norm2(&v_basis[j + 1]).sqrt();
             hess[j + 1][j] = [h_next, 0.0];
-            if h_next > 1e-14 {
+            // A breakdown leaves only the rounding errors of the new vector, whose size depends on the preconditioner.
+            let before = hess[..=j].iter().fold(h_next, |n, row| n.hypot(row[j][0]).hypot(row[j][1]));
+            if h_next > 1e-14 * before {
                 for s in 0..h { for sp in 0..4 { for co in 0..3 {
                     v_basis[j + 1][s][sp][co][0] /= h_next;
                     v_basis[j + 1][s][sp][co][1] /= h_next;
@@ -750,7 +752,7 @@ where
             let a = hess[j][j]; let b_ = hess[j+1][j];
             let an = a[0].hypot(a[1]); let bn_ = b_[0].hypot(b_[1]);
             let r_len = an.hypot(bn_);
-            if r_len > 1e-30 {
+            if r_len > 0.0 {
                 cs[j] = an / r_len;
                 let phase = if an > 0.0 { [a[0] / an, a[1] / an] } else { [1.0, 0.0] };
                 // sn such that cs*a + sn*b = r_len*phase and -conj(sn)*a + cs*b = 0 -> sn = phase * conj(b) / r_len
