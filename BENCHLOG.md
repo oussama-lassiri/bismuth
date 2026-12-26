@@ -7823,6 +7823,61 @@ The times above, measured alone, are 0.81 and 16.6 GFLOP/s for the kernel matrix
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 431.80 | 448.40 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 789.38 | 1072.06 |
 
+### Row 318 — 2026-12-26 · Build sparse matrices from unsorted entries row by row
+
+- Branch `10wh/sparse-entries` (`6eeb710`), on top of `main` (`28e3395`). `Csr::from_entries` and `from_complex_entries` sorted all entries by position at once, through a list of indices, so that every comparison of a large matrix read from main memory. Unsorted entries are now counted into their rows, and only each row is sorted. Sorted entries are read as they are. +81 net lines, 58 of them tests.
+- One thread, alone on an i9-14900KF, milliseconds, medians of three rounds in turn, square matrices with about 5 entries for each row:
+
+| Entries | before | after | | Peak memory before, MB | after |
+|---|--:|--:|--:|--:|--:|
+| 5 million, shuffled | 990 | 129 | **7.7×** | 182 | 156 |
+| 5 million, sorted by column | 963 | 113 | **8.5×** | 182 | 156 |
+| 5 million, with repeated positions | 975 | 129 | **7.5×** | 115 | 156 |
+| 5 million complex, shuffled | 1078 | 168 | **6.4×** | 283 | 236 |
+| 5 million in a single row | 954 | 212 | **4.5×** | 115 | 196 |
+| 5 million, sorted by row | 205 | 99 | **2.1×** | 182 | 156 |
+| 5 million, sorted | 75 | 45 | **1.7×** | 182 | 68 |
+| 1 million, shuffled | 60 | 25 | **2.5×** | 26 | 31 |
+| 10,000, shuffled | 0.256 | 0.125 | **2.0×** | 0.36 | 0.31 |
+| 1000 in 10 million rows | 39.6 | 41.3 | 0.96× | 80 | 80 |
+
+- Slower: 10,000 entries in a single row by 11%, and 100 entries with many repeats, 0.98 instead of 0.85 µs.
+- The matrix is the same bit for bit, with repeated entries added in the given order: every real timing case, 400 random matrices in a new test, and 600 solutions through the C interface.
+- **More temporary memory with many repeated positions**: in the third line of the table the peak rises from 115 to 156 MB, in the fifth from 115 to 196 MB.
+- The benchmarks have no row for building a matrix; the program for these times is not in the repository. The test `entries_give_the_plain_result_bit_for_bit` compares 400 matrices with a plain sort.
+- `scripts/gate.sh` on `6eeb710`: `GATE PASS`, 89 changed lines, load 9.36 before and 9.48 after.
+- The other checks of `scripts/gate_all.sh`, run on their own: all pass.
+- `scripts/gate.sh` on the branch merged with row 317: `GATE PASS`, 89 changed lines against `main`, load 9.26 before and 9.78 after:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 42.66 | 56.23 |
+| Small (1T) | 16x16x16 | f32 | 1 | 69.26 | 98.90 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.29 | 74.11 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.73 | 141.40 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.28 | 73.74 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.29 | 154.07 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 41.63 | 41.54 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 105.68 | 127.11 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 34.77 | 44.96 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.09 | 147.14 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 54.45 | 57.90 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 108.48 | 119.38 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.22 | 81.10 |
+| Large (1T) | 512x512x512 | f32 | 1 | 160.05 | 167.25 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.32 | 85.09 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 158.72 | 169.06 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.07 | 79.40 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 164.91 | 171.72 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 531.57 | 808.16 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 880.52 | 1609.67 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 570.27 | 837.68 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1140.28 | 1733.24 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 509.82 | 521.33 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 962.32 | 987.93 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 554.11 | 551.85 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1017.43 | 1027.54 |
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
