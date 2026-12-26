@@ -84,11 +84,14 @@ BENCH_BIN="$ROOT/target/release/bench_openblas"
 [[ -x "$TEST_BIN" ]] || fail symbols "cannot locate the correctness test binary"
 [[ -x "$BENCH_BIN" ]] || fail symbols "cannot locate $BENCH_BIN"
 for bin in "$TEST_BIN" "$BENCH_BIN"; do
+    # Not through a pipe: grep -q stops at the first match, and pipefail then takes the interrupted nm for "no match".
+    defined="$(nm "$bin" 2>/dev/null)" || fail symbols "nm cannot read $(basename "$bin")"
+    imported="$(nm -D --undefined-only "$bin")" || fail symbols "nm cannot read $(basename "$bin")"
     for sym in cblas_dgemm cblas_sgemm; do
-        if nm "$bin" 2>/dev/null | grep -qE " [TtWwi] $sym$"; then
+        if grep -qE " [TtWwi] $sym$" <<<"$defined"; then
             fail symbols "$sym is defined inside $(basename "$bin"); it must come from libopenblas"
         fi
-        nm -D --undefined-only "$bin" | grep -qw "$sym" || fail symbols "$sym not imported by $(basename "$bin")"
+        grep -qw "$sym" <<<"$imported" || fail symbols "$sym not imported by $(basename "$bin")"
     done
     lib="$(ldd "$bin" | awk '/libopenblas/ {print $3}')"
     [[ -n "$lib" && -e "$lib" ]] || fail symbols "$(basename "$bin") does not resolve libopenblas"
