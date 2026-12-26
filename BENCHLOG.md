@@ -7725,6 +7725,54 @@ The times above, measured alone, are 0.81 and 16.6 GFLOP/s for the kernel matrix
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 492.61 | 499.30 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1154.29 | 1076.19 |
 
+### Row 316 — 2026-12-26 · Factor band matrices along their stored columns
+
+- Branch `10wh/band-lu-columns` (`8fbb5ec`), with `main` as of `d2f2079` merged. The LU factorization and the solve of band matrices read one matrix entry at a time, across the storage order. They now work along the stored columns with vector instructions. +170 net lines, two thirds of them tests.
+- `bench_dominance cabi`, which now has rows for `dgbsv`: milliseconds, medians of three rounds, before and after in turn, alone on an i9-14900KF:
+
+| Milliseconds, 10,000 unknowns, one right-hand side | OpenBLAS, 1 thread | before | after | | OpenBLAS, 24 threads | before | after | |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|
+| `dgbsv`, 200 + 200 diagonals | 37.2 | 997 | 102 | **9.7×** | 32.0 | 1077 | 99.2 | **11×** |
+| `dgbsv`, 20 + 20 diagonals | 2.35 | 15.1 | 2.88 | **5.2×** | 2.29 | 13.5 | 3.04 | **4.5×** |
+
+- **Throughput** of the same rows in GFLOP/s, before and after, with 2 n kl (kl + ku + 1) operations: 200 + 200 diagonals 1.61 and 15.7 on one thread, 1.49 and 16.2 on 24. 20 + 20 diagonals 1.09 and 5.70, 1.21 and 5.39.
+- An outside review found that the first version (`185f48f`) panicked in `band_lu::dgbsv` when the slice of the band ended with the last column's own entries, as in a larger workspace. Fixed, and both tests now use such storage: they fail with the old line and pass with the new one. The solve and the transposed solves read only entries of the band. The times on one thread are of the fixed version, those on 24 threads of the first.
+
+- The factorization has the same bits as before, which a test checks against the plain loops for real, complex, narrow, wide and singular matrices. In 16,000 random matrices with zeros, infinities and NaN the factors are the same except for the bits of some NaN. The solve adds in another order: 20,229 random solves have backward errors of the same size as before (largest 2.6 units, before 2.5).
+- What is left to OpenBLAS (2.8 times at 200 + 200 diagonals) is its blocked factorization. The solve alone gains 1.2 to 1.5 times.
+- `scripts/gate.sh` on `8fbb5ec`: `GATE PASS`, 236 changed lines, load 11.15 before and 10.77 after.
+- The other checks of `scripts/gate_all.sh`, run on their own: all pass.
+- `scripts/gate.sh` on the branch merged with row 315: `GATE PASS`, 252 changed lines together with row 315, load 59.05 before and 19.74 after:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 42.61 | 56.16 |
+| Small (1T) | 16x16x16 | f32 | 1 | 69.28 | 99.03 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.03 | 73.83 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.79 | 141.42 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.14 | 73.73 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.36 | 153.96 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 42.74 | 53.80 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 105.40 | 128.20 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 32.78 | 42.93 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 104.93 | 145.98 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 53.21 | 55.81 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 103.83 | 116.98 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.52 | 82.21 |
+| Large (1T) | 512x512x512 | f32 | 1 | 160.97 | 167.70 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.05 | 83.65 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 157.92 | 165.39 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 75.95 | 82.76 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 164.52 | 172.69 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 522.07 | 738.06 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1089.38 | 1559.20 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 430.73 | 607.94 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1128.06 | 1630.21 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 434.89 | 501.30 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1077.13 | 1091.57 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 480.76 | 487.18 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1157.01 | 1144.03 |
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
