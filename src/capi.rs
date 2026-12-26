@@ -142,18 +142,15 @@ fn valid_extent<T>(rows: usize, cols: usize, ld: usize) -> bool {
     ld >= rows.max(1) && dims(Layout::ColMajor, rows, cols, ld) <= isize::MAX as usize / size_of::<T>()
 }
 unsafe fn tri_ref<T: Copy + Default>(a: *const T, n: usize, ld: usize, up: Uplo, unit: bool) -> Vec<T> {
+    // SAFETY: caller provides the initialized triangle at the validated stride.
+    if !unit { return unsafe { compact(a, ld, Some(up), n, n) } }
     let mut copy = vec![T::default(); n * n];
-    if !unit {
-        // SAFETY: caller provides the initialized triangle at the validated stride; destination is private.
-        unsafe { copy_cols(a, ld, copy.as_mut_ptr(), n, Some(up), n, n) };
-    } else {
-        for j in 0..n {
-            let rows = if up == Uplo::Upper { 0..j } else { j + 1..n };
-            if rows.is_empty() { continue }
-            // SAFETY: caller provides the initialized strict triangle; byte copying does not require alignment.
-            unsafe { std::ptr::copy_nonoverlapping(a.add(j * ld + rows.start).cast::<u8>(),
-                copy.as_mut_ptr().add(j * n + rows.start).cast::<u8>(), rows.len() * size_of::<T>()) };
-        }
+    for j in 0..n {
+        let rows = if up == Uplo::Upper { 0..j } else { j + 1..n };
+        if rows.is_empty() { continue }
+        // SAFETY: caller provides the initialized strict triangle; byte copying does not require alignment.
+        unsafe { std::ptr::copy_nonoverlapping(a.add(j * ld + rows.start).cast::<u8>(),
+            copy.as_mut_ptr().add(j * n + rows.start).cast::<u8>(), rows.len() * size_of::<T>()) };
     }
     copy
 }
@@ -253,7 +250,35 @@ fn live_rows(part: Option<Uplo>, m: usize, j: usize) -> Range<usize> {
 ///
 /// # Safety
 /// The live cells are readable at `src` and writable at `dst` for their strides, and the two do not overlap.
-unsafe fn copy_cols<T: Copy>(
+unsafe fn copy_cols<T: Copy>(src: *const T, lds: usize, dst: *mut T, ldd: usize, part: Option<Uplo>, m: usize, n: usize) {
+    // SAFETY: the caller's.
+    unsafe { copy_fill(src, lds, dst, ldd, part, m, n, false) }
+}
+
+/// A compact copy of the live cells of an `m x n` column-major operand, zero elsewhere. `T` is a number, so that
+/// zero bytes are its default.
+///
+/// # Safety
+/// The live cells are readable at `src` for its stride.
+unsafe fn compact<T: Copy + Default>(src: *const T, ld: usize, part: Option<Uplo>, m: usize, n: usize) -> Vec<T> {
+    let len = m * n;
+    // Small copies are cleared first, all at once. From 32 MiB on the system hands out zeroed pages. In between the
+    // memory is mostly reused, and clearing it on one thread takes about as long as copying on many.
+    let fill = (64 << 10..32 << 20).contains(&len.saturating_mul(size_of::<T>()));
+    let mut copy = if fill { crate::gather(len, []) } else { vec![T::default(); len] };
+    // SAFETY: there is room for m * n elements, and each is written here or already zero.
+    unsafe {
+        copy_fill(src, ld, copy.as_mut_ptr(), m, part, m, n, fill);
+        copy.set_len(len);
+    }
+    copy
+}
+
+/// `copy_cols`, which with `fill` also writes zeros to the other rows of each column.
+///
+/// # Safety
+/// As `copy_cols`; with `fill`, all `m` rows of every column are writable at `dst`.
+unsafe fn copy_fill<T: Copy>(
     src: *const T,
     lds: usize,
     dst: *mut T,
@@ -261,6 +286,7 @@ unsafe fn copy_cols<T: Copy>(
     part: Option<Uplo>,
     m: usize,
     n: usize,
+    fill: bool,
 ) {
     const CHUNK: usize = 16;
     // `AtomicPtr` only makes the two base addresses shareable between workers.
@@ -279,6 +305,11 @@ unsafe fn copy_cols<T: Copy>(
                 let from = src.load(Relaxed).add(j * lds + rows.start).cast::<u8>();
                 let to = dst.load(Relaxed).add(j * ldd + rows.start).cast::<u8>();
                 std::ptr::copy_nonoverlapping(from, to, rows.len() * size_of::<T>());
+                if fill {
+                    let column = dst.load(Relaxed).add(j * ldd);
+                    column.cast::<u8>().write_bytes(0, rows.start * size_of::<T>());
+                    column.add(rows.end).cast::<u8>().write_bytes(0, (m - rows.end) * size_of::<T>());
+                }
             }
         }
     };
@@ -316,10 +347,24 @@ unsafe fn col_ref<'a, T: Copy + Default>(
         // SAFETY: packed, aligned and initialized per the caller; there is no padding to expose.
         return Cow::Borrowed(unsafe { std::slice::from_raw_parts(p, m * n) });
     }
-    let mut copy = vec![T::default(); m * n];
-    // SAFETY: the caller's live cells go into a fresh buffer of exactly m * n elements.
-    unsafe { copy_cols(p, ld, copy.as_mut_ptr(), m, None, m, n) };
-    Cow::Owned(copy)
+    // SAFETY: the caller's.
+    Cow::Owned(unsafe { compact(p, ld, None, m, n) })
+}
+
+#[test]
+fn compact_copy_is_zero_outside_the_live_cells() {
+    for n in [0, 1, 80, 100, 600, 2048] { // cleared at once up to 80, parallel from 600, zeroed by the system at 2048
+        for part in [None, Some(Uplo::Upper), Some(Uplo::Lower)] {
+            let (ld, src) = (n + 3, vec![2.0f64; (n + 3) * n]);
+            drop(std::hint::black_box(vec![f64::NAN; n * n])); // leaves used memory for the copy
+            // SAFETY: `src` holds n columns of stride ld.
+            let copy = unsafe { compact(src.as_ptr(), ld, part, n, n) };
+            assert_eq!(copy.len(), n * n);
+            for (k, &x) in copy.iter().enumerate() {
+                assert_eq!(x, if live_rows(part, n, k / n).contains(&(k % n)) { 2.0 } else { 0.0 }, "n {n} cell {k}");
+            }
+        }
+    }
 }
 
 /// Mutable `m x n` operand with leading dimension `m`. Packed storage is used in place. Strided, triangular or
@@ -350,12 +395,8 @@ impl<T: Copy + Default> ColMut<T> {
         ld: usize,
         aliased: bool,
     ) -> Self {
-        let copy = (part.is_some() || aliased || !is_packed(ptr, m, n, ld)).then(|| {
-            let mut copy = vec![T::default(); m * n];
-            // SAFETY: the caller's live cells go into a fresh buffer of exactly m * n elements.
-            unsafe { copy_cols(ptr, ld, copy.as_mut_ptr(), m, part, m, n) };
-            copy
-        });
+        // SAFETY: the caller's.
+        let copy = (part.is_some() || aliased || !is_packed(ptr, m, n, ld)).then(|| unsafe { compact(ptr, ld, part, m, n) });
         ColMut {
             ptr,
             ld,

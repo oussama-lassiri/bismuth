@@ -196,3 +196,18 @@ fn a_second_attempt_counts_its_steps_and_keeps_what_was_solved() {
         }
     }
 }
+
+#[test]
+fn the_preconditioner_runs_once_per_step() {
+    use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    let (a, b, products, cycles) = (grid(12, 0.0), numbers(144, 3), AtomicUsize::new(0), AtomicUsize::new(0));
+    let op = |rows: std::ops::Range<usize>, k: usize, x: &[f64], y: &mut [f64]| { products.fetch_add(1, Relaxed); a.mul_rows(rows, k, x, y) };
+    let m = |rows: std::ops::Range<usize>, k: usize, r: &[f64], z: &mut [f64]| {
+        cycles.fetch_add(1, Relaxed);
+        for (z, r) in z.iter_mut().zip(&r[rows.start * k..]) { *z = 0.25 * r }
+    };
+    let (_, report) = cg(144, 1, &op, Precond::Rows(&m), &b, &SET);
+    assert!(report.converged && report.steps > 1, "{report:?}");
+    // Not once more after the last step. The operator also measures four residuals.
+    assert_eq!((cycles.into_inner(), products.into_inner()), (report.steps, report.steps + 4));
+}

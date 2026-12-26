@@ -33,7 +33,8 @@ impl Schur {
                 x[i] = crate::zlu::div(sum, denominator);
             }
             let col = &mut out[k * n..][..n];
-            for (j, &v) in x.iter().enumerate() {
+            let used = if left { k..n } else { 0..k + 1 }; // the other entries of x are zero
+            for (j, &v) in used.clone().zip(&x[used]) {
                 for (i, dst) in col.iter_mut().enumerate() {
                     *dst = add(*dst, mul(self.q[i + j * n], v));
                 }

@@ -29,7 +29,33 @@ unsafe fn apply<T: Scalar>(order: c_int, up: c_int, trans: c_int, dg: c_int, n: 
     // a column adds its element to the others. Every element is used before the product, or after the solve, replaces it.
     let rows = tri.row_major != transpose;
     let upward = (tri.upper != rows) == solve;
-    for k in 0..tri.n {
+    // Four columns together add what they share to the other elements, unless a write could change a column.
+    let mut done = 0;
+    if !rows && step == 1 && !tri.banded && tri.n >= 64 && !super::super::overlaps(a, tri.line(tri.n - 1).1 + tri.n, x, tri.n) {
+        done = tri.n / 4 * 4;
+        for k in (0..done).step_by(4) {
+            let first = if upward { tri.n - 4 - k } else { k };
+            let shared = if tri.upper { 0..first } else { first + 4..tri.n };
+            let mut held = [(T::default(), a); 4];
+            // SAFETY: as below, in the order of the single columns for every element.
+            unsafe {
+                for (h, held) in held.iter_mut().enumerate() {
+                    let j = first + if upward { 3 - h } else { h };
+                    let line = a.wrapping_add(tri.line(j).1);
+                    let entry = |i: usize| { let v = line.add(i).read_unaligned(); if conjugate { v.conj() } else { v } };
+                    let mut value = x.add(j).read_unaligned();
+                    if solve && !unit { value = value.div(entry(j)) }
+                    let factor = if solve { value.neg() } else { value };
+                    for i in if tri.upper { first..j } else { j + 1..first + 4 } { let p = x.add(i); p.write_unaligned(p.read_unaligned().add(factor.mul(entry(i)))) }
+                    if !solve && !unit { value = entry(j).mul(value) }
+                    x.add(j).write_unaligned(value);
+                    *held = (factor, line.wrapping_add(shared.start));
+                }
+                add_four(shared.len(), held.map(|h| h.0), conjugate, held.map(|h| h.1), x.wrapping_add(shared.start));
+            }
+        }
+    }
+    for k in done..tri.n {
         let j = if upward { tri.n - 1 - k } else { k };
         let (off, start) = tri.line(j);
         // SAFETY: the triangle and the vector were validated; only stored elements and live vector cells are used.
@@ -55,6 +81,53 @@ unsafe fn apply<T: Scalar>(order: c_int, up: c_int, trans: c_int, dg: c_int, n: 
             }
             p.write_unaligned(value);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Four columns per pass give the bits of one column after the other, also where x lies inside A.
+    #[test]
+    fn four_columns_match_single_columns() {
+        fn run<T: Scalar>(trans: c_int) {
+            let n = 67;
+            let value = |k: usize| T::new([0, 1].map(|p| if (k + p) % 5 == 0 { if k % 2 == 0 { 0.0 } else { -0.0 } } else { ((k * 7 + p * 3) % 13) as f64 * 0.013 - 0.08 }));
+            for (up, dg, solve) in [121, 122].into_iter().flat_map(|up| [(up, 131, false), (up, 131, true), (up, 132, false), (up, 132, true)]) {
+                let (upper, unit) = (up == 121, dg == 132);
+                // Dense and packed storage with x behind A, then x in the second or a later column of its four.
+                for (packed, inside) in [(false, None), (true, None), (false, Some(5)), (false, Some(61))] {
+                    let at = |i: usize, j: usize| i + if !packed { j * n } else if upper { j * (j + 1) / 2 } else { j * (2 * n - j - 1) / 2 };
+                    let cells = if packed { n * (n + 1) / 2 } else { n * n };
+                    let mut buf: Vec<T> = (0..cells + n).map(value).collect();
+                    for j in 0..n { buf[at(j, j)] = T::new([1.5 + (j % 3) as f64 * 0.5, 0.25]) }
+                    let (tiny, infinite) = if upper { (at(3, 7), at(1, 9)) } else { (at(7, 3), at(n - 2, 9)) };
+                    (buf[tiny], buf[infinite]) = (T::new([5e-324, 0.0]), T::new([f64::INFINITY, 0.0]));
+                    let x = inside.map_or(cells, |column| column * n);
+                    let mut want = buf.clone();
+                    for k in 0..n {
+                        let j = if upper == solve { n - 1 - k } else { k };
+                        let entry = |v: &[T], i: usize| if trans == 114 { v[at(i, j)].conj() } else { v[at(i, j)] };
+                        let mut v = want[x + j];
+                        if solve && !unit { v = v.div(entry(&want, j)) }
+                        let factor = if solve { v.neg() } else { v };
+                        for i in if upper { 0..j } else { j + 1..n } { want[x + i] = want[x + i].add(factor.mul(entry(&want, i))) }
+                        if !solve && !unit { v = entry(&want, j).mul(v) }
+                        want[x + j] = v;
+                    }
+                    let shape = if packed { Shape::Packed } else { Shape::Dense(n as BlasInt) };
+                    let a = buf.as_mut_ptr();
+                    // SAFETY: the triangle and the vector lie inside the buffer.
+                    unsafe { apply(102, up, trans, dg, n as BlasInt, shape, a, a.add(x), 1, solve) }
+                    let bits = |v: &[T]| v.iter().flat_map(|v| v.pair()).map(|v| if v.is_nan() { u64::MAX } else { v.to_bits() }).collect::<Vec<_>>();
+                    assert_eq!(bits(&buf), bits(&want), "{up} {dg} {solve} {packed} {inside:?}");
+                }
+            }
+        }
+        run::<f64>(111);
+        run::<[f64; 2]>(111);
+        run::<[f64; 2]>(114);
     }
 }
 
