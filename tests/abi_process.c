@@ -257,7 +257,7 @@ static int reports(int status, const char *name, int argument) {
     return good;
 }
 static int lapacke_reports(void) {
-    double a[16] = {1, 0, 0, 0, 0, 1}, b[8] = {0}, w[8], rcond, nan = NAN;
+    double a[16] = {1, 0, 0, 0, 0, 1}, b[8] = {0}, w[8] = {0}, rcond, nan = NAN;
     int p[4], good = 1;
     reported[0] = 0;
     for (int order = LAPACK_ROW_MAJOR; order <= LAPACK_COL_MAJOR; order++) {
