@@ -192,6 +192,13 @@ with tempfile.TemporaryDirectory() as folder:
         assert np.array_equal(pli.read(folder / "image.nii")[0], light), (slope, start)
     nifti(folder / "image.nii", light, "<", 2, 1)
     assert np.array_equal(pli.read(folder / "image.nii")[0], light * 2 + 1)
+    # `part` means rows and columns, also when filter angles come before them or colours after them.
+    stack = np.arange(9 * 10 * 12, dtype=np.float32).reshape(9, 10, 12)
+    for image, want in ((stack, stack[:, 2:5, 3:4]), (stack[0], stack[0, 2:5, 3:4]), (stack[:, :, :3], stack[2:5, 3:4, :3])):
+        np.save(folder / "stack.npy", image)
+        assert np.array_equal(pli.read(folder / "stack.npy", part=np.s_[2:5, 3:4])[0], want), image.shape
+    np.save(folder / "stack.npy", stack)
+    assert np.array_equal(pli.read(folder / "stack.npy", part=np.s_[2:5])[0], stack[:, 2:5])
     try:
         import h5py
     except ImportError:
@@ -329,6 +336,9 @@ for wrong in (lambda: pli.unit_vectors(direction, inclination, out=ready.astype(
 assert np.allclose(np.linalg.norm(vectors, axis=0), direction > 1, atol=1e-6)
 assert np.abs(pli.colours(direction, inclination, direction > 1, "rgb") - np.abs(np.moveaxis(vectors, 0, -1)) * 255).max() <= 1.001
 assert pli.colour_sphere(64).shape == (64, 64, 3) and pli.colour_sphere(64, "rgb")[32, 32].tolist() == [0, 0, 255]
+one, room = np.ones(1, np.float32), np.zeros(3, np.float32)
+for kind, status in ((-1, 1), (0, 0), (1, 0), (2, 0), (3, 1)):
+    assert pli._lib.bismuth_pli_orientation(1, one.ctypes.data, one.ctypes.data, None, kind, room.ctypes.data) == status, kind
 counts, azimuth, angle = pli.histogram(direction, inclination, around=6, steep=4)
 assert counts.sum() == 3000 and len(azimuth) == 7 and len(angle) == 5
 density = pli.histogram(rng.uniform(0, np.pi, 400_000), np.arcsin(rng.uniform(-1, 1, 400_000)), around=8, steep=5, density=True)[0]

@@ -111,6 +111,17 @@ fn cancellation_cross_chunk_real_and_imag() {
     assert!((out[0][0] - 2.5).abs() < 1e-11 && (out[0][1] + 3.25).abs() < 1e-11, "got {:?}", out[0]);
 }
 
+/// A trace whose terms overflow is infinite, as in a plain sum, and not NaN.
+#[test]
+fn overflowing_terms_give_an_infinite_trace() {
+    let (one, mut out) = ([1.0, 1.0], [[0.0; 2]]);
+    for (value, want) in [(1e200, f64::NEG_INFINITY), (1e150, -2.0 * (1e150 * 1e150))] {
+        let f = [[value, 0.0], [0.0; 2], [0.0; 2], [value, 0.0]];
+        meson_correlators(2, &[MesonOp::Diagonal(&one)], &[MesonOp::Diagonal(&one)], &f, &f, &mut Vec::new(), &mut out);
+        assert_eq!(out[0][0], want);
+    }
+}
+
 #[test]
 fn audit_repros_balanced_maxima_fold_overflow_and_subnormal() {
     use MesonOp::{Diagonal, Paired};

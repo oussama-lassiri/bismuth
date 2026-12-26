@@ -76,6 +76,10 @@ int main(void) {
 
     cblas_dgeadd(102, 111, 111, -1, 0, 0.0, NULL, 1, 0.0, &output, 1);
     expect("DGEADD ", 1);
+    cblas_dgeadd(102, 999, 111, 1, 1, 1.0, &alpha, 1, 0.0, &output, 1);
+    expect("DGEADD ", 9);
+    cblas_dgeadd(101, 112, 0, 1, 1, 1.0, &alpha, 1, 0.0, &output, 1);
+    expect("DGEADD ", 10);
     cblas_dimatcopy(102, 111, 1, 1, 0.0, &output, 1, 0);
     expect("DIMATCOPY", 8);
     cblas_dgemmt(101, 121, 111, 999, 1, 1, 0.0, NULL, 1, NULL, 1, 0.0, &output, 1);

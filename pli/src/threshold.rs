@@ -372,7 +372,8 @@ pub fn probability(transmittance: &[f32], retardation: &[f32], t: &Threshold, r:
 }
 wide! {
 fn map [] [] (transmittance: &[f32], retardation: &[f32], t: &Threshold, r: &Threshold, out: &mut [f32]) {
-    let scale = |t: &Threshold| [t.below, t.above].map(|v| core::f64::consts::SQRT_2 / v);
+    // A threshold of 0 stands for a very small one, so that a pixel exactly at it has the distance 0 and not NaN.
+    let scale = |t: &Threshold| [t.below, t.above].map(|v| core::f64::consts::SQRT_2 / if v == 0.0 { 1e-100 } else { v });
     let ([t_below, t_above], [r_below, r_above]) = (scale(t), scale(r));
     for ((out, a), b) in out.chunks_mut(L).zip(transmittance.chunks(L)).zip(retardation.chunks(L)) {
         let (a, b) = (load(a), load(b));

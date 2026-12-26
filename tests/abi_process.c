@@ -172,6 +172,34 @@ static int many(int kibibytes) {
     dgels_("N", &one, &one, &sides, &a, &one, b, &one, w, &room, &info);
     return answered(info) && (info != 0 || (b[0] == 0 && b[SIDES - 1] == 3));
 }
+/* Large enough for the store of the rows above the update, which is taken in the middle of the factorization. */
+static int factors(int room) {
+    enum { N = 3000 };
+    double *a = calloc(N * N, sizeof *a);
+    static int pivot[N];
+    int n = N, info = 1;
+    if (!a) return 0;
+    for (int i = 0; i < N; i++) a[i * (N + 1)] = 1;
+    openblas_set_num_threads(2);
+    if (!works() || !leave(room << 10)) return 0;
+    dgetrf_(&n, &n, a, &n, pivot, &info);
+    return answered(info);
+}
+/* Many right-hand sides, whose solved half is copied for the update of the other. */
+static int solves(int kibibytes) {
+    enum { N = 200, SIDES = 20000 };
+    double *a = calloc(N * N, sizeof *a), *b = calloc((size_t)N * SIDES, sizeof *b);
+    int n = N, sides = SIDES, pivot[N], good = 1, info = 1;
+    if (!a || !b) return 0;
+    for (int i = 0; i < N; i++) a[i * (N + 1)] = 1, pivot[i] = i + 1;
+    memset(b, 0, sizeof(double[N]) * SIDES);
+    openblas_set_num_threads(1);
+    if (!leave(kibibytes)) return 0;
+    dpotrs_("L", &n, &sides, a, &n, b, &n, &info), good &= answered(info);
+    dpotrs_("U", &n, &sides, a, &n, b, &n, &info), good &= answered(info);
+    dgetrs_("T", &n, &sides, a, &n, pivot, b, &n, &info), good &= answered(info);
+    return good;
+}
 static int survives_lack_of_memory(int room) {
     enum { LARGE = 1500, SMALL = 300, HALF = 700 };
     size_t bytes = sizeof(double[LARGE * LARGE]);
@@ -205,6 +233,20 @@ int xerbla_(char *name, int *info, int length) {
     return 0;
 }
 
+/* A lack of memory inside a solver is no illegal argument. */
+static int silent(int kibibytes) {
+    enum { N = 1000 };
+    double *a = calloc(N * N, sizeof *a), b[N] = {0};
+    int n = N, one = 1, info = 1;
+    if (!a) return 0;
+    for (int i = 0; i < N; i++) a[i * (N + 1)] = 1;
+    openblas_set_num_threads(1);
+    if (!leave(kibibytes)) return 0;
+    reported[0] = 0;
+    dposv_("L", &n, &one, a, &n, b, &n, &info);
+    return answered(info) && !reported[0];
+}
+
 /* LAPACKE functions report a wrong argument as the Fortran routine does, which counts without the layout. */
 static int reports(int status, const char *name, int argument) {
     char want[64];
@@ -215,7 +257,7 @@ static int reports(int status, const char *name, int argument) {
     return good;
 }
 static int lapacke_reports(void) {
-    double a[16] = {1, 0, 0, 0, 0, 1}, b[8] = {0}, w[8], rcond, nan = NAN;
+    double a[16] = {1, 0, 0, 0, 0, 1}, b[8] = {0}, w[8] = {0}, rcond, nan = NAN;
     int p[4], good = 1;
     reported[0] = 0;
     for (int order = LAPACK_ROW_MAJOR; order <= LAPACK_COL_MAJOR; order++) {
@@ -237,6 +279,9 @@ static int lapacke_reports(void) {
         good &= reports(LAPACKE_dgtsv(order, 2, -1, w, w, w, b, 2), "DGTSV ", 2);
         good &= LAPACKE_dgetrf(order, 1, 1, &nan, 1, p) == -4 && LAPACKE_dgecon(order, '1', 2, a, 2, NAN, &rcond) == -6 && !reported[0];
     }
+    /* Without a layout both count alike. */
+    good &= LAPACKE_dgttrf(4, w, NULL, w, w, p) == -3 && LAPACKE_dgttrf_work(4, w, NULL, w, w, p) == -3 && strcmp(reported, "DGTTRF3;DGTTRF3;") == 0;
+    reported[0] = 0;
     return good && LAPACKE_dgetrf(7, 1, 1, a, 1, p) == -1 && !reported[0] && LAPACKE_dgttrf(-1, w, w, w, w, p) == -1 && strcmp(reported, "DGTTRF1;") == 0;
 }
 
@@ -286,7 +331,10 @@ int main(void) {
     for (int room = 1; room <= 28; room += room < 8 ? 1 : 2)
         if (((room <= 8 || room == 16) && (status = in_child(survives_lack_of_memory, room)) != 0) || (room > 8 && (status = in_child(wide, room)) != 0))
             return fprintf(stderr, "no answer with %d MiB: status %x\n", room, status), 1;
+    for (int room = 1; room <= 24; room += room < 8 ? 1 : 4) if ((status = in_child(factors, room)) != 0) return fprintf(stderr, "no status of dgetrf_ with %d MiB: %x\n", room, status), 1;
+    for (int room = 500; room <= 32000; room *= 2) if ((status = in_child(solves, room)) != 0) return fprintf(stderr, "no status of a solver with %d KiB: %x\n", room, status), 1;
     for (int room = 1000; room <= 8000; room += 200) if (in_child(many, room) != 0) return fprintf(stderr, "no status with %d KiB\n", room), 1;
+    for (int room = 0; room <= 8000; room += 400) if (in_child(silent, room) != 0) return fprintf(stderr, "wrong report with %d KiB\n", room), 1;
     puts("Process edge checks passed");
     return 0;
 }

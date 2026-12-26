@@ -88,10 +88,11 @@ macro_rules! geadd_abi {
         pub unsafe extern "C" fn $cblas(order: c_int, ta: c_int, tc: c_int, m: BlasInt, n: BlasInt, alpha: $scalar,
                                         a: *const $t, lda: BlasInt, beta: $scalar, c: *mut $t, ldc: BlasInt) {
             ffi(|| {
-                if bad_geadd(const { routine_with_space(stringify!($cblas)) }, order, !matches!(ta, 111 | 114),
-                    !matches!(tc, 111 | 114), m, n, lda, ldc, false) { return }
-                let (Some(layout), Some((ta, _)), Some((tc, _)), Some((m, n))) =
-                    (layout(order), transpose_flags(ta), transpose_flags(tc), shape(m, n)) else { return };
+                let (name, sides) = (const { routine_with_space(stringify!($cblas)) }, (transpose_flags(ta), transpose_flags(tc)));
+                // The transpositions come last in the Fortran routine, whose numbers count.
+                if bad_geadd(name, order, !matches!(ta, 111 | 114), !matches!(tc, 111 | 114), m, n, lda, ldc, false)
+                    || invalid(name, &[(9, sides.0.is_none()), (10, sides.1.is_none())]) { return }
+                let (Some(layout), (Some((ta, _)), Some((tc, _))), Some((m, n))) = (layout(order), sides, shape(m, n)) else { return };
                 if m == 0 || n == 0 { return }
                 // SAFETY: CBLAS supplies coefficients and live operands; GEADD flags select storage, not conjugation.
                 unsafe { fastest!(add_matrix(layout, ta, tc, m, n, ($get)(alpha), a, lda, ($get)(beta), c, ldc, $ops)) }

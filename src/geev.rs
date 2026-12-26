@@ -91,7 +91,8 @@ pub(crate) fn compute64(n: usize, a: &[Z], lda: usize, left: bool, right: bool) 
 }
 
 /// General single-complex eigenproblem. An error is the number of leading
-/// Schur indices still active when iteration stopped.
+/// Schur indices still active when iteration stopped, or `n` if an entry of `a`
+/// is infinite or not a number.
 pub fn cgeev(n: usize, a: &[[f32; 2]], lda: usize, left: bool, right: bool) -> Result<ComplexEigen<[f32; 2]>, usize> {
     let (result, info) = compute32(n, a, lda, left, right);
     if info == 0 { Ok(result) } else { Err(info) }

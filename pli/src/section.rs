@@ -498,7 +498,7 @@ pub type Save<'a> = dyn FnMut(Range<usize>, &Maps, &[f32]) + 'a;
 pub fn strips(rows: usize, columns: usize, height: usize, set: &Settings, masked: bool, load: &mut Load, mut save: Option<&mut Save>) -> Levels {
     assert!(rows > 0 && columns > 0 && set.mask.is_none(), "bismuth::pli: a section with pixels needed, and its mask in strips");
     let margin = 2 * set.radius;
-    let height = height.max(margin + 1);
+    let height = height.clamp(margin + 1, rows.max(margin + 1));
     let n = rows.min(height + 2 * margin) * columns;
     let float = || vec![0.0f32; n];
     let (mut t, mut r, mut known) = (float(), float(), vec![0u8; if masked { n } else { 0 }]);

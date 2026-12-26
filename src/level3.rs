@@ -182,7 +182,7 @@ where T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output
         // coefficients, leaving a unit diagonal and the other half untouched.
         let mut block = Vec::new();
         let (a, lda) = if lda >= 4*d {
-            block.resize(d*d, zero);
+            crate::extend(&mut block, d*d, zero);
             for j in 0..d {
                 let r = if lower { j + usize::from(unit)..d } else { 0..j + usize::from(!unit) };
                 block[j*d..][r.clone()].copy_from_slice(&a[j*lda..][r]);
@@ -282,7 +282,7 @@ where T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output
             let kc = kb.min(sl - pc);
             // Pack the smaller, read-only A block just once for all RHS columns.
             let (ax, pitch, step) = if sl >= 128 && o > 32 {
-                if s.len() < tl*kc + mr { s.resize(tl*kc + mr, zero) }
+                if s.len() < tl*kc + mr { crate::extend(s, tl*kc + mr, zero) }
                 let base = s.as_ptr().align_offset(64);
                 let panel = &mut s[base..][..tl*kc];
                 // Keep at most eight output streams active while packing full row panels.
@@ -317,7 +317,7 @@ where T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output
             }
         }
     } else if left {
-        if s.len() < sl * o { s.resize(sl * o, zero) }
+        if s.len() < sl * o { crate::extend(s, sl * o, zero) }
         for j in 0..o { s[j * sl..][..sl].copy_from_slice(&b[so + j * ldb..][..sl]) } // X copied out: shares columns with C
         g(Layout::ColMajor, ta, NoTrans, tl, o, sl, zero - one, blk, lda, &s[..sl * o], sl, one, &mut b[to..], ldb);
     } else {
@@ -597,7 +597,7 @@ where T: Copy + PartialEq + Add<Output = T> + Sub<Output = T> + Mul<Output = T> 
     let ((lower, tr, alpha, beta, _), zero) = (p, p.4 - p.4);
     let (ta, tb) = if tr { (Trans, NoTrans) } else { (NoTrans, Trans) };
     if n <= 64 {
-        if s.len() < n * n { s.resize(n * n, zero) }
+        if s.len() < n * n { crate::extend(s, n * n, zero) }
         g(Layout::ColMajor, ta, tb, n, n, k, alpha, a, lda, a, lda, zero, &mut s[..n * n], n);
         // A nonunit scale can overflow before the final beta*C cancellation.
         // In that case retry with the ordinary GEMM epilogue on a private copy.
@@ -606,7 +606,7 @@ where T: Copy + PartialEq + Add<Output = T> + Sub<Output = T> + Mul<Output = T> 
         let retry = beta != zero && alpha != p.4 && alpha != zero-p.4
             && s[..n*n].iter().any(|&v| nonfinite(v));
         if retry {
-            if s.len() < 2*n*n { s.resize(2*n*n, zero); }
+            if s.len() < 2*n*n { crate::extend(s, 2*n*n, zero); }
             let copy = &mut s[n*n..2*n*n];
             copy.fill(zero);
             for j in 0..n { for i in tri(lower,n,j) { copy[j*n+i] = c[j*ldc+i]; } }

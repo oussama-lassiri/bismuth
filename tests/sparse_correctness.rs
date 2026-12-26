@@ -346,6 +346,19 @@ fn complex_systems_are_solved_in_one_call() {
     assert!(empty.solve(2, &[], &SET).1.converged);
 }
 
+#[test]
+fn more_rows_than_any_memory_holds_are_an_error() {
+    for rows in [usize::MAX, usize::MAX - 1, isize::MAX as usize / 8] { assert!(Csr::<f64>::from_entries(rows, 1, &[]).is_err()) }
+}
+
+/// A prepared matrix rejects the same rows as the plain one. Rows at whole tasks take a path of their own.
+#[test]
+#[should_panic(expected = "rows out of range")]
+fn prepared_products_reject_rows_outside_the_matrix() {
+    let a = grid(3, 0.0);
+    a.prepare().mul_rows(0..1 << 16, 1, &[1.0; 9], &mut vec![0.0; 1 << 16]);
+}
+
 /// Columns beyond 2^31 do not fit the signed positions of the AVX2 gather; the prepared product used to crash there.
 #[test]
 #[ignore = "reserves 17 GB of address space, but touches only a few pages"]

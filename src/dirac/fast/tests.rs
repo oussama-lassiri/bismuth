@@ -7,7 +7,7 @@ const TOL: f64 = 1e-10;
 use BoundaryCond::{AntiPeriodic, Open};
 
 /// One solve at a time: a second one would be given a single worker.
-fn serial() -> MutexGuard<'static, ()> {
+pub(in crate::dirac) fn serial() -> MutexGuard<'static, ()> {
     static SERIAL: Mutex<()> = Mutex::new(());
     SERIAL.lock().unwrap_or_else(|broken| broken.into_inner())
 }

@@ -497,6 +497,32 @@ fn perambulators_name_a_failed_solve() {
     build_perambulator_slice(&op, &DistillationBasis::random_orthonormal(&lat, 2, 1), 0, 8, |_| Vec::new());
 }
 
+/// The size of the preconditioner cancels out, so the solver may not take a small one for a breakdown.
+#[test]
+fn fgmres_does_not_depend_on_the_scale_of_the_preconditioner() {
+    let op = DiracOp::new(&GaugeField::thermalized(Lattice::new([4, 4, 4, 4]), 5.8, 2, 1), 0.15, 1.769);
+    let mut b = vec![[[[0.0; 2]; 3]; 4]; op.lat.vol];
+    b[0][0][0] = [1.0, 0.0];
+    let solve = |scale: f64| bismuth::dirac::solver::solve_fgmres_precond(&op, &b, 24, 1e-10, 500, |r, z| {
+        for (z, r) in z.iter_mut().flatten().flatten().zip(r.iter().flatten().flatten()) { *z = r.map(|v| scale * v) }
+    }).1;
+    let plain = solve(1.0);
+    for scale in [1e-16, 1e-40, 1e40] {
+        let scaled = solve(scale);
+        assert!(scaled.converged && scaled.inner_matvecs == plain.inner_matvecs, "{scale:e}: {scaled:?}, not {plain:?}");
+    }
+}
+
+/// Fields with open boundaries have links of zeros, which no gauge transformation changes.
+#[test]
+fn gauge_transformations_keep_links_of_zeros() {
+    let mut gf = GaugeField::thermalized(Lattice::new([4, 4, 4, 4]), 5.8, 2, 1);
+    for id in (0..gf.lat.vol).step_by(3) { gf.links[4 * id] = [[[0.0; 2]; 3]; 3] }
+    let turned = gf.gauge_transform(&random_gauge_transform(gf.lat.vol, 7));
+    let zero = |u: &bismuth::dirac::Su3| u.iter().flatten().flatten().all(|&v| v == 0.0);
+    for (u, v) in gf.links.iter().zip(&turned.links) { assert!(zero(u) == zero(v) && v.iter().flatten().flatten().all(|v| v.is_finite())) }
+}
+
 #[test]
 fn two_grid_setup_names_a_bad_block_size() {
     use bismuth::dirac::mg::TwoGridMg;

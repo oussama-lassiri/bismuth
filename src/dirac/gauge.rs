@@ -46,8 +46,10 @@ impl GaugeField {
         let mut links = Vec::with_capacity(self.links.len());
         for id in 0..self.lat.vol {
             for mu in 0..4 {
-                let fwd = self.step(id, mu, true);
-                let u = su3_mul(&su3_mul(&g[id], self.link(id, mu)), &su3_dag(&g[fwd]));
+                let (fwd, link) = (self.step(id, mu, true), self.link(id, mu));
+                // At an open boundary there is no link, only zeros, which the projection would turn into NaN.
+                if link.iter().flatten().flatten().all(|&v| v == 0.0) { links.push(*link); continue }
+                let u = su3_mul(&su3_mul(&g[id], link), &su3_dag(&g[fwd]));
                 links.push(su3_project(u));
             }
         }

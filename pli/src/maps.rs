@@ -117,7 +117,7 @@ pub fn histogram(direction: &[f32], inclination: &[f32], mask: Option<&[u8]>, ar
             if angle > PI { azimuth += PI; angle = TAU - angle }
             if angle > FRAC_PI_2 { azimuth += PI; angle = PI - angle }
             azimuth = azimuth.rem_euclid(TAU);
-            if i.abs() >= FRAC_PI_2 as f32 { azimuth = 0.0; angle = 0.0 }
+            if i.abs() == FRAC_PI_2 as f32 { azimuth = 0.0; angle = 0.0 }
             if angle == FRAC_PI_2 && azimuth >= PI { azimuth -= PI }
             let bin = |v: f64, end: f64, count: usize| ((v / end * count as f64) as usize).min(count - 1);
             own[bin(azimuth, TAU, around) * steep + bin(angle, FRAC_PI_2, steep)] += 1;
