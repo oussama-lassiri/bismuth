@@ -6470,6 +6470,7 @@ No historical +3% Complexity Tax approval, merge or default change.
 - **A wrong estimate is undone.** If multigrid that rests on the estimate does not get far enough within two short phases, the solve goes back to where it was and continues as `main` does. A test forces a wrong estimate and compares the answer bit by bit. If the steps run out, the better of the two answers is returned.
 - 4550 random systems against `main`, among them shifts near the rounding limit, parts of very different units, unsymmetric flows and empty rows: 2879 were solved, now 3173, and none is lost. 15 systems take over 10% more steps, at most 126 more (the design allows about 220). Of the systems that neither solves within the limit, 47 end with a larger residual than before, at worst 1.2e-4 instead of 4.3e-6. Both report them as not converged.
 - One unknown that is tied to all others still ends multigrid (row for it in its own branch).
+- **Complexity Tax:** GFLOP/s do not fit. The gain comes from 45 steps instead of 4601, which is less arithmetic and not faster arithmetic, and no row of the benchmarks solves a sparse system. Offered instead: the steps and times above, and the test `singular_systems_and_empty_rows_keep_multigrid`, which limits the steps and fails without this change.
 - `scripts/gate.sh` on `d83b071`: `GATE PASS`, 325 changed lines, load 9.64 before and 8.71 after. The products of the table below run code that this branch does not change:
 
 | Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
