@@ -4,6 +4,7 @@
 //! when |Re| >> |Im| (Higham, Accuracy and Stability, 23.2.4). If max(|re| + |im|) of A times that of B times k exceeds
 //! MAX / 8, or an operand holds an infinity or NaN, 3M could return a NaN where the product has a value, so the reference sum
 //! runs instead: for range, not accuracy. That path is scalar (shared among the threads) and many times slower.
+//! With AVX2, a product of few rows and columns skips the planes: a kernel adds Ar Br, Ai Bi, Ar Bi and Ai Br of each element.
 use crate::{Layout, Transpose};
 use std::cell::RefCell;
 use std::ops::{Add, Mul, Neg, Sub};
@@ -37,6 +38,7 @@ type Real<T> = fn(Layout, Transpose, Transpose, usize, usize, usize, T, &[T], us
 ///
 /// The 3M method adds three real products. A real or imaginary part of the result that is much smaller than
 /// `|op(A)| |op(B)|` therefore has fewer correct digits than from a library that forms it from its own four terms.
+/// Where the result has only a few rows and columns, x86-64 machines with AVX2 form it from those four terms.
 ///
 /// # Panics
 /// Like [`crate::gemm_f64`]: on a leading dimension smaller than the stored row (or column) length, or a short slice.
@@ -44,14 +46,14 @@ type Real<T> = fn(Layout, Transpose, Transpose, usize, usize, usize, T, &[T], us
 pub fn zgemm(layout: Layout, transa: CTranspose, transb: CTranspose, m: usize, n: usize, k: usize, alpha: [f64; 2],
              a: &[[f64; 2]], lda: usize, b: &[[f64; 2]], ldb: usize, beta: [f64; 2], c: &mut [[f64; 2]], ldc: usize) {
     let _timer = crate::monitor::enter("zgemm");
-    gemm3m(crate::gemm_f64, &S64, [f64::MAX / 8.0, k as f64], 0, None, layout, transa, transb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
+    gemm3m(crate::gemm_f64, C64_DOT, &S64, [f64::MAX / 8.0, k as f64], 0, None, layout, transa, transb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
 }
 /// Single-complex GEMM, drop-in for `cblas_cgemm`. Same contract as [`zgemm`].
 #[allow(clippy::too_many_arguments)]
 pub fn cgemm(layout: Layout, transa: CTranspose, transb: CTranspose, m: usize, n: usize, k: usize, alpha: [f32; 2],
              a: &[[f32; 2]], lda: usize, b: &[[f32; 2]], ldb: usize, beta: [f32; 2], c: &mut [[f32; 2]], ldc: usize) {
     let _timer = crate::monitor::enter("cgemm");
-    gemm3m(crate::gemm_f32, &S32, [f32::MAX / 8.0, k as f32], 0, None, layout, transa, transb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
+    gemm3m(crate::gemm_f32, C32_DOT, &S32, [f32::MAX / 8.0, k as f32], 0, None, layout, transa, transb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
 }
 /// ztrtri's C = -A B, A and B tight, B explicitly zero below its n x n upper triangle.
 /// Never omit a multiplication by zero for nonfinite A. The normal full range
@@ -60,7 +62,7 @@ pub(crate) fn neg_upper(m: usize, n: usize, a: &[[f64; 2]], b: &[[f64; 2]], c: &
     let width = if cfg!(target_arch = "x86_64") && n > 384 && n <= 2048 && crate::pool::threads() == 1 && a[..m * n].iter().fold(true, |ok, v| ok & v[0].is_finite() & v[1].is_finite()) {
         n.div_ceil(n.div_ceil(384)) // balanced reduction depth of blis::avx2_f64
     } else { 0 };
-    gemm3m(crate::gemm_f64, &S64, [f64::MAX / 8.0, n as f64], width, None, Layout::ColMajor,
+    gemm3m(crate::gemm_f64, None, &S64, [f64::MAX / 8.0, n as f64], width, None, Layout::ColMajor,
         CTranspose::NoTrans, CTranspose::NoTrans, m, n, n, [-1., 0.], a, m, b, n, [0.; 2], c, ldc)
 }
 const TILE: usize = 2048;
@@ -94,7 +96,7 @@ pub(crate) fn inplace_upper(m: usize, n: usize, c: &mut [[f64;2]], ld: usize) ->
     let real: Real<f64> = if parallel { crate::blis::upper_f64 } else { crate::gemm_f64 };
     #[cfg(not(target_arch = "x86_64"))]
     let (parallel, real): (bool, Real<f64>) = (false, crate::gemm_f64);
-    gemm3m(real, &S64, [f64::MAX / 8.0, n as f64], if parallel { 0 } else { width }, Some(FromC::Upper), Layout::ColMajor,
+    gemm3m(real, None, &S64, [f64::MAX / 8.0, n as f64], if parallel { 0 } else { width }, Some(FromC::Upper), Layout::ColMajor,
         CTranspose::NoTrans, CTranspose::NoTrans, m, n, n, [-1.,0.], &[], ld, &[], ld, [0.;2], c, ld);
     true
 }
@@ -120,7 +122,7 @@ pub(crate) fn update_rows(copy: &mut Vec<[f64;2]>, ta: CTranspose, m: usize, n: 
         for col in b.chunks(ld).take(n) { copy.extend_from_slice(&col[src..src+k]) }
         zgemm(Layout::ColMajor, ta, CTranspose::NoTrans, m, n, k, neg, a, lda, copy, k, one, &mut b[dst..], ld);
     } else {
-        gemm3m(crate::gemm_f64, &S64, [f64::MAX / 8.0, k as f64], 0, Some(FromC::Rows(src,dst)), Layout::ColMajor,
+        gemm3m(crate::gemm_f64, C64_DOT, &S64, [f64::MAX / 8.0, k as f64], 0, Some(FromC::Rows(src,dst)), Layout::ColMajor,
             ta, CTranspose::NoTrans, m, n, k, neg, a, lda, &[], ld, one, b, ld)
     }
 }
@@ -392,6 +394,61 @@ unsafe fn bismuth_ukr_c64_4x1_join<T: 'static>(p: &[T], rows: usize, c: &mut [[T
     } }
 }
 
+/// What a direct product keeps for one element of C: the sums over k of ar br, ai bi, ar bi and ai br.
+type Sums<T> = [T; 4];
+type Dot<T> = unsafe fn(usize, [*const [T; 2]; 2], [*const [T; 2]; 2], &mut [[Sums<T>; 2]; 2]);
+/// The k terms per element that a direct product packs and adds at a time.
+const TERMS: usize = 256;
+#[cfg(target_arch = "x86_64")]
+const C64_DOT: Option<Dot<f64>> = Some(bismuth_ukr_c64_2x2_dot);
+#[cfg(target_arch = "x86_64")]
+const C32_DOT: Option<Dot<f32>> = Some(bismuth_ukr_c32_2x2_dot);
+#[cfg(not(target_arch = "x86_64"))]
+const C64_DOT: Option<Dot<f64>> = None;
+#[cfg(not(target_arch = "x86_64"))]
+const C32_DOT: Option<Dot<f32>> = None;
+macro_rules! dot_kernel { ($name:ident, $t:ty, $w:literal, $zero:ident, $fma:ident, $load:ident, $part:ident, $swap:expr, $sum:expr) => {
+    /// Adds to `out[j][i]` the four sums of `a[i][l] b[j][l]` over l < k. A last short vector is loaded under a mask.
+    /// # Safety
+    /// AVX2 and FMA, and k readable complex numbers behind each pointer.
+    #[cfg(target_arch = "x86_64")]
+    #[inline(never)]
+    #[target_feature(enable = "avx2,fma")]
+    unsafe fn $name(k: usize, a: [*const [$t; 2]; 2], b: [*const [$t; 2]; 2], out: &mut [[Sums<$t>; 2]; 2]) {
+        use core::arch::x86_64::*;
+        static MASK: [i32; 16] = [-1, -1, -1, -1, -1, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0];
+        let mut acc = [[[$zero(); 2]; 2]; 2];
+        let mut step = |a: [_; 2], b: [_; 2]| for j in 0..2 {
+            let turned = $swap(b[j]);
+            for i in 0..2 {
+                acc[j][i][0] = $fma(a[i], b[j], acc[j][i][0]);
+                acc[j][i][1] = $fma(a[i], turned, acc[j][i][1]);
+            }
+        };
+        let (full, rest) = (k / $w, k % $w);
+        // SAFETY: vector p < full holds numbers p*w..p*w+w <= k. The mask lets through the rest numbers after them.
+        unsafe {
+            for p in 0..full { step(a.map(|x| $load(x.add(p * $w).cast())), b.map(|x| $load(x.add(p * $w).cast()))) }
+            if rest > 0 {
+                let mask = _mm256_loadu_si256(MASK.as_ptr().add(8 - rest * 8 / $w).cast());
+                step(a.map(|x| $part(x.add(full * $w).cast(), mask)), b.map(|x| $part(x.add(full * $w).cast(), mask)))
+            }
+        }
+        for (out, acc) in out.iter_mut().flatten().zip(acc.as_flattened()) { $sum(acc[0], acc[1], out) }
+    }
+} }
+dot_kernel!(bismuth_ukr_c64_2x2_dot, f64, 2, _mm256_setzero_pd, _mm256_fmadd_pd, _mm256_loadu_pd, _mm256_maskload_pd, |v| _mm256_permute_pd::<5>(v), |x, y, out: &mut Sums<f64>| {
+    let s = _mm256_add_pd(_mm256_permute2f128_pd::<0x20>(x, y), _mm256_permute2f128_pd::<0x31>(x, y));
+    // SAFETY: out holds four numbers.
+    unsafe { _mm256_storeu_pd(out.as_mut_ptr(), _mm256_add_pd(_mm256_loadu_pd(out.as_ptr()), s)) }
+});
+dot_kernel!(bismuth_ukr_c32_2x2_dot, f32, 4, _mm256_setzero_ps, _mm256_fmadd_ps, _mm256_loadu_ps, _mm256_maskload_ps, |v| _mm256_permute_ps::<0xb1>(v), |x, y, out: &mut Sums<f32>| {
+    let s = _mm256_add_ps(_mm256_permute2f128_ps::<0x20>(x, y), _mm256_permute2f128_ps::<0x31>(x, y));
+    let (x, y) = (_mm256_castps256_ps128(s), _mm256_extractf128_ps::<1>(s));
+    // SAFETY: out holds four numbers.
+    unsafe { _mm_storeu_ps(out.as_mut_ptr(), _mm_add_ps(_mm_loadu_ps(out.as_ptr()), _mm_add_ps(_mm_movelh_ps(x, y), _mm_movehl_ps(y, x)))) }
+});
+
 /// Runs `f(index, piece)` for every piece: serially, or when `big` on the pool, the disjoint `&mut` pieces handed out by a Mutex.
 fn each<P: Send>(big: bool, pieces: impl Iterator<Item = P> + Send, f: impl Fn(usize, P) + Sync) {
     if !big { return pieces.enumerate().for_each(|(q, p)| f(q, p)); }
@@ -446,7 +503,7 @@ fn split<T>(big: bool, cw: usize, x: &[[T; 2]], ld: usize, rows: usize, cols: us
 }
 /// The 3M core for T = f64 / f32 over the real GEMM `real` (crate::gemm_f64 / gemm_f32); `[lim, kf]` = [MAX / 8, k] in T.
 #[allow(clippy::too_many_arguments)]
-fn gemm3m<T>(real: Real<T>, scratch: &'static std::thread::LocalKey<RefCell<Vec<T>>>, [lim, kf]: [T; 2], upper_width: usize, sources: Option<FromC>, layout: Layout,
+fn gemm3m<T>(real: Real<T>, dot: Option<Dot<T>>, scratch: &'static std::thread::LocalKey<RefCell<Vec<T>>>, [lim, kf]: [T; 2], upper_width: usize, sources: Option<FromC>, layout: Layout,
              transa: CTranspose, transb: CTranspose, m: usize, n: usize, k: usize, alpha: [T; 2], a: &[[T; 2]], lda: usize,
              b: &[[T; 2]], ldb: usize, beta: [T; 2], c: &mut [[T; 2]], ldc: usize)
     where T: Copy + PartialOrd + From<i8> + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Neg<Output = T> + Send + Sync {
@@ -491,6 +548,58 @@ fn gemm3m<T>(real: Real<T>, scratch: &'static std::thread::LocalKey<RefCell<Vec<
             for (x, s) in col[out + i..][..h].iter_mut().zip(&sums) { *x = ax(prior(x), s[0], s[1]); }
         });
     };
+    // For few numbers the sums cost less than the planes. This choice depends on the shape alone, never on the threads. Left out:
+    // whole tiles of a NoTrans A, which the real products read in place, the shapes in which `trace_with` repeats their bits, and
+    // long shapes that the real products share among the threads.
+    let (mb, nb, long) = (m.min(32), n.min(32), m.max(n) > 32);
+    let most = if ta == CTranspose::NoTrans && tb == ta { 1 << 16 } else { 1 << 18 };
+    let few = prod && mb * nb <= 4 * k + if long { 32 } else { 64 } && k <= (1 << 24) / (mb * nb)
+        && (!long || mb * nb <= 8 * k && m.min(n) < 8 && m * n <= most / k)
+        && if ta == CTranspose::NoTrans { m < 8 || !long && m % 8 != 0 && n > 1 }
+            else { m.min(n) < 8 || ta == CTranspose::ConjTrans || tb != CTranspose::NoTrans || std::mem::size_of::<T>() == 4 };
+    if let Some(dot) = dot.filter(|_| few && crate::avx2_fma()) {
+        if long {
+            for j in (0..n).step_by(32) { for i in (0..m).step_by(32) {
+                gemm3m(real, Some(dot), scratch, [lim, kf], 0, shared.map(|(src, dst)| FromC::Rows(src, dst + i)), Layout::ColMajor, ta, tb,
+                    mb.min(m - i), nb.min(n - j), k, alpha, &a[at(i, 0)..], lda, b.get(bt(0, j)..).unwrap_or(b), ldb, beta,
+                    &mut c[j * ldc + if shared.is_some() { 0 } else { i }..], ldc);
+            } }
+            return;
+        }
+        let done = crate::pool::with_scratch(scratch, |s| {
+            let (high, tiles, pack) = (m.div_ceil(2), m.div_ceil(2) * n.div_ceil(2), 2 * TERMS * (m + n));
+            if s.len() < pack + 16 * tiles { crate::extend(s, pack + 16 * tiles, zero) }
+            let (pack, sums) = s[..pack + 16 * tiles].split_at_mut(pack);
+            let (pa, pb) = pack.as_chunks_mut::<2>().0.split_at_mut(m * TERMS);
+            let sums = sums.as_chunks_mut::<4>().0.as_chunks_mut::<2>().0.as_chunks_mut::<2>().0;
+            sums.fill([[[zero; 4]; 2]; 2]);
+            let b = shared.map_or(b, |(src, _)| &c[src..]);
+            for p in (0..k).step_by(TERMS) {
+                let h = TERMS.min(k - p);
+                // Rows of op(A) and columns of op(B) that are not contiguous are copied.
+                if ta == CTranspose::NoTrans { for (i, x) in pa.chunks_mut(TERMS).enumerate() { for (l, x) in x[..h].iter_mut().enumerate() { *x = a[i + (p + l) * lda] } } }
+                if tb != CTranspose::NoTrans { for (j, x) in pb.chunks_mut(TERMS).enumerate() { for (l, x) in x[..h].iter_mut().enumerate() { *x = b[j + (p + l) * ldb] } } }
+                let row = |i: usize| if ta == CTranspose::NoTrans { pa[i * TERMS..][..h].as_ptr() } else { a[i * lda + p..][..h].as_ptr() };
+                let col = |j: usize| if tb == CTranspose::NoTrans { b[j * ldb + p..][..h].as_ptr() } else { pb[j * TERMS..][..h].as_ptr() };
+                for (t, sums) in sums.iter_mut().enumerate() {
+                    let (i, j) = (t % high * 2, t / high * 2);
+                    // SAFETY: AVX2 and FMA were detected, and each pointer comes from a slice of h numbers. An odd last row or
+                    // column is taken twice.
+                    unsafe { dot(h, [row(i), row((i + 1).min(m - 1))], [col(j), col((j + 1).min(n - 1))], sums) }
+                }
+            }
+            // An overflow, infinity or NaN shows in the sums. C is still untouched then, and the product goes the way of all others.
+            if !sums.as_flattened().as_flattened().as_flattened().iter().all(|&v| v - v == zero) { return false }
+            let (ca, cb) = (ta == CTranspose::ConjTrans, tb == CTranspose::ConjTrans);
+            for (j, col) in c[out..].chunks_mut(ldc).take(n).enumerate() { for (i, x) in col[..m].iter_mut().enumerate() {
+                let [rr, ii, ri, ir] = sums[j / 2 * high + i / 2][j % 2][i % 2];
+                let im = if cb { zero - ri } else { zero + ri };
+                *x = ax(prior(x), if ca == cb { rr - ii } else { rr + ii }, if ca { im - ir } else { im + ir });
+            } }
+            true
+        });
+        if done { return }
+    }
     // Bound the three planes per matrix. For long reductions accumulate an unscaled output tile
     // before applying alpha and beta once. Full k keeps the range test conservative in each block.
     // A tall rectangle can fit all three original plane budgets. Join its row tiles
@@ -516,7 +625,7 @@ fn gemm3m<T>(real: Real<T>, scratch: &'static std::thread::LocalKey<RefCell<Vec<
         let mut tmp = if k > TILE { vec![[zero; 2]; m.min(TILE) * n.min(TILE)] } else { Vec::new() };
         for jc in (0..n).step_by(TILE) { for ic in (0..m).step_by(TILE) {
             let (mb, nb, dst) = (TILE.min(m - ic), TILE.min(n - jc), &mut c[ic + jc * ldc..]);
-            let block = |pc: usize, al, be, x: &mut [[T; 2]], ld| gemm3m(real, scratch, [lim, kf], 0, None, Layout::ColMajor,
+            let block = |pc: usize, al, be, x: &mut [[T; 2]], ld| gemm3m(real, None, scratch, [lim, kf], 0, None, Layout::ColMajor,
                 ta, tb, mb, nb, TILE.min(k - pc), al, &a[at(ic, pc)..], lda, &b[bt(pc, jc)..], ldb, be, x, ld);
             if k <= TILE { block(0, alpha, beta, dst, ldc); continue }
             for pc in (0..k).step_by(TILE) {
@@ -557,7 +666,7 @@ fn gemm3m<T>(real: Real<T>, scratch: &'static std::thread::LocalKey<RefCell<Vec<
     if small && m.max(n) > 64 && shared.is_none() && upper_width == 0 {
         let (i, j) = if m >= n { ((m / 2).next_multiple_of(16), 0) } else { (0, (n / 2).next_multiple_of(16)) };
         for (i, j, m, n) in [(0, 0, if j == 0 { i } else { m }, if j == 0 { n } else { j }), (i, j, m - i, n - j)] {
-            gemm3m(real, scratch, [lim, kf], 0, None, Layout::ColMajor, ta, tb, m, n, k, alpha, &a[at(i, 0)..], lda,
+            gemm3m(real, None, scratch, [lim, kf], 0, None, Layout::ColMajor, ta, tb, m, n, k, alpha, &a[at(i, 0)..], lda,
                 &b[bt(0, j)..], ldb, beta, &mut c[i + j * ldc..], ldc);
         }
         return;
@@ -1406,7 +1515,7 @@ fn short_wide_update_with_a_final_partial_job() {
 #[test]
 fn shared_rows_match_disjoint_complex_updates() {
     use CTranspose::{NoTrans, Trans, ConjTrans};
-    for (m,n,k) in [(19,7,17), (8,2048,13), (8,2049,13)] {
+    for (m,n,k) in [(19,7,17), (3,70,17), (70,3,17), (8,2048,13), (8,2049,13)] {
         let ld = m+k+3;
         for ta in [NoTrans,Trans,ConjTrans] {
             let lda = if ta == NoTrans { m } else { k };
@@ -1830,4 +1939,67 @@ fn severe_complex_cancellation_replays_both_components() {
         &mut out,
     );
     assert_eq!(out, [[-e, e]]);
+}
+
+/// Small whole numbers have exact sums, so every shape, flag, order and scale must give them, whichever route it takes.
+#[test]
+fn few_rows_and_columns_match_exact_sums() {
+    use CTranspose::{ConjTrans, NoTrans, Trans};
+    let times = |x: [f64; 2], y: [f64; 2]| [x[0] * y[0] - x[1] * y[1], x[0] * y[1] + x[1] * y[0]];
+    let sizes = [(1, 1), (2, 2), (3, 2), (1, 5), (7, 4), (9, 9), (16, 15), (17, 3), (3, 70), (65, 2)];
+    for (q, &k) in [1, 2, 3, 5, 8, 255, 256, 257, 515].iter().enumerate() { for &(m, n) in &sizes {
+        for ta in [NoTrans, Trans, ConjTrans] { for tb in [NoTrans, Trans, ConjTrans] { for layout in [Layout::ColMajor, Layout::RowMajor] {
+            // One row or column of NaN beside each matrix, which nothing may read, and nothing behind the last number.
+            let swap = |t: CTranspose| (t != NoTrans) != (layout == Layout::RowMajor);
+            let shape = |swap: bool, r: usize, c: usize| if swap { (c, r) } else { (r, c) };
+            let ((ar, ac), (br, bc), (cr, cc)) = (shape(swap(ta), m, k), shape(swap(tb), k, n), shape(layout == Layout::RowMajor, m, n));
+            let fill = |r: usize, c: usize, f: usize| -> Vec<[f64; 2]> { (0..(r + 1) * c - 1)
+                .map(|i| if i % (r + 1) == r { [f64::NAN; 2] } else { [((i * f) % 7) as f64 - 3., ((i * i + f) % 5) as f64 - 2.] }).collect() };
+            let (a, b, c0) = (fill(ar, ac, 5), fill(br, bc, 3), fill(cr, cc, 2));
+            let get = |x: &[[f64; 2]], r: usize, t: CTranspose, i: usize, j: usize| {
+                let (i, j) = shape(swap(t), i, j);
+                let v = x[i + j * (r + 1)];
+                if t == ConjTrans { [v[0], -v[1]] } else { v }
+            };
+            for (alpha, beta) in [([1., 0.], [0., 0.]), ([-1., 0.], [1., 0.]), ([0.5, -2.], [2., 1.])] {
+                let (mut z, blank) = (c0.clone(), beta == [0.; 2]);
+                if blank { z.fill([f64::NAN; 2]) }
+                let single = |x: &[[f64; 2]]| x.iter().map(|v| v.map(|v| v as f32)).collect::<Vec<_>>();
+                let mut c = single(&z);
+                zgemm(layout, ta, tb, m, n, k, alpha, &a, ar + 1, &b, br + 1, beta, &mut z, cr + 1);
+                cgemm(layout, ta, tb, m, n, k, single(&[alpha])[0], &single(&a), ar + 1, &single(&b), br + 1, single(&[beta])[0], &mut c, cr + 1);
+                for i in 0..m { for j in 0..n {
+                    let sum = (0..k).map(|l| times(get(&a, ar, ta, i, l), get(&b, br, tb, l, j))).fold([0.; 2], |s, v| [s[0] + v[0], s[1] + v[1]]);
+                    let (sum, old) = (times(alpha, sum), if blank { [0.; 2] } else { times(beta, get(&c0, cr, NoTrans, i, j)) });
+                    let (at, want) = (shape(layout == Layout::RowMajor, i, j), [sum[0] + old[0], sum[1] + old[1]]);
+                    let at = at.0 + at.1 * (cr + 1);
+                    assert!(z[at] == want && c[at].map(f64::from) == want, "{m}x{n}x{k} {ta:?} {tb:?} {layout:?} case {q}: {:?} {want:?}", z[at]);
+                } }
+                assert!(z.iter().skip(cr).step_by(cr + 1).flatten().all(|v| v.is_nan()));
+            }
+        } } }
+    } }
+}
+
+/// An infinity, a NaN or a partial sum beyond the largest number leaves the result to the sum in order.
+#[test]
+fn few_rows_and_columns_keep_exceptional_results() {
+    use CTranspose::{ConjTrans, NoTrans};
+    let (h, inf, nan) = (f64::MAX, f64::INFINITY, f64::NAN);
+    let mut a = vec![[0.; 2]; 3 * 300];
+    let b = vec![[1., 0.]; 300];
+    let mut run = |put: &[(usize, [f64; 2])]| {
+        a.fill([0.; 2]);
+        for &(l, v) in put { a[300 + l] = v }
+        let mut c = [[1., 1.]; 3];
+        zgemm(Layout::ColMajor, ConjTrans, NoTrans, 3, 1, 300, [1., 0.], &a, 300, &b, 300, [0.; 2], &mut c, 3);
+        assert_eq!([c[0], c[2]], [[0.; 2]; 2]);
+        c[1]
+    };
+    // The last two overflow together, but not one after the other.
+    assert_eq!(run(&[(0, [-h, 0.]), (1, [h, 0.]), (3, [h, 0.])]), [h, 0.]);
+    assert_eq!(run(&[(299, [h, h])]), [h, -h]);
+    assert!(!run(&[(299, [inf, 0.])])[0].is_finite());
+    assert!(run(&[(1, [inf, 0.]), (298, [-inf, 0.])])[0].is_nan());
+    assert!(run(&[(256, [nan, 0.])])[0].is_nan());
 }

@@ -343,8 +343,9 @@ fn row_solve<const D: usize>(m: usize, h: usize, x: &mut [C], ldx: usize, t: &[C
                 lock.each_mut().map(|col| col.next().unwrap())
             };
             let live = rows[0].len();
-            for (col, row) in strip.chunks_mut(h).zip(&rows) { col[..live].copy_from_slice(row) }
-            trsm_rlu(live, D, &mut strip, h, t, ldt);
+            // A short strip is solved with zeros below it: a product of fewer rows could take another route and round differently.
+            for (col, row) in strip.chunks_mut(h).zip(&rows) { col[..live].copy_from_slice(row); col[live..].fill(ZERO) }
+            trsm_rlu(h, D, &mut strip, h, t, ldt);
             for (row, col) in IntoIterator::into_iter(rows).zip(strip.chunks(h)) { row.copy_from_slice(&col[..live]) }
         }
     });
