@@ -45,6 +45,5 @@ for added, deleted, name in (row.split("\t", 2) for row in diff.split("\0") if r
         # A file that is absent from the base reads as empty, so it is checked whole.
         old = run(["git", "show", f"{base}:{name}"], capture_output=True, text=True).stdout
         check_format(path, old, path.read_text())
-tax = "; Complexity Tax: needs a measured +3.0% in BENCHLOG.md" if net > 50 else ""
-print(f"architecture route: {changed} changed lines, {net:+d} net{tax}", flush=True)
+print(f"architecture route: {changed} changed lines, {net:+d} net", flush=True)
 os.execv("scripts/gate.sh", ["scripts/gate.sh", str(changed)])
