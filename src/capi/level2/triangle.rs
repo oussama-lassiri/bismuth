@@ -16,7 +16,7 @@ pub(super) struct Triangle {
     pub(super) n: usize,
     width: usize,
     stride: usize, // zero for packed storage
-    banded: bool,
+    pub(super) banded: bool,
 }
 
 impl Triangle {

@@ -83,9 +83,20 @@ pub(super) unsafe fn matrix_vector<T: Scalar>(
             let rows = start..rows.end.min(start + 2048);
             let sums = &mut sums[..rows.len()];
             for (i, sum) in rows.clone().zip(&mut *sums) { *sum = y.offset(i as isize * sy).read_unaligned() }
-            for j in rows.start.saturating_sub(down)..vx.len.min(rows.end.saturating_add(right)) {
+            // Four columns of a matrix without a band go together, unless the products of one lose digits.
+            let whole = right.min(down) == usize::MAX;
+            let kept = |j: usize| { let x = x.offset(j as isize * sx).read_unaligned(); let f = alpha.mul(x); (x == zero || !f.lost()).then_some(f) };
+            let mut columns = rows.start.saturating_sub(down)..vx.len.min(rows.end.saturating_add(right));
+            while let Some(j) = columns.next() {
                 let part = near(j, right, down, rows.clone());
                 let to = &mut sums[part.start - rows.start..][..part.len()];
+                if whole && columns.len() > 2 {
+                    if let [Some(f0), Some(f1), Some(f2), Some(f3)] = [j, j + 1, j + 2, j + 3].map(kept) {
+                        add_four(to.len(), [f0, f1, f2, f3], conjugate, [0, 1, 2, 3].map(|k| element(part.start, j + k)), to.as_mut_ptr());
+                        columns.nth(2);
+                        continue
+                    }
+                }
                 let (x, a) = (x.offset(j as isize * sx).read_unaligned(), element(part.start, j));
                 let factor = alpha.mul(x);
                 if x == zero || !factor.lost() { add_scaled(to.len(), factor, conjugate, (a, 1), (to.as_mut_ptr(), 1)); continue }
@@ -147,13 +158,49 @@ macro_rules! gemv {
     };
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Four columns per pass give the bits of one column after the other.
+    #[test]
+    fn four_columns_match_single_columns() {
+        fn run<T: Scalar>(conjugate: bool) {
+            let (m, n) = (7, 11);
+            let value = |k: usize| T::new([0, 1].map(|p| if (k + p) % 5 == 0 { if k % 2 == 0 { 0.0 } else { -0.0 } } else { ((k * 7 + p * 3) % 13) as f64 * 0.3 - 1.7 }));
+            let mut a: Vec<T> = (0..m * n).map(value).collect();
+            let (mut x, mut y): (Vec<T>, Vec<T>) = ((0..n).map(|k| value(k + 2)).collect(), (0..m).map(|k| value(k + 4)).collect());
+            let alpha = T::new([0.7, 0.0]);
+            // The factor of column 5 loses digits. Nothing else reaches row 6, so the loss would show.
+            for j in 0..n { a[j * m + 6] = T::default() }
+            (x[5], a[5 * m + 6], y[6]) = (T::new([1e-310, 0.0]), T::new([1e300, 0.0]), T::default());
+            (a[m + 4], a[2 * m + 3]) = (T::new([5e-324, 0.0]), T::new([f64::INFINITY, 0.0]));
+            let mut want = y.clone();
+            for j in 0..n {
+                let factor = alpha.mul(x[j]);
+                for i in 0..m {
+                    let v = if conjugate { a[j * m + i].conj() } else { a[j * m + i] };
+                    want[i] = want[i].add(if x[j] == T::default() || !factor.lost() { factor.mul(v) } else { alpha.mul(v.mul(x[j])) });
+                }
+            }
+            // SAFETY: the vectors and the matrix have the extents given.
+            unsafe { matrix_vector(m as BlasInt, n as BlasInt, alpha, T::ONE, a.as_ptr(), (0, 1, m), (usize::MAX, usize::MAX), x.as_ptr(), 1, y.as_mut_ptr(), 1, conjugate) }
+            let bits = |v: &[T]| v.iter().flat_map(|v| v.pair()).map(|v| if v.is_nan() { u64::MAX } else { v.to_bits() }).collect::<Vec<_>>();
+            assert_eq!(bits(&y), bits(&want));
+        }
+        run::<f64>(false);
+        run::<[f64; 2]>(false);
+        run::<[f64; 2]>(true);
+    }
+}
+
 gemv!(f32, val, cblas_sgemv, sgemv_);
 gemv!(f64, val, cblas_dgemv, dgemv_);
 gemv!([f32; 2], ptr, cblas_cgemv, cgemv_);
 gemv!([f64; 2], ptr, cblas_zgemv, zgemv_);
 
 #[cfg(test)]
-mod tests {
+mod nonfinite_tests {
     use super::*;
 
     #[test]

@@ -23,9 +23,9 @@ checked() { # aborts on arrays read at an address that their type does not allow
         target/checked/sparse
 }
 pli() {
-    local to=(--manifest-path pli/Cargo.toml --target-dir target/pli)
+    local to=(--manifest-path pli/Cargo.toml --target-dir target/plain)
     python3 -c 'import h5py, hdf5plugin' && "${cargo[@]}" test "${flags[@]}" "${to[@]}" && "${cargo[@]}" build "${flags[@]}" "${to[@]}" &&
-        BISMUTH_LIB="$PWD/target/pli/release/libbismuth_pli.so" python3 -B pli/tests/python.py
+        BISMUTH_LIB="$PWD/target/plain/release/libbismuth_pli.so" python3 -B pli/tests/python.py
 }
 elsewhere() { # compiles for other processors and systems, as far as their standard library is installed
     local target; for target in aarch64-unknown-linux-gnu x86_64-apple-darwin x86_64-pc-windows-gnu; do
@@ -34,10 +34,13 @@ elsewhere() { # compiles for other processors and systems, as far as their stand
     done
 }
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-8}"
+# The gate above has run the Rust tests with every processor. Here each check would start as many threads again, which mostly
+# wait for each other: eight still take the parallel paths, need a quarter of the processor time, and finish earlier.
+export BISMUTH_NUM_THREADS="${BISMUTH_NUM_THREADS:-8}"
 check abi scripts/check_abi.sh
 check checked checked
 check core "${cargo[@]}" test "${flags[@]}" --manifest-path core/Cargo.toml --features capi,supervisor --target-dir target/core
-check campaign "${cargo[@]}" test "${flags[@]}" --manifest-path campaign/Cargo.toml
+check campaign "${cargo[@]}" test "${flags[@]}" --manifest-path campaign/Cargo.toml --target-dir target/plain # with pli, which needs the same library
 check pli pli
 check rustc scripts/check_rust_core.sh
 check elsewhere elsewhere
