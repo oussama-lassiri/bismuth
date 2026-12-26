@@ -6942,6 +6942,43 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 560.17 | 548.99 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1162.76 | 1149.19 |
 
+### Row 300 — 2026-12-26 · Run a measurement at a quiet moment
+
+- Branch `compute/quiet-bench` (`fc4bc4c`, `3a57c81`), on top of row 299. +37 net lines: a shell script of 35 and two in the README. No library code changes, so no throughput row can move, and the change is below the limit of the Complexity Tax.
+- `scripts/quiet.sh COMMAND` waits until the other programs use less than one processor, runs the command once, and then says how much they used meanwhile. It is for measurements on a computer that is not idle; the gate and the benchmarks do not call it.
+- **Checked** on a busy computer: it gives up with status 75 and starts nothing, it passes on the exit status of its command, it does not count the command's own processors, and it does count a foreign load. How many repeated measurements it saves is not known.
+- After the review its description says when it gives up: after a busy sample that ends later than the limit. The samples and the decision did not change.
+- `scripts/gate.sh` on the branch merged with row 299: `GATE PASS`, 35 changed lines (the gate leaves out the README), load 1.47 before and 7.67 after:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 42.93 | 56.39 |
+| Small (1T) | 16x16x16 | f32 | 1 | 69.81 | 103.07 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.28 | 78.07 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.83 | 142.49 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.03 | 73.89 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.32 | 154.99 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.52 | 58.90 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.73 | 126.87 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 34.94 | 45.44 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.16 | 147.50 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 54.13 | 58.73 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 107.93 | 119.76 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.60 | 80.89 |
+| Large (1T) | 512x512x512 | f32 | 1 | 163.22 | 167.73 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.20 | 85.32 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 158.52 | 171.55 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 75.97 | 84.49 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 165.41 | 173.68 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 533.04 | 818.65 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1113.05 | 1655.63 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 453.39 | 825.19 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1154.61 | 1782.79 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 529.17 | 534.63 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1126.23 | 1113.24 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 502.28 | 492.99 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1187.84 | 1159.18 |
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
