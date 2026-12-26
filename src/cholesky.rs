@@ -374,12 +374,12 @@ pub fn potrs_f32(uplo: Uplo, n: usize, nrhs: usize, a: &[f32], lda: usize, b: &m
 /// non-finite diagonal. Cost: out-of-place TRTRI on triangular K panels (~n^3/6 FMA) + recursive LAUUM (~n^3/6) and n^2 scratch, vs LAPACK's n^3/3.
 pub fn potri_f64(uplo: Uplo, n: usize, a: &mut [f64], lda: usize) -> Result<(), usize> {
     let _timer = crate::monitor::enter("potri_f64");
-    potri(&F64, (1e-150, 1e90, |x| x), uplo, n, a, lda)
+    potri(&F64, ((1e-150, 1e90), |x| x), uplo, n, a, lda)
 }
 /// Single-precision [`potri_f64`].
 pub fn potri_f32(uplo: Uplo, n: usize, a: &mut [f32], lda: usize) -> Result<(), usize> {
     let _timer = crate::monitor::enter("potri_f32");
-    potri(&F32, (1e-18, 1e6, |x| x as f32), uplo, n, a, lda)
+    potri(&F32, ((1e-18, 1e6), |x| x as f32), uplo, n, a, lda)
 }
 fn check(name: &str, len: usize, ld: usize, rows: usize, cols: usize) {
     assert!(ld >= rows.max(1), "bismuth::cholesky: ld{name}={ld} < {}", rows.max(1));
@@ -527,7 +527,7 @@ fn potrs<T: Copy>(o: &Ops<T>, uplo: Uplo, n: usize, nrhs: usize, a: &[T], lda: u
     let ts = if uplo == Uplo::Lower { [NoTrans, Trans] } else { [Trans, NoTrans] }; // L then L^T; U^T then U
     for t in ts { (o.0)(ColMajor, Side::Left, uplo, t, Diag::NonUnit, n, nrhs, o.4, a, lda, b, ldb) }
 }
-fn potri<T: Send + Sync + Into<f64>>(o: &Ops<T>, range: (f64, f64, fn(f64) -> T), uplo: Uplo, n: usize, a: &mut [T], lda: usize) -> Result<(), usize>
+fn potri<T: Send + Sync + Into<f64>>(o: &Ops<T>, (range, cast): ((f64, f64), fn(f64) -> T), uplo: Uplo, n: usize, a: &mut [T], lda: usize) -> Result<(), usize>
 where T: Copy + PartialOrd + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output = T> {
     #[expect(clippy::eq_op, reason = "Subtracting the typed one gives positive zero.")]
     let zero = o.4 - o.4; check("A", a.len(), lda, n, n);
@@ -535,11 +535,28 @@ where T: Copy + PartialOrd + Add<Output = T> + Sub<Output = T> + Mul<Output = T>
     if let Some(j) = (0..n).find(|&j| { let d = a[j + j * lda]; d == zero || d - d != zero }) { return Err(j) } else if n == 0 { return Ok(()) }
     // A^-1 = W^T W with W = L^-1. Zero the upper triangle initially. The
     // top-level cross product can reuse its upper right on a block boundary.
-    let mut w = vec![zero; n * n];
+    let (mut w, t, l) = (vec![zero; n * n], crate::pool::threads(), uplo == Uplo::Lower);
+    let cutoff = inverse_cutoff(n);
+    if invert(o, range, l, n, a, lda, &mut w) { invert_wide(o, cast, l, n, a, lda, &mut w); }
+    // Up to 2048 both precisions keep W zero above its diagonal. The
+    // large parallel cross product can reuse that space beyond this range.
+    let gram = (t == 1 && n >= 256 || cutoff != 0 && n <= 2048) && (o.7)(l, n, &w, a, lda);
+    if (!gram && cutoff == 0) || !product(o, uplo, n, &w, a, lda, cast, gram) {
+        lauum(o, l, n, &w, n, a, lda);
+    }
+    Ok(())
+}
+/// The size up to which workers invert diagonal blocks on their own, 0 with one worker or a small matrix.
+fn inverse_cutoff(n: usize) -> usize {
+    if crate::pool::threads() > 1 && n >= 256 { ((n / 4).clamp(64, 256) / 16 * 16).max(64) } else { 0 }
+}
+/// [`trtri`] of the whole matrix into the zeroed tight `w`, on all workers. True: a number left the range and `w` is unfinished.
+fn invert<T: Send + Sync + Into<f64>>(o: &Ops<T>, range: (f64, f64), l: bool, n: usize, a: &[T], lda: usize, w: &mut [T]) -> bool
+where T: Copy + PartialOrd + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output = T> {
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
     // Independent small diagonal subtrees do too little work to launch a parallel GEMM.
     // Split W by whole columns so workers can invert these subtrees concurrently.
-    let (t, l) = (crate::pool::threads(), uplo == Uplo::Lower);
-    let cutoff = if t > 1 && n >= 256 { ((n / 4).clamp(64, 256) / 16 * 16).max(64) } else { 0 };
+    let (cutoff, risk) = (inverse_cutoff(n), AtomicBool::new(false));
     if cutoff != 0 {
         let (mut stack, mut jobs, mut j, mut rest) = (vec![n], Vec::new(), 0, &mut w[..]);
         while let Some(d) = stack.pop() {
@@ -554,19 +571,60 @@ where T: Copy + PartialOrd + Add<Output = T> + Sub<Output = T> + Mul<Output = T>
             }
         }
         let queue = std::sync::Mutex::new(jobs);
-        crate::pool::run(t, &|| loop {
+        crate::pool::run(crate::pool::threads(), &|| while !risk.load(Relaxed) {
             let Some((d, x, y)) = queue.lock().unwrap().pop() else { break };
-            trtri(o, range, l, d, x, lda, y, n, 0);
+            if trtri(o, range, l, d, x, lda, y, n, 0) { risk.store(true, Relaxed); }
         });
     }
-    trtri(o, range, l, n, a, lda, &mut w, n, cutoff);
-    // Up to 2048 both precisions keep W zero above its diagonal. The
-    // large parallel cross product can reuse that space beyond this range.
-    let gram = (t == 1 && n >= 256 || cutoff != 0 && n <= 2048) && (o.7)(l, n, &w, a, lda);
-    if (!gram && cutoff == 0) || !product(o, uplo, n, &w, a, lda, range.2, gram) {
-        lauum(o, l, n, &w, n, a, lda);
+    risk.load(Relaxed) || trtri(o, range, l, n, a, lda, w, n, cutoff)
+}
+/// `w <- L^-1` when a number leaves the range of [`trtri`]: unusual units, or an inverse that decays to nothing.
+/// Divide the rows of L by powers of two that bring its diagonal into [1, 2), and invert that in f64 without the guard.
+/// The columns of the inverse change by the same powers, and its diagonal is at least 1/2. A product loses at most
+/// what lies below 2^-1022. While no entry of the two matrices exceeds 2^30, as for Cholesky factors in general, the
+/// later products cannot enlarge that to anything near a rounding error of the diagonal entries of A^-1 in the same row
+/// and column. The units can still lift a lost entry back into the range of f64 (f32 is too narrow for that). Sum the
+/// entries that may be lost exactly, unless they are so many that the inverse simply decays. Without the bound, or
+/// without the memory, sum every entry exactly in the units of L.
+fn invert_wide<T: Send + Sync + Into<f64>>(o: &Ops<T>, cast: fn(f64) -> T, l: bool, n: usize, a: &[T], lda: usize, w: &mut [T])
+where T: Copy + PartialOrd + Div<Output = T> {
+    let tame = |xs: &[f64]| xs.iter().fold(true, |ok, x| ok & (x.abs() <= (1u64 << 30) as f64));
+    let tiny = |x: f64| x.abs() < f64::from_bits(123 << 52); // 2^-900: digits are missing only further down
+    let (id, mut v, mut risk, mut lost) = (at(l, lda), Vec::new(), vec![true; n], 0);
+    if crate::room::<f64>(2*n*n) {
+        // 2^-e for a diagonal entry in [2^e, 2^(e+1)). Both ends of the range stay normal.
+        let power: Vec<f64> = (0..n).map(|i| f64::from_bits((2046 - (a[i+i*lda].into().to_bits() >> 52 & 2047).clamp(1, 2045)) << 52)).collect();
+        // The smallest nonzero entry in each column of L, after the division.
+        let (mut s, mut least) = (vec![0f64; n*n], vec![f64::INFINITY; n]);
+        for (j, col) in s.chunks_mut(n).enumerate() {
+            for i in if l { j..n } else { 0..j+1 } {
+                let (x, row, k) = if l { (a[i+j*lda].into(), i, j) } else { (a[i+j*lda].into(), j, i) };
+                col[i] = x * power[row];
+                if x != 0. { least[k] = least[k].min(col[i].abs()); }
+            }
+        }
+        v = vec![0f64; n*n];
+        if tame(&s) && !invert(&F64, (0., 0.), l, n, &s, n, &mut v)
+            && v.chunks(n).enumerate().all(|(j, col)| tame(&col[j..])) {
+            for (j, (to, from)) in w.chunks_mut(n).zip(v.chunks(n)).enumerate() {
+                let from = &from[j..];
+                for (x, y) in to[j..].iter_mut().zip(from) { *x = cast(y * power[j]); }
+                risk[j] = std::mem::size_of::<T>() == 8 && from.iter().zip(&least[j..]).any(|(&y, m)| y != 0. && tiny(y * m));
+                if risk[j] { lost += from.iter().filter(|&&y| tiny(y)).count(); }
+            }
+            if lost == 0 || lost > n.max(256) { return }
+        } else { v.clear(); }
     }
-    Ok(())
+    let columns = std::sync::Mutex::new(w.chunks_mut(n).enumerate());
+    crate::pool::run(crate::pool::threads(), &|| loop {
+        let Some((j, col)) = columns.lock().unwrap().next() else { break };
+        if v.is_empty() { col[j] = o.4 / a[id(j,j)]; }
+        for i in j+1..n {
+            if v.is_empty() || risk[j] && tiny(v[i+j*n]) {
+                col[i] = cast(inverse_dot((j..i).map(|k| (a[id(i,k)], col[k])), a[id(i,i)]));
+            }
+        }
+    });
 }
 // Only columns i..i+PRODUCT_NB access the diagonal block starting at row i.
 pub(crate) const PRODUCT_NB: usize = 256;
@@ -645,43 +703,38 @@ fn trmm<T: Copy + Sub<Output = T>>(o: &Ops<T>, l: bool, m: usize, k: usize, z: &
     g(m1, m2, &z[m1..], &y[m1..], one, c);
     trmm(o, l, m2, k, &z[m1 + m1 * ldz..], ldz, &y[m1..], ldy, &mut c[if l { m1 } else { m1 * ldc }..], ldc);
 }
-/// `W <- L^-1` out of place. Report whether W contains magnitudes outside the GEMM range.
-fn trtri<T: Send + Sync + Into<f64>>(o: &Ops<T>, (small, large, cast): (f64, f64, fn(f64) -> T), l: bool, n: usize,
+/// `W <- L^-1` out of place. True, with W unfinished, as soon as an entry lies outside `small..=large`: the largest
+/// products could overflow and small ones lose digits that count. `small` 0 switches this guard off.
+fn trtri<T: Send + Sync + Into<f64>>(o: &Ops<T>, (small, large): (f64, f64), l: bool, n: usize,
             a: &[T], lda: usize, w: &mut [T], ldw: usize, cutoff: usize) -> bool
 where T: Copy + PartialOrd + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output = T> {
     #[expect(clippy::eq_op, reason = "Subtracting the typed one gives positive zero.")]
     let (one, zero, id) = (o.4, o.4 - o.4, at(l, lda));
     // Reserve room for two-factor products at the low end and two matrix products at the high end.
     let wide = |x: T| { let x = x.into().abs(); (x != 0.) & ((x < small) | !(x <= large)) };
-    let wide_slice = |xs: &[T]| xs.iter().fold(false, |risk, &x| risk | wide(x));
-    // A precomputed diagonal still has to report its generated extremes to this parent.
-    if n <= cutoff { return (0..n).any(|j| wide_slice(&w[j*ldw+j..][..n-j])); }
+    let wide_slice = |xs: &[T]| small != 0. && xs.iter().fold(false, |risk, &x| risk | wide(x));
+    // A precomputed diagonal has already reported its extremes.
+    if n <= cutoff { return false }
     if n <= 32 {
-        let source_wide = (0..n).any(|j| wide_slice(if l { &a[j*lda+j..][..n-j] } else { &a[j*lda..][..j+1] }));
-        let mut inverse_wide = false;
+        if (0..n).any(|j| wide_slice(if l { &a[j*lda+j..][..n-j] } else { &a[j*lda..][..j+1] })) { return true }
         for j in 0..n {
             w[j + j * ldw] = one / a[id(j, j)];
-            inverse_wide |= wide(w[j + j * ldw]);
             for i in j + 1..n {
                 let d = one / a[id(i,i)];
-                w[i + j * ldw] = if source_wide || inverse_wide || wide(d) {
-                    cast(inverse_dot((j..i).map(|k| (a[id(i,k)], w[k+j*ldw])), a[id(i,i)]))
-                } else {
-                    (j..i).fold(zero, |s, k| s - crate::lu::scaled_product(a[id(i,k)], w[k+j*ldw], d))
-                };
-                inverse_wide |= wide(w[i + j * ldw]);
+                w[i + j * ldw] = (j..i).fold(zero, |s, k| s - crate::lu::scaled_product(a[id(i,k)], w[k+j*ldw], d));
             }
+            if wide_slice(&w[j*ldw+j..][..n-j]) { return true }
         }
-        return inverse_wide;
+        return false
     }
     let (n1, n2) = (n / 2 / 16 * 16, n - n / 2 / 16 * 16);
-    let inverse_wide = trtri(o, (small, large, cast), l, n1, a, lda, w, ldw, cutoff)
-        | trtri(o, (small, large, cast), l, n2, &a[n1+n1*lda..], lda, &mut w[n1+n1*ldw..], ldw, cutoff);
+    if trtri(o, (small, large), l, n1, a, lda, w, ldw, cutoff)
+        || trtri(o, (small, large), l, n2, &a[n1+n1*lda..], lda, &mut w[n1+n1*ldw..], ldw, cutoff) { return true }
     let (off, rows, cols) = if l { (n1, n2, n1) } else { (n1 * lda, n1, n2) };
     let wide_rect = |x: &[T], r: usize, c: usize, ld: usize| {
         use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
         let test = |j| wide_slice(&x[j*ld..][..r]);
-        if cutoff == 0 || r*c < 1<<18 { return (0..c).any(test); }
+        if cutoff == 0 || small == 0. || r*c < 1<<18 { return (0..c).any(test); }
         let (next, risk) = (AtomicUsize::new(0), AtomicBool::new(false));
         crate::pool::run(crate::pool::threads(), &|| while !risk.load(Relaxed) {
             let j = next.fetch_add(8, Relaxed);
@@ -691,14 +744,7 @@ where T: Copy + PartialOrd + Add<Output = T> + Sub<Output = T> + Mul<Output = T>
         risk.load(Relaxed)
     };
     let wide_cross = |w: &[T]| n < ldw && wide_rect(&w[n1..], n2, n1, ldw);
-    if inverse_wide || wide_rect(&a[off..], rows, cols, lda) {
-        for (j, col) in w.chunks_mut(ldw).take(n1).enumerate() {
-            for i in n1..n {
-                col[i] = cast(inverse_dot((j..i).map(|k| (a[id(i,k)], col[k])), a[id(i,i)]));
-            }
-        }
-        return inverse_wide || wide_cross(w);
-    }
+    if wide_rect(&a[off..], rows, cols, lda) { return true }
     if n1 > 128 && crate::avx2_fma() {
         (o.6)(l, n1, n2, &a[off..], lda, w, ldw);
         return wide_cross(w)
@@ -913,4 +959,99 @@ fn single_worker_cholesky_preserves_panel_cancellation() {
             }
         }
     });
+}
+
+/// A lower factor with a diagonal in [1, 2), stored for `uplo`.
+#[cfg(test)]
+fn sample_factor(uplo: Uplo, n: usize) -> Vec<f64> {
+    let (id, mut a, mut s) = (at(uplo == Uplo::Lower, n), vec![0f64; n*n], 1u64);
+    let mut next = || { s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (s >> 11) as f64 / 2f64.powi(53) };
+    for j in 0..n { for i in j..n { a[id(i,j)] = if i == j { 1. + next() } else { (next() - 0.5) / 4. }; } }
+    a
+}
+
+#[test]
+fn inverse_does_not_depend_on_units() {
+    // Rows of L times powers of two: A^-1 changes by the same powers, and in f64 by nothing else.
+    for uplo in [Uplo::Lower, Uplo::Upper] {
+        for n in [5, 33, 130, 300] {
+            let (id, plain) = (at(uplo == Uplo::Lower, n), sample_factor(uplo, n));
+            let mut expected = plain.clone();
+            potri_f64(uplo, n, &mut expected, n).unwrap();
+            let (small, large, mixed) = (|_: usize| -9i32, |_: usize| 9i32, |i: usize| (i * 7 % 17) as i32 - 8);
+            for unit in [&small as &dyn Fn(usize) -> i32, &large, &mixed] {
+                let mut a = plain.clone();
+                for j in 0..n { for i in j..n { a[id(i,j)] *= 2f64.powi(50 * unit(i)); } }
+                potri_f64(uplo, n, &mut a, n).unwrap();
+                let mut b: Vec<f32> = plain.iter().map(|&x| x as f32).collect();
+                for j in 0..n { for i in j..n { b[id(i,j)] *= 2f32.powi(5 * unit(i)); } }
+                potri_f32(uplo, n, &mut b, n).unwrap();
+                for j in 0..n { for i in j..n {
+                    assert_eq!(a[id(i,j)] * 2f64.powi(50 * (unit(i) + unit(j))), expected[id(i,j)]);
+                    let x = b[id(i,j)] as f64 * 2f64.powi(5 * (unit(i) + unit(j)));
+                    let scale = (expected[id(i,i)] * expected[id(j,j)]).sqrt();
+                    assert!((x - expected[id(i,j)]).abs() < 1e-5 * scale, "{} {} {}", n, i, j);
+                } }
+            }
+        }
+    }
+}
+
+#[test]
+fn units_lift_a_small_entry_back_into_range() {
+    // After the division by the diagonal, entry (2,0) of the 3 by 3 inverse is 2^-1081. In the units of A^-1 it is 2^-181.
+    for uplo in [Uplo::Lower, Uplo::Upper] {
+        for (n, i, j) in [(3, 1, 2), (40, 17, 35), (300, 150, 299)] {
+            let (id, mut a) = (at(uplo == Uplo::Lower, n), vec![0f64; n*n]);
+            for k in 0..n { a[id(k,k)] = 1.; }
+            (a[0], a[id(i,0)], a[id(j,i)], a[id(j,j)]) = (2f64.powi(-500), 2f64.powi(-1021), 2f64.powi(-460), 2f64.powi(-400));
+            potri_f64(uplo, n, &mut a, n).unwrap();
+            assert_eq!(a[id(j,0)], 2f64.powi(-181));
+        }
+    }
+}
+
+#[test]
+fn decaying_inverse_keeps_its_small_entries() {
+    // The inverse of tridiag(-1, 4, -1) is u(j) u(n-1-i) / u(n) for i >= j, with u the pivots' running product.
+    let n = 700;
+    let (mut ln, mut d) = (vec![0f64; n+1], 4f64);
+    for k in 1..n+1 { ln[k] = ln[k-1] + d.ln(); d = 4. - 1./d; }
+    for uplo in [Uplo::Lower, Uplo::Upper] {
+        let id = at(uplo == Uplo::Lower, n);
+        let mut a = vec![0f64; n*n];
+        for i in 0..n { a[id(i,i)] = 4.; if i > 0 { a[id(i,i-1)] = -1.; } }
+        let mut b: Vec<f32> = a.iter().map(|&x| x as f32).collect();
+        potrf_f64(uplo, n, &mut a, n).unwrap(); potri_f64(uplo, n, &mut a, n).unwrap();
+        potrf_f32(uplo, n, &mut b, n).unwrap(); potri_f32(uplo, n, &mut b, n).unwrap();
+        for j in 0..n { for i in j..n {
+            let x = (ln[j] + ln[n-1-i] - ln[n]).exp();
+            assert!((a[id(i,j)] - x).abs() <= 1e-10*x + 1e-290, "{} {}: {:e} {:e}", i, j, a[id(i,j)], x);
+            assert!((b[id(i,j)] as f64 - x).abs() <= 1e-4*x + 1e-30, "{} {}: {:e} {:e}", i, j, b[id(i,j)], x);
+        } }
+    }
+}
+
+#[test]
+fn unusual_numbers_do_not_switch_to_exact_sums() {
+    // Exact sums for every entry took 60 to 100 times as long as an ordinary matrix.
+    let (n, times) = (300, std::sync::Mutex::new([0f64; 3]));
+    let time = |f: &dyn Fn(usize, usize) -> f64| {
+        let mut a = vec![0f64; n*n];
+        for j in 0..n { for i in j..n { a[i+j*n] = f(i, j); } }
+        potrf_f64(Uplo::Lower, n, &mut a, n).unwrap();
+        (0..5).map(|_| {
+            let (mut x, start) = (a.clone(), std::time::Instant::now());
+            potri_f64(Uplo::Lower, n, &mut x, n).unwrap();
+            start.elapsed().as_secs_f64()
+        }).fold(f64::INFINITY, f64::min)
+    };
+    let plain = |i: usize, j: usize| if i == j { 600. } else { (i*31 + j*17) as f64 % 7. / 7. - 0.4 };
+    crate::pool::run(1, &|| *times.lock().unwrap() = [
+        time(&plain),
+        time(&|i, j| (((i-j) * (i-j)) as f64 / -8.).exp() + if i == j { 0.01 } else { 0. }),
+        time(&|i, j| 1e-190 * plain(i, j)),
+    ]);
+    let [ordinary, decays, small] = *times.lock().unwrap();
+    assert!(decays.max(small) < 20. * ordinary, "{} {} {}", ordinary, decays, small);
 }
