@@ -7363,6 +7363,59 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 558.45 | 546.35 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1165.87 | 976.04 |
 
+### Row 309 — 2026-12-26 · Tall matrices are factored before their singular values are found
+
+- Branch `10wh/svd-qr-first` (`7a0a14e`), on top of `main` (`f3b7269`). The Jacobi rotations ran over the whole length of a tall matrix, and a full basis of left vectors was completed one vector at a time against all others. Now a matrix with at least 1.5 times as many rows as columns (and 64 or more) is first replaced by the triangle of its QR factorization, and reflectors complete the basis. Wide matrices gain in the same way. +243 net lines, 114 of them tests.
+- `bench_dominance cabi`, which now has rows for tall matrices (`A`: all vectors, `N`: only values): milliseconds, medians of three runs, before and after in turn, alone on an i9-14900KF:
+
+| Routine | Size | OpenBLAS, 1 thread | before | after | | OpenBLAS, 24 threads | before | after | |
+|---|---|--:|--:|--:|--:|--:|--:|--:|--:|
+| `dgesvd` | 100 × 100 | 2.51 | 3.85 | 3.84 | 1.00× | 2.57 | 3.53 | 3.53 | 1.00× |
+| `dgesvd A` | 2000 × 50 | 72.6 | 1599 | 23.1 | **69×** | 12.7 | 1640 | 8.79 | **187×** |
+| `dgesvd N` | 10000 × 100 | 16.5 | 218 | 20.2 | **10.8×** | 7.99 | 176 | 18.8 | **9.4×** |
+
+- **Accuracy.** One-sided Jacobi keeps small singular values next to huge ones, and QR first can lose that. The fast way is therefore taken only where the columns, scaled to length one, are far from dependent: the inverse of the triangle must have a norm below 100, or 10 times the root of the number of columns if there are more than 100. Against quadruple precision, in a build without the lower limits on the size: 10,482 small tall and wide matrices of 22 kinds (graded rows and columns, copied and tiny columns, near the ends of the number range) and 2,638 matrices with 64 to 200 rows. No value lost a digit, and the largest growth of an error is 5.8 times (2.2 times in the second set), from errors close to rounding.
+- **Checks in the library.** Each fast result is tested in one direction against the matrix, and also the total length and the product of the values. If a test fails, the old way computes it again. 13 faults put into the code on purpose were all found.
+- Nearly dependent tall matrices take the old way and pay for the attempt, at most about 8% (estimated from the parts). Square matrices gain nothing: `dgesvd` 400 × 400 without vectors still takes about 20 times as long as in OpenBLAS.
+- **Throughput** of the same rows of `bench_dominance cabi`. Each version counts as the same work, 4m²n + 8mn² + 9n³ operations with all vectors and 4mn² - 4n³/3 without, so the gain is that of the times above:
+
+| GFLOP/s | OpenBLAS, 1 thread | before | after | | OpenBLAS, 24 threads | before | after | |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|
+| `dgesvd A` 2000 × 50 | 11.6 | 0.526 | 36.4 | **69×** | 66.2 | 0.513 | 95.7 | **187×** |
+| `dgesvd N` 10000 × 100 | 24.2 | 1.83 | 19.7 | **10.8×** | 49.9 | 2.27 | 21.2 | **9.4×** |
+- `scripts/gate.sh` on `7a0a14e`: `GATE PASS`, 280 changed lines, load 2.63 before and 6.75 after.
+- The other checks of `scripts/gate_all.sh`, run on their own: all pass.
+- `scripts/gate.sh` on the branch merged with row 308: `GATE PASS`, 306 changed lines against `main`, load 5.99 before and 8.33 after:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 42.93 | 56.33 |
+| Small (1T) | 16x16x16 | f32 | 1 | 70.39 | 103.07 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.08 | 77.71 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.77 | 142.25 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.26 | 73.67 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.84 | 155.01 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.50 | 59.07 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.95 | 128.07 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 35.12 | 45.22 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.12 | 147.14 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 53.98 | 58.44 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 107.99 | 119.34 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.48 | 81.07 |
+| Large (1T) | 512x512x512 | f32 | 1 | 163.30 | 166.48 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.23 | 84.71 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 157.52 | 171.85 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.05 | 85.44 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 166.45 | 173.87 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 533.99 | 806.57 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1094.76 | 1613.63 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 568.41 | 844.60 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1139.56 | 1351.27 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 394.15 | 506.49 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1090.76 | 1090.55 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 535.56 | 530.82 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1029.34 | 986.09 |
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
