@@ -87,13 +87,15 @@ mod tests {
         };
         let (n, ldb) = (70, 72);
         for &(kl, ku) in &[(0, 0), (1, 1), (3, 2), (0, 25), (25, 0), (20, 20), (75, 4)] {
-            let ld = 2 * kl + ku + 1;
+            // The band and the right-hand sides lie in larger arrays, and the slices end with the last entry of each.
+            let height = 2 * kl + ku + 1;
+            let ld = height + 3;
             let band = Band::new(n, n, kl, ku, ld).unwrap();
-            let mut ab = vec![T::default(); ld * n];
+            let mut ab = vec![T::default(); ld * (n - 1) + height];
             for j in 0..n { for i in band.rows(j, false) { ab[band.at(i, j)] = T::new([next(), next()]) } }
             let (mut lu, mut piv) = (ab.clone(), vec![0; n]);
             trf(n, n, kl, ku, &mut lu, ld, &mut piv).unwrap();
-            let b: Vec<T> = (0..2 * ldb).map(|_| T::new([next(), next()])).collect();
+            let b: Vec<T> = (0..ldb + n).map(|_| T::new([next(), next()])).collect();
             for &trans in &[CTranspose::NoTrans, CTranspose::Trans, CTranspose::ConjTrans] {
                 let mut x = b.clone();
                 trs(trans, n, kl, ku, 2, &lu, ld, &piv, &mut x, ldb);

@@ -41,11 +41,13 @@ pub(super) fn factor<T: Scalar>(
 #[inline(always)]
 fn step<T: Scalar>(band: Band, ab: &mut [T], j: usize, bottom: usize, last: usize, pivot: T) {
     let below = bottom - j;
-    let (done, rest) = ab.split_at_mut((j + 1) * band.ld);
+    // The storage may end with the last entry of the last column, before its `ld` entries are full.
+    let next = ((j + 1) * band.ld).min(ab.len());
+    let (done, rest) = ab.split_at_mut(next);
     let l = &mut done[band.at(j, j) + 1..][..below];
     for v in l.iter_mut() { *v = v.div(pivot) }
     for col in j + 1..=last {
-        let start = band.at(j, col) - (j + 1) * band.ld;
+        let start = band.at(j, col) - next;
         let (&mut u, y) = rest[start..][..=below].split_first_mut().unwrap();
         eliminate(l, u, y);
     }
@@ -95,9 +97,11 @@ mod tests {
             [0.0, -0.0, 1.0, -1.0, 2.0, 0.5, 3.0, -7.0][(seed >> 61) as usize]
         };
         for &(m, n, kl, ku) in &[(30, 30, 3, 2), (40, 25, 9, 0), (25, 40, 0, 5), (20, 20, 23, 3), (50, 50, 1, 1), (60, 60, 17, 12)] {
-            let band = Band::new(m, n, kl, ku, Band::height(kl, ku).unwrap() + 1).unwrap();
+            // Columns with a gap between them, and none after the last one.
+            let height = Band::height(kl, ku).unwrap();
+            let band = Band::new(m, n, kl, ku, height + 1).unwrap();
             for _ in 0..20 {
-                let mut a: Vec<T> = (0..band.ld * n).map(|_| T::new([next(), next()])).collect();
+                let mut a: Vec<T> = (0..band.ld * n - 1).map(|_| T::new([next(), next()])).collect();
                 let mut b = a.clone();
                 let _ = factor(band, &mut a, &mut vec![0; m.min(n)], ops);
                 plain(band, &mut b, ops);
