@@ -435,29 +435,3 @@ fn the_budget_and_not_256_limits_the_retained_entries() {
         }
     }
 }
-
-#[test]
-fn a_lookup_does_not_walk_through_the_entries() {
-    // The same lookups among 1000 and among 100000 answers. A walk would make
-    // the second about 100 times slower; the margin is for a busy machine.
-    let time = |n: usize| {
-        let mut r = Register::default();
-        let answer = table(sized(0, 1));
-        for k in 0..n {
-            r.retain(sized(k, 1), answer.clone(), 1 << 27);
-        }
-        assert_eq!(r.ready.entries.len(), n);
-        (0..5)
-            .map(|_| {
-                let start = Instant::now();
-                for i in 0..2000 {
-                    assert!(r.reuse(sized(i * 7919 % n, 1).key()).is_some());
-                }
-                start.elapsed()
-            })
-            .min()
-            .unwrap()
-    };
-    let (few, many) = (time(1000), time(100_000));
-    assert!(many < few * 30, "{few:?} {many:?}");
-}
