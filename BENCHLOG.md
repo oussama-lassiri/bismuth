@@ -6640,6 +6640,57 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 548.05 | 542.78 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1012.42 | 1004.68 |
 
+### Row 294 — 2026-12-25 · Complex solves with few right-hand sides along the columns
+
+- Branch `trim-complex-few-solves` (`9b57e04`), on top of row 293. +51 net lines of code, 20 of them a test.
+- **What was slow**: a complex triangular solve with one to three right-hand sides computed each unknown from a row of the triangle and so jumped a whole stored column for every element. From order 33 on, the forward solve now walks down the columns. The backward solve gathers 32 rows at a time and sums them there, because its sums have to keep their order. The gathered rows lie an odd number of cache lines apart: a first version without this was 24% slower at order 128, where the rows evicted each other from the cache. Transposed solves already ran along the columns and did not change.
+- **Same bits**: 28,800 complex solves with signed zeros and 9,952 mixed calls against the library of `490bdf6` with one and with eight threads: 0 differ.
+- **Before and after**, category `cabi` of `bench_dominance`, `zgetrs` with one right-hand side, i9-14900KF, builds in turn under the exclusive machine lock. 1000x1000: two runs each, load 1.7 to 7.8. The other orders come from a scratch copy of the benchmark with more sizes, three runs each on one thread, load 5.0 to 8.6:
+
+| Order | Threads | Before, ms | After, ms | Throughput | OpenBLAS, ms |
+|--:|--:|--:|--:|--:|--:|
+| 1000 | 1 | 1.298 to 1.303 | 0.915 to 0.927 | +41% | 0.665 |
+| 1000 | 24 | 1.241 to 1.253 | 0.874 to 0.885 | +42% | 0.215 |
+| 1024 | 1 | 1.850 to 1.945 | 0.971 to 1.023 | +90% | 0.752 |
+| 512 | 1 | 0.350 to 0.357 | 0.233 to 0.239 | +50% | 0.182 |
+| 256 | 1 | 0.0723 to 0.0738 | 0.0562 to 0.0567 | +29% | 0.0395 |
+| 128 | 1 | 0.0176 to 0.0178 | 0.0155 to 0.0156 | +14% | 0.0100 |
+| 64 | 1 | 0.00497 to 0.00499 | 0.00466 to 0.00466 | +7% | 0.00316 |
+| 40 | 1 | 0.00216 to 0.00217 | 0.00221 to 0.00221 | -2% | 0.00134 |
+| 24 | 1 | 0.000913 to 0.000917 | 0.000926 to 0.000931 | -2% | 0.000483 |
+
+- Up to order 32 the old loop still runs; there the difference of 1 to 3% comes from where the code lies.
+- `scripts/gate.sh` on the branch merged with row 293: `GATE PASS`, 51 changed lines, load 7.5 before and 7.3 after. The code of the matrix products did not change:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 42.88 | 56.35 |
+| Small (1T) | 16x16x16 | f32 | 1 | 69.07 | 103.07 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.25 | 78.15 |
+| Small (1T) | 32x32x32 | f32 | 1 | 113.00 | 142.54 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.27 | 73.91 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.61 | 154.98 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.28 | 58.86 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.90 | 128.67 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 35.13 | 45.16 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.13 | 146.83 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 54.02 | 58.27 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 108.31 | 119.52 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.49 | 81.07 |
+| Large (1T) | 512x512x512 | f32 | 1 | 165.22 | 167.76 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.09 | 85.27 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 161.65 | 171.77 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 75.87 | 85.77 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 165.75 | 174.29 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 531.78 | 817.96 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1114.78 | 1242.11 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 580.06 | 847.84 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1143.62 | 1784.96 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 529.79 | 535.33 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1113.58 | 968.59 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 503.76 | 551.20 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1167.64 | 1144.22 |
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
