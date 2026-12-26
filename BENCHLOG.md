@@ -7678,6 +7678,53 @@ The times above, measured alone, are 0.81 and 16.6 GFLOP/s for the kernel matrix
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 473.33 | 486.51 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1135.75 | 1108.25 |
 
+### Row 315 — 2026-12-26 · Lighter builds for tests and benchmarks
+
+- Branch `compute/lighter-builds` (`1fdeaa9`), on top of `main` (`258f594`). Only `Cargo.toml` changes: no link-time optimisation, line tables instead of full debug information, and no empty test programs for the three benchmarks. With link-time optimisation each of the 17 test programs optimised the whole library again. The C library is built from `core/Cargo.toml`, which never used it.
+- `cargo test --release --no-run` from an empty folder, 8 jobs, before and after in turn, medians of three:
+
+| | before | after |
+|---|--:|--:|
+| Processor time | 295 s | 103 s |
+| Elapsed time | 78 s | 45 s |
+| Memory of the largest process | 2.10 GB | 0.98 GB |
+| Build folder | 434 MB | 332 MB |
+
+- **Speed of the benchmark program**, three quiet runs each (other programs below 1.5 processors): of the 18 rows with one thread, 16³ f32 loses 4.2% (103.1 to 98.8 GFLOP/s, the same in all three runs) and 32³ f32 1.3%; the others stay between -0.6% and +1.4%. No row with several threads became slower by more than 0.1%. Some of them measured faster, up to 25% (1024³ f32 with 24 threads), but with `main` that row jumps between about 1240 and 1650 GFLOP/s from run to run, so it does not count as a gain. `bench_dominance` and `bench_dirac` are built from the same `Cargo.toml` and were not compared.
+- Backtraces keep file and line. A debugger no longer shows local variables of a release build; `CARGO_PROFILE_RELEASE_DEBUG=true` brings them back.
+- `scripts/gate.sh`: `GATE PASS`, 18 changed lines, no spills. Other programs disturbed its benchmark, in which OpenBLAS ran at half its usual speed. Three quiet runs replaced it for the comparison above.
+- **New baseline**: from this row on, the gate builds `bench_openblas` without link-time optimisation. Compare later tables with this one, not with older ones.
+- `scripts/gate.sh` on the branch merged with row 314: `GATE PASS`, 234 changed lines against `main`, load 12.92 before and 11.71 after:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 37.08 | 56.17 |
+| Small (1T) | 16x16x16 | f32 | 1 | 69.15 | 98.01 |
+| Small (1T) | 32x32x32 | f64 | 1 | 57.48 | 76.63 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.77 | 141.68 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.29 | 73.63 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.48 | 154.00 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 42.99 | 58.45 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.52 | 128.13 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 34.07 | 41.90 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 104.58 | 146.63 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 53.04 | 57.94 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 107.72 | 114.30 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.28 | 81.13 |
+| Large (1T) | 512x512x512 | f32 | 1 | 159.55 | 166.55 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.01 | 84.19 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 158.94 | 170.65 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 75.51 | 84.57 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 165.13 | 171.55 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 534.65 | 809.20 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1106.91 | 1640.44 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 453.73 | 842.64 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1136.99 | 665.86 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 366.95 | 220.54 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 600.77 | 172.98 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 338.32 | 435.87 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 866.80 | 923.07 |
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
