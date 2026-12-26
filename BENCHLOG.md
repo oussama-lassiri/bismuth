@@ -7178,7 +7178,7 @@ No historical +3% Complexity Tax approval, merge or default change.
 - An earlier idea, halving the triangle and using the matrix product, was dropped before it was built: it changes last digits, can turn a valid result into infinity or NaN, and depends on the number of threads.
 - `scripts/gate.sh` on `ed7bacc`: `GATE PASS`, 175 changed lines, load 8.1 before and 8.8 after. The code of the matrix products did not change.
 - **What the gate cannot see**: the new inner loop, `product` in `src/capi/level3/trmm.rs`, is used only by the C interface. The gate looks for `bismuth_ukr_*` functions in `bench_openblas`, so its spill scan says nothing about this loop. Looked at by hand with the gate's pattern, the loops over full tiles in `strmm`, `dtrmm` and `ztrmm` use no stack; in `ctrmm` they use it 10 times in 167 instructions. Merged with the owner's approval of 26 December 2026, as an exception for this loop only.
-- `scripts/gate.sh` on the branch merged with row 304: `GATE PASS`, 175 changed lines together with row 304, load 31.75 before and 10.41 after:
+- `scripts/gate.sh` on the branch merged with row 304: `GATE PASS`, 175 changed lines, load 31.75 before and 10.41 after:
 
 | Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
 |---|---|---|--:|--:|--:|
