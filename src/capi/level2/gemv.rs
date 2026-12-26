@@ -10,6 +10,18 @@ fn bad_gemv(name: Routine, order: c_int, trans: c_int, m: BlasInt, n: BlasInt,
         (2, m < 0), (3, n < 0), (6, ld < m.max(1)), (8, ix == 0), (11, iy == 0)])
 }
 
+/// `wide_sum` can only answer `None` if `start`, `f` or a number of its pairs is not finite, but it is slow to reach the
+/// pair. This finds such a number fast among the pairs that `pair` gives for `places`. The next row of Y often has it in
+/// the same place, which `seen` keeps.
+pub(super) fn hopeless<T: Scalar>(start: T, f: T, mut places: Range<usize>, seen: &AtomicUsize, pair: impl Fn(usize) -> Option<(T, T)>) -> bool {
+    let bad = |v: T| v.add(v.neg()) != T::default();
+    if bad(start) || bad(f) { return true }
+    let spoils = |j: usize| pair(j).is_some_and(|(a, x)| bad(a) || bad(x));
+    let last = seen.load(Relaxed);
+    if places.contains(&last) && spoils(last) { return true }
+    places.find(|&j| spoils(j)).map(|j| seen.store(j, Relaxed)).is_some()
+}
+
 /// `y = alpha op(A) x + beta y`, where the element (i, j) of op(A) is at `first + i * rs + j * cs` and `rs` or `cs` is one.
 /// Elements with `j > i + right` or `i > j + down` are not read.
 /// # Safety
@@ -45,10 +57,13 @@ pub(super) unsafe fn matrix_vector<T: Scalar>(
         if conjugate { sum(zero, part.len(), a, x, |a, x| a.conj().mul(x)) } else { sum(zero, part.len(), a, x, T::mul) }
     };
     // With `alpha` first, or with it last, products can leave the range of the numbers though the result is in it.
+    let seen = AtomicUsize::new(0);
     let wide = |i: usize, old: T| {
         // SAFETY: as in `row`.
         let pair = |j: usize| unsafe { (element(i, j).read_unaligned(), x.offset(j as isize * sx).read_unaligned()) };
-        wide_sum(old, alpha, near(i, down, right, 0..vx.len).map(pair).map(|(a, x)| (if conjugate { a.conj() } else { a }, x)))
+        let part = near(i, down, right, 0..vx.len);
+        if hopeless(old, alpha, part.clone(), &seen, |j| Some(pair(j))) { return None }
+        wide_sum(old, alpha, part.map(pair).map(|(a, x)| (if conjugate { a.conj() } else { a }, x)))
     };
     let huge = { let [a, b] = alpha.pair(); a.abs().max(b.abs()) > 1e15 };
     // Each loop runs along the adjacent elements of A.
@@ -183,3 +198,39 @@ gemv!(f32, val, cblas_sgemv, sgemv_);
 gemv!(f64, val, cblas_dgemv, dgemv_);
 gemv!([f32; 2], ptr, cblas_cgemv, cgemv_);
 gemv!([f64; 2], ptr, cblas_zgemv, zgemv_);
+
+#[cfg(test)]
+mod nonfinite_tests {
+    use super::*;
+
+    #[test]
+    fn nonfinite_number_is_found_at_once_in_the_next_row() {
+        let (seen, looks) = (AtomicUsize::new(0), std::cell::Cell::new(0));
+        let pair = |j: usize| { looks.set(looks.get() + 1); Some((1.0f32, if j == 499 { f32::NAN } else { 1.0 })) };
+        assert!(hopeless(0.0, 1.0, 0..500, &seen, pair) && looks.get() <= 501);
+        looks.set(0);
+        for _ in 0..500 { assert!(hopeless(0.0, 1.0, 0..500, &seen, pair)) }
+        assert_eq!(looks.get(), 500);
+        assert!(!hopeless(0.0, 1.0, 0..499, &seen, pair));
+    }
+
+    #[test]
+    fn nonfinite_numbers_reach_every_row_they_touch() {
+        const N: usize = 500;
+        for trans in [111, 112] {
+            let (mut a, mut x, mut y) = (vec![1.0f32; N * N], vec![1.0f32; N], vec![0.0f32; N]);
+            let mut check = |a: &[f32], x: &[f32], want: f32| {
+                // SAFETY: A holds N * N numbers and the vectors hold N.
+                unsafe { cblas_sgemv(102, trans, N as BlasInt, N as BlasInt, 1.0, a.as_ptr(), N as BlasInt, x.as_ptr(), 1, 0.0, y.as_mut_ptr(), 1) }
+                assert!(y.iter().all(|&v| v == want || v.is_nan() && want.is_nan()));
+            };
+            check(&a, &x, N as f32);
+            x[N - 1] = f32::NAN;
+            check(&a, &x, f32::NAN);
+            // The last column of op(A).
+            x[N - 1] = 1.0;
+            for i in 0..N { a[if trans == 111 { (N - 1) * N + i } else { i * N + N - 1 }] = f32::INFINITY }
+            check(&a, &x, f32::INFINITY);
+        }
+    }
+}
