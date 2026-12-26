@@ -7209,6 +7209,64 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 548.90 | 544.41 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1139.91 | 1123.61 |
 
+### Row 306 — 2026-12-26 · Small triangular solves leave the other threads asleep
+
+- Branch `10wh/small-trsm` (`16d1178`), on top of `main` (`a0f4926`). A triangular solve with 128 or more right-hand sides woke all threads, even for one unknown. Waking them took 10 microseconds, the solve a quarter of one. Now one thread takes part for every 2^17 multiply-adds. +18 net lines.
+- `bench_dominance cabi`, which now has rows for few unknowns: milliseconds, medians of three runs, before and after in turn, alone on an i9-14900KF:
+
+| Routine | Size | OpenBLAS, 1 thread | before | after | | OpenBLAS, 24 threads | before | after | |
+|---|---|--:|--:|--:|--:|--:|--:|--:|--:|
+| `dtrsm` | 100 × 100 of 300 | 0.0259 | 0.0319 | 0.032 | 1.00× | 0.0124 | 0.0598 | 0.0357 | **1.67×** |
+| `dtrsm 0.5` | 100 × 100 of 300 | 0.0271 | 0.033 | 0.0334 | 0.99× | 0.014 | 0.0377 | 0.035 | 1.08× |
+| `dtrsm` | 1000 × 1000 of 2100 | 14.7 | 15.3 | 15.7 | 0.98× | 2.54 | 6.34 | 6.4 | 0.99× |
+| `dtrsm 0.5` | 200 × 1000 of 2100 | 0.97 | 0.923 | 0.934 | 0.99× | 0.14 | 0.494 | 0.418 | 1.18× |
+| `dtrsm` | 1 × 128 | 0.000159 | 0.000206 | 0.000202 | 1.02× | 0.000171 | 0.00951 | 0.000252 | **37.7×** |
+| `dtrsm` | 4 × 128 | 0.000528 | 0.00115 | 0.00115 | 1.00× | 0.000539 | 0.0101 | 0.0012 | **8.4×** |
+| `dtrsm` | 16 × 1000 | 0.019 | 0.00918 | 0.00944 | 0.97× | 0.00973 | 0.0233 | 0.0157 | 1.49× |
+
+- The number of threads never decides which pieces are solved, so the results have the same bits: 1292 solves of all four types, with 1, 2, 4 and 24 threads, give the same hashes before and after.
+- About 5% slower on 24 threads: 16 unknowns from the right with 1000 rows, 15.4 instead of 14.6 microseconds, now on one thread; and 64 unknowns with 1000 right-hand sides, 25.8 instead of 24.2, on as many threads as before. With pauses of a millisecond between the calls, 14.8 instead of 14.0, and 26.5 instead of 26.4. Medians of five runs, alone on the machine.
+- When other programs keep the cores busy, waking the threads costs far more: beside other programs the median of the 1 × 128 solve fell from 205 to 0.6 microseconds, that of `dgetrs` with one unknown from 288 to 1.1.
+- **Throughput** of the same rows of `bench_dominance cabi`, with m²n operations:
+
+| GFLOP/s | OpenBLAS, 1 thread | before | after | | OpenBLAS, 24 threads | before | after | |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|
+| `dtrsm` 1 × 128 | 0.805 | 0.621 | 0.634 | 1.02× | 0.749 | 0.0135 | 0.508 | **37.7×** |
+| `dtrsm` 4 × 128 | 3.88 | 1.78 | 1.78 | 1.00× | 3.80 | 0.203 | 1.71 | **8.4×** |
+| `dtrsm` 16 × 1000 | 13.5 | 27.9 | 27.1 | 0.97× | 26.3 | 11.0 | 16.3 | 1.48× |
+- `scripts/gate.sh` on `16d1178`: `GATE PASS`, 22 changed lines, load 1.60 before and 5.87 after.
+- The other checks of `scripts/gate_all.sh`, run on their own: all pass.
+- `scripts/gate.sh` on the branch merged with row 305: `GATE PASS`, 22 changed lines against `main`, load 11.04 before and 14.95 after:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 42.91 | 56.27 |
+| Small (1T) | 16x16x16 | f32 | 1 | 70.38 | 103.00 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.37 | 76.33 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.87 | 142.50 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.24 | 73.95 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.61 | 154.97 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 42.74 | 58.32 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.91 | 126.47 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 33.12 | 40.43 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 104.82 | 146.42 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 53.62 | 57.64 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 105.61 | 117.38 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.24 | 79.20 |
+| Large (1T) | 512x512x512 | f32 | 1 | 158.65 | 167.12 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 74.72 | 84.29 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 158.68 | 171.09 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 75.39 | 84.60 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 165.35 | 171.42 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 532.95 | 803.94 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 878.20 | 1660.42 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 565.79 | 828.54 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1134.26 | 1755.56 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 513.86 | 527.71 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 972.22 | 982.86 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 540.06 | 546.36 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1135.27 | 1043.88 |
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
