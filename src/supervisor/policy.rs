@@ -6,7 +6,7 @@ impl Register {
         if mode != Mode::Auto {
             return mode;
         }
-        if self.ready.iter().any(|(id, _)| *id == job.key())
+        if self.ready.entries.contains_key(&job.key())
             || self.pending.contains_key(&job.key())
             || self.estimate(job, job.preferred).is_some()
         {

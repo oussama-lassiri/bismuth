@@ -92,7 +92,8 @@ impl MesonTable {
     /// Stable little-endian record: version, input ID, two u64 dimensions,
     /// pairs of f64 (real then imaginary), then CRC-32 of the preceding bytes.
     pub fn encode(&self) -> Vec<u8> {
-        let mut bytes = MAGIC.to_vec();
+        let mut bytes = Vec::with_capacity(60 + 16 * self.values.len());
+        bytes.extend(MAGIC);
         bytes.extend(self.id);
         bytes.extend((self.sinks as u64).to_le_bytes());
         bytes.extend((self.sources as u64).to_le_bytes());
@@ -139,13 +140,36 @@ impl MesonTable {
     }
 }
 
-fn crc32(bytes: &[u8]) -> u32 {
-    let mut crc = !0u32;
-    for &byte in bytes {
-        crc ^= u32::from(byte);
-        for _ in 0..8 {
+/// `CRC[z][b]`: the remainder of byte `b` followed by `z` zero bytes.
+static CRC: [[u32; 256]; 16] = {
+    let mut table = [[0; 256]; 16];
+    let mut i = 0;
+    while i < 16 * 256 {
+        let (zeros, byte) = (i / 256, i % 256);
+        let mut crc = if zeros == 0 { byte as u32 } else { table[zeros - 1][byte] };
+        let mut bit = 0;
+        while bit < 8 {
             crc = (crc >> 1) ^ if crc & 1 == 0 { 0 } else { 0xedb88320 };
+            bit += 1;
         }
+        table[zeros][byte] = crc;
+        i += 1;
+    }
+    table
+};
+
+fn crc32(bytes: &[u8]) -> u32 {
+    let (blocks, rest) = bytes.as_chunks::<16>();
+    let mut crc = !0u32;
+    for block in blocks {
+        let block = (u128::from_le_bytes(*block) ^ u128::from(crc)).to_le_bytes();
+        crc = 0;
+        for (table, byte) in CRC.iter().rev().zip(block) {
+            crc ^= table[usize::from(byte)];
+        }
+    }
+    for &byte in rest {
+        crc = (crc >> 8) ^ CRC[0][usize::from(crc as u8 ^ byte)];
     }
     !crc
 }
@@ -190,6 +214,13 @@ mod tests {
     #[test]
     fn wrong_inputs_corruption_and_bad_shapes_are_rejected() {
         assert_eq!(crc32(b"123456789"), 0xcbf43926);
+        // Of any length, the same as bit by bit.
+        let text: Vec<u8> = (0..100u32).map(|i| (i * i * 37 + i) as u8).collect();
+        for part in (0..text.len()).map(|end| &text[end / 3..end]) {
+            let bit = |crc: u32, _| (crc >> 1) ^ if crc & 1 == 0 { 0 } else { 0xedb88320 };
+            let plain = part.iter().fold(!0, |crc, &b| (0..8).fold(crc ^ u32::from(b), bit));
+            assert_eq!(crc32(part), !plain);
+        }
         let id = [1; 32];
         let mut bytes = MesonTable::from_checked(id, 1, 1, vec![[-0., f64::from_bits(1)]])
             .unwrap()
