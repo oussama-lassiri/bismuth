@@ -7163,7 +7163,7 @@ No historical +3% Complexity Tax approval, merge or default change.
 
 ### Row 305 — 2026-12-26 · trmm multiplies in tiles, on all threads
 
-- Branch `trim-trmm-order` (`ed7bacc`), on top of row 289. +91 net lines of code, 42 of them a test.
+- Branch `trim-trmm-order` (`ed7bacc`). +91 net lines of code, 42 of them a test.
 - **What was slow**: `trmm` of the C interface fetched every element on its own, with long strides, on one thread. It now packs the triangle and the right-hand sides into tiles, uses AVX2 and shares the columns between threads.
 - **Same bits**: every element is still summed in the same order, each product and each sum rounded on its own. 145,360 calls against the library of `258f594`, half with 1 and half with 24 threads, with padding, unaligned arrays, NaN in the unread half, infinities and signed zeros: 0 differ. The payload of a NaN is not compared.
 - **Before and after**, category `cabi` of `bench_dominance`, i9-14900KF. With one thread three runs each, taken in turn while other work ran on the machine. With 24 threads two runs each under the exclusive machine lock, load 5.6 to 8.0. "Faster" compares the fastest runs:
