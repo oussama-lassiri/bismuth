@@ -6691,6 +6691,59 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 503.76 | 551.20 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1167.64 | 1144.22 |
 
+### Row 303 — 2026-12-26 · Complex products of few rows and columns are added up directly
+
+- Branch `10wh/small-complex-products` (`6e6d267`), on top of `main` (`f3b7269`). Complex products are formed from three real ones, which packs every operand three times. With few rows and columns that costs far more than the product. On x86-64 with AVX2, such products now add the four real sums of each element directly (`bismuth_ukr_c64_2x2_dot`, `bismuth_ukr_c32_2x2_dot`): shapes up to 32 × 32 with m n ≤ 64 + 4k, and long ones with fewer than 8 rows or columns. Packing of thin operands no longer tests every number, which also helps `dgemm` and `sgemm`. +174 net lines, 62 of them tests.
+- C library, one thread, microseconds, alone on an i9-14900KF, m × n × k:
+
+| Product | Size | OpenBLAS | before | after | |
+|---|---|--:|--:|--:|--:|
+| `zgemm` CN | 2 × 2 × 10000 | 12.8 | 225 | 5.2 | **43×** |
+| `zgemm` TN | 1 × 1 × 10000 | 8.9 | 185 | 5.1 | **36×** |
+| `cgemm` NN | 2 × 2 × 10000 | 11.1 | 350 | 9.8 | **36×** |
+| `cgemm` NN | 2 × 2 × 100 | 0.19 | 3.66 | 0.28 | **13×** |
+| `cgemm` CN | 10 × 10 × 10000 | 92 | 656 | 65 | **10×** |
+| `zgemm` NN | 2 × 2 × 100 | 0.22 | 2.56 | 0.32 | **8×** |
+| `zgemm` NN | 4 × 4 × 100 | 0.41 | 3.44 | 0.61 | **5.6×** |
+| `zgemm` CN | 10 × 10 × 10000 | 168 | 703 | 129 | **5.4×** |
+| `zgemm` NN | 2 × 2 × 4 | 0.10 | 0.58 | 0.16 | **3.6×** |
+
+- With other work on the machine: `cungqr` and `zungqr` of 10000 × 10 take about half the time, 7 and 4 times as long as OpenBLAS. `dgemm` and `sgemm` with up to 32 rows and columns and 40 or more terms take 0.8 to 0.9 of the time before.
+- A sweep over m, n up to 32 and k up to 512 in all four types: nothing on the new route got slower.
+- **Accuracy.** 33,000 products against extended precision, with all flags, strides, cancellation, subnormal and huge numbers, infinities and NaN: no failure. The last bits of these products change, and with them those of routines built on them. Which way a product takes depends on its shape only, so the number of threads changes no bit. The packing change alone gave the same bits in 132,000 products.
+- Left: `zgemm` with the first operand transposed and 8 to 32 rows and columns, whose bits another routine relies on, and tall products such as 10000 × 10 × 10.
+- `scripts/gate.sh` on `6e6d267`: `GATE PASS`, 228 changed lines, load 9.34 before and 7.70 after. The products of the table below run code that this branch does not change:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 43.01 | 56.18 |
+| Small (1T) | 16x16x16 | f32 | 1 | 69.22 | 103.07 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.28 | 77.78 |
+| Small (1T) | 32x32x32 | f32 | 1 | 113.06 | 142.11 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.30 | 73.92 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.66 | 154.97 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.37 | 58.56 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.71 | 128.54 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 35.21 | 44.75 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.14 | 147.35 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 54.06 | 58.85 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 108.41 | 119.79 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.80 | 81.82 |
+| Large (1T) | 512x512x512 | f32 | 1 | 164.59 | 168.19 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.36 | 85.42 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 158.95 | 168.27 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.09 | 85.57 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 165.54 | 173.51 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 528.90 | 803.99 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1089.12 | 1628.26 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 569.08 | 630.87 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1157.28 | 1768.58 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 523.27 | 541.41 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1118.33 | 1116.81 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 506.02 | 497.23 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1194.78 | 1165.27 |
+- The other checks of `scripts/gate_all.sh`, run on their own: all pass.
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
