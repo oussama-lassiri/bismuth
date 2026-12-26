@@ -38,6 +38,7 @@ impl<T: Copy> Csr<T> {
     }
     fn collect(rows: usize, cols: usize, entries: &[(usize, usize, T)], add: fn(T, T) -> T) -> Result<Self, &'static str> {
         if entries.iter().any(|e| e.0 >= rows || e.1 >= cols) { return Err("entry outside the matrix") }
+        if rows >= isize::MAX as usize / size_of::<usize>() { return Err("more rows than memory can hold") }
         let mut order: Vec<usize> = (0..entries.len()).collect();
         order.sort_by_key(|&e| (entries[e].0, entries[e].1)); // stable: duplicates add up in the given order
         let (mut start, mut col, mut val) = (vec![0; rows + 1], Vec::new(), Vec::<T>::new());

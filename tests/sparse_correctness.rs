@@ -346,6 +346,11 @@ fn complex_systems_are_solved_in_one_call() {
     assert!(empty.solve(2, &[], &SET).1.converged);
 }
 
+#[test]
+fn more_rows_than_any_memory_holds_are_an_error() {
+    for rows in [usize::MAX, usize::MAX - 1, isize::MAX as usize / 8] { assert!(Csr::<f64>::from_entries(rows, 1, &[]).is_err()) }
+}
+
 /// A prepared matrix rejects the same rows as the plain one. Rows at whole tasks take a path of their own.
 #[test]
 #[should_panic(expected = "rows out of range")]
