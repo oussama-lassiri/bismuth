@@ -7972,6 +7972,60 @@ The times above, measured alone, are 0.81 and 16.6 GFLOP/s for the kernel matrix
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 558.53 | 480.41 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1162.10 | 1154.96 |
 
+### Row 321 — 2026-12-26 · Parallel calls do not wait for workers that never began
+
+- Branch `10wh/pool-late-workers` (`2775959`), on top of `main` (`9770db2`), so also on top of row 304. A parallel call waited until every worker it had a place for had taken part, also workers that had not begun because another program held their core. On a busy machine the caller then slept until the system scheduled each of them, long after all work was done. Now the caller closes the job when nothing is left to do, and waits only for the workers that have begun.
+- C library, 24 threads, microseconds, medians of five rounds, before and after in turn, alone on the machine but for the load named here. Before is `9770db2`; the two libraries differ in `src/pool.rs` only:
+
+| Other load | Call | OpenBLAS | before | after | |
+|---|---|--:|--:|--:|--:|
+| 7 more processes with the same call | `dgemm` T 100³ | 36.5 | 1213 | 25.5 | **48×** |
+| 3 more processes | `dgemm` T 100³ | 34.5 | 16.8 | 18.3 | takes 9% longer |
+| 1 more process | `dgemm` T 100³ | 17.8 | 12.8 | 16.1 | takes 26% longer |
+| 7 more processes | `dpotrf` L 300 | 287 | 3760 | 2051 | **1.8×** |
+| 3 more processes | `dpotrf` L 300 | 282 | 1476 | 806 | **1.8×** |
+| 1 more process | `dpotrf` L 300 | 160 | 614 | 491 | **1.2×** |
+| 3 more processes | `dgetrf` 300 | 17459 | 2121 | 1322 | **1.6×** |
+| 1 more process | `dgetrf` 300 | 500 | 1063 | 694 | **1.5×** |
+| 1 busy core | `zgemm` 64³ | 13.8 | 139 | 34.7 | **4.0×** |
+| 4 busy cores | `zgemm` 64³ | 16.5 | 150 | 49.1 | **3.0×** |
+
+- The other 18 rows with one or four busy cores lie between 27% longer (`dgemm` T 8000 × 8 × 8, 83 to 106 µs) and 16% shorter (`dgetrf` 300, 741 to 619 µs). The slowest tenth of calls gains more: `dgemm` T 100³ with 3 more processes 877 to 124 µs, with a pause of 1 ms before each call 128 to 31 µs.
+- Alone on the machine, 28 small jobs (`dgemm`, `dgetrf`, `dpotrf`, `dgemv`), 28 rounds in alternating order: 1.02 times the time before, relative to OpenBLAS in the same runs, 95% range 0.98 to 1.06. With the caller tied to one fast core, 36 small jobs: 1.00. Larger jobs, four rounds: 1.01.
+- Six broken copies of the pool fail the tests. Two more can lose a wake-up just as a worker falls asleep. The test finds the one in which the caller looks at the flag too early in 7 of 7 runs, and the one in which the worker sets its flag too late in 5 of 7 runs, so a single run can miss it. A model of the pool with every order of steps (up to three workers or four jobs) finds no error and finds the four faults put into it. It assumes one order of all atomic steps. ARM is untested.
+- Left: a worker that has begun and then loses its core still holds the caller. A large job beside a small one of another thread still runs on one thread.
+- `scripts/gate.sh` on `2d9834a`: `GATE PASS`, 222 changed lines, load 8.70 before and 8.70 after.
+- `scripts/gate.sh` on the branch merged with row 320: `GATE PASS`, 222 changed lines against `main`, load 9.91 before and 8.23 after:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 42.79 | 53.88 |
+| Small (1T) | 16x16x16 | f32 | 1 | 68.66 | 99.07 |
+| Small (1T) | 32x32x32 | f64 | 1 | 58.96 | 77.43 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.72 | 141.45 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.05 | 73.80 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.22 | 154.33 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.21 | 58.43 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.39 | 126.56 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 34.89 | 44.32 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 104.96 | 145.39 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 54.01 | 58.00 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 108.12 | 118.93 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.58 | 81.09 |
+| Large (1T) | 512x512x512 | f32 | 1 | 160.22 | 166.64 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 74.93 | 83.36 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 158.08 | 168.86 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.19 | 84.25 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 164.10 | 171.25 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 534.97 | 811.11 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1112.11 | 1631.67 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 563.50 | 838.44 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 910.20 | 1757.51 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 522.29 | 533.78 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1101.17 | 1120.37 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 553.46 | 518.89 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1000.49 | 1030.41 |
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
