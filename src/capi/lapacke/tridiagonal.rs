@@ -50,7 +50,10 @@ macro_rules! tridiagonal {
                     // SAFETY: Fortran validates the arguments; high-level scans only initialized inputs.
                     unsafe {
                         if high && nan_check() {
-                            for (p, trim, arg) in [(d, 0, -3), (dl, 1, -2), (du, 1, -4)] { scan(p, length(n, trim), arg, $nan)? }
+                            for (p, trim, arg) in [(d, 0, -3), (dl, 1, -2), (du, 1, -4)] {
+                                // Without a layout, only the Fortran routine reports the right number of an illegal argument.
+                                scan(p, length(n, trim), arg, $nan).or_else(|arg| if arg < UNREPORTED { Err(arg) } else { Ok(()) })?;
+                            }
                         }
                         let mut info = 0;
                         $trf(&n, dl, d, du, du2, ipiv, &mut info);

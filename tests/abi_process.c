@@ -264,6 +264,9 @@ static int lapacke_reports(void) {
         good &= reports(LAPACKE_dgtsv(order, 2, -1, w, w, w, b, 2), "DGTSV ", 2);
         good &= LAPACKE_dgetrf(order, 1, 1, &nan, 1, p) == -4 && LAPACKE_dgecon(order, '1', 2, a, 2, NAN, &rcond) == -6 && !reported[0];
     }
+    /* Without a layout both count alike. */
+    good &= LAPACKE_dgttrf(4, w, NULL, w, w, p) == -3 && LAPACKE_dgttrf_work(4, w, NULL, w, w, p) == -3 && strcmp(reported, "DGTTRF3;DGTTRF3;") == 0;
+    reported[0] = 0;
     return good && LAPACKE_dgetrf(7, 1, 1, a, 1, p) == -1 && !reported[0] && LAPACKE_dgttrf(-1, w, w, w, w, p) == -1 && strcmp(reported, "DGTTRF1;") == 0;
 }
 
