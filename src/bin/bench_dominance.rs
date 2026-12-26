@@ -194,7 +194,7 @@ pub fn run() {
         println!("auto compares permuted dominant and general dense solves. LU resets inputs outside timing. IR and auto include allocation.");
     }
     if cats.contains(&"cabi") {
-        println!("cabi alternates the order by row. The timer includes a copy of the input before each call, and the time of as many copies alone is subtracted. For dsyev, dgeev and dgesvd it also includes clearing 10,000 numbers, and for dgeev sorting 100.");
+        println!("cabi alternates the order by row. The timer includes a copy of the input before each call, and the time of as many copies alone is subtracted. For dsyev, dgeev, dgesvd and dgbsv it also includes clearing the matrix, and for dgeev sorting 100 numbers.");
     }
     println!("All worker pools park before each warmup. Timing excludes that wait.");
     if cats.iter().any(|c| *c != "cabi") {
