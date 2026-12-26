@@ -185,6 +185,21 @@ static int factors(int room) {
     dgetrf_(&n, &n, a, &n, pivot, &info);
     return answered(info);
 }
+/* Many right-hand sides, whose solved half is copied for the update of the other. */
+static int solves(int kibibytes) {
+    enum { N = 200, SIDES = 20000 };
+    double *a = calloc(N * N, sizeof *a), *b = calloc((size_t)N * SIDES, sizeof *b);
+    int n = N, sides = SIDES, pivot[N], good = 1, info = 1;
+    if (!a || !b) return 0;
+    for (int i = 0; i < N; i++) a[i * (N + 1)] = 1, pivot[i] = i + 1;
+    memset(b, 0, sizeof(double[N]) * SIDES);
+    openblas_set_num_threads(1);
+    if (!leave(kibibytes)) return 0;
+    dpotrs_("L", &n, &sides, a, &n, b, &n, &info), good &= answered(info);
+    dpotrs_("U", &n, &sides, a, &n, b, &n, &info), good &= answered(info);
+    dgetrs_("T", &n, &sides, a, &n, pivot, b, &n, &info), good &= answered(info);
+    return good;
+}
 static int survives_lack_of_memory(int room) {
     enum { LARGE = 1500, SMALL = 300, HALF = 700 };
     size_t bytes = sizeof(double[LARGE * LARGE]);
@@ -317,6 +332,7 @@ int main(void) {
         if (((room <= 8 || room == 16) && (status = in_child(survives_lack_of_memory, room)) != 0) || (room > 8 && (status = in_child(wide, room)) != 0))
             return fprintf(stderr, "no answer with %d MiB: status %x\n", room, status), 1;
     for (int room = 1; room <= 24; room += room < 8 ? 1 : 4) if ((status = in_child(factors, room)) != 0) return fprintf(stderr, "no status of dgetrf_ with %d MiB: %x\n", room, status), 1;
+    for (int room = 500; room <= 32000; room *= 2) if ((status = in_child(solves, room)) != 0) return fprintf(stderr, "no status of a solver with %d KiB: %x\n", room, status), 1;
     for (int room = 1000; room <= 8000; room += 200) if (in_child(many, room) != 0) return fprintf(stderr, "no status with %d KiB\n", room), 1;
     for (int room = 0; room <= 8000; room += 400) if (in_child(silent, room) != 0) return fprintf(stderr, "wrong report with %d KiB\n", room), 1;
     puts("Process edge checks passed");
