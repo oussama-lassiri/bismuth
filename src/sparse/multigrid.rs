@@ -3,7 +3,7 @@
 //! corrects in f64.
 use super::{coarsen::{interpolation, multiply, transpose}, slices::Slices, Csr};
 use crate::{iterative::{each, CHUNK}, Layout::ColMajor, Transpose::Trans, Uplo::Lower};
-use core::ops::{Add, Mul, Sub};
+use core::{cell::Cell, ops::{Add, Mul, Sub}};
 use std::sync::Mutex;
 
 /// A matrix in the precision `T` with its compact copy for one vector. `cast` rounds to `T`.
@@ -33,7 +33,8 @@ impl<T: Copy + Default + PartialEq + Into<f64> + Send + Sync + 'static, F: Fn(f6
 /// The way from one matrix to the next smaller one. `twice`: every visit of the larger one visits the smaller one twice.
 struct Stage { up: Csr<f64>, down: Csr<f64>, coarse: Csr<f64>, weight: Vec<f64>, twice: bool }
 /// Everything that depends on the matrix only. `last` is the inverse or pseudoinverse of the smallest matrix, of order `size`.
-pub(super) struct Stages { stages: Vec<Stage>, last: Vec<f64>, size: usize }
+/// `guess`: it takes small numbers for rounding, which can be wrong. `refused`: it was, so nobody should use this.
+pub(super) struct Stages { stages: Vec<Stage>, last: Vec<f64>, size: usize, pub guess: bool, pub refused: Cell<bool> }
 
 /// Systems this small are inverted, and larger ones up to `MIDDLE` if they cannot be made smaller.
 const SMALL: usize = 400;
@@ -108,7 +109,7 @@ impl Stages {
             _ => { empty = true; invert_parts(a, &noise, symmetric)? }
         };
         if empty { for (s, idle) in stages.iter_mut().zip(&idle) { for (w, i) in s.weight.iter_mut().zip(idle) { if i.is_some() { *w = 0.0 } } } }
-        Some(Self { stages, last, size })
+        Some(Self { stages, last, size, guess: empty, refused: Cell::new(false) })
     }
 }
 
