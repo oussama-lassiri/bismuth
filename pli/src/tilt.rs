@@ -437,11 +437,20 @@ fn report(v: [f64; 3], deviation: f64, m: [f64; 6], free: usize, pixels: f64) ->
     let (by_direction, by_inclination) = ([-y / h, x / h, 0.0], [-x * z / (across * n), -y * z / (across * n), across / n]);
     // Just below pi, f32 rounds up to it. The same axis then has the direction 0 and the opposite slope.
     let direction = y.atan2(x) as f32;
-    let (direction, z) = if f64::from(direction) >= PI { (0.0, -z) } else { (direction, z) };
+    let (direction, slope) = if f64::from(direction) >= PI { (0.0, -z) } else { (direction, z) };
     let [vd, vi, vt] = [by_direction, by_inclination, [2.0 * x, 2.0 * y, 2.0 * z]].map(|d| product(d, d));
     Fibre {
-        direction, inclination: z.atan2(across) as f32, thickness: n as f32,
+        direction, inclination: slope.atan2(across) as f32, thickness: n as f32,
         direction_error: vd.sqrt() as f32, inclination_error: vi.sqrt() as f32, thickness_error: vt.sqrt() as f32,
         axis_error: (vd * h / n + vi).sqrt() as f32, deviation: (deviation / pixels) as f32, pixels: pixels as f32,
     }
+}
+
+#[test]
+fn a_direction_rounded_to_pi_changes_no_error() {
+    // Two axes almost the same, of which only the first needs the rounding.
+    let [near, beyond] = [1e-9, 1e-7].map(|y| report([-0.5, y, 0.3], 1.0, [2.0, 0.3, 0.5, 3.0, 0.4, 1.5], 40, 1.0));
+    assert!(near.direction == 0.0 && beyond.direction > 3.0 && near.inclination == -beyond.inclination, "{near:?} {beyond:?}");
+    let errors = |f: Fibre| [f.direction_error, f.inclination_error, f.thickness_error, f.axis_error];
+    for (a, b) in errors(near).into_iter().zip(errors(beyond)) { assert!((a / b - 1.0).abs() < 1e-5, "{near:?} {beyond:?}") }
 }
