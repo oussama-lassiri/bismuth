@@ -6893,6 +6893,55 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 556.64 | 554.79 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1166.97 | 1021.64 |
 
+### Row 299 — 2026-12-26 · Fill the compact copies of operands without clearing them first
+
+- Branch `trim-copies-unzeroed` (`1b6d4d5`), on top of row 298. +41 net lines of code, 15 of them a test.
+- **What was slow**: an operand that is not packed, or a triangle, is first copied into a compact buffer. That buffer was cleared before the copy filled it, on one thread, while the copy itself runs on all of them. For copies from 64 KiB to 32 MiB each thread now clears only the cells that the copy leaves out, right beside the column it writes. Smaller copies are cleared as before, because two earlier versions without this limit made products of 16x16 and 48x48 up to 15% slower. From 32 MiB on the system hands out zeroed pages anyway.
+- **Same bits**: a test checks the zeros outside the live cells for full copies and both triangles at six sizes, in memory that was used before. The mixed LAPACK and level 3 calls and 135,700 random level 1, level 2 and band calls against the library of `f3b7269` with one and eight threads: 0 differ.
+- One difference when memory runs out: in this range of sizes a failed allocation is now reported like the ones of the packing buffers, where the program was ended before.
+- **Before and after**, category `cabi` of `bench_dominance`, i9-14900KF, against the library of row 298, builds in turn under the exclusive machine lock, two runs each. With 24 threads two separate holds, load 9.0 to 10.5; with one thread load 10.5 to 2.3:
+
+| Routine | Threads | Before, ms | After, ms | Throughput | OpenBLAS, ms |
+|---|--:|--:|--:|--:|--:|
+| `dgemm` 1000x1000 of 2100 | 24 | 4.02 to 5.10 | 3.29 to 3.59 | +22%, +33% | 3.90 |
+| `dtrsm` 1000x1000 of 2100 | 24 | 2.55 to 2.97 | 2.19 to 2.73 | +12%, +24% | 2.47 to 2.55 |
+| `dsyrk` 1000x1000 of 2100 | 24 | 4.16 to 4.28 | 3.70 to 3.81 | +11%, +12% | 2.28 |
+| `ztrsm` 600x600 | 24 | 3.93 to 4.08 | 3.71 to 3.90 | +4%, +9% | 1.89 |
+| `dgemm` 1000x1000 of 2100 | 1 | 26.0 to 26.3 | 25.2 to 25.3 | +3.5% | 26.3 |
+| `dsyrk` 1000x1000 of 2100 | 1 | 14.55 to 14.62 | 14.56 to 14.96 | -1.2% | 14.25 |
+
+- 100x100 with 24 threads scatters by more than the change: `dgemm` -5% in one hold and +26% in the other. With one thread these rows are 2 to 9% faster, `dgemm` with beta = 0 1.6% slower. Orders 4 to 64, timed with an earlier build in a scratch copy of the benchmark, three runs each: between -7% and +18% without a pattern; their code path did not change.
+- `scripts/gate.sh` on the branch merged with row 298: `GATE PASS`, 233 changed lines together with rows 297 and 298, load 3.0 before and 6.3 after. The matrix products of the suite use packed operands and did not change:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 42.90 | 56.42 |
+| Small (1T) | 16x16x16 | f32 | 1 | 68.73 | 102.46 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.14 | 68.60 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.48 | 141.54 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.97 | 74.09 |
+| Small (1T) | 64x64x64 | f32 | 1 | 132.59 | 153.65 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.34 | 58.95 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.54 | 127.22 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 34.71 | 45.21 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.32 | 148.65 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 53.99 | 57.81 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 107.74 | 117.39 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.29 | 80.54 |
+| Large (1T) | 512x512x512 | f32 | 1 | 163.34 | 167.64 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.03 | 85.25 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 166.17 | 171.91 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.17 | 84.61 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 165.94 | 173.83 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 531.41 | 807.69 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1113.28 | 1655.04 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 567.02 | 844.11 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1138.38 | 1763.71 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 537.48 | 541.35 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1115.79 | 1111.24 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 560.17 | 548.99 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1162.76 | 1149.19 |
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
