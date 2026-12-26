@@ -6332,6 +6332,13 @@ No historical +3% Complexity Tax approval, merge or default change.
 - The number of threads never decides which pieces are solved, so the results have the same bits: 1292 solves of all four types, with 1, 2, 4 and 24 threads, give the same hashes before and after.
 - About 5% slower on 24 threads: 16 unknowns from the right with 1000 rows, 15.4 instead of 14.6 microseconds, now on one thread; and 64 unknowns with 1000 right-hand sides, 25.8 instead of 24.2, on as many threads as before. With pauses of a millisecond between the calls, 14.8 instead of 14.0, and 26.5 instead of 26.4. Medians of five runs, alone on the machine.
 - When other programs keep the cores busy, waking the threads costs far more: beside other programs the median of the 1 × 128 solve fell from 205 to 0.6 microseconds, that of `dgetrs` with one unknown from 288 to 1.1.
+- **Throughput** of the same rows of `bench_dominance cabi`, with m²n operations. The Complexity Tax does not apply to 18 net lines:
+
+| GFLOP/s | OpenBLAS, 1 thread | before | after | | OpenBLAS, 24 threads | before | after | |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|
+| `dtrsm` 1 × 128 | 0.805 | 0.621 | 0.634 | 1.02× | 0.749 | 0.0135 | 0.508 | **37.7×** |
+| `dtrsm` 4 × 128 | 3.88 | 1.78 | 1.78 | 1.00× | 3.80 | 0.203 | 1.71 | **8.4×** |
+| `dtrsm` 16 × 1000 | 13.5 | 27.9 | 27.1 | 0.97× | 26.3 | 11.0 | 16.3 | 1.48× |
 - `scripts/gate.sh` on `16d1178`: `GATE PASS`, 22 changed lines, load 1.60 before and 5.87 after. The products of the table below run code that this branch does not change:
 
 | Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
