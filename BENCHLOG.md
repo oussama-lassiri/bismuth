@@ -7678,6 +7678,53 @@ The times above, measured alone, are 0.81 and 16.6 GFLOP/s for the kernel matrix
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 473.33 | 486.51 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1135.75 | 1108.25 |
 
+### Row 315 — 2026-12-26 · Lighter builds for tests and benchmarks
+
+- Branch `compute/lighter-builds` (`1fdeaa9`), on top of `main` (`258f594`). Only `Cargo.toml` changes: no link-time optimisation, line tables instead of full debug information, and no empty test programs for the three benchmarks. With link-time optimisation each of the 17 test programs optimised the whole library again. The C library is built from `core/Cargo.toml`, which never used it.
+- `cargo test --release --no-run` from an empty folder, 8 jobs, before and after in turn, medians of three:
+
+| | before | after |
+|---|--:|--:|
+| Processor time | 295 s | 103 s |
+| Elapsed time | 78 s | 45 s |
+| Memory of the largest process | 2.10 GB | 0.98 GB |
+| Build folder | 434 MB | 332 MB |
+
+- **Speed of the benchmark program**, three quiet runs each (other programs below 1.5 processors): of the 18 rows with one thread, 16³ f32 loses 4.2% (103.1 to 98.8 GFLOP/s, the same in all three runs) and 32³ f32 1.3%; the others stay between -0.6% and +1.4%. No row with several threads became slower by more than 0.1%. Some of them measured faster, up to 25% (1024³ f32 with 24 threads), but with `main` that row jumps between about 1240 and 1650 GFLOP/s from run to run, so it does not count as a gain. `bench_dominance` and `bench_dirac` are built from the same `Cargo.toml` and were not compared.
+- Backtraces keep file and line. A debugger no longer shows local variables of a release build; `CARGO_PROFILE_RELEASE_DEBUG=true` brings them back.
+- `scripts/gate.sh`: `GATE PASS`, 18 changed lines, no spills. Other programs disturbed its benchmark, in which OpenBLAS ran at half its usual speed. Three quiet runs replaced it for the comparison above.
+- **New baseline**: from this row on, the gate builds `bench_openblas` without link-time optimisation. Compare later tables with this one, not with older ones.
+- `scripts/gate.sh` on the branch merged with row 314: `GATE PASS`, 18 changed lines, load 19.86 before and 13.58 after. A first run passed too, but other programs halved its speeds with 8 threads, so this is the second one:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 42.71 | 56.10 |
+| Small (1T) | 16x16x16 | f32 | 1 | 68.70 | 99.03 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.19 | 77.57 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.79 | 141.59 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.21 | 73.85 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.00 | 154.06 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.16 | 58.58 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.98 | 128.93 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 34.93 | 44.53 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.19 | 145.80 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 53.95 | 57.24 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 107.41 | 118.68 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.40 | 80.63 |
+| Large (1T) | 512x512x512 | f32 | 1 | 163.37 | 167.51 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 74.91 | 84.43 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 158.45 | 171.03 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 75.77 | 83.32 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 165.37 | 171.99 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 533.29 | 806.52 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1094.38 | 1636.13 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 450.64 | 840.78 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1135.95 | 1714.95 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 518.21 | 527.30 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1089.29 | 1100.82 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 492.61 | 499.30 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1154.29 | 1076.19 |
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
