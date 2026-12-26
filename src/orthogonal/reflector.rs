@@ -85,7 +85,7 @@ fn apply_block<W: Number>(rows: usize, v: &[W], ldv: usize, tau: &[W], known: Op
 }
 
 impl<W: Number> Qr<W> {
-    pub(super) fn factor(&mut self) -> Vec<W> {
+    pub(crate) fn factor(&mut self) -> Vec<W> {
         let (rows, cols, k) = (self.rows, self.cols, self.rows.min(self.cols));
         let calm = self.data.chunks(rows).all(calm);
         let block = if calm && k > 2 * BLOCK { BLOCK } else { k };
@@ -107,7 +107,7 @@ impl<W: Number> Qr<W> {
     }
 
     /// Multiplies `columns` columns by Q or its adjoint. With `unit`, they are those of the identity, and Q is applied.
-    pub(super) fn apply_q(&self, adjoint: bool, unit: bool, tau: &[W], b: &mut [W], ldb: usize, columns: usize) {
+    pub(crate) fn apply_q(&self, adjoint: bool, unit: bool, tau: &[W], b: &mut [W], ldb: usize, columns: usize) {
         if !unit && !b.chunks(ldb).take(columns).all(|col| calm(&col[..self.rows])) {
             for step in 0..tau.len() {
                 let j = if adjoint { step } else { tau.len() - 1 - step };
