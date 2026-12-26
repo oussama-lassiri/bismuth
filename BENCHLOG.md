@@ -7024,6 +7024,50 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 554.10 | 557.28 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1034.89 | 1028.52 |
 
+### Row 302 — 2026-12-26 · Run the checks beside the gate with fewer threads and builds
+
+- Branch `compute/gate-all-sharing` (`a7ece9f`), on top of row 301. +3 net lines in two scripts. No library code changes, so no throughput row can move.
+- `scripts/gate_all.sh` runs eight checks side by side after the gate, and each started as many threads as the computer has. They now use eight Bismuth threads each (`BISMUTH_NUM_THREADS` overrides this), `campaign` and `pli` share one build folder, and the `core` build of `check_rust_core.sh` stays in `target/core-plain` for the next run. The same eight checks run.
+- **Before and after**, three pairs in turn from empty build folders without the gate, on `main` as of 25 December (`258f594`), i9-14900KF, medians, other programs running:
+
+| The eight checks | Before | After |
+|---|--:|--:|
+| Processor time | 1397 s | 797 s |
+| Elapsed time | 128 s | 111 s |
+| Peak memory, with page cache | 5.3 GB | 4.4 GB |
+
+- One test loses its point with eight threads: `no_core_gets_two_workers` needs more threads than cores. The gate runs the same test with every processor. A defect of the C interface alone that needs more than eight threads would no longer be found by `gate_all.sh`; `BISMUTH_NUM_THREADS=32 scripts/gate_all.sh` still looks for one.
+- `scripts/gate.sh` on the branch merged with row 301: `GATE PASS`, 28 changed lines together with row 301, load 2.57 before and 12.29 after:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 42.95 | 56.30 |
+| Small (1T) | 16x16x16 | f32 | 1 | 69.86 | 103.06 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.26 | 78.00 |
+| Small (1T) | 32x32x32 | f32 | 1 | 113.01 | 142.44 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.16 | 73.90 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.41 | 154.98 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.30 | 59.15 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.68 | 128.07 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 35.06 | 45.24 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.15 | 147.47 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 53.89 | 57.68 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 107.91 | 68.10 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.39 | 81.72 |
+| Large (1T) | 512x512x512 | f32 | 1 | 163.37 | 167.63 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.28 | 85.15 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 158.01 | 171.78 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.03 | 85.17 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 165.80 | 173.89 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 531.69 | 819.90 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1117.45 | 1660.22 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 568.29 | 845.48 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 913.09 | 1798.85 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 531.46 | 542.60 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1112.71 | 1119.37 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 557.20 | 561.72 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1029.07 | 1025.94 |
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
