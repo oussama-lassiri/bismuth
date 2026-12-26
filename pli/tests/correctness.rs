@@ -524,6 +524,18 @@ fn wrong_input_is_refused() {
     assert!(distributions([0, 4, 4], [1; 3], &[], &[], None, 6).is_empty());
 }
 
+/// An axis is the same half a turn further on, also when the inclination passes the upright position on the way.
+#[test]
+fn histograms_count_steep_axes_beyond_upright() {
+    for inclination in [3.0, 2.0, 1.7, -1.7, -3.0f32] {
+        let back = inclination - inclination.signum() * PI as f32;
+        for direction in [0.3, 2.5] {
+            let count = |i: f32| bismuth_pli::maps::histogram(&[direction], &[i], None, 36, 9);
+            assert_eq!(count(inclination), count(back), "{direction} {inclination}");
+        }
+    }
+}
+
 #[test]
 fn probability_is_plimigs_formula() {
     let (t, r) = (Threshold { value: 0.4, above: 0.45, below: 0.35 }, Threshold { value: 0.1, above: 0.12, below: 0.09 });
