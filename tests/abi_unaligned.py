@@ -72,6 +72,8 @@ def run(kind, function, spec, shift):
 
 
 if len(sys.argv) > 3:  # a child that passes a scalar at an odd address
+    if sys.platform == "linux":
+        ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)  # PR_SET_DUMPABLE: no crash report for the abort, which can take a second
     wrong = ctypes.byref(ctypes.create_string_buffer(16), 1)
     getattr(library, sys.argv[3])(*[wrong] * 16)
     sys.exit(0)

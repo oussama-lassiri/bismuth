@@ -1,3 +1,4 @@
+use super::runtime::State;
 use super::*;
 use std::fs;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -617,5 +618,207 @@ fn a_long_list_of_tasks_run_again_comes_from_memory() {
             let hits = if round == 0 { 0 } else { n as usize };
             assert_eq!((stats.memory_hits, stats.cpu), (hits, n as usize - hits));
         }
+    }
+}
+
+/// The decision before it was made cheaper, kept as the reference.
+fn old_choose(
+    s: &State<'_>,
+    job: Job,
+    tried: &[usize],
+    elapsed: impl Fn(Instant) -> Duration,
+) -> Option<usize> {
+    let model = s.model;
+    let known = !s.auto
+        || !tried.is_empty()
+        || s.devices
+            .iter()
+            .filter(|d| d.route == job.preferred)
+            .all(|d| model.cost(job, *d).is_some());
+    let eligible = |i: usize| {
+        !tried.contains(&i)
+            && (s.devices[i].route == job.preferred
+                || s.active
+                    && job.flexible
+                    && known
+                    && (!s.auto
+                        || !tried.is_empty()
+                        || model.cost(job, s.devices[i]).is_some()
+                        || s.devices.iter().all(|d| d.route != job.preferred)))
+    };
+    let idle = (0..s.devices.len()).filter(|&i| eligible(i) && s.running[i].is_none());
+    let ordinary = idle
+        .clone()
+        .min_by_key(|&i| s.devices[i].route != job.preferred)?;
+    if !s.active {
+        return Some(ordinary);
+    }
+
+    let mut winner = ordinary;
+    let Some(mut best) = model.cost(job, s.devices[winner]) else {
+        return Some(ordinary);
+    };
+    for i in idle {
+        if let Some(cost) = model.cost(job, s.devices[i]) {
+            if cost < best.mul_f64(0.9) {
+                best = cost;
+                winner = i;
+            }
+        }
+    }
+    // Avoid assigning a slow worker the last chunk if a much faster
+    // teammate could finish it sooner, even after its current batch.
+    for (i, busy) in s.running.iter().enumerate() {
+        if !eligible(i) {
+            continue;
+        }
+        if let Some((running, count, start)) = busy {
+            if let (Some(a), Some(b)) = (
+                model.cost(*running, s.devices[i]),
+                model.cost(job, s.devices[i]),
+            ) {
+                let wait = a
+                    .saturating_mul(*count as u32)
+                    .saturating_sub(elapsed(*start));
+                let ahead = s.ahead.min(u32::MAX as usize);
+                if wait.saturating_add(b.saturating_mul(ahead as u32)) < best.mul_f64(0.9) {
+                    return None;
+                }
+            }
+        }
+    }
+    Some(winner)
+}
+
+#[test]
+fn cheaper_device_choice_decides_as_before() {
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    let mut below = move |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % n as u64) as usize
+    };
+    let now = Instant::now();
+    let times = [1, 2, 10, 11, 100].map(Duration::from_millis);
+    let mut seen = [0; 8];
+    for _ in 0..30_000 {
+        let jobs: Vec<_> = (0..4)
+            .map(|i| {
+                let mut job = leaf(i, 0).job;
+                job.class = below(2) as u64;
+                job.rows = 1 + below(2);
+                job.flexible = below(5) > 0;
+                job.preferred = [Route::Cpu, Route::Gpu][usize::from(below(4) == 0)];
+                job
+            })
+            .collect();
+        let devices: Vec<_> = (0..1 + below(5))
+            .map(|i| [Device::cpu(i), Device::gpu(i)][usize::from(below(3) == 0)])
+            .collect();
+        let mut model = Model::open(0, None);
+        for &job in &jobs {
+            for &d in &devices {
+                if below(3) > 0 {
+                    let time = times[below(5)];
+                    for _ in 0..2 + below(3) {
+                        model.record(job, d, time);
+                    }
+                }
+            }
+        }
+        let all_busy = below(8) == 0;
+        let running: Vec<_> = devices
+            .iter()
+            .map(|_| (all_busy || below(2) == 0).then(|| (jobs[below(4)], 1 + below(3), now)))
+            .collect();
+        let tried: Vec<Vec<usize>> = (0..8)
+            .map(|_| (0..devices.len()).filter(|_| below(8) == 0).collect())
+            .collect();
+        let (active, auto) = [(false, false), (true, false), (true, true)][below(3)];
+        let ahead = [0, 1, 2, 3, 1000, usize::MAX][below(6)];
+        let mut state = State {
+            model: &model,
+            devices: &devices,
+            running: &running,
+            active,
+            auto,
+            ahead,
+        };
+        let waited = times[below(5)] * below(3) as u32;
+        let elapsed = |_| waited;
+        let queue: Vec<_> = tried.iter().map(|t| (jobs[below(4)], &t[..])).collect();
+        for &(job, tried) in &queue {
+            let old = old_choose(&state, job, tried, elapsed);
+            assert_eq!(state.choose(job, tried, elapsed), old);
+            let preferred = |d: &Device| d.route == job.preferred;
+            seen[0] += usize::from(all_busy);
+            seen[1] += usize::from(!tried.is_empty() && old.is_some());
+            seen[2] += usize::from(!active && old.is_some());
+            seen[3] += usize::from(old.is_some_and(|w| auto && !preferred(&devices[w])));
+            seen[4] += usize::from(
+                auto && tried.is_empty()
+                    && devices
+                        .iter()
+                        .any(|d| preferred(d) && model.cost(job, *d).is_none()),
+            );
+            seen[5] += usize::from(old.is_some() && !devices.iter().any(preferred));
+            let first_idle = (0..devices.len())
+                .filter(|&i| running[i].is_none() && !tried.contains(&i))
+                .min_by_key(|&i| !preferred(&devices[i]));
+            seen[6] += usize::from(old.is_some() && old != first_idle);
+            // Refused only because a busy teammate would be done sooner.
+            if old.is_none() {
+                state.ahead = usize::MAX;
+                seen[7] += usize::from(old_choose(&state, job, tried, elapsed).is_some());
+                state.ahead = ahead;
+            }
+        }
+        let expected = queue
+            .iter()
+            .enumerate()
+            .find_map(|(i, &(job, t))| old_choose(&state, job, t, elapsed).map(|w| (i, w)));
+        assert_eq!(state.first(queue.iter().copied(), elapsed), expected);
+    }
+    // Every branch of the decision was reached often enough to count.
+    assert!(seen.iter().all(|&n| n > 100), "{seen:?}");
+}
+
+#[test]
+fn waiting_tasks_are_judged_once_for_each_kind_and_not_while_all_devices_work() {
+    let kinds: Vec<_> = (1..4)
+        .map(|rows| {
+            let mut job = leaf(0, 0).job;
+            job.rows = rows;
+            job
+        })
+        .collect();
+    let devices = [Device::cpu(0), Device::cpu(1)];
+    let mut model = Model::open(0, None);
+    for &job in &kinds {
+        for (d, ms) in devices.iter().zip([1, 100]) {
+            for _ in 0..4 {
+                model.record(job, *d, Duration::from_millis(ms));
+            }
+        }
+    }
+    let busy = Some((kinds[0], 1, Instant::now()));
+    // With the fast device busy, the tasks wait for it: each judgement reads its clock.
+    for (running, seen, judged) in [([busy, None], 4000, 3), ([busy, busy], 0, 0)] {
+        let state = State {
+            model: &model,
+            devices: &devices,
+            running: &running,
+            active: true,
+            auto: true,
+            ahead: 1,
+        };
+        let (tasks, clocks) = (std::cell::Cell::new(0), std::cell::Cell::new(0));
+        let queue = (0..4000).map(|i| (kinds[i % 3], &[][..]));
+        let first = state.first(queue.inspect(|_| tasks.set(tasks.get() + 1)), |_| {
+            clocks.set(clocks.get() + 1);
+            Duration::ZERO
+        });
+        assert_eq!((first, tasks.get(), clocks.get()), (None, seen, judged));
     }
 }
