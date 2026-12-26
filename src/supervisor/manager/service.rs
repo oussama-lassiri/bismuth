@@ -47,16 +47,19 @@ impl Packet {
                 if let Some(dir) = dir {
                     fs::create_dir_all(dir).map_err(|_| "cannot create work directory")?;
                     let path = storage::path(dir, job.key());
+                    let stored = || storage::load(&path, job).ok().filter(&check).map(Arc::new);
+                    // Files appear complete or not at all, so a finished one needs no reservation.
+                    if let Some(table) = stored() {
+                        return Ok(Outcome::Disk(table));
+                    }
                     self.lease = Lease::take(&path)?;
                     if self.lease.is_none() {
                         return Ok(Outcome::Peer);
                     }
-                    // Inspect only AFTER election: the previous worker may
+                    // Inspect again AFTER election: the previous worker may
                     // just have finished publishing this file.
-                    if let Ok(table) = storage::load(&path, job) {
-                        if check(&table) {
-                            return Ok(Outcome::Disk(Arc::new(table)));
-                        }
+                    if let Some(table) = stored() {
+                        return Ok(Outcome::Disk(table));
                     }
                 }
                 Ok(Outcome::Claimed)
