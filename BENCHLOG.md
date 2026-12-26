@@ -7068,6 +7068,147 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 557.20 | 561.72 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1029.07 | 1025.94 |
 
+### Row 303 — 2026-12-26 · The C interface tests run side by side
+
+- Branch `tcw/abi-side-by-side` (`98278de`), on top of row 302. No library code changes, so no throughput row can move.
+- `scripts/check_abi.sh` built the two libraries and ran the tests of the C interface one after another. It now builds both together and runs up to four tests at a time (`ABI_JOBS` changes this). The tests that count threads, fork or wait for each other still run alone. The same tests run, and the end of a failed one's output is shown.
+- **Fewer ways to miss a failure**: after the review, every passed test leaves a line in a file, and the script succeeds only if there are as many lines as tests started. A test that fails early, a missing program and a killed test each ended the script with an error; twelve quick successes passed.
+- **Before and after**, both libraries rebuilt, one run per version, one after the other with no other heavy work (i9-14900KF, 32 hardware threads, `CARGO_BUILD_JOBS=8`), for `98278de`. The two lines come from two sessions:
+
+| `scripts/check_abi.sh` | Before | After |
+|---|--:|--:|
+| this change alone | 94.0 s | 58.6 s |
+| with row 301 as well | 95.5 s | 35.1 s |
+
+- `scripts/gate.sh` on the branch merged with row 302: `GATE PASS`, 62 changed lines, load 16.13 before and 11.71 after:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 42.01 | 56.31 |
+| Small (1T) | 16x16x16 | f32 | 1 | 68.13 | 103.05 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.26 | 78.12 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.13 | 142.44 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.14 | 73.92 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.40 | 155.07 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.40 | 58.75 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.91 | 128.62 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 34.65 | 45.08 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.11 | 146.98 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 53.96 | 58.17 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 108.29 | 119.25 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.52 | 81.69 |
+| Large (1T) | 512x512x512 | f32 | 1 | 164.98 | 167.64 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.26 | 85.10 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 157.78 | 171.51 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 75.91 | 85.44 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 166.33 | 173.96 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 533.16 | 809.50 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1112.80 | 1652.28 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 570.00 | 841.25 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1140.02 | 1334.62 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 535.05 | 538.09 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1130.23 | 1103.76 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 563.49 | 557.67 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1178.72 | 1017.03 |
+
+### Row 304 — 2026-12-26 · Small jobs leave the other workers asleep
+
+- Branch `compute/pool-sleep` (`abfd0b0`), on top of `main` (`258f594`). A job for a few threads used to wake every worker of the pool, and each then spun for 100 microseconds. Now `run` wakes only the workers that take part, and the others go to sleep even while small jobs keep coming.
+- **C interface**, `bench_dominance cabi` with 24 threads on the 24 cores of the i9-14900KF, other programs below 0.4 processors, medians of three runs each. Processor time is the time of all threads together:
+
+| Routine | Time before, ms | after | Processor time before, ms | after |
+|---|--:|--:|--:|--:|
+| `dgemm` 100 × 100 | 0.032 | 0.026 | 0.69 | 0.44 |
+| `dsyrk` 100 × 100 | 0.041 | 0.030 | 0.82 | 0.24 |
+| `dgemv` N 2000 × 2000 | 0.307 | 0.172 | 3.96 | 1.37 |
+| `zpotrf` 600 × 600 | 4.94 | 4.74 | 82.1 | 55.0 |
+| `zherk` 600 × 600 | 5.90 | 5.72 | 117 | 106 |
+| `dgeqrf` 400 × 400 | 1.98 | 2.05 | 30.3 | 25.6 |
+| `dgemm` 1000 × 1000 | 4.04 | 4.10 | 59.3 | 57.6 |
+| `dsyrk` 1000 × 1000 | 4.25 | 4.35 | 43.8 | 44.0 |
+
+  Routines that use one thread did not change beyond the noise. The slowest change is `dgemv` T 2000 × 2000, 4% (0.065 to 0.068 ms).
+- **Tests of `core`** with all 32 hardware threads, two runs each, before and after in turn: the sparse tests 89 and 88 to 48 and 42 seconds of processor time, the unit tests 528 and 451 to 413 and 416.
+- `scripts/gate.sh`: `GATE PASS`, 96 changed lines, load 6.9 before and 5.5 after. `scripts/check_abi.sh`, which covers forked processes, thread limits and affinity: `ABI CONFORMANCE PASS`. The matrix products, also compared with `main` in three quiet runs each: no row became slower by more than 0.9%. Some rows with several threads measured faster, but they jump as much from run to run with `main`.
+- `scripts/gate.sh` on the branch merged with row 303: `GATE PASS`, 158 changed lines together with row 303, load 9.48 before and 7.84 after:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 42.83 | 56.36 |
+| Small (1T) | 16x16x16 | f32 | 1 | 70.41 | 103.05 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.33 | 78.01 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.67 | 142.51 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.21 | 73.95 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.52 | 154.58 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.07 | 58.70 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.91 | 127.04 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 35.10 | 45.20 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.20 | 147.45 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 54.18 | 58.08 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 99.01 | 113.16 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.73 | 81.63 |
+| Large (1T) | 512x512x512 | f32 | 1 | 161.78 | 167.20 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.24 | 85.28 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 159.05 | 171.59 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 75.78 | 85.48 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 165.50 | 173.18 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 531.62 | 809.00 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1106.03 | 1612.49 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 565.68 | 828.27 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 918.41 | 1768.05 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 526.76 | 534.59 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1113.37 | 1099.28 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 556.07 | 549.61 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1033.95 | 1006.66 |
+
+### Row 305 — 2026-12-26 · trmm multiplies in tiles, on all threads
+
+- Branch `trim-trmm-order` (`ed7bacc`). +91 net lines of code, 42 of them a test.
+- **What was slow**: `trmm` of the C interface fetched every element on its own, with long strides, on one thread. It now packs the triangle and the right-hand sides into tiles, uses AVX2 and shares the columns between threads.
+- **Same bits**: every element is still summed in the same order, each product and each sum rounded on its own. 145,360 calls against the library of `258f594`, half with 1 and half with 24 threads, with padding, unaligned arrays, NaN in the unread half, infinities and signed zeros: 0 differ. The payload of a NaN is not compared.
+- **Before and after**, category `cabi` of `bench_dominance`, i9-14900KF. With one thread three runs each, taken in turn while other work ran on the machine. With 24 threads two runs each under the exclusive machine lock, load 5.6 to 8.0. "Faster" compares the fastest runs:
+
+| Routine | Shape | Threads | Before, ms | After, ms | Faster | OpenBLAS, ms |
+|---|---|--:|--:|--:|--:|--:|
+| `dtrmm` | 100x100 of 300 | 1 | 1.15 to 1.57 | 0.0488 to 0.0511 | 23x | 0.0180 |
+| `dtrmm` | 1000x1000 of 2100 | 1 | 1193 to 1804 | 23.6 to 24.4 | 51x | 14.1 |
+| `dtrmm` | 100x100 of 300 | 24 | 1.03 to 1.06 | 0.0462 to 0.0469 | 22x | 0.0194 |
+| `dtrmm` | 1000x1000 of 2100 | 24 | 1086 to 1100 | 2.92 to 2.94 | 372x | 2.51 |
+
+- An earlier idea, halving the triangle and using the matrix product, was dropped before it was built: it changes last digits, can turn a valid result into infinity or NaN, and depends on the number of threads.
+- `scripts/gate.sh` on `ed7bacc`: `GATE PASS`, 175 changed lines, load 8.1 before and 8.8 after. The code of the matrix products did not change.
+- **What the gate cannot see**: the new inner loop, `product` in `src/capi/level3/trmm.rs`, is used only by the C interface. The gate looks for `bismuth_ukr_*` functions in `bench_openblas`, so its spill scan says nothing about this loop. Looked at by hand with the gate's pattern, the loops over full tiles in `strmm`, `dtrmm` and `ztrmm` use no stack; in `ctrmm` they use it 10 times in 167 instructions. Merged with the owner's approval of 26 December 2026, as an exception for this loop only.
+- `scripts/gate.sh` on the branch merged with row 304: `GATE PASS`, 175 changed lines, load 31.75 before and 10.41 after:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 43.02 | 56.28 |
+| Small (1T) | 16x16x16 | f32 | 1 | 70.59 | 103.02 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.29 | 77.03 |
+| Small (1T) | 32x32x32 | f32 | 1 | 113.13 | 142.48 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.03 | 73.97 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.76 | 155.00 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 42.40 | 35.09 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.19 | 125.72 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 34.99 | 45.45 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.05 | 146.86 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 54.62 | 57.96 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 108.37 | 119.39 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.81 | 81.95 |
+| Large (1T) | 512x512x512 | f32 | 1 | 165.30 | 166.47 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.42 | 85.32 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 159.57 | 171.89 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.19 | 84.75 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 166.24 | 174.29 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 533.10 | 808.76 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 854.06 | 1640.91 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 567.81 | 832.32 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1138.99 | 1751.01 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 513.78 | 523.68 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1083.60 | 1071.94 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 548.90 | 544.41 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1139.91 | 1123.61 |
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
