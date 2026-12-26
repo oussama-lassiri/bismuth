@@ -57,7 +57,7 @@ fn rotated<W: Number>(d: usize, k: usize, mut b: Vec<W>, large: usize, small: us
 fn factored<W: Number>(d: usize, k: usize, b: &[W], large: usize, small: usize) -> Option<Parts<W>> {
     let lengths: Vec<_> = b.chunks_exact(d).map(norm).collect();
     if lengths.contains(&0.0) { return None }
-    let mut qr = Qr { rows: d, cols: k, data: b.to_vec() };
+    let mut qr = Qr { rows: d, cols: k, data: b.to_vec(), t: Vec::new() };
     for (col, length) in qr.data.chunks_exact_mut(d).zip(&lengths) { for v in col { *v = v.map(|v| v / length) } }
     let x = direction(k);
     let before = norm(&times(d, &qr.data, &x));
@@ -175,7 +175,7 @@ fn solve<T: Copy, W: Number, R>(m: usize, n: usize, a: &[T], lda: usize, u: SvdV
             let (values, mut left, vr) = rotated(d, k, b, large - more, small)?;
             if more != 0 {
                 // The reflectors that turn the k vectors into unit vectors turn the other unit vectors into the rest of the basis.
-                let mut q = Qr { rows: d, cols: k, data: left.clone() };
+                let mut q = Qr { rows: d, cols: k, data: left.clone(), t: Vec::new() };
                 let tau = q.factor();
                 left.extend(expand(&q, &tau, &[], more));
                 if !keeps_length(d, &left) { left = vectors::left(d, large, &left[..d * k], &vec![1.0; k], &(0..k).collect::<Vec<_>>()) }

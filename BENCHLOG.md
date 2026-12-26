@@ -6314,50 +6314,382 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 288.13 | 557.55 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1011.83 | 1011.38 |
 
-### Row 291 — 2026-12-25 · Tall matrices are factored before their singular values are found
+### Row 287 — 2026-12-25 · The eigenvalue solver rotates only what it still reads
 
-- Branch `10wh/svd-qr-first` (`6e9f2bf`), on top of `main` (`a0f4926`). The Jacobi rotations ran over the whole length of a tall matrix, and a full basis of left vectors was completed one vector at a time against all others. Now a matrix with at least 1.5 times as many rows as columns (and 64 or more) is first replaced by the triangle of its QR factorization, and reflectors complete the basis. Wide matrices gain in the same way. +131 net lines, 53 of them tests.
-- `bench_dominance cabi`, which now has rows for tall matrices (`A`: all vectors, `N`: only values): milliseconds, medians of three runs, before and after in turn, alone on an i9-14900KF:
+- Branch `trim-geev-work` (`deb207a`), on top of `main` (`a0f4926`). +33 net lines of code, of which 15 are a test.
+- **What was wasted**: the QR sweeps rotated rows past the end of the active block and below the subdiagonal, where the solver never reads again or the entries are known zeros. When only eigenvalues are asked for, rows and columns outside the active block are no longer updated.
+- **Same bits**: 15,776 matrices of all four types against the library of `258f594`, with and without vectors, signed zeros included: 0 differ. The new test fails when a range is one row too short.
+- **Before and after**, category `cabi` of `bench_dominance`, one thread, i9-14900KF, two runs each in the order old, new, new, old under the exclusive machine lock, load 5.7 to 10.6. OpenBLAS is the fastest of the four runs:
 
-| Routine | Size | OpenBLAS, 1 thread | before | after | | OpenBLAS, 24 threads | before | after | |
-|---|---|--:|--:|--:|--:|--:|--:|--:|--:|
-| `dgesvd` | 100 × 100 | 2.53 | 3.74 | 3.74 | 1.00× | 2.66 | 3.64 | 3.69 | 0.98× |
-| `dgesvd A` | 2000 × 50 | 73.4 | 1836 | 21.2 | **86.5×** | 12.9 | 1681 | 8.16 | **206×** |
-| `dgesvd N` | 10000 × 100 | 16.6 | 181 | 19.9 | **9.12×** | 8.38 | 208 | 18.8 | **11.1×** |
+| Routine | Shape | Before, ms | After, ms | Throughput | OpenBLAS, ms |
+|---|---|--:|--:|--:|--:|
+| `dgeev N` | 100x100 | 6.99 to 7.00 | 4.40 to 4.54 | +56% | 1.70 |
+| `dgeev V` | 100x100 | 12.41 to 12.66 | 10.15 to 10.43 | +22% | 2.85 |
 
-- **Accuracy.** One-sided Jacobi keeps small singular values next to huge ones, and QR first can lose that. The code therefore goes back to rotations of the whole matrix where columns are zero or nearly dependent and rows or entries differ much in size. Against quadruple precision, in a build that uses the new way at every size, 10,482 small tall and wide matrices of 22 kinds (graded rows and columns, copied and tiny columns, near the ends of the number range): 19 kinds are as accurate as before. **In the three kinds with nearly dependent columns, about one small value in a hundred has lost a digit or more, and a single one nearly four.** Others have gained as much, and the average is unchanged. OpenBLAS is no better there. The library itself, on 2,638 matrices with 64 to 200 rows and 4 to 20 columns, shows the same picture, with a worst loss of two digits. The error next to the largest value stays below 3e-15.
-- Square matrices gain nothing: `dgesvd` 400 × 400 without vectors still takes about 20 times as long as in OpenBLAS.
-- `scripts/gate.sh` on `6e9f2bf`: `GATE PASS`, 153 changed lines, load 7.53 before and 8.46 after. The products of the table below run code that this branch does not change:
+- The solver runs on one thread, so there is no separate 24-thread measurement.
+- `dnrm2` of 1000 numbers went from 41 to 46 nanoseconds and `dgemv` 100x100 from 1.64 to 1.51 microseconds. Their source did not change. The compiler places and inlines them differently whenever the library changes, and the same shift shows with three unrelated changes.
+- `scripts/gate.sh` on `deb207a`: `GATE PASS`, 60 changed lines, load 3.2 before and 7.3 after. All 233 tests that ran on this and the next two changes together passed. The code of the matrix products did not change:
 
 | Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
 |---|---|---|--:|--:|--:|
-| Small (1T) | 16x16x16 | f64 | 1 | 42.96 | 56.49 |
-| Small (1T) | 16x16x16 | f32 | 1 | 69.07 | 102.07 |
-| Small (1T) | 32x32x32 | f64 | 1 | 59.30 | 67.87 |
-| Small (1T) | 32x32x32 | f32 | 1 | 112.38 | 141.03 |
-| Small (1T) | 64x64x64 | f64 | 1 | 62.95 | 74.18 |
-| Small (1T) | 64x64x64 | f32 | 1 | 132.52 | 154.46 |
-| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.30 | 58.81 |
-| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.41 | 127.79 |
-| Skinny (1T) | 16x4096x64 | f64 | 1 | 35.28 | 44.49 |
-| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.27 | 147.74 |
-| Skinny (1T) | 1024x32x1024 | f64 | 1 | 53.97 | 57.52 |
-| Skinny (1T) | 1024x32x1024 | f32 | 1 | 108.30 | 118.35 |
-| Large (1T) | 512x512x512 | f64 | 1 | 73.35 | 81.70 |
-| Large (1T) | 512x512x512 | f32 | 1 | 163.20 | 167.93 |
-| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.46 | 85.41 |
-| Large (1T) | 1024x1024x1024 | f32 | 1 | 165.41 | 171.35 |
-| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.13 | 85.08 |
-| Large (1T) | 2048x2048x2048 | f32 | 1 | 167.11 | 173.76 |
-| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 532.70 | 812.30 |
-| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1096.27 | 1656.56 |
-| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 450.71 | 851.42 |
-| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1136.55 | 1763.29 |
-| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 526.02 | 529.85 |
-| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1117.90 | 1102.50 |
-| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 501.85 | 498.62 |
-| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1174.63 | 1145.64 |
-- The other checks of `scripts/gate_all.sh`, run on their own: all pass.
+| Small (1T) | 16x16x16 | f64 | 1 | 42.94 | 56.38 |
+| Small (1T) | 16x16x16 | f32 | 1 | 69.22 | 103.10 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.42 | 77.82 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.79 | 142.44 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.28 | 73.86 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.35 | 155.07 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.12 | 58.78 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.11 | 125.49 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 35.38 | 45.87 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.13 | 146.78 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 54.24 | 58.69 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 108.00 | 118.52 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.69 | 81.93 |
+| Large (1T) | 512x512x512 | f32 | 1 | 163.72 | 167.62 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.22 | 85.18 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 161.29 | 171.70 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.02 | 85.80 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 165.60 | 173.73 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 531.20 | 816.02 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1106.12 | 1643.76 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 566.43 | 638.46 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1159.10 | 1772.60 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 528.56 | 538.58 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1121.86 | 1117.55 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 561.42 | 494.00 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1037.13 | 1167.22 |
+
+### Row 288 — 2026-12-25 · Sparse solves repeat no residual and no preconditioner step
+
+- Branch `trim-sparse-repeats` (`7e22118`), on top of row 287. +10 net lines of library code and a 15-line test.
+- **What was repeated**: `Csr::solve` multiplied by the matrix again to get a residual it had just measured, once at the start of every phase and once after a phase that changed nothing. Conjugate gradients applied the preconditioner after the last step, where nothing reads the result.
+- **Same bits**: 1,200 solves through `Csr` and 3,000 through the iterative solvers against the library of `258f594`: 0 differ, step counts included.
+- **Before and after**: products with the matrix per solve, counted, not timed. The allowed benchmarks have no sparse category.
+
+| System | Products before | after | Preconditioner cycles before | after |
+|---|--:|--:|--:|--:|
+| Easy, symmetric | 47 | 43 | - | - |
+| Easy, with wind | 72 | 68 | - | - |
+| Flat grid | 63 | 57 | 23 | 21 |
+| Flat grid, varied coefficients | 79 | 73 | 39 | 37 |
+| Flat grid, with wind | 132 | 127 | 62 | 61 |
+| Cube | 60 | 54 | 20 | 18 |
+| Cube, varied coefficients | 63 | 57 | 23 | 21 |
+
+- The new test counts preconditioner calls: 45 for 44 steps before, 44 now.
+- `scripts/gate.sh` on `7e22118`: `GATE PASS`, load 7.4 before and 9.8 after. The code of the matrix products did not change:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 43.08 | 56.50 |
+| Small (1T) | 16x16x16 | f32 | 1 | 70.30 | 102.49 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.23 | 68.66 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.35 | 141.45 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.71 | 74.06 |
+| Small (1T) | 64x64x64 | f32 | 1 | 131.35 | 153.65 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.49 | 59.06 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.39 | 127.89 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 35.04 | 45.52 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.29 | 164.04 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 54.00 | 58.29 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 108.87 | 119.15 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.73 | 81.66 |
+| Large (1T) | 512x512x512 | f32 | 1 | 162.95 | 167.97 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.50 | 85.53 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 165.38 | 172.02 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.23 | 85.66 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 166.69 | 174.14 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 533.91 | 818.07 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1113.89 | 1662.09 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 569.15 | 844.97 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1137.92 | 1350.57 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 531.15 | 541.16 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1125.20 | 1115.09 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 561.15 | 560.11 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1170.93 | 1019.73 |
+
+### Row 289 — 2026-12-25 · Packed operands of symm, complex trsm and herk are used in place
+
+- Branch `trim-packed-copies` (`fed3f47`), on top of row 288. +12 net lines of library code and a 17-line test.
+- **What was copied for nothing**: `symm`, `hemm`, complex `trsm`, `herk` and Cholesky copied operands into compact buffers, also when the caller's storage could be used as it is.
+- **Same bits**: 75,008 calls against the library of `258f594`, with 1 and with 24 threads, padding, overlap, NaN, infinity and signed zeros included: 0 differ. The new test fails when a copy that is needed is left out.
+- **Before and after**, category `cabi` of `bench_dominance`, i9-14900KF, two runs each in the order old, new, new, old under the exclusive machine lock. Load 2.0 to 6.3 with one thread, 9.7 to 31 with 24. A star marks rows in which every new run beat every old one:
+
+| Routine | Shape | 1 thread before, ms | after | 24 threads before, ms | after |
+|---|---|--:|--:|--:|--:|
+| `dsymm` | 100x100 | 0.0424 to 0.0431 | 0.0341 to 0.0341 * | 0.0289 to 0.0373 | 0.0201 to 0.0261 * |
+| `dsymm` | 400x400 | 1.77 to 1.98 | 1.59 to 1.81 | 0.474 to 0.610 | 0.336 to 0.351 * |
+| `ztrsm` | 600x600 | 17.9 to 18.2 | 16.5 to 17.5 * | 4.23 to 4.29 | 3.94 to 4.00 * |
+| `zherk` | 600x600 | 12.3 to 13.6 | 11.9 to 11.9 * | 5.42 to 6.68 | 5.33 to 6.16 |
+| `zpotrf` | 600x600 | 8.30 to 8.68 | 8.37 to 8.49 | 5.21 to 6.22 | 4.69 to 4.73 * |
+| `ztrsm` | 100x100 | 0.230 to 0.241 | 0.222 to 0.234 | 0.120 to 0.125 | 0.109 to 0.323 |
+
+- One of the two new `ztrsm` 100x100 runs with 24 threads took 0.32 ms. OpenBLAS took 6.0 instead of 0.03 ms in the same row, so other work on the machine disturbed it.
+- `scripts/gate.sh` on `fed3f47`: `GATE PASS`, load 7.9 before and 6.7 after. The code of the matrix products did not change:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 43.01 | 56.39 |
+| Small (1T) | 16x16x16 | f32 | 1 | 70.39 | 103.16 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.37 | 78.18 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.96 | 142.45 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.12 | 73.94 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.66 | 154.99 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.56 | 58.93 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.78 | 126.76 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 35.14 | 45.43 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.14 | 146.58 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 54.12 | 58.80 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 108.50 | 119.48 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.58 | 81.68 |
+| Large (1T) | 512x512x512 | f32 | 1 | 163.45 | 167.47 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.28 | 84.14 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 158.09 | 171.93 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.13 | 85.45 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 166.78 | 173.55 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 532.60 | 817.93 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 830.24 | 1674.61 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 568.46 | 843.89 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1140.23 | 1776.38 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 524.81 | 527.22 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 981.72 | 989.79 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 556.88 | 557.26 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1158.82 | 1152.12 |
+
+### Row 290 — 2026-12-25 · Condition estimates read the factor in place
+
+- Branch `trim-condition-copies` (`9e60d04`), on top of row 289. +28 net lines of code, 19 of them a test.
+- **What was copied**: `dgecon`, `dpocon`, `zgecon` and `zpocon` copied the whole factor before they read it. They now read the caller's storage. A copy is made only when a tiny norm calls for a scaled factor. The f32 routines still copy, because they work in f64.
+- **Same bits**: 57,600 calls of all eight routines against the library of `258f594`, 7,106 of them with a norm below 2^-510: 0 differ.
+- **Before and after**, category `cabi` of `bench_dominance`, one thread, i9-14900KF, two runs each in the order old, new, new, old under the exclusive machine lock, load 1.2 to 7.1:
+
+| Routine | Shape | Before, ms | After, ms | Throughput | OpenBLAS, ms |
+|---|---|--:|--:|--:|--:|
+| `dgecon` | 400x400 | 0.526 to 0.529 | 0.416 to 0.422 | +26% | 0.159 |
+| `dpocon` | 400x400 | 0.457 to 0.466 | 0.379 to 0.380 | +22% | 0.138 |
+| `dgecon` | 100x100 | 0.0461 to 0.0468 | 0.0391 to 0.0396 | +18% | 0.0169 |
+| `dpocon` | 100x100 | 0.0416 to 0.0427 | 0.0377 to 0.0382 | +11% | 0.0169 |
+
+- The estimate runs on one thread, so there is no separate 24-thread measurement.
+- **Not kept**: scaling the right-hand sides of `trsm` inside the workers instead of before them. With 24 threads, `dtrsm` 200x1000 with alpha 0.5 went from 0.400 to 0.403 ms to 0.388 to 0.397 ms, which is inside the spread between unrelated builds (3 to 8% in the same series), and nothing changed on one thread. Keeping the column lengths in `dgesvd` instead of measuring them for every pair saved a counted 11 to 16% of the arithmetic but no time: 3.85 ms before and after at 100x100.
+- `scripts/gate.sh` on `9e60d04`: `GATE PASS`, 84 changed lines, load 7.05 before and 8.27 after. The code of the matrix products did not change:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 43.16 | 56.41 |
+| Small (1T) | 16x16x16 | f32 | 1 | 70.46 | 103.12 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.37 | 78.01 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.88 | 142.36 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.37 | 73.93 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.42 | 155.00 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.23 | 58.92 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.48 | 126.54 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 34.98 | 45.63 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.11 | 147.19 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 53.91 | 58.62 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 108.08 | 119.38 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.49 | 81.48 |
+| Large (1T) | 512x512x512 | f32 | 1 | 165.28 | 167.39 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.19 | 85.28 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 158.61 | 171.65 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 75.89 | 85.85 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 165.95 | 174.09 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 532.50 | 817.92 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1113.39 | 1650.65 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 570.46 | 843.19 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1141.73 | 1306.18 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 532.13 | 538.63 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1121.96 | 1115.37 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 556.09 | 557.07 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1175.18 | 1021.56 |
+
+### Row 291 — 2026-12-25 · Rows for solves with one right-hand side, dgels and dgelqf
+
+- Branch `trim-bench-solves` (`922e6b4`), on top of row 290. Only the benchmark changes: the category `cabi` of `bench_dominance` now also times `dsytrs` and `zgetrs` with one right-hand side, `dgels` and a wide `dgelqf`. +26 net lines, no change to the library.
+- **What the new rows show**, for the library of `0cb42a6`. Milliseconds on an i9-14900KF, one run under the exclusive machine lock, load 1.6 to 7.4. The last number of a shape is the number of right-hand sides:
+
+| Routine | Shape | OpenBLAS, 1 thread | Bismuth, 1 thread |
+|---|---|--:|--:|
+| `dsytrs` | 1000x1000, 1 | 0.1926 | 0.8881 |
+| `zgetrs` | 1000x1000, 1 | 0.6623 | 1.3638 |
+| `dgels` | 1000x100, 1 | 1.1230 | 1.5916 |
+| `dgelqf` | 500x5000 | 82.3781 | 70.5151 |
+
+- **Solves with one right-hand side stand out**: with factors that already exist, `dsytrs` takes more than four times as long as in OpenBLAS and `zgetrs` twice as long.
+- **Not kept**: clearing C on all threads for a product with beta 0. `dgemm` 1000x1000 with 24 threads: 2.61 to 2.63 ms before, 2.58 to 2.85 after; 23.5 and 23.4 to 23.7 with one.
+- `scripts/gate.sh` on `922e6b4`: `GATE PASS`. The code of the matrix products did not change:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 43.16 | 56.41 |
+| Small (1T) | 16x16x16 | f32 | 1 | 70.46 | 102.03 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.34 | 77.91 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.85 | 159.08 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.26 | 73.89 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.38 | 154.66 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.48 | 59.00 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.34 | 127.65 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 34.83 | 45.19 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.13 | 147.24 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 54.27 | 58.80 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 108.31 | 119.68 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.64 | 81.49 |
+| Large (1T) | 512x512x512 | f32 | 1 | 165.95 | 167.14 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.33 | 85.45 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 160.24 | 171.60 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.03 | 85.65 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 166.55 | 172.14 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 532.21 | 812.96 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1104.80 | 1647.19 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 565.46 | 839.00 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1136.16 | 1355.28 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 530.35 | 537.52 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1115.22 | 1104.36 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 559.38 | 554.28 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1168.18 | 1022.12 |
+
+### Row 292 — 2026-12-25 · Solve with symmetric indefinite factors in place
+
+- Branch `trim-sytrs-in-place` (`f7ac2af`), on top of row 291. +39 net lines of code, 24 of them a test.
+- **What was copied**: `dsytrs`, `zhetrs` and the drivers that solve through them (`dsysv`, `zhesv` and their LAPACKE forms) read the whole factor into a new buffer, one element at a time, before every solve. With one right-hand side that took far longer than the solve. A lower column-major factor in the working type is now read where the caller keeps it. Upper, row-major, unaligned and f32 factors are still copied.
+- **Same bits**: 18,096 calls against the library of `490bdf6`, 11,016 of them through these routines, with one and with eight threads: 0 differ. They cover both triangles, both layouts, overlapping and unaligned operands and 0 to 40 right-hand sides.
+- **Before and after**, category `cabi` of `bench_dominance`, `dsytrs` 1000x1000 with one right-hand side, i9-14900KF, two runs each in the order old, new, new, old under the exclusive machine lock, load 1.4 to 13.6:
+
+| Threads | Before, ms | After, ms | Speedup | OpenBLAS, ms |
+|--:|--:|--:|--:|--:|
+| 1 | 0.989 to 0.991 | 0.138 to 0.142 | 7.1x | 0.184 |
+| 24 | 0.942 to 0.944 | 0.128 to 0.131 | 7.3x | 0.193 |
+
+- The solve itself runs on one thread, whatever the setting. The factorization is as slow as before.
+- `scripts/gate.sh` on the branch merged with row 291: `GATE PASS`, 63 changed lines, load 4.7 before and 5.9 after. The code of the matrix products did not change:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 42.89 | 56.15 |
+| Small (1T) | 16x16x16 | f32 | 1 | 69.81 | 103.08 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.41 | 78.02 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.58 | 142.33 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.34 | 73.89 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.51 | 155.03 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.22 | 58.96 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.99 | 127.23 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 35.55 | 45.51 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.20 | 147.51 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 54.22 | 58.51 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 107.14 | 119.22 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.52 | 81.83 |
+| Large (1T) | 512x512x512 | f32 | 1 | 159.95 | 167.46 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.25 | 85.44 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 157.92 | 171.89 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.07 | 85.77 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 165.59 | 173.56 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 530.61 | 819.25 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1100.96 | 1652.23 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 451.53 | 851.52 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1143.90 | 1786.86 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 530.15 | 536.10 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1116.69 | 1108.85 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 558.37 | 555.35 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1170.99 | 1159.14 |
+
+### Row 293 — 2026-12-25 · Keep the block factors of a least-squares solve
+
+- Branch `trim-gels-factors` (`39c907f`), on top of row 292. +41 net lines of code, 27 of them a test.
+- **What was computed twice**: `gels` factors its matrix in blocks of 32 columns and computes for each block the triangular factor T that applies its reflectors together. The solve then computed the same T again. It is now kept.
+- **Same bits**: 5,008 calls with four seeds against the library of `0cb42a6`, and the 18,096 mixed calls of row 292: 0 differ.
+- **Before and after**, category `cabi` of `bench_dominance`, `dgels` with one right-hand side, i9-14900KF, builds in turn under the exclusive machine lock. 1000x100: two runs each, load 1.4 to 13.6. The smaller shapes come from a scratch copy of the benchmark with more sizes, three runs each, load 2.3 to 3.5:
+
+| Shape | Threads | Before, ms | After, ms | Throughput | OpenBLAS, ms |
+|---|--:|--:|--:|--:|--:|
+| 1000x100 | 1 | 1.549 to 1.551 | 1.419 to 1.422 | +9% | 1.083 |
+| 1000x100 | 24 | 1.410 to 1.469 | 1.316 to 1.375 | +7% | 2.167 |
+| 200x100 | 1 | 0.298 to 0.300 | 0.268 to 0.272 | +11% | 0.209 |
+| 100x50 | 1 | 0.0690 to 0.0693 | 0.0692 to 0.0693 | 0% | 0.0320 |
+| 60x40 | 1 | 0.0344 to 0.0346 | 0.0351 to 0.0352 | -2% | 0.0166 |
+| 20x10 | 1 | 0.00320 to 0.00323 | 0.00318 to 0.00320 | +1% | 0.00184 |
+
+- Differences of 1 to 2% in either direction also show between builds that do not touch `gels`.
+- `scripts/gate.sh` on the branch merged with row 292: `GATE PASS`, 71 changed lines, load 9.7 before and 6.9 after. The code of the matrix products did not change:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 43.02 | 56.14 |
+| Small (1T) | 16x16x16 | f32 | 1 | 70.46 | 103.05 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.37 | 77.78 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.96 | 142.38 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.32 | 73.75 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.81 | 154.94 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 42.67 | 58.73 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.02 | 120.36 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 32.62 | 40.76 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.08 | 146.33 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 53.56 | 56.85 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 105.66 | 117.33 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.20 | 80.60 |
+| Large (1T) | 512x512x512 | f32 | 1 | 161.63 | 162.94 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.10 | 84.29 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 156.86 | 169.15 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 75.64 | 85.17 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 164.30 | 171.31 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 525.35 | 794.04 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1092.05 | 1530.31 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 552.13 | 817.92 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1129.25 | 1296.94 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 521.19 | 530.48 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 258.71 | 1098.57 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 548.05 | 542.78 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1012.42 | 1004.68 |
+
+### Row 294 — 2026-12-25 · Complex solves with few right-hand sides along the columns
+
+- Branch `trim-complex-few-solves` (`9b57e04`), on top of row 293. +51 net lines of code, 20 of them a test.
+- **What was slow**: a complex triangular solve with one to three right-hand sides computed each unknown from a row of the triangle and so jumped a whole stored column for every element. From order 33 on, the forward solve now walks down the columns. The backward solve gathers 32 rows at a time and sums them there, because its sums have to keep their order. The gathered rows lie an odd number of cache lines apart: a first version without this was 24% slower at order 128, where the rows evicted each other from the cache. Transposed solves already ran along the columns and did not change.
+- **Same bits**: 28,800 complex solves with signed zeros and 9,952 mixed calls against the library of `490bdf6` with one and with eight threads: 0 differ.
+- **Before and after**, category `cabi` of `bench_dominance`, `zgetrs` with one right-hand side, i9-14900KF, builds in turn under the exclusive machine lock. 1000x1000: two runs each, load 1.7 to 7.8. The other orders come from a scratch copy of the benchmark with more sizes, three runs each on one thread, load 5.0 to 8.6:
+
+| Order | Threads | Before, ms | After, ms | Throughput | OpenBLAS, ms |
+|--:|--:|--:|--:|--:|--:|
+| 1000 | 1 | 1.298 to 1.303 | 0.915 to 0.927 | +41% | 0.665 |
+| 1000 | 24 | 1.241 to 1.253 | 0.874 to 0.885 | +42% | 0.215 |
+| 1024 | 1 | 1.850 to 1.945 | 0.971 to 1.023 | +90% | 0.752 |
+| 512 | 1 | 0.350 to 0.357 | 0.233 to 0.239 | +50% | 0.182 |
+| 256 | 1 | 0.0723 to 0.0738 | 0.0562 to 0.0567 | +29% | 0.0395 |
+| 128 | 1 | 0.0176 to 0.0178 | 0.0155 to 0.0156 | +14% | 0.0100 |
+| 64 | 1 | 0.00497 to 0.00499 | 0.00466 to 0.00466 | +7% | 0.00316 |
+| 40 | 1 | 0.00216 to 0.00217 | 0.00221 to 0.00221 | -2% | 0.00134 |
+| 24 | 1 | 0.000913 to 0.000917 | 0.000926 to 0.000931 | -2% | 0.000483 |
+
+- Up to order 32 the old loop still runs; there the difference of 1 to 3% comes from where the code lies.
+- `scripts/gate.sh` on the branch merged with row 293: `GATE PASS`, 51 changed lines, load 7.5 before and 7.3 after. The code of the matrix products did not change:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 42.88 | 56.35 |
+| Small (1T) | 16x16x16 | f32 | 1 | 69.07 | 103.07 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.25 | 78.15 |
+| Small (1T) | 32x32x32 | f32 | 1 | 113.00 | 142.54 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.27 | 73.91 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.61 | 154.98 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.28 | 58.86 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.90 | 128.67 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 35.13 | 45.16 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.13 | 146.83 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 54.02 | 58.27 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 108.31 | 119.52 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.49 | 81.07 |
+| Large (1T) | 512x512x512 | f32 | 1 | 165.22 | 167.76 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.09 | 85.27 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 161.65 | 171.77 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 75.87 | 85.77 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 165.75 | 174.29 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 531.78 | 817.96 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1114.78 | 1242.11 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 580.06 | 847.84 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1143.62 | 1784.96 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 529.79 | 535.33 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1113.58 | 968.59 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 503.76 | 551.20 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1167.64 | 1144.22 |
 
 ## Killed hypotheses
 

@@ -107,6 +107,22 @@ def rank(prefix, dtype, real, abi, row):
         verify(prefix + family, abi, args, c, live, row, 2e-5 if prefix in "sc" else 4e-13)
 
 
+def hemm_over_a():
+    """zhemm with C == A and beta zero: A, diagonal included, is read before C is cleared."""
+    a = np.asfortranarray(random((5, 5), np.dtype(np.complex128)))
+    b = np.asfortranarray(random((5, 5), np.dtype(np.complex128)))
+    fn, size = bismuth.cblas_zhemm, ct.c_int(5)
+    fn.restype = None
+    outputs = []
+    for over_a in (False, True):
+        left = a.copy(order="F")
+        out = left if over_a else np.zeros_like(a)
+        fn(ct.c_int(102), ct.c_int(141), ct.c_int(121), size, size, scalar(ct.c_double, True, 1 + 0j),
+           ptr(left), size, ptr(b), size, scalar(ct.c_double, True, 0j), ptr(out), size)
+        outputs.append(out)
+    np.testing.assert_array_equal(*outputs, err_msg="zhemm with C == A")
+
+
 if __name__ == "__main__":
     bismuth, reference = load_libraries(sys.argv[1:])
     assert bismuth._handle != reference._handle and reference.openblas_get_config
@@ -116,4 +132,5 @@ if __name__ == "__main__":
             multiply(prefix, np.dtype(dtype), real, abi, row)
             general(prefix, np.dtype(dtype), real, abi, row)
             rank(prefix, np.dtype(dtype), real, abi, row)
+    hemm_over_a()
     print("Remaining level-3 symbols match OpenBLAS for both layouts and ABIs")

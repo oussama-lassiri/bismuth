@@ -69,11 +69,13 @@ impl Csr<f64> {
         if !best.1.converged && n <= DENSE {
             let mut a = vec![0.0; n * n];
             for i in 0..n { for (j, v) in self.row(i) { a[i + j * n] = v } }
-            if let Ok((x, _, _)) = crate::solve_f64_ir(n, nrhs, &a, b) { best = (x, best.1, Method::DenseLu) }
+            if let Ok((x, _, _)) = crate::solve_f64_ir(n, nrhs, &a, b) {
+                best = (x, best.1, Method::DenseLu);
+                let full = |rows: Range<usize>, k: usize, x: &[f64], y: &mut [f64]| self.mul_rows(rows, k, x, y);
+                best.1.residuals = residuals(n, nrhs, &full, b, &best.0);
+                best.1.converged = best.1.residuals.iter().all(|&r| r <= set.tol);
+            }
         }
-        let full = |rows: Range<usize>, k: usize, x: &[f64], y: &mut [f64]| self.mul_rows(rows, k, x, y);
-        best.1.residuals = residuals(n, nrhs, &full, b, &best.0);
-        best.1.converged = best.1.residuals.iter().all(|&r| r <= set.tol);
         best
     }
 

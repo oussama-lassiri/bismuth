@@ -49,17 +49,11 @@ fn apply_scaled<W: Number>(tail: &[W], tau: W, col: &mut [W]) {
     for x in col { *x = x.map(|v| v / by) }
 }
 
-/// Multiplies `b` by Q = H₁ H₂ ... = I - V T Vᴴ, or by its adjoint. The reflectors start on the diagonal of `v`.
-#[allow(clippy::too_many_arguments)]
-fn apply_block<W: Number>(rows: usize, v: &[W], ldv: usize, tau: &[W], adjoint: bool, b: &mut [W], ldb: usize, columns: usize) {
+/// The upper triangular T with H₁ H₂ ... = I - V T Vᴴ, for the reflectors in the columns of `v`.
+fn triangle<W: Number>(rows: usize, v: &[W], tau: &[W]) -> Vec<W> {
     let (k, zero) = (tau.len(), W::default());
-    if columns == 0 { return }
-    let (mut full, mut gram, mut t) = (vec![zero; rows * k], vec![zero; k * k], vec![zero; k * k]);
-    for (j, col) in full.chunks_exact_mut(rows).enumerate() {
-        col[j] = W::ONE;
-        col[j + 1..].copy_from_slice(&v[j * ldv + j + 1..j * ldv + rows]);
-    }
-    W::product(true, k, k, rows, 1.0, &full, rows, &full, rows, 0.0, &mut gram, k);
+    let (mut gram, mut t) = (vec![zero; k * k], vec![zero; k * k]);
+    W::product(true, k, k, rows, 1.0, v, rows, v, rows, 0.0, &mut gram, k);
     for j in 0..k {
         for i in 0..j {
             let total = (i..j).fold(zero, |s, l| s.add(t[i + l * k].mul(gram[l + j * k])));
@@ -67,10 +61,27 @@ fn apply_block<W: Number>(rows: usize, v: &[W], ldv: usize, tau: &[W], adjoint: 
         }
         t[j + j * k] = tau[j];
     }
+    t
+}
+
+/// Multiplies `b` by Q = H₁ H₂ ... = I - V T Vᴴ, or by its adjoint. The reflectors start on the diagonal of `v`.
+/// Their T is `known` or else is computed here and returned.
+#[allow(clippy::too_many_arguments)]
+fn apply_block<W: Number>(rows: usize, v: &[W], ldv: usize, tau: &[W], known: Option<&[W]>, adjoint: bool, b: &mut [W], ldb: usize, columns: usize) -> Vec<W> {
+    let (k, zero) = (tau.len(), W::default());
+    if columns == 0 { return Vec::new() }
+    let mut full = vec![zero; rows * k];
+    for (j, col) in full.chunks_exact_mut(rows).enumerate() {
+        col[j] = W::ONE;
+        col[j + 1..].copy_from_slice(&v[j * ldv + j + 1..j * ldv + rows]);
+    }
+    let own = if known.is_none() { triangle(rows, &full, tau) } else { Vec::new() };
+    let t = known.unwrap_or(&own);
     let (mut w, mut tw) = (vec![zero; k * columns], vec![zero; k * columns]);
     W::product(true, k, columns, rows, 1.0, &full, rows, b, ldb, 0.0, &mut w, k);
-    W::product(adjoint, k, columns, k, 1.0, &t, k, &w, k, 0.0, &mut tw, k);
+    W::product(adjoint, k, columns, k, 1.0, t, k, &w, k, 0.0, &mut tw, k);
     W::product(false, rows, columns, k, -1.0, &full, rows, &tw, k, 1.0, b, ldb);
+    own
 }
 
 impl<W: Number> Qr<W> {
@@ -89,7 +100,8 @@ impl<W: Number> Qr<W> {
                 tau.push(t);
                 for dst in rest.chunks_mut(rows) { (if calm { apply } else { apply_scaled })(&col[1..], t.conj(), &mut dst[j..]) }
             }
-            if end < cols { apply_block(rows - start, &panel[start * rows + start..], rows, &tau[start..], true, &mut right[start..], rows, cols - end) }
+            // Later panels change only columns to the right, so this T also serves `apply_q`.
+            if end < cols { self.t.push(apply_block(rows - start, &panel[start * rows + start..], rows, &tau[start..], None, true, &mut right[start..], rows, cols - end)) }
         }
         tau
     }
@@ -110,7 +122,34 @@ impl<W: Number> Qr<W> {
             let tau = &tau[start..tau.len().min(start + BLOCK)];
             // This block and those before it in the product leave the first unit vectors alone.
             let first = if unit { start } else { 0 };
-            apply_block(self.rows - start, &self.data[start * self.rows + start..], self.rows, tau, adjoint, &mut b[first * ldb + start..], ldb, columns - first);
+            let known = self.t.get(start / BLOCK).map(Vec::as_slice);
+            apply_block(self.rows - start, &self.data[start * self.rows + start..], self.rows, tau, known, adjoint, &mut b[first * ldb + start..], ldb, columns - first);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{orthogonal::dgels, CTranspose::{NoTrans, Trans}};
+
+    /// Enough columns for several blocks, of which the last has no T from the factorization.
+    #[test]
+    fn blocked_least_squares() {
+        let (m, n) = (150, 140);
+        let a: Vec<f64> = (0..m * n).map(|i| (i as f64 * i as f64).sin()).collect();
+        for trans in [NoTrans, Trans] {
+            // Tall systems leave a residual orthogonal to the columns; wide ones are solved exactly.
+            let (mut factors, given): (_, Vec<f64>) = (a.clone(), (0..m).map(|i| (i as f64).cos()).collect());
+            let mut x = given.clone();
+            dgels(trans, m, n, 1, &mut factors, m, &mut x, m).unwrap();
+            let dot = |x: &mut dyn Iterator<Item = (f64, f64)>| x.map(|(a, b)| a * b).sum::<f64>();
+            let gap: Vec<f64> = if trans == NoTrans {
+                let r: Vec<_> = (0..m).map(|i| given[i] - dot(&mut (0..n).map(|j| (a[i + j * m], x[j])))).collect();
+                (0..n).map(|j| dot(&mut (0..m).map(|i| (a[i + j * m], r[i])))).collect()
+            } else {
+                (0..n).map(|j| given[j] - dot(&mut (0..m).map(|i| (a[i + j * m], x[i])))).collect()
+            };
+            assert!(gap.iter().all(|g| g.abs() < 1e-9), "{gap:?}");
         }
     }
 }

@@ -26,6 +26,8 @@ pub(crate) struct Qr<W> {
     pub(crate) rows: usize,
     pub(crate) cols: usize,
     pub(crate) data: Vec<W>,
+    /// The T of each leading block of reflectors for which the factorization needed one.
+    pub(crate) t: Vec<Vec<W>>,
 }
 
 impl<W: Number> Qr<W> {
@@ -37,7 +39,7 @@ impl<W: Number> Qr<W> {
                 data[i + j * rows] = if lq { get(a[j + i * lda]).conj() } else { get(a[i + j * lda]) };
             }
         }
-        Self { rows, cols, data }
+        Self { rows, cols, data, t: Vec::new() }
     }
 
     fn store<T>(&self, lq: bool, a: &mut [T], lda: usize, put: fn(W) -> T) {
@@ -101,7 +103,7 @@ fn form<T: Copy, W: Number>(lq: bool, m: usize, n: usize, k: usize, a: &mut [T],
     let (m_ref, n_ref) = if lq { (k, n) } else { (m, k) };
     let qr = Qr::new(lq, m_ref, n_ref, a, lda, get);
     let tau: Vec<_> = tau[..k].iter().copied().map(get).collect();
-    let mut q = Qr { rows, cols, data: vec![W::default(); rows * cols] };
+    let mut q = Qr { rows, cols, data: vec![W::default(); rows * cols], t: Vec::new() };
     for j in 0..cols { q.data[j * rows + j] = W::ONE; }
     qr.apply_q(false, true, &tau, &mut q.data, rows, cols);
     q.store(lq, a, lda, put);
