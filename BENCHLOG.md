@@ -6979,6 +6979,51 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 502.28 | 492.99 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1187.84 | 1159.18 |
 
+### Row 301 — 2026-12-26 · Compare results in the interface tests at a fraction of the time
+
+- Branch `tcw/quick-interface-tests` (`eca2fce`), on top of row 300. +13 net lines in two tests of the C interface. No library code changes, so no throughput row can move.
+- `abi_level1.py` and `abi_level2.py` sent every comparison through `assert_allclose`, which takes far longer than the products it checks. A cheap comparison now accepts the clear cases; everything else still goes to `assert_allclose`. `abi_unaligned.py` starts 17 children that abort on purpose, and each started the system's crash reporter; they now switch that off for themselves.
+- **Checked**: 180,000 random comparisons with NaN, infinities, wrong shapes and small errors: the cheap comparison accepted nothing that `assert_allclose` rejects. An independent review found that deliberate errors are still caught.
+- **Before and after**, on `main` as of 25 December (`258f594`), i9-14900KF: the whole check once per version with no other heavy work, the three tests three times in turn while other programs ran, medians:
+
+| | Before | After |
+|---|--:|--:|
+| `scripts/check_abi.sh`, both libraries rebuilt | 95.5 s | 49.8 s |
+| `abi_unaligned.py` | 21.5 s | 1.2 s |
+| `abi_level2.py` | 64.1 s | 27.5 s |
+| `abi_level1.py` | 9.0 s | 3.9 s |
+
+- `scripts/gate.sh` on the branch merged with row 300: `GATE PASS`, 17 changed lines, load 1.09 before and 9.36 after:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 43.06 | 56.34 |
+| Small (1T) | 16x16x16 | f32 | 1 | 69.79 | 103.09 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.28 | 78.08 |
+| Small (1T) | 32x32x32 | f32 | 1 | 113.09 | 142.57 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.25 | 73.90 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.70 | 154.96 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.16 | 58.74 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.95 | 127.69 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 35.29 | 45.25 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.13 | 146.15 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 54.12 | 58.52 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 108.44 | 119.80 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.62 | 81.53 |
+| Large (1T) | 512x512x512 | f32 | 1 | 164.61 | 167.39 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.02 | 85.33 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 159.19 | 171.85 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 75.88 | 85.24 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 165.86 | 173.40 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 533.64 | 817.55 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1111.57 | 1647.55 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 568.17 | 842.61 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 912.51 | 1795.81 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 531.30 | 537.61 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1118.19 | 1097.99 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 554.10 | 557.28 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1034.89 | 1028.52 |
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
