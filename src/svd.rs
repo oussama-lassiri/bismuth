@@ -341,6 +341,11 @@ fn a_fault_after_the_factorization_is_found() {
     let (values, left, right) = rotated(d, k, b.clone(), d, k).unwrap();
     assert!(agrees(d, &b, total, &values, &left, &right) && agrees(d, &b, total, &values, &[], &[]));
     assert!(agrees(d, &b, total, &values, &left[..d * k], &[]) && agrees(d, &b, total, &values, &[], &right));
+    // Vectors in the wrong order are still orthonormal, and a missing one at the end of the basis has nothing to do with B.
+    let (mut swapped, mut missing) = (left.clone(), left.clone());
+    for i in 0..d { swapped.swap(i, d + i) }
+    missing[d * (d - 1)..].fill([0.; 2]);
+    for wrong in [swapped, missing] { assert!(!agrees(d, &b, total, &values, &wrong, &right) && !agrees(d, &b, total, &values, &wrong, &[])) }
     for wrong in [1e-6, f64::NAN] {
         for q in [0, k - 1] {
             let mut values = values.clone();
