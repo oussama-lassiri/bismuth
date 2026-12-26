@@ -67,9 +67,9 @@ impl Stages {
                 each(rows.enumerate(), |(c, ((w, noise), rest))| for (i, ((w, noise), rest)) in w.iter_mut().zip(noise).zip(rest).enumerate() {
                     let (mut d, mut squares, mut size) = (0.0, 0.0, 0.0);
                     for (j, v) in a.row(c * CHUNK + i) { squares += v * v; size += v.abs(); if j == c * CHUNK + i { d = v } }
-                    // The best multiple of the residual in the row's own norm, and none of it for an empty row.
-                    *w = if size == 0.0 { 0.0 } else { d / squares };
-                    if size <= *noise { *rest = Some(size == 0.0) }
+                    *w = d / squares; // the best multiple of the residual in the row's own norm
+                    // A row without entries, or with nothing but rounding too small to be squared, has none.
+                    if size <= *noise { *rest = Some(!w.is_finite()); if !w.is_finite() { *w = 0.0 } }
                     *noise += f64::EPSILON * size;
                 });
                 let mut passed = vec![0.0; down.rows];
@@ -103,15 +103,40 @@ impl Stages {
         let mut last = vec![0.0; a.rows * a.rows];
         for i in 0..a.rows { for (j, v) in a.row(i) { last[i + j * a.rows] = v } }
         let size = a.rows;
-        let most = |v: &[f64]| v.iter().fold(0.0, |m: f64, v| m.max(v.abs()));
-        let known = |x: &[f64]| x.chunks(size.max(1)).zip(&noise).map(|(x, noise)| most(x) * noise).sum::<f64>() < 1.0;
         let last = match crate::invert_f64_checked(size, &last) {
-            Ok((x, _)) if !empty || known(&x) => x,
-            _ => { empty = true; pseudoinverse(size, last, &noise, symmetric)? }
+            Ok((x, _)) if !empty => x,
+            _ => { empty = true; invert_parts(a, &noise, symmetric)? }
         };
         if empty { for (s, idle) in stages.iter_mut().zip(&idle) { for (w, i) in s.weight.iter_mut().zip(idle) { if i.is_some() { *w = 0.0 } } } }
         Some(Self { stages, last, size })
     }
+}
+
+/// Inverts the parts of a matrix that no entry connects one by one, so that a singular part leaves all others alone. The
+/// rows are known up to `noise`: a part counts as singular if changes of that size could make it so.
+fn invert_parts(a: &Csr<f64>, noise: &[f64], symmetric: bool) -> Option<Vec<f64>> {
+    fn first(part: &mut [usize], mut i: usize) -> usize { while part[i] != i { part[i] = part[part[i]]; i = part[i] } i }
+    let n = a.rows;
+    let (mut part, mut all) = ((0..n).collect::<Vec<_>>(), vec![0.0; n * n]);
+    for i in 0..n { for (j, v) in a.row(i) { if v != 0.0 {
+        let (p, q) = (first(&mut part, i), first(&mut part, j));
+        part[p.max(q)] = p.min(q);
+    } } }
+    let of: Vec<usize> = (0..n).map(|i| first(&mut part, i)).collect();
+    for p in 0..n {
+        let rows: Vec<usize> = (p..n).filter(|&i| of[i] == p).collect();
+        let (m, mut own) = (rows.len(), vec![0.0; rows.len() * rows.len()]);
+        if m == 0 { continue }
+        for (i, &row) in rows.iter().enumerate() { for (j, v) in a.row(row) { if v != 0.0 { own[i + m * rows.binary_search(&j).unwrap()] = v } } }
+        let noise: Vec<f64> = rows.iter().map(|&i| noise[i]).collect();
+        let most = |v: &[f64]| v.iter().fold(0.0, |m: f64, v| m.max(v.abs()));
+        let x = match crate::invert_f64_checked(m, &own) {
+            Ok((x, _)) if x.chunks(m).zip(&noise).map(|(x, noise)| most(x) * noise).sum::<f64>() < 1.0 => x,
+            _ => pseudoinverse(m, own, &noise, symmetric)?,
+        };
+        for (x, &j) in x.chunks(m).zip(&rows) { for (x, &i) in x.iter().zip(&rows) { all[i + j * n] = *x } }
+    }
+    Some(all)
 }
 
 /// Replaces the inverse of a matrix that is singular within the `noise` of its rows. The solver only asks for solutions
