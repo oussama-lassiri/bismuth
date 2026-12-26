@@ -5,6 +5,19 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-26 · Less memory traffic and less repeated work in the C library — see BENCHLOG rows 286 to 319
+
+The cost review of 24 to 26 December and the hunt for large speedups are merged, each with its own row. The ones a caller notices most: symmetric eigenvalues, singular values of tall matrices, `trmm`, band systems, solves with one right-hand side, sparse systems with an unusual structure, and the task manager with long lists. Results of the review's own changes have the same bits as before, except for the bits inside a NaN.
+
+**Exceptions the owner approved**: the gate's spill scan cannot see the inner loop of `trmm` (row 305), and the inverse of a matrix with many independent blocks in extreme units can lose an entry of about 1e-325 of its diagonals (row 312).
+
+**Known and open**:
+
+- `syr2k`, `gemmt` and complex `syrk` still compute the full square and use half of it. `cpotrs` converts the factor twice.
+- The nonsymmetric eigenvalue solver gave up on three extreme random sparse matrices.
+
+Next: a fix for the thread pool that lets callers go on without workers that got no processor, once it is reviewed against row 304.
+
 ## 2026-12-26 · The owner removed the Complexity Tax
 
 A change above 50 net lines no longer has to show 3% more GFLOP/s. The rule did not fit changes that save work instead of calculating faster, such as #51, #56 and #60, which the owner approved with this decision. The gate, a `BENCHLOG.md` row for every merge, and the owner's approval of new operations stay. `AGENTS.md` (sections 3 and 4) and the message in `scripts/gate_arch.py` are changed; older entries still mention the rule.
