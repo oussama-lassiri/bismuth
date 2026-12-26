@@ -1034,24 +1034,20 @@ fn decaying_inverse_keeps_its_small_entries() {
 
 #[test]
 fn unusual_numbers_do_not_switch_to_exact_sums() {
-    // Exact sums for every entry took 60 to 100 times as long as an ordinary matrix.
-    let (n, times) = (300, std::sync::Mutex::new([0f64; 3]));
-    let time = |f: &dyn Fn(usize, usize) -> f64| {
-        let mut a = vec![0f64; n*n];
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    static CASTS: AtomicUsize = AtomicUsize::new(0);
+    // Fast products cast every entry of the triangle once, and then each exact sum. Exact sums alone cast all but the diagonal.
+    fn cast(x: f64) -> f64 { CASTS.fetch_add(1, Relaxed); x }
+    let n = 300;
+    let plain = |i: usize, j: usize| if i == j { 600. } else { (i*31 + j*17) as f64 % 7. / 7. - 0.4 };
+    let decays = |i: usize, j: usize| (((i-j) * (i-j)) as f64 / -8.).exp() + if i == j { 0.01 } else { 0. };
+    for f in [&decays as &dyn Fn(usize, usize) -> f64, &|i, j| 1e-190 * plain(i, j)] {
+        let (mut a, mut w) = (vec![0f64; n*n], vec![0f64; n*n]);
         for j in 0..n { for i in j..n { a[i+j*n] = f(i, j); } }
         potrf_f64(Uplo::Lower, n, &mut a, n).unwrap();
-        (0..5).map(|_| {
-            let (mut x, start) = (a.clone(), std::time::Instant::now());
-            potri_f64(Uplo::Lower, n, &mut x, n).unwrap();
-            start.elapsed().as_secs_f64()
-        }).fold(f64::INFINITY, f64::min)
-    };
-    let plain = |i: usize, j: usize| if i == j { 600. } else { (i*31 + j*17) as f64 % 7. / 7. - 0.4 };
-    crate::pool::run(1, &|| *times.lock().unwrap() = [
-        time(&plain),
-        time(&|i, j| (((i-j) * (i-j)) as f64 / -8.).exp() + if i == j { 0.01 } else { 0. }),
-        time(&|i, j| 1e-190 * plain(i, j)),
-    ]);
-    let [ordinary, decays, small] = *times.lock().unwrap();
-    assert!(decays.max(small) < 20. * ordinary, "{} {} {}", ordinary, decays, small);
+        CASTS.store(0, Relaxed);
+        invert_wide(&F64, cast, true, n, &a, n, &mut w);
+        let casts = CASTS.load(Relaxed);
+        assert!((n*(n+1)/2..=n*(n+1)/2 + n).contains(&casts), "{}", casts);
+    }
 }
