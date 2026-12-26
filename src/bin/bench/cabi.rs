@@ -58,6 +58,8 @@ pub(super) fn rows(th: &str) {
         row("ddot", &shape, th, &[0.0], 1e-9, |lib| { let f: Dot = unsafe { lib.sym("cblas_ddot") }; let (x, y) = (&x, &y); move |out| out[0] = unsafe { f(d, x.as_ptr(), 1, y.as_ptr(), 1) } });
         row("daxpy", &shape, th, &y, 1e-15, |lib| { let f: Axpy = unsafe { lib.sym("cblas_daxpy") }; let x = &x; move |out| unsafe { f(d, 0.5, x.as_ptr(), 1, out.as_mut_ptr(), 1) } });
         row("dnrm2", &shape, th, &[0.0], 1e-13, |lib| { let f: Norm = unsafe { lib.sym("cblas_dnrm2") }; let x = &x; move |out| out[0] = unsafe { f(d, x.as_ptr(), 1) } });
+        type Imax = unsafe extern "C" fn(I, P, I) -> usize;
+        row("idamax", &shape, th, &[0.0], 0.0, |lib| { let f: Imax = unsafe { lib.sym("cblas_idamax") }; let x = &x; move |out| out[0] = unsafe { f(d, x.as_ptr(), 1) } as f64 });
     }
     let a = rand(2100 * 2000, 3);
     type Gemv = unsafe extern "C" fn(I, I, I, I, f64, P, I, P, I, f64, M, I);
@@ -76,6 +78,12 @@ pub(super) fn rows(th: &str) {
         row("dger", &shape, th, &a[..n * lead], 1e-14, |lib| { let f: Ger = unsafe { lib.sym("cblas_dger") }; let (x, y) = (&x, &y); move |out| unsafe { f(102, d, d, 1e-9, x.as_ptr(), 1, y.as_ptr(), 1, out.as_mut_ptr(), ld) } });
         row("dtrsv", &shape, th, &x, 1e-12, |lib| { let f: Trsv = unsafe { lib.sym("cblas_dtrsv") }; let a = &solid; move |out| unsafe { f(102, 122, 111, 131, d, a.as_ptr(), ld, out.as_mut_ptr(), 1) } });
     }
+    type Geadd = unsafe extern "C" fn(I, I, I, I, I, f64, P, I, f64, M, I);
+    type Omatcopy = unsafe extern "C" fn(I, I, I, I, f64, P, I, M, I);
+    let (n, d) = (2048, 2048);
+    let (x, y, shape) = (rand(n * n, 13), rand(n * n, 14), format!("{n}x{n} by rows"));
+    row("dgeadd", &shape, th, &y, 1e-15, |lib| { let f: Geadd = unsafe { lib.sym("cblas_dgeadd") }; let x = &x; move |out| unsafe { f(101, 111, 111, d, d, 0.5, x.as_ptr(), d, 1.0, out.as_mut_ptr(), d) } });
+    row("domatcopy", &shape, th, &y, 1e-15, |lib| { let f: Omatcopy = unsafe { lib.sym("cblas_domatcopy") }; let x = &x; move |out| unsafe { f(101, 111, d, d, 2.0, x.as_ptr(), d, out.as_mut_ptr(), d) } });
     type Gemm = unsafe extern "C" fn(I, I, I, I, I, I, f64, P, I, P, I, f64, M, I);
     type Syrk = unsafe extern "C" fn(I, I, I, I, I, f64, P, I, f64, M, I);
     type Trsm = unsafe extern "C" fn(I, I, I, I, I, I, I, f64, P, I, M, I);
@@ -96,6 +104,12 @@ pub(super) fn rows(th: &str) {
         row("dgetrf rows", &shape, th, &solid, 1e-12, |lib| { let f: Getrf = unsafe { lib.sym("LAPACKE_dgetrf") }; let mut piv = vec![0; n]; move |out| assert_eq!(unsafe { f(101, d, d, out.as_mut_ptr(), ld, piv.as_mut_ptr()) }, 0) });
         let order = n.min(200);
         row("dtrsm 0.5", &format!("{order}x{n} of {lead}"), th, &c, 1e-12, |lib| { let f: Trsm = unsafe { lib.sym("cblas_dtrsm") }; let a = &solid; move |out| unsafe { f(102, 141, 122, 111, 131, order as I, d, 0.5, a.as_ptr(), ld, out.as_mut_ptr(), ld) } });
+    }
+    // Few unknowns and many right-hand sides: less work than it takes to wake a thread.
+    for (m, n) in [(1, 128), (4, 128), (16, 1000)] {
+        let (mut t, b) = (rand(m * m, 10), rand(m * n, 11));
+        for j in 0..m { t[j + j * m] = m as f64 }
+        row("dtrsm", &format!("{m}x{n}"), th, &b, 1e-12, |lib| { let f: Trsm = unsafe { lib.sym("cblas_dtrsm") }; let t = &t; move |out| unsafe { f(102, 141, 122, 111, 131, m as I, n as I, 1.0, t.as_ptr(), m as I, out.as_mut_ptr(), m as I) } });
     }
     // Complex numbers are pairs, so a matrix of n complex rows has 2n numbers per column.
     for n in [100, 600] {
@@ -195,6 +209,20 @@ pub(super) fn rows(th: &str) {
     for (name, symbol, mode, factor, pivots, numbers) in [("dsytrs", "dsytrs_", b'L', &symmetric, &p, n), ("zgetrs", "zgetrs_", b'N', &general, &q, 2 * n)] {
         row(name, shape, th, &a[..numbers], 1e-8, |lib| { let f: Solve = unsafe { lib.sym(symbol) }; move |out| { let mut info = 0; unsafe { f(&(mode as i8), &d, &1, factor.as_ptr(), &d, pivots.as_ptr(), out.as_mut_ptr(), &d, &mut info) }; assert_eq!(info, 0) } });
     }
+    // A solve with band factors, also computed by OpenBLAS.
+    type Gbtrf = unsafe extern "C" fn(I, I, I, I, I, M, I, *mut I) -> I;
+    type Gbtrs = unsafe extern "C" fn(*const i8, *const I, *const I, *const I, *const I, P, *const I, *const I, M, *const I, *mut I);
+    let (n, d, k) = (10_000, 10_000, 5);
+    let (kd, ld) = (k as I, 3 * k as I + 1);
+    let (mut factor, mut p) = (rand((3 * k + 1) * n, 12), vec![0; n]);
+    for j in 0..n { factor[j * (3 * k + 1) + 2 * k] += 2.0 * k as f64 }
+    // SAFETY: as above.
+    unsafe { assert_eq!(Lib::lapack().sym::<Gbtrf>("LAPACKE_dgbtrf")(102, d, d, kd, kd, factor.as_mut_ptr(), ld, p.as_mut_ptr()), 0) }
+    row("dgbtrs", "10000, 5 + 5 diagonals, 1", th, &a[..n], 1e-8, |lib| {
+        let f: Gbtrs = unsafe { lib.sym("dgbtrs_") };
+        let (factor, p) = (&factor, &p);
+        move |out| { let mut info = 0; unsafe { f(&(b'N' as i8), &d, &kd, &kd, &1, factor.as_ptr(), &ld, p.as_ptr(), out.as_mut_ptr(), &d, &mut info) }; assert_eq!(info, 0) }
+    });
     // `out` holds the right-hand side, whose first rows become the solution, and then the matrix.
     let (m, n) = (1000, 100);
     row("dgels", "1000x100, 1", th, &a[..m * (n + 1)], 1e-10, |lib| {
