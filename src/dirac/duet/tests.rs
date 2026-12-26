@@ -16,6 +16,7 @@ fn no_core_gets_two_workers() {
     assert_eq!(cpus.len(), cores.iter().map(Vec::len).sum::<usize>());
     // A container may allow less time than these CPUs have.
     assert!(cpus.len() >= std::thread::available_parallelism().map_or(1, |n| n.get()));
+    let _serial = crate::dirac::fast::tests::serial();
     let op = operator([16, 8, 8, 8]);
     let b = vec![[[[1.0, 0.0]; 3]; 4]; op.lat.vol];
     let workers = solve(&op, &[&b], 1e-10, 9, cpus.len()).workers;
