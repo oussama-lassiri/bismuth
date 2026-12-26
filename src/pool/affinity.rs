@@ -30,7 +30,7 @@ unsafe fn affinity(
         unsafe { pthread_self() }
     } else {
         let Some(worker) = workers().get(index as usize) else { return ESRCH };
-        worker.as_pthread_t()
+        worker.handle.as_pthread_t()
     };
     // SAFETY: the handle identifies the current thread or a persistent worker,
     // and the caller supplies the mask storage required by the chosen operation.

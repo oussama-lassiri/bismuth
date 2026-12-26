@@ -2,8 +2,12 @@
 use crate::number::{columns, rotate, Number};
 use crate::Uplo;
 
-fn sweep<W: Number>(h: &mut [W], basis: &mut Option<Vec<W>>, n: usize) -> bool {
-    let mut changed = false;
+/// Eigenvalues in ascending order and, if asked for, eigenvectors in columns.
+pub(super) type Eigen<W> = (Vec<f64>, Option<Vec<W>>);
+
+/// Rotates every pair of rows once, but stops after `most` rotations. Returns how many it made.
+fn sweep<W: Number>(h: &mut [W], basis: &mut Option<Vec<W>>, n: usize, most: usize) -> usize {
+    let mut turns = 0;
     for q in 1..n {
         for p in 0..q {
             let (pp, pq, qq) = (p + p*n, p + q*n, q + q*n);
@@ -15,6 +19,7 @@ fn sweep<W: Number>(h: &mut [W], basis: &mut Option<Vec<W>>, n: usize) -> bool {
             let gap = 0.5*d - 0.5*a;
             let t = if gap == 0.0 { 1.0 } else { off.copysign(gap)/(gap.abs() + gap.hypot(off)) };
             if t == 0.0 { continue }
+            if turns == most { return turns }
             let c = 1.0 / 1.0_f64.hypot(t);
             // A subnormal size is too coarse to give b/off the size one, so the phase comes from a larger b.
             let b = if off < 1e-290 { b.map(|x| x * 2f64.powi(100)) } else { b };
@@ -30,29 +35,35 @@ fn sweep<W: Number>(h: &mut [W], basis: &mut Option<Vec<W>>, n: usize) -> bool {
                 let (x, y) = columns(v, n, p, q);
                 rotate(x, y, c, s);
             }
-            changed = true;
+            turns += 1;
         }
     }
-    changed
+    turns
 }
 
-pub(crate) fn decompose<W: Number>(
-    n: usize, uplo: Uplo, vectors: bool, read: impl Fn(usize, usize) -> W,
-) -> Result<(Vec<f64>, Option<Vec<W>>), usize> {
-    let len = n.checked_mul(n).ok_or(1usize)?;
-    let mut h = vec![W::default(); len];
-    let mut largest: f64 = 0.0;
-    for j in 0..n {
-        let rows = if uplo == Uplo::Lower { j..n } else { 0..j+1 };
-        for i in rows {
-            let x = read(i, j);
-            let [re, im] = x.pair();
-            if !re.is_finite() || !im.is_finite() { return Err(1) }
-            largest = largest.max(re.abs()).max(im.abs());
-            h[i + j*n] = x;
-            if i != j { h[j + i*n] = x.conj(); }
+/// Both triangles of a Hermitian matrix that `read` gives one triangle of, or an error if an entry is not finite.
+pub(super) fn fill<W: Number>(n: usize, uplo: Uplo, read: impl Fn(usize, usize) -> W) -> Result<Vec<W>, usize> {
+    const SIDE: usize = 64;
+    let mut h = vec![W::default(); n.checked_mul(n).ok_or(1usize)?];
+    // In squares, which keeps the entries and their mirror images in the cache.
+    for (left, top) in (0..n).step_by(SIDE).flat_map(|j| (j..n).step_by(SIDE).map(move |i| (j, i))) {
+        for j in left..n.min(left + SIDE) {
+            for i in top.max(j)..n.min(top + SIDE) {
+                let x = if uplo == Uplo::Lower { read(i, j) } else { read(j, i).conj() };
+                let [re, im] = x.pair();
+                if !re.is_finite() || !im.is_finite() { return Err(1) }
+                h[j + i * n] = x.conj();
+                h[i + j * n] = x;
+            }
         }
     }
+    Ok(h)
+}
+
+/// The ascending eigenvalues of `h`, which holds both triangles, and the eigenvectors in columns. Gives up with status 0 as
+/// soon as one sweep over all pairs of rows needs more than `most` rotations.
+pub(super) fn solve<W: Number>(n: usize, mut h: Vec<W>, vectors: bool, most: usize) -> Result<Eigen<W>, usize> {
+    let largest = h.iter().map(|x| x.pair()).fold(0.0, |m: f64, [re, im]| m.max(re.abs()).max(im.abs()));
     // Bound the spectral norm without flattening the dynamic range for
     // ordinary matrices. Lift uniformly tiny matrices out of subnormals.
     let high = f64::MAX / (4.0 * n.max(1) as f64);
@@ -63,17 +74,19 @@ pub(crate) fn decompose<W: Number>(
         for x in &mut h { *x = x.map(|v| v/scale); }
     }
     let mut basis = vectors.then(|| {
-        let mut v = vec![W::default(); len];
+        let mut v = vec![W::default(); n * n];
         for i in 0..n { v[i + i*n] = W::ONE; }
         v
     });
     for _ in 0..80 {
-        if !sweep(&mut h, &mut basis, n) {
+        let turns = sweep(&mut h, &mut basis, n, most);
+        if turns == most { return Err(0) }
+        if turns == 0 {
             let mut order: Vec<_> = (0..n).collect();
             let value = |i: usize| h[i+i*n].pair()[0];
             order.sort_by(|&i, &j| value(i).total_cmp(&value(j)));
             let eig = order.iter().map(|&i| value(i) * scale).collect();
-            let basis = basis.map(|v| crate::gather(len, order.iter().flat_map(|&i| &v[i*n..(i+1)*n]).copied()));
+            let basis = basis.map(|v| crate::gather(n * n, order.iter().flat_map(|&i| &v[i*n..(i+1)*n]).copied()));
             return Ok((eig, basis));
         }
     }

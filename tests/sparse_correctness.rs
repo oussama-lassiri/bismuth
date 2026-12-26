@@ -183,6 +183,16 @@ fn slow_systems_are_solved_in_few_steps() {
         for i in 1..n { e.extend([(0, i, -1e-3), (i, 0, -1e-3), (i, i, 1e-3), (0, 0, 1e-3)]) }
         Csr::from_entries(n, n, &e).unwrap()
     };
+    // Bodies in one or two common surroundings, which are unknowns too: coupled to every cell, weakly or strongly.
+    let surrounded = |first: bool, count: usize, leak: f64| {
+        let (cells, n) = (40_000, 40_000 + count);
+        let (body, hubs) = if first { (count, 0) } else { (0, cells) };
+        let grid = flow([200, 200, 1], 0.0, |_, _| 1.0);
+        let mut e: Vec<_> = (0..cells).flat_map(|i| grid.row(i).map(move |(j, v)| (body + i, body + j, v))).collect();
+        for h in hubs..hubs + count { e.push((h, h, 1.0)); for i in body..body + cells { e.extend([(h, i, -leak), (i, h, -leak), (i, i, leak), (h, h, leak)]) } }
+        Csr::from_entries(n, n, &e).unwrap()
+    };
+    let (weakly, strongly, twice) = (surrounded(false, 1, 1e-4), surrounded(true, 1, 0.1), surrounded(false, 2, 1e-5));
     let flat = flow([200, 200, 1], 1e-5, |_, d| if d == 0 { 1.0 } else { 1e-3 });
     // So close to singular that f32 loses the constant part of the solution.
     let nearly_singular = flow([200, 200, 1], 1e-7, |_, _| 1.0);
@@ -215,7 +225,8 @@ fn slow_systems_are_solved_in_few_steps() {
     };
     use Method::{BiCgStab, ConjugateGradients};
     let cases = [("smooth", &smooth, ConjugateGradients, 80), ("turned", &turned(&smooth), ConjugateGradients, 80), ("jumps", &jumps, ConjugateGradients, 90),
-        ("cubes", &cubes, ConjugateGradients, 80), ("flat", &flat, ConjugateGradients, 90), ("sheets", &sheets, ConjugateGradients, 270), ("hub", &hub, ConjugateGradients, 90), ("nearly singular", &nearly_singular, ConjugateGradients, 100), ("chain", &chain, ConjugateGradients, 100),
+        ("cubes", &cubes, ConjugateGradients, 80), ("flat", &flat, ConjugateGradients, 90), ("sheets", &sheets, ConjugateGradients, 270), ("hub", &hub, ConjugateGradients, 90), ("weakly surrounded", &weakly, ConjugateGradients, 90), ("strongly surrounded", &strongly, ConjugateGradients, 90),
+        ("two surroundings", &twice, ConjugateGradients, 90), ("nearly singular", &nearly_singular, ConjugateGradients, 100), ("chain", &chain, ConjugateGradients, 100),
         ("box", &box27, ConjugateGradients, 80), ("wind", &grid(200, 0.02), BiCgStab, 110), ("strong wind", &grid(200, 0.4), BiCgStab, 120),
         ("swirl", &swirl(3.0), BiCgStab, 130), ("strong swirl", &swirl(300.0), BiCgStab, 250)];
     for (name, a, want, most) in cases {
@@ -227,6 +238,39 @@ fn slow_systems_are_solved_in_few_steps() {
             assert!(report.converged && method == want && report.steps <= most, "{name} with {nrhs}: {method:?} {report:?}");
             for (b, x) in b.chunks(n).zip(x.chunks(n)) { assert!(check(a, b, x) <= 1.01e-10, "{name}") }
         }
+    }
+}
+
+/// Next to an unknown without a row or a part without a fixed point, multigrid must tell rounding from small numbers. Both
+/// kinds are here: free parts of three unknowns, which shrink to nothing but rounding, and grids that only a tiny shift
+/// keeps regular. Their right-hand sides need that shift. Neither may depend on the unit of the matrix.
+#[test]
+fn rounding_is_told_from_small_numbers_at_any_scale() {
+    let (m, mut random) = (20 * 900, Rng(8));
+    let block = |at: usize, a: &Csr<f64>| (0..a.shape().0).flat_map(|i| a.row(i).map(move |(j, v)| (at + i, at + j, v)).collect::<Vec<_>>()).collect::<Vec<_>>();
+    let nearly: Vec<_> = (0..20).flat_map(|p| block(p * 900, &flow([30, 30, 1], 1e-10 * 1.7f64.powi(p as i32 % 12), |_, _| 1.0))).collect();
+    let mut small = block(0, &flow([150, 120, 1], 0.0, |_, _| 1.0));
+    for i in (0..1500).map(|p| m + 3 * p) { for i in [i, i + 1] {
+        let c = 1.5 + random.sym();
+        small.extend([(i, i, c), (i + 1, i + 1, c), (i, i + 1, -c), (i + 1, i, -c)]);
+    } }
+    let mut both = nearly.clone();
+    both.extend(block(m, &flow([100, 100, 1], 0.0, |_, _| 1.0)));
+    for (name, n, entries, needs) in [("shifts and empty row", m + 1, nearly, m), ("shifts and free grid", m + 10_000, both, m), ("small free parts", m + 4500, small, 0)] {
+        let mut steps = Vec::new();
+        for scale in [1.0, 1e150, 1e-150] {
+            let a = Csr::from_entries(n, n, &entries.iter().map(|e| (e.0, e.1, e.2 * scale)).collect::<Vec<_>>()).unwrap();
+            let x = numbers(n, 4);
+            // The first `needs` equations have a solution for every right-hand side, the others for this one.
+            let b: Vec<f64> = (0..n).map(|i| if i < needs { x[i] * scale } else { a.row(i).map(|(j, v)| v * x[j]).sum() }).collect();
+            let (x, report, _) = a.solve(1, &b, &Settings { tol: 1e-6, ..SET });
+            let unit = |b: &[f64]| b.iter().map(|b| b / scale).collect::<Vec<_>>();
+            let one = Csr::from_entries(n, n, &entries).unwrap();
+            println!("{name} times {scale:e}: {} steps, {:?}", report.steps, report.residuals);
+            assert!(report.converged && check(&one, &unit(&b), &x) <= 1.01e-6, "{name} times {scale:e}: {report:?}");
+            steps.push(report.steps);
+        }
+        assert!(steps.iter().all(|&s| s <= 130), "{name}: {steps:?}");
     }
 }
 

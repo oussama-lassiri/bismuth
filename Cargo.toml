@@ -28,9 +28,23 @@ ilp64 = ["capi"]
 name = "bench_openblas"
 path = "src/bin/bench_openblas.rs"
 required-features = ["bench"]
+test = false
+
+# The benchmarks have no tests of their own; without this, `cargo test` links an empty test program for each.
+[[bin]]
+name = "bench_dirac"
+path = "src/bin/bench_dirac.rs"
+test = false
+
+[[bin]]
+name = "bench_dominance"
+path = "src/bin/bench_dominance.rs"
+test = false
 
 [profile.release]
 opt-level = 3
-lto = "fat"
+# One unit keeps the kernels together. No LTO: it optimised the whole library again for each test program, 17 times per
+# gate, and the C library (core/Cargo.toml) is built without it too.
 codegen-units = 1
-debug = true
+lto = "off"
+debug = "line-tables-only"
