@@ -7161,6 +7161,54 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 556.07 | 549.61 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1033.95 | 1006.66 |
 
+### Row 305 — 2026-12-26 · trmm multiplies in tiles, on all threads
+
+- Branch `trim-trmm-order` (`ed7bacc`), on top of row 289. +91 net lines of code, 42 of them a test.
+- **What was slow**: `trmm` of the C interface fetched every element on its own, with long strides, on one thread. It now packs the triangle and the right-hand sides into tiles, uses AVX2 and shares the columns between threads.
+- **Same bits**: every element is still summed in the same order, each product and each sum rounded on its own. 145,360 calls against the library of `258f594`, half with 1 and half with 24 threads, with padding, unaligned arrays, NaN in the unread half, infinities and signed zeros: 0 differ. The payload of a NaN is not compared.
+- **Before and after**, category `cabi` of `bench_dominance`, i9-14900KF. With one thread three runs each, taken in turn while other work ran on the machine. With 24 threads two runs each under the exclusive machine lock, load 5.6 to 8.0. "Faster" compares the fastest runs:
+
+| Routine | Shape | Threads | Before, ms | After, ms | Faster | OpenBLAS, ms |
+|---|---|--:|--:|--:|--:|--:|
+| `dtrmm` | 100x100 of 300 | 1 | 1.15 to 1.57 | 0.0488 to 0.0511 | 23x | 0.0180 |
+| `dtrmm` | 1000x1000 of 2100 | 1 | 1193 to 1804 | 23.6 to 24.4 | 51x | 14.1 |
+| `dtrmm` | 100x100 of 300 | 24 | 1.03 to 1.06 | 0.0462 to 0.0469 | 22x | 0.0194 |
+| `dtrmm` | 1000x1000 of 2100 | 24 | 1086 to 1100 | 2.92 to 2.94 | 372x | 2.51 |
+
+- An earlier idea, halving the triangle and using the matrix product, was dropped before it was built: it changes last digits, can turn a valid result into infinity or NaN, and depends on the number of threads.
+- `scripts/gate.sh` on `ed7bacc`: `GATE PASS`, 175 changed lines, load 8.1 before and 8.8 after. The code of the matrix products did not change.
+- **What the gate cannot see**: the new inner loop, `product` in `src/capi/level3/trmm.rs`, is used only by the C interface. The gate looks for `bismuth_ukr_*` functions in `bench_openblas`, so its spill scan says nothing about this loop. Looked at by hand with the gate's pattern, the loops over full tiles in `strmm`, `dtrmm` and `ztrmm` use no stack; in `ctrmm` they use it 10 times in 167 instructions. Merged with the owner's approval of 26 December 2026, as an exception for this loop only.
+- `scripts/gate.sh` on the branch merged with row 304: `GATE PASS`, 175 changed lines together with row 304, load 31.75 before and 10.41 after:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 43.02 | 56.28 |
+| Small (1T) | 16x16x16 | f32 | 1 | 70.59 | 103.02 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.29 | 77.03 |
+| Small (1T) | 32x32x32 | f32 | 1 | 113.13 | 142.48 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.03 | 73.97 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.76 | 155.00 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 42.40 | 35.09 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.19 | 125.72 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 34.99 | 45.45 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.05 | 146.86 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 54.62 | 57.96 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 108.37 | 119.39 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.81 | 81.95 |
+| Large (1T) | 512x512x512 | f32 | 1 | 165.30 | 166.47 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.42 | 85.32 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 159.57 | 171.89 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.19 | 84.75 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 166.24 | 174.29 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 533.10 | 808.76 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 854.06 | 1640.91 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 567.81 | 832.32 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1138.99 | 1751.01 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 513.78 | 523.68 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1083.60 | 1071.94 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 548.90 | 544.41 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1139.91 | 1123.61 |
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
