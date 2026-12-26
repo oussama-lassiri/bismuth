@@ -7582,6 +7582,56 @@ The times above, measured alone, are 0.81 and 16.6 GFLOP/s for the kernel matrix
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 557.16 | 552.82 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1141.48 | 1014.88 |
 
+### Row 313 — 2026-12-26 · The dispatcher of the task manager stops guessing while all devices are busy
+
+- Branch `10wh/idle-choice` (`66f593e`), on top of `main` (`8acdad4`). In automatic mode the dispatcher of the task manager estimated the cost of every waiting task on every device each time a result came in, also while all devices were busy and nothing could start. It now looks at the waiting tasks only when a device is free, and once per kind of task. +274 net lines, 203 of them tests.
+- Rows of the task manager with empty tasks, built for this measurement and not part of the branch: milliseconds for the whole list, medians of three runs, before and after in turn. Other work ran on the machine at the same time.
+
+| Mode | Tasks | Devices | before | after | |
+|---|---|--:|--:|--:|--:|
+| Auto, many timing classes, batches up to 64 | 5000 | 8 | 4146 | 32.5 | **128×** |
+| Auto, many timing classes, batches up to 64 | 5000 | 32 | 6124 | 62.8 | **98×** |
+| Auto, many timing classes, batches up to 64 | 5000 | 1 | 1454 | 62.1 | **23×** |
+| Auto, independent tasks | 10000 | 8 | 2107 | 95.0 | **22×** |
+| Active, independent tasks, batches up to 64 | 5000 | 32 | 1425 | 178 | **8.0×** |
+
+- With tasks of 0.1 ms on 8 devices, 2000 tasks take 62 to 81 ms instead of 474 to 543 in automatic mode; the other modes stay the same.
+- In a quiet run, medians of six rounds, the other modes stay within 6 %, apart from two rows that vary by themselves; active mode with 8 devices gains 1.3 to 1.6 times.
+- Every choice is the same as before: a test compares 30,000 random states with the old code, and each branch is reached. Another test counts how often tasks are judged: once for each kind, and never while all devices work.
+- Left: a GPU that is idle and has never been timed, while CPU tasks wait. The dispatcher still walks the queue there (4000 tasks: 0.13 to 0.76 s, before 2.8 to 7.4 s, in active mode 0.02 s).
+- The benchmarks have no row for the task manager, so the times above come from rows that are not in the repository.
+- `scripts/gate.sh` on `1abc645`: `GATE PASS`, 420 changed lines, load 16.82 before and 19.41 after.
+- `scripts/gate.sh` on the branch merged with row 312: `GATE PASS`, 420 changed lines, load 17.16 before and 13.75 after:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 43.01 | 56.41 |
+| Small (1T) | 16x16x16 | f32 | 1 | 70.25 | 103.08 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.41 | 75.35 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.91 | 142.11 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.20 | 73.88 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.42 | 154.95 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 42.94 | 58.13 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.46 | 127.22 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 33.94 | 43.67 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.09 | 146.51 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 53.66 | 57.52 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 106.41 | 117.52 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.60 | 79.72 |
+| Large (1T) | 512x512x512 | f32 | 1 | 158.45 | 162.12 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 74.87 | 84.67 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 159.73 | 170.25 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 75.90 | 84.70 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 164.73 | 172.88 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 530.39 | 807.18 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1091.42 | 1627.14 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 563.51 | 828.69 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 851.42 | 1308.54 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 516.43 | 529.66 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1090.52 | 1093.05 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 549.37 | 549.44 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1141.37 | 1021.67 |
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
