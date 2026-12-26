@@ -4,6 +4,7 @@
 
 use crate::number::{Number, Z};
 use crate::{Diag, Uplo};
+use std::borrow::Cow;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ConditionNorm { One, Infinity }
@@ -11,12 +12,26 @@ pub enum ConditionNorm { One, Infinity }
 #[derive(Clone, Copy)]
 enum Factor { Lu(ConditionNorm), Cholesky(Uplo) }
 
-fn rescale_tiny<W: Number>(kind: Factor, n: usize, factor: &mut [W], anorm: f64) -> f64 {
+/// The rows of column `j` which hold the factor. The rest belongs to the caller and may hold anything.
+fn live(kind: Factor, n: usize, j: usize) -> std::ops::Range<usize> {
+    match kind { Factor::Lu(_) => 0..n, Factor::Cholesky(Uplo::Lower) => j..n, Factor::Cholesky(Uplo::Upper) => 0..j + 1 }
+}
+
+/// A copy of the factor with leading dimension `n` and zeros outside it.
+fn pack<T: Copy, W: Number>(kind: Factor, n: usize, a: &[T], lda: usize, get: impl Fn(T) -> W) -> Vec<W> {
+    let mut copy = vec![W::default(); n * n];
+    for j in 0..n { for i in live(kind, n, j) { copy[i + j * n] = get(a[i + j * lda]) } }
+    copy
+}
+
+fn rescale_tiny<W: Number>(kind: Factor, n: usize, factor: &mut Cow<[W]>, lda: &mut usize, anorm: f64) -> f64 {
     if anorm >= 2f64.powi(-510) { return anorm }
     let lu = matches!(kind, Factor::Lu(_));
     let multiplier = 2f64.powi(if lu { 768 } else { 384 });
-    if factor.iter().any(|x| x.size() > f64::MAX / multiplier) { return anorm }
-    for (j, col) in factor.chunks_exact_mut(n).enumerate() {
+    if (0..n).any(|j| factor[j * *lda..][live(kind, n, j)].iter().any(|x| x.size() > f64::MAX / multiplier)) { return anorm }
+    // The caller's factor is not written to.
+    if let Cow::Borrowed(a) = *factor { (*factor, *lda) = (pack(kind, n, a, *lda, |x| x).into(), n) }
+    for (j, col) in factor.to_mut().chunks_exact_mut(n).enumerate() {
         // Scaling A scales U but not the unit lower triangular L. For
         // Cholesky, scaling the entire factor scales A by the square.
         for x in if lu { &mut col[..=j] } else { col } { *x = x.map(|v| v * multiplier); }
@@ -24,7 +39,9 @@ fn rescale_tiny<W: Number>(kind: Factor, n: usize, factor: &mut [W], anorm: f64)
     anorm * 2f64.powi(768)
 }
 
-fn condition<T: Copy, W: Number>(kind: Factor, n: usize, a: &[T], lda: usize, anorm: f64, get: fn(T) -> W) -> f64 {
+/// `same` passes a factor of the working type through, to be read where it is. Other types are widened into a copy.
+fn condition<T: Copy, W: Number>(kind: Factor, n: usize, a: &[T], lda: usize, anorm: f64, get: fn(T) -> W,
+    same: fn(&[T]) -> Option<&[W]>) -> f64 {
     assert!(lda >= n.max(1));
     if n == 0 { return 1.0 }
     assert!(lda.checked_mul(n - 1).and_then(|v| v.checked_add(n)).is_some_and(|v| v <= a.len()));
@@ -32,25 +49,17 @@ fn condition<T: Copy, W: Number>(kind: Factor, n: usize, a: &[T], lda: usize, an
     if anorm == 0.0 || anorm.is_infinite() { return 0.0 }
 
     let zero = W::default();
-    let mut factor = vec![zero; n * n];
-    for j in 0..n {
-        let rows = match kind {
-            Factor::Lu(_) => 0..n,
-            Factor::Cholesky(Uplo::Lower) => j..n,
-            Factor::Cholesky(Uplo::Upper) => 0..j + 1,
-        };
-        for i in rows {
-            let item = get(a[i + j * lda]);
-            // The product is NaN for infinity and NaN, and does not overflow.
-            if item.map(|v| v * 0.0).size() != 0.0 { return f64::NAN }
-            factor[i + j * n] = item;
-        }
-    }
-    if (0..n).any(|j| factor[j * (n + 1)] == zero) { return 0.0 }
+    let (mut factor, mut lda) = match same(a) {
+        Some(a) => (Cow::Borrowed(a), lda),
+        None => (Cow::Owned(pack(kind, n, a, lda, get)), n),
+    };
+    // The product is NaN for infinity and NaN, and does not overflow.
+    if (0..n).any(|j| factor[j * lda..][live(kind, n, j)].iter().any(|x| x.map(|v| v * 0.0).size() != 0.0)) { return f64::NAN }
+    if (0..n).any(|j| factor[j * (lda + 1)] == zero) { return 0.0 }
 
     // Keep the relative identity scale small enough for a subnormal rcond,
     // but normalize a tiny A first so the identity itself retains precision.
-    let anorm = rescale_tiny(kind, n, &mut factor, anorm);
+    let anorm = rescale_tiny(kind, n, &mut factor, &mut lda, anorm);
     // A power of two adds no rounding, which would decide between equal columns in `estimate`.
     let power = anorm.log2().floor() as i32 - 512;
     // Applies the inverse or its adjoint, and returns the largest column sum. Right multiplication by the original LU
@@ -62,7 +71,7 @@ fn condition<T: Copy, W: Number>(kind: Factor, n: usize, a: &[T], lda: usize, an
             Factor::Lu(_) => [(Uplo::Upper, true, Diag::NonUnit), (Uplo::Lower, true, Diag::Unit)],
             Factor::Cholesky(uplo) => [uplo == Uplo::Upper, uplo == Uplo::Lower].map(|adjoint| (uplo, adjoint, Diag::NonUnit)),
         };
-        for (uplo, adjoint, diag) in steps { W::solve(uplo, adjoint, diag, n, &factor, n, b, n, b.len() / n) }
+        for (uplo, adjoint, diag) in steps { W::solve(uplo, adjoint, diag, n, &factor, lda, b, n, b.len() / n) }
         b.chunks_exact(n).map(|b| b.iter().map(|x| x.size()).sum()).fold(0.0, |m: f64, sum: f64| if sum > m || sum.is_nan() { sum } else { m })
     };
     // Factors were finite; a nonfinite solve signals insufficient representable range, never a reliable positive
@@ -103,23 +112,23 @@ fn estimate<W: Number>(n: usize, seed: f64, apply: impl Fn(bool, &mut [W]) -> f6
 }
 
 macro_rules! condition_api {
-    ($ge:ident, $po:ident, $t:ty, $r:ty, $get:expr) => {
+    ($ge:ident, $po:ident, $t:ty, $r:ty, $get:expr, $same:expr) => {
         /// Returns 1/(norm(A) * norm(inv(A))) from packed LU factors. Beyond 16 rows the norm of the inverse is estimated.
         pub fn $ge(norm: ConditionNorm, n: usize, a: &[$t], lda: usize, anorm: $r) -> $r {
-            condition(Factor::Lu(norm), n, a, lda, f64::from(anorm), $get) as $r
+            condition(Factor::Lu(norm), n, a, lda, f64::from(anorm), $get, $same) as $r
         }
 
         /// Returns the reciprocal one-norm condition number from a Cholesky factor.
         pub fn $po(uplo: Uplo, n: usize, a: &[$t], lda: usize, anorm: $r) -> $r {
-            condition(Factor::Cholesky(uplo), n, a, lda, f64::from(anorm), $get) as $r
+            condition(Factor::Cholesky(uplo), n, a, lda, f64::from(anorm), $get, $same) as $r
         }
     };
 }
 
-condition_api!(sgecon, spocon, f32, f32, f64::from);
-condition_api!(dgecon, dpocon, f64, f64, |x| x);
-condition_api!(cgecon, cpocon, [f32; 2], f32, |x| x.map(f64::from));
-condition_api!(zgecon, zpocon, Z, f64, |x| x);
+condition_api!(sgecon, spocon, f32, f32, f64::from, |_| None);
+condition_api!(dgecon, dpocon, f64, f64, |x| x, |a| Some(a));
+condition_api!(cgecon, cpocon, [f32; 2], f32, |x| x.map(f64::from), |_| None);
+condition_api!(zgecon, zpocon, Z, f64, |x| x, |a| Some(a));
 
 #[test]
 fn tiny_lu_norm_preserves_unit_triangular_solve() {
@@ -171,6 +180,25 @@ fn large_factors_do_not_hide_a_small_inverse() {
             (u[0], u[n], u[n + 1]) = (first, corner, last);
             let got = dgecon(ConditionNorm::Infinity, n, &u, n, corner);
             assert!((got / want - 1.).abs() < 1e-12, "{n} {got:e}");
+        }
+    }
+}
+
+/// Padding and the other triangle of a Cholesky factor are the caller's, also where the factor is read in place.
+#[test]
+fn only_the_factor_is_read() {
+    for (n, junk, d, anorm) in [(3, f64::NAN, 2., 8.), (17, 1e308, 2f64.powi(-485), 2f64.powi(-968))] {
+        for uplo in [Uplo::Lower, Uplo::Upper] {
+            let (mut clean, mut a) = (vec![0.; n * n], vec![junk; (n + 2) * n]);
+            for j in 0..n {
+                for i in live(Factor::Cholesky(uplo), n, j) {
+                    clean[i + j * n] = if i == j { d } else { d / 3. };
+                    a[i + j * (n + 2)] = clean[i + j * n];
+                }
+            }
+            assert_eq!(dpocon(uplo, n, &a, n + 2, anorm).to_bits(), dpocon(uplo, n, &clean, n, anorm).to_bits());
+            a[n + 3] = 0.;
+            assert_eq!(dpocon(uplo, n, &a, n + 2, anorm), 0.0);
         }
     }
 }
