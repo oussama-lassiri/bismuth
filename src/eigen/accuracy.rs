@@ -8,14 +8,6 @@ use crate::number::{dot, Number};
 
 fn norm(d: &[f64]) -> f64 { d.iter().fold(0.0, |m, x| m.max(x.abs())) }
 
-/// Whether eigenvalues without vectors may miss a digit or more that the rotations would find. A small eigenvalue of an
-/// indefinite matrix often comes from cancellation, where the rotations gain less, so that only a large ratio counts.
-pub(super) fn loses_digits(d: &[f64], scales: &[f64]) -> bool {
-    let (norm, least) = (norm(d), |x: &[f64]| x.iter().fold(f64::MAX, |m, x| m.min(x.abs())));
-    let definite = d.iter().all(|&x| x > -1e-14 * d.len() as f64 * norm);
-    norm > (if definite { 8.0 } else { 64.0 }) * least(d).max(least(scales))
-}
-
 /// Computes the ascending eigenvalues again from their vectors V and the matrix. The rounding errors of Vᴴ H V are those of the
 /// scales, and the errors of V enter squared, except between eigenvalues that the reduction could hardly tell apart: these
 /// need the products of all their vectors. Returns false if that fails.
@@ -52,12 +44,13 @@ pub(super) fn restore_digits<W: Number>(n: usize, h: &[W], scales: &[f64], d: &m
                 let none = x.size() <= 4.0 * f64::EPSILON * (own[i] * own[j]).sqrt() || effect <= 0.25 * f64::EPSILON * own[i].min(own[j]);
                 mixed |= !none;
                 g[i + j * k] = if none { zero } else { x };
+                g[j + i * k] = g[i + j * k].conj();
             }
         }
         for (j, d) in d.iter_mut().enumerate() { *d *= 2.0 - e[j + j * k].pair()[0] }
         if !mixed { continue }
-        let read = |i: usize, j: usize| if i == j { W::new([d[i], 0.0]) } else { g[i + j * k] };
-        let Ok((values, Some(turn))) = jacobi::decompose(k, crate::Uplo::Lower, true, read) else { return false };
+        for (j, &d) in d.iter().enumerate() { g[j + j * k] = W::new([d, 0.0]) }
+        let Ok((values, Some(turn))) = jacobi::solve(k, g, true, usize::MAX) else { return false };
         let mut turned = vec![zero; n * k];
         W::product(false, n, k, k, 1.0, v, n, &turn, k, 0.0, &mut turned, n);
         v.copy_from_slice(&turned);
@@ -77,21 +70,6 @@ pub(super) fn sums_agree<W: Number>(n: usize, h: &[W], d: &[f64]) -> bool {
     let limit = 16.0 * f64::EPSILON * n as f64;
     // A comparison with a value that is not a number is false.
     (sum - trace).abs() <= limit * squares.sqrt() && (square - squares).abs() <= limit * squares
-}
-
-/// Whether every eighth part of the ascending eigenvalues begins at its place among those of the tridiagonal matrix with these
-/// diagonals. The sums hardly change if two eigenvalues are wrong by the same amount in opposite directions.
-pub(super) fn places_agree(diagonal: &[f64], beside: &[f64], d: &[f64]) -> bool {
-    let below = |x: f64| {
-        let mut q = 1.0;
-        (0..d.len()).filter(|&i| {
-            q = diagonal[i] - x - if i == 0 { 0.0 } else { beside[i - 1] * (beside[i - 1] / q) };
-            if q == 0.0 { q = -1e-300 }
-            q < 0.0
-        }).count()
-    };
-    let room = 4.0 * f64::EPSILON * d.len() as f64 * norm(d);
-    (0..d.len()).step_by(d.len().div_ceil(8)).all(|i| below(d[i] - room) <= i && below(d[i] + room) > i)
 }
 
 /// Whether H V = V Λ and Vᴴ V = I hold for two random combinations of the columns. Any wrong entry changes these.
@@ -129,22 +107,19 @@ mod tests {
     /// Numbers in -1..1 without a pattern.
     fn noise(i: usize) -> f64 { ((i as f64 + 1.0) * 12.9898).sin() * 43758.5453 % 1.0 }
 
-    /// The largest difference between the two ways, with and without vectors, relative to each eigenvalue.
+    /// The largest difference between the two ways, relative to each eigenvalue.
     fn difference<W: Number>(n: usize, entry: impl Fn(usize, usize) -> W) -> f64 {
-        let (old, _) = jacobi::decompose(n, Lower, false, &entry).unwrap();
-        let mut worst: f64 = 0.0;
-        for &vectors in &[false, true] {
-            let (new, _) = decompose(n, Lower, vectors, &entry).unwrap();
-            for (x, y) in new.iter().zip(&old) { worst = worst.max(if x == y { 0.0 } else { ((x - y) / y).abs() }) }
-        }
-        worst
+        let (old, _) = jacobi::solve(n, jacobi::fill(n, Lower, &entry).unwrap(), false, usize::MAX).unwrap();
+        let (new, _) = decompose(n, Lower, true, &entry).unwrap();
+        assert_eq!(decompose(n, Lower, false, &entry).unwrap().0, new);
+        new.iter().zip(&old).fold(0.0, |m, (x, y)| if x == y { m } else { m.max(((x - y) / y).abs()) })
     }
 
     #[test]
     fn small_eigenvalues_have_the_digits_of_the_rotations() {
         // The rotations are right to about ten roundings in all of these.
         let limit = 60.0 * f64::EPSILON;
-        for &n in &[8, 21, 40, 70] {
+        for &n in &[16, 21, 40, 70] {
             for &span in &[1.0, 8.0, 64.0, 500.0, 4000.0] {
                 // Rows in units that differ, so that the diagonal spans this factor.
                 let unit = |i: usize| f64::powf(span, -0.5 * (i * 5 % n) as f64 / (n - 1) as f64);
@@ -199,10 +174,6 @@ mod tests {
                 assert!(!probe_agrees(n, &h, &values, &wrong));
             }
         }
-        // The first entry of the tridiagonal matrix that is taken for zero, but is not.
-        let (diagonal, beside) = (vec![1.0; 40], vec![1e-6; 40]);
-        let right: Vec<f64> = (1..41).map(|i| 1.0 - 2e-6 * (i as f64 * std::f64::consts::PI / 41.0).cos()).collect();
-        assert!(places_agree(&diagonal, &beside, &right) && !places_agree(&diagonal, &beside, &diagonal));
         // Two vectors in each other's place are orthonormal, but belong to other eigenvalues.
         let mut wrong = values.clone();
         wrong.swap(3, 40);

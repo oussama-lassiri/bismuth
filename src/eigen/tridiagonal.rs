@@ -1,13 +1,13 @@
-//! Eigenvalues by reduction to a tridiagonal matrix. Small or strongly graded matrices go to the Jacobi rotations, and so does
-//! every matrix whose result does not pass a check.
-use super::accuracy::{loses_digits, places_agree, probe_agrees, restore_digits, sums_agree};
-use super::jacobi;
+//! Eigenvalues by reduction to a tridiagonal matrix. The Jacobi rotations keep the matrices that are small, strongly graded or
+//! almost diagonal, and every matrix whose result does not pass a check.
+use super::accuracy::{probe_agrees, restore_digits, sums_agree};
+use super::jacobi::{fill, solve, Eigen};
 use crate::number::{axpy, columns, dot, largest, norm, rotate, Number};
 use crate::Uplo;
 use std::sync::Mutex;
 
-/// Below about this size the rotations are as fast.
-const SMALL: usize = 8;
+/// Below this size the rotations are about as fast, and much faster if few are needed.
+const SMALL: usize = 16;
 /// The reflectors that one matrix product applies at a time.
 const BLOCK: usize = 32;
 /// The rows of eigenvectors that stay in the cache while many rotations pass over them.
@@ -172,9 +172,6 @@ fn apply<W: Number>(n: usize, a: &[W], tau: &[W], b: &mut [W]) {
     }
 }
 
-/// Eigenvalues in ascending order and, if asked for, eigenvectors in columns.
-type Eigen<W> = (Vec<f64>, Option<Vec<W>>);
-
 /// Puts the eigenvalues in order, and the columns with them.
 fn sorted<W: Number>(n: usize, (d, basis): Eigen<W>) -> Eigen<W> {
     if d.windows(2).all(|w| w[0] <= w[1]) { return (d, basis) }
@@ -184,19 +181,11 @@ fn sorted<W: Number>(n: usize, (d, basis): Eigen<W>) -> Eigen<W> {
     (order.iter().map(|&i| d[i]).collect(), basis)
 }
 
-/// The eigenvalues of `h`, whose rows have the scales `scales`, through the tridiagonal matrix. `None` if that did not converge,
-/// or if the result is not what `h` demands.
-fn fast<W: Number>(n: usize, h: &[W], scales: &[f64], vectors: bool) -> Option<Eigen<W>> {
+/// The eigenvalues and eigenvectors of `h`, whose rows have the scales `scales`, through the tridiagonal matrix. `None` if that
+/// did not converge, or if the result is not what `h` demands.
+fn fast<W: Number>(n: usize, h: &[W], scales: &[f64]) -> Option<Eigen<W>> {
     let mut a = crate::gather(n * n, h.iter().copied());
-    let (diagonal, beside, tau) = reduce(n, &mut a);
-    let (mut d, mut e) = (diagonal.clone(), beside.clone());
-    if !vectors {
-        if !iterate(&mut d, &mut e, |_, _, _| ()) || !sums_agree(n, h, &d) { return None }
-        d.sort_by(f64::total_cmp);
-        if !places_agree(&diagonal, &beside, &d) { return None }
-        if !loses_digits(&d, scales) { return Some((d, None)) }
-        (d, e) = (diagonal, beside);
-    }
+    let (mut d, mut e, tau) = reduce(n, &mut a);
     // The eigenvectors of the tridiagonal matrix, which are real, in blocks of rows.
     let (mut z, mut turns) = (vec![0.0; n * n], crate::gather(16 * n, None));
     for (b, block) in z.chunks_mut(ROWS * n).enumerate() {
@@ -222,25 +211,35 @@ fn fast<W: Number>(n: usize, h: &[W], scales: &[f64], vectors: bool) -> Option<E
     apply(n, &a, &tau, &mut basis);
     drop(a);
     let sound = restore_digits(n, h, scales, &mut d, &mut basis) && sums_agree(n, h, &d) && probe_agrees(n, h, &d, &basis);
-    if sound { Some(sorted(n, (d, Some(basis).filter(|_| vectors)))) } else { None }
+    if sound { Some(sorted(n, (d, Some(basis)))) } else { None }
+}
+
+/// Whether the rotations are at least as fast: no sweep may need more than the returned number of them. That holds for a matrix
+/// with few entries beside the diagonal, if the rotations do not fill it, and for a small one with only tiny entries there.
+fn few<W: Number>(n: usize, h: &[W]) -> Option<usize> {
+    let root = crate::gather(n, (0..n).map(|i| h[i + i * n].size().sqrt()));
+    let above = || (1..n).flat_map(|q| h[q * n..][..q].iter().enumerate().map(move |(p, x)| (p, q, x.size())));
+    let weak = 1e-6 * root.iter().fold(0.0, |m: f64, x| m.max(x * x));
+    if n < 64 && above().all(|(_, _, x)| x <= weak) { return Some(usize::MAX) }
+    let most = n * (n / 3).min(25);
+    if above().filter(|&(p, q, x)| x > f64::EPSILON * root[p] * root[q]).nth(most).is_none() { Some(most + 1) } else { None }
 }
 
 /// The eigenvalues of a matrix `h` with both triangles that does not fall into blocks.
 fn whole<W: Number>(n: usize, mut h: Vec<W>, vectors: bool) -> Result<Eigen<W>, usize> {
-    let rotations = |h: &[W]| jacobi::decompose(n, Uplo::Lower, vectors, |i, j| h[i + j * n]);
-    if n < SMALL { return rotations(&h) }
+    if n < SMALL { return solve(n, h, vectors, usize::MAX) }
     let mut scales: Vec<f64> = h.chunks(n).enumerate().map(|(j, col)| largest(&col[..j]).max(largest(&col[j + 1..]))).collect();
     let peak = (0..n).fold(0.0, |m: f64, j| m.max(scales[j]).max(h[j + j * n].size()));
     // The square of D in each row: the diagonal entry or, where that is small in an indefinite matrix, what the others require.
     for (j, x) in scales.iter_mut().enumerate() { *x = h[j + j * n].size().max(*x * (*x / peak)) }
-    if scales.iter().any(|&x| x < peak / SPREAD) { return rotations(&h) }
+    if scales.iter().any(|&x| x < peak / SPREAD) { return solve(n, h, vectors, usize::MAX) }
     // A power of two, which costs no digits.
     let scale = f64::from_bits((peak.to_bits() & 0x7ff << 52).max(1));
     for x in &mut h { *x = x.map(|v| v / scale) }
     for x in &mut scales { *x /= scale }
-    let (mut d, basis) = match fast(n, &h, &scales, vectors) { Some(found) => found, None => rotations(&h)? };
+    let (mut d, basis) = match fast(n, &h, &scales) { Some(found) => found, None => solve(n, h, vectors, usize::MAX)? };
     for x in &mut d { *x *= scale }
-    Ok((d, basis))
+    Ok((d, basis.filter(|_| vectors)))
 }
 
 /// Which rows belong together: those of a block have the same number, and no entry leads from one block to another.
@@ -266,33 +265,21 @@ fn blocks<W: Number>(n: usize, h: &[W]) -> (usize, Vec<usize>) {
 pub(crate) fn decompose<W: Number>(
     n: usize, uplo: Uplo, vectors: bool, read: impl Fn(usize, usize) -> W,
 ) -> Result<(Vec<f64>, Option<Vec<W>>), usize> {
-    if n < SMALL { return jacobi::decompose(n, uplo, vectors, read) }
-    let len = n.checked_mul(n).ok_or(1usize)?;
-    let mut h = vec![W::default(); len];
-    // In squares, which keeps the entries and their mirror images in the cache.
-    for (left, top) in (0..n).step_by(ROWS).flat_map(|j| (j..n).step_by(ROWS).map(move |i| (j, i))) {
-        for j in left..n.min(left + ROWS) {
-            for i in top.max(j)..n.min(top + ROWS) {
-                let x = if uplo == Uplo::Lower { read(i, j) } else { read(j, i).conj() };
-                let [re, im] = x.pair();
-                if !re.is_finite() || !im.is_finite() { return Err(1) }
-                h[j + i * n] = x.conj();
-                h[i + j * n] = x;
-            }
-        }
+    let mut h = fill(n, uplo, &read)?;
+    if let Some(most) = if n < SMALL { Some(usize::MAX) } else { few(n, &h) } {
+        match solve(n, h, vectors, most) { Err(0) => h = fill(n, uplo, &read)?, done => return done }
     }
     let (count, block) = blocks(n, &h);
     if count == 1 { return whole(n, h, vectors) }
-    // Rounding errors of one block must not reach the small eigenvalues of another, and those that take the place of a zero
-    // should be as small as they can be next to them: hence the vectors in any case.
-    let mut basis = vec![W::default(); if vectors { len } else { 0 }];
+    // Rounding errors of one block must not reach the small eigenvalues of another.
+    let mut basis = vec![W::default(); if vectors { n * n } else { 0 }];
     let mut d = Vec::with_capacity(n);
     for b in 0..count {
         let rows: Vec<_> = (0..n).filter(|&i| block[i] == b).collect();
         let m = rows.len();
         let part = crate::gather(m * m, rows.iter().flat_map(|&j| rows.iter().map(move |&i| (i, j))).map(|(i, j)| h[i + j * n]));
-        let (values, part) = whole(m, part, true)?;
-        for (j, col) in part.iter().filter(|_| vectors).flat_map(|part| part.chunks(m)).enumerate() {
+        let (values, part) = whole(m, part, vectors)?;
+        for (j, col) in part.iter().flat_map(|part| part.chunks(m)).enumerate() {
             for (&i, &x) in rows.iter().zip(col) { basis[i + (d.len() + j) * n] = x }
         }
         d.extend(values);
@@ -330,7 +317,7 @@ mod tests {
 
     #[test]
     fn eigenvectors_of_every_kind_of_matrix() {
-        for n in [8, 33, 64, 97, 300] {
+        for n in [16, 33, 64, 97, 300] {
             let limit = 1e-15 * n as f64 * (n as f64).sqrt();
             for uplo in [Uplo::Lower, Uplo::Upper] {
                 let real = |peak: f64, entry: &dyn Fn(usize, usize) -> f64| {
@@ -344,6 +331,9 @@ mod tests {
                 real(1.0, &|i, j| if i % 3 == 0 || j % 3 == 0 { 0.0 } else { random(i, j) });
                 real(1.0, &|i, j| if (i < n / 2) != (j < n / 2) { 0.0 } else { random(i, j) });
                 real(1.0, &|i, j| if i == j { 1.0 } else if i == j + 1 { 1e-170 } else { 0.0 });
+                // Those that the rotations finish at once.
+                real(1.0, &|i, j| if i == j { 1.0 } else if j == 0 { -0.1 } else { 0.0 });
+                real(1.0, &|i, j| if i == j { random(i, i) } else { 1e-9 * random(i, j) });
                 real(1.0, &|i, j| if i == j { 1.0 + random(i, i) } else { 5e-324 });
                 let e = error(n, uplo, 1.0, |i, j| -> Z { [random(i, j), if i == j { 0.0 } else { noise(i + j * n + 7) }] });
                 assert!(e < limit, "{} at {}, complex", e, n);
