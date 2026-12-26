@@ -6371,6 +6371,56 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1194.46 | 1163.86 |
 - The other checks of `scripts/gate_all.sh`, run on their own: all pass.
 
+### Row 305 — 2026-12-26 · Eigenvalues without vectors straight from the tridiagonal matrix
+
+- Branch `10wh/eigen-values-only` (`d4293d1`), on top of `10wh/eigen-tridiagonal` (row 301). That branch computes the eigenvectors even if nobody asks for them, because they win back the digits of small eigenvalues. Without vectors, the eigenvalues now come straight from the tridiagonal matrix, unless the smallest is so small that more than about two digits could be lost. +44 net lines, about a third of them tests.
+- Alone on an i9-14900KF, milliseconds, without vectors, medians of three runs in turn (1000 × 1000: one run). "Before" is row 301:
+
+| | OpenBLAS, 1 thread | before | after | | OpenBLAS, 24 threads | before | after | |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|
+| `dsyev` 20 × 20 | 0.0093 | 0.0234 | 0.0144 | **1.6×** | 0.0093 | 0.0226 | 0.0141 | **1.6×** |
+| `dsyev` 100 × 100 | 0.212 | 0.768 | 0.342 | **2.2×** | 0.207 | 0.777 | 0.354 | **2.2×** |
+| `dsyev` 400 × 400 | 4.28 | 26.8 | 6.39 | **4.2×** | 3.76 | 13.0 | 6.40 | **2.0×** |
+| `dsyev` 1000 × 1000 | 42.4 | 334 | 67.3 | **5.0×** | 23.8 | 120 | 63.5 | **1.9×** |
+| `zheev` 20 × 20 | 0.0117 | 0.0489 | 0.0205 | **2.4×** | 0.0118 | 0.0462 | 0.0207 | **2.2×** |
+| `zheev` 100 × 100 | 0.436 | 1.64 | 0.762 | **2.2×** | 0.414 | 1.55 | 0.721 | **2.2×** |
+| `zheev` 400 × 400 | 12.9 | 55.5 | 21.3 | **2.6×** | 10.5 | 32.6 | 22.1 | **1.5×** |
+
+- With vectors nothing changes. Kernel matrices and matrices in mixed units still go through the vectors and gain nothing.
+- **Accuracy**, on the matrices of row 301 against quadruple precision: at most 2.13 digits lost on one eigenvalue next to the rotations, and more than one digit in 1.0% of the matrices. All matrices with separate blocks keep the exact way.
+- A new check compares the places of eight eigenvalues with the tridiagonal matrix (Sturm counts). It finds two errors that cancel in the sums.
+- `scripts/gate.sh` on `d4293d1`: `GATE PASS`, 676 changed lines, load 9.71 before and 8.74 after. The products of the table below run code that this branch does not change:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 43.02 | 56.46 |
+| Small (1T) | 16x16x16 | f32 | 1 | 68.42 | 102.03 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.23 | 67.45 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.24 | 141.04 |
+| Small (1T) | 64x64x64 | f64 | 1 | 63.01 | 74.16 |
+| Small (1T) | 64x64x64 | f32 | 1 | 132.51 | 154.45 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.01 | 58.81 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.60 | 126.90 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 35.48 | 45.03 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.35 | 162.07 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 54.34 | 57.69 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 107.94 | 118.46 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.66 | 81.60 |
+| Large (1T) | 512x512x512 | f32 | 1 | 164.39 | 167.55 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.56 | 84.97 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 166.53 | 171.71 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.09 | 85.90 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 166.65 | 173.96 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 532.83 | 814.77 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1115.47 | 1659.50 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 569.13 | 636.68 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1161.67 | 1788.06 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 532.79 | 544.17 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1128.89 | 1118.53 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 566.33 | 490.05 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1033.91 | 1139.55 |
+- The other checks of `scripts/gate_all.sh`, run on their own: all pass.
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
