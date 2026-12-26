@@ -205,6 +205,20 @@ int xerbla_(char *name, int *info, int length) {
     return 0;
 }
 
+/* A lack of memory inside a solver is no illegal argument. */
+static int silent(int kibibytes) {
+    enum { N = 1000 };
+    double *a = calloc(N * N, sizeof *a), b[N] = {0};
+    int n = N, one = 1, info = 1;
+    if (!a) return 0;
+    for (int i = 0; i < N; i++) a[i * (N + 1)] = 1;
+    openblas_set_num_threads(1);
+    if (!leave(kibibytes)) return 0;
+    reported[0] = 0;
+    dposv_("L", &n, &one, a, &n, b, &n, &info);
+    return answered(info) && !reported[0];
+}
+
 /* LAPACKE functions report a wrong argument as the Fortran routine does, which counts without the layout. */
 static int reports(int status, const char *name, int argument) {
     char want[64];
@@ -287,6 +301,7 @@ int main(void) {
         if (((room <= 8 || room == 16) && (status = in_child(survives_lack_of_memory, room)) != 0) || (room > 8 && (status = in_child(wide, room)) != 0))
             return fprintf(stderr, "no answer with %d MiB: status %x\n", room, status), 1;
     for (int room = 1000; room <= 8000; room += 200) if (in_child(many, room) != 0) return fprintf(stderr, "no status with %d KiB\n", room), 1;
+    for (int room = 0; room <= 8000; room += 400) if (in_child(silent, room) != 0) return fprintf(stderr, "wrong report with %d KiB\n", room), 1;
     puts("Process edge checks passed");
     return 0;
 }
