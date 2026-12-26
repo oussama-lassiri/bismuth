@@ -6610,37 +6610,36 @@ No historical +3% Complexity Tax approval, merge or default change.
 - Every choice is the same as before: a test compares 30,000 random states with the old code, and each branch is reached. Another test counts how often tasks are judged: once for each kind, and never while all devices work.
 - Left: a GPU that is idle and has never been timed, while CPU tasks wait. The dispatcher still walks the queue there (4000 tasks: 0.13 to 0.76 s, before 2.8 to 7.4 s, in active mode 0.02 s).
 - **Complexity Tax:** GFLOP/s do not fit. The tasks are empty and the gain is in the dispatcher, for which the benchmarks have no row and OpenBLAS has nothing to compare with. Offered instead, in tasks per second for the first row: 1,206 before and 154,000 after. The test `waiting_tasks_are_judged_once_for_each_kind_and_not_while_all_devices_work` counts the work of the dispatcher.
-- `scripts/gate.sh` on `66f593e`: `GATE PASS`, 402 changed lines, load 6.90 before and 8.23 after. The products of the table below run code that this branch does not change:
+- `scripts/gate.sh` on `1abc645`: `GATE PASS`, 420 changed lines, load 16.82 before and 19.41 after. The products of the table below run code that this branch does not change:
 
 | Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
 |---|---|---|--:|--:|--:|
-| Small (1T) | 16x16x16 | f64 | 1 | 42.93 | 56.34 |
-| Small (1T) | 16x16x16 | f32 | 1 | 69.27 | 102.07 |
-| Small (1T) | 32x32x32 | f64 | 1 | 59.12 | 68.19 |
-| Small (1T) | 32x32x32 | f32 | 1 | 112.40 | 141.01 |
-| Small (1T) | 64x64x64 | f64 | 1 | 63.08 | 74.09 |
-| Small (1T) | 64x64x64 | f32 | 1 | 132.25 | 154.44 |
-| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.36 | 59.07 |
-| Skinny (1T) | 4096x16x64 | f32 | 1 | 103.92 | 128.22 |
-| Skinny (1T) | 16x4096x64 | f64 | 1 | 35.27 | 45.04 |
-| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.41 | 148.75 |
-| Skinny (1T) | 1024x32x1024 | f64 | 1 | 54.29 | 58.09 |
-| Skinny (1T) | 1024x32x1024 | f32 | 1 | 107.98 | 119.12 |
-| Large (1T) | 512x512x512 | f64 | 1 | 73.55 | 81.86 |
-| Large (1T) | 512x512x512 | f32 | 1 | 164.71 | 167.51 |
-| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.37 | 85.55 |
-| Large (1T) | 1024x1024x1024 | f32 | 1 | 166.93 | 171.88 |
-| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.20 | 85.89 |
-| Large (1T) | 2048x2048x2048 | f32 | 1 | 166.58 | 174.51 |
-| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 534.86 | 816.29 |
-| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1112.84 | 1654.19 |
-| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 456.09 | 850.88 |
-| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1154.86 | 1790.30 |
-| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 533.00 | 540.77 |
-| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1128.70 | 1080.52 |
-| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 505.57 | 568.40 |
-| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1176.49 | 1131.21 |
-- The other checks of `scripts/gate_all.sh`, run on their own: all pass.
+| Small (1T) | 16x16x16 | f64 | 1 | 25.67 | 56.30 |
+| Small (1T) | 16x16x16 | f32 | 1 | 69.28 | 98.49 |
+| Small (1T) | 32x32x32 | f64 | 1 | 57.76 | 67.83 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.15 | 141.01 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.78 | 74.10 |
+| Small (1T) | 64x64x64 | f32 | 1 | 132.62 | 154.45 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 41.45 | 52.71 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 80.95 | 93.24 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 25.07 | 38.17 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 103.15 | 146.10 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 50.32 | 55.10 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 101.57 | 110.35 |
+| Large (1T) | 512x512x512 | f64 | 1 | 65.06 | 77.15 |
+| Large (1T) | 512x512x512 | f32 | 1 | 147.36 | 160.23 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 74.46 | 69.47 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 130.38 | 140.01 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 74.82 | 66.43 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 137.52 | 159.62 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 239.73 | 546.36 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 850.95 | 1533.80 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 424.82 | 713.37 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 715.88 | 1375.50 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 394.25 | 385.22 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 252.89 | 930.39 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 363.36 | 477.63 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 876.06 | 1003.56 |
 
 ## Killed hypotheses
 
