@@ -2,7 +2,8 @@
 #define BISMUTH_H
 /* Takes the place of cblas.h: programs that keep to the CBLAS standard compile with this one alone, and a cblas.h or
  * f77blas.h included later is skipped. Of OpenBLAS's additions it leaves out the complex types, such as
- * openblas_complex_double, the bfloat16 functions, and openblas_setaffinity and openblas_getaffinity. A vendor's lapacke.h declares more than Bismuth has; include it before this header. */
+ * openblas_complex_double, the bfloat16 and float16 functions, openblas_setaffinity and openblas_getaffinity.
+ * A vendor's lapacke.h declares more than Bismuth has; include it before this header. */
 #ifdef OPENBLAS_F77BLAS_H
 #error "bismuth.h declares the Fortran BLAS itself: leave out f77blas.h or include it after bismuth.h"
 #endif

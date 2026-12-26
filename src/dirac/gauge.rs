@@ -47,7 +47,7 @@ impl GaugeField {
         for id in 0..self.lat.vol {
             for mu in 0..4 {
                 let (fwd, link) = (self.step(id, mu, true), self.link(id, mu));
-                // At an open boundary there is no link: its zeros stay, since no SU(3) matrix is next to them.
+                // At an open boundary there is no link, only zeros, which the projection would turn into NaN.
                 if link.iter().flatten().flatten().all(|&v| v == 0.0) { links.push(*link); continue }
                 let u = su3_mul(&su3_mul(&g[id], link), &su3_dag(&g[fwd]));
                 links.push(su3_project(u));
