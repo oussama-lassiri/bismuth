@@ -6841,6 +6841,58 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 553.17 | 490.15 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1033.00 | 1162.12 |
 
+### Row 298 — 2026-12-26 · Apply four columns per pass in trsv and trmv
+
+- Branch `trim-trsv-columns` (`8e4c705`), on top of row 297. +73 net lines, 47 of them a test.
+- **What was slow**: a triangular solve or product with a vector, where the stored lines are columns, loaded and stored the rest of the vector once for every column. From order 64 on, four columns now share one pass over what they have in common, for full and packed storage. The additions keep their order. Banded triangles, vectors with a step other than one and a vector that overlaps the matrix take the old path.
+- **Same bits**: a test compares both triangles, both diagonals, full and packed storage and a vector inside the matrix with the plain loops, for real, complex and conjugated numbers. Three deliberate errors (order of the columns, conjugation, the check for overlap) made it fail. The random calls of row 297 ran on this state too.
+- **Before and after**, the runs of row 297 on its baseline `f3b7269`, not transposed. Orders 100 and 2000 of `dtrsv` are rows of the benchmark:
+
+| Routine | Order | Threads | Before, us | After, us | Throughput | OpenBLAS, us |
+|---|--:|--:|--:|--:|--:|--:|
+| `dtrsv` | 64 | 1 | 0.523 to 0.524 | 0.429 to 0.430 | +22% | 0.491 |
+| `dtrsv` | 100 | 1 | 0.963 to 0.983 | 0.889 to 0.893 | +9% | 0.822 |
+| `dtrsv` | 100 | 24 | 0.913 to 0.919 | 0.843 to 0.844 | +9% | 0.795 |
+| `dtrsv` | 500 | 1 | 14.64 to 14.69 | 11.65 to 11.87 | +25% | 11.75 |
+| `dtrsv` | 500 | 24 | 13.4 to 14.2 | 11.0 to 11.1 | +25% | 8.4 |
+| `dtrsv` | 2000 | 1 | 295 to 299 | 229 to 296 | up to +30% | 221 |
+| `dtrsv` | 2000 | 24 | 274 to 277 | 215 to 308 | within the spread | 209 |
+| `dtrmv` | 64 | 1 | 0.461 to 0.462 | 0.322 to 0.323 | +43% | 0.509 |
+| `dtrmv` | 500 | 1 | 14.99 to 15.07 | 10.44 to 10.49 | +44% | 12.0 |
+| `dtrmv` | 500 | 24 | 14.5 to 15.1 | 9.97 to 10.11 | +47% | 5.03 |
+
+- Order 2000 gave one fast and one slow run each. Orders 4 to 32 keep the old loop and moved by -6 to +10%; order 4 is about 2% slower, 0.4 ns.
+- `scripts/gate.sh` on the branch merged with row 297: `GATE PASS`, 148 changed lines together with row 297, load 8.9 before and 9.0 after. The code of the matrix products did not change:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 42.91 | 56.31 |
+| Small (1T) | 16x16x16 | f32 | 1 | 69.84 | 103.06 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.27 | 77.98 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.98 | 142.45 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.14 | 73.88 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.72 | 155.01 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.37 | 58.94 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.84 | 128.56 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 35.51 | 45.19 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.04 | 146.10 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 54.02 | 58.72 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 108.60 | 119.56 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.79 | 81.64 |
+| Large (1T) | 512x512x512 | f32 | 1 | 166.04 | 166.50 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.29 | 85.55 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 157.99 | 172.03 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.17 | 84.57 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 165.98 | 174.08 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 532.82 | 815.38 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1115.20 | 1642.91 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 570.97 | 841.04 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1139.17 | 1352.26 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 530.69 | 538.81 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1113.35 | 1105.52 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 556.64 | 554.79 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1166.97 | 1021.64 |
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
