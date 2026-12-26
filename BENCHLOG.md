@@ -7416,6 +7416,64 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 535.56 | 530.82 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1029.34 | 986.09 |
 
+### Row 310 — 2026-12-26 · Symmetric eigenvalues through a tridiagonal matrix
+
+- Branch `10wh/eigen-tridiagonal` (`850d4ca`), on top of `main` (`a0f4926`). Symmetric and Hermitian eigenvalues came from Jacobi rotations of the whole matrix, over and over. From 16 rows on, blocked reflections now make the matrix tridiagonal, the implicit QL method finds its eigenvalues, and the vectors are turned back in blocks. The eigenvalues are then computed once more from their vectors and the matrix itself, which wins back the digits that the reduction costs, with and without vectors asked for. +562 net lines, 157 of them tests.
+- Alone on an i9-14900KF, milliseconds, `N` without and `V` with vectors, medians of three runs in turn (1000 × 1000: one run):
+
+| Milliseconds | OpenBLAS, 1 thread | before | after | | OpenBLAS, 24 threads | before | after | |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|
+| `dsyev` 20 × 20 | 0.0093 | 0.0472 | 0.0234 | **2.0×** | 0.0093 | 0.0472 | 0.0226 | **2.1×** |
+| `dsyev` 100 × 100 | 0.212 | 3.88 | 0.768 | **5.1×** | 0.207 | 3.84 | 0.777 | **4.9×** |
+| `dsyev` 400 × 400 | 4.28 | 545 | 26.8 | **20×** | 3.76 | 532 | 13 | **41×** |
+| `dsyev` 1000 × 1000 | 42.4 | 9194 | 334 | **28×** | 23.8 | 8704 | 120 | **73×** |
+| `dsyev` 20 × 20, with vectors | 0.0300 | 0.0558 | 0.0239 | **2.3×** | 0.0303 | 0.0561 | 0.0238 | **2.4×** |
+| `dsyev` 100 × 100, with vectors | 1.19 | 4.86 | 0.775 | **6.3×** | 1.18 | 4.62 | 0.779 | **5.9×** |
+| `dsyev` 400 × 400, with vectors | 37.8 | 639 | 24.2 | **26×** | 38.7 | 607 | 13.7 | **44×** |
+| `dsyev` 1000 × 1000, with vectors | 507 | 10719 | 333 | **32×** | 478 | 10064 | 119 | **84×** |
+| `zheev` 20 × 20 | 0.0117 | 0.0895 | 0.0489 | **1.8×** | 0.0118 | 0.0860 | 0.0462 | **1.9×** |
+| `zheev` 100 × 100 | 0.436 | 8.18 | 1.64 | **5.0×** | 0.414 | 7.86 | 1.55 | **5.1×** |
+| `zheev` 400 × 400 | 12.9 | 704 | 55.5 | **13×** | 10.5 | 684 | 32.6 | **21×** |
+| `zheev` 20 × 20, with vectors | 0.0346 | 0.11 | 0.0492 | **2.2×** | 0.0340 | 0.111 | 0.0477 | **2.3×** |
+| `zheev` 100 × 100, with vectors | 1.52 | 10.4 | 1.63 | **6.3×** | 1.8 | 10.2 | 1.67 | **6.1×** |
+| `zheev` 400 × 400, with vectors | 53.3 | 929 | 52.5 | **18×** | 51.7 | 915 | 33.4 | **27×** |
+
+- **Accuracy.** 26,424 random matrices of 61 kinds with 8 to 220 rows, against quadruple precision: next to the rotations, no eigenvalue loses more than 1.17 digits, and one matrix in 25,000 loses more than one. The rotations differ by up to 1.36 digits from themselves when the rows are put in another order. 1.64 million random matrices: no failed call, residual and orthogonality as in `main`.
+- **Checks in the library.** Sum and sum of squares of the eigenvalues, and H V = V Λ and Vᴴ V = I in two random directions. What does not pass is computed with the rotations. 15 faults put into the code on purpose gave no wrong answer; without the checks 12 of them did.
+- **The rotations stay** for fewer than 16 rows, for a diagonal that spans more than a factor of 4096, and for matrices that need few rotations, such as almost diagonal ones, which are as fast as before. Slower than before are star and arrow matrices with 16 to 23 rows, by up to 10 µs (real) and 38 µs (complex, busy machine), and sparse graphs in strongly mixed units of that size, by up to 1.3 times.
+- `scripts/gate.sh` on `850d4ca`: `GATE PASS`, 632 changed lines, load 6.75 before and 9.71 after.
+- The other checks of `scripts/gate_all.sh`, run on their own: all pass.
+- `scripts/gate.sh` on the branch merged with row 309: `GATE PASS`, 910 changed lines against `main`, load 8.33 before and 11.11 after:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 19.32 | 56.19 |
+| Small (1T) | 16x16x16 | f32 | 1 | 70.42 | 103.06 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.03 | 74.28 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.93 | 142.25 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.22 | 73.27 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.71 | 154.93 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.18 | 58.30 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.68 | 126.87 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 34.24 | 43.79 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.06 | 147.16 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 53.07 | 58.18 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 107.75 | 118.30 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.22 | 81.39 |
+| Large (1T) | 512x512x512 | f32 | 1 | 152.74 | 166.13 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 74.83 | 83.85 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 158.71 | 170.15 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 75.76 | 84.46 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 163.59 | 173.25 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 532.60 | 815.67 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1104.86 | 1598.45 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 271.62 | 816.79 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1127.31 | 1696.29 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 394.91 | 530.11 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1090.17 | 1107.45 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 544.53 | 554.26 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1158.52 | 1153.32 |
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
