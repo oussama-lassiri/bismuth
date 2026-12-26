@@ -6456,48 +6456,50 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 556.88 | 557.26 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1158.82 | 1152.12 |
 
-### Row 295 — 2026-12-25 · Sparse systems without a fixed point keep multigrid
+### Row 298 — 2026-12-26 · Sparse systems without a fixed point keep multigrid
 
-- Branch `10wh/sparse-singular` (`5972fc7`), on top of `main` (`0cb42a6`). `Csr::solve` gave up its multigrid preconditioner when the smallest matrix could not be inverted, as without any fixed point, or when one row was empty, and then took thousands of plain steps. A pseudoinverse now stands in for the inverse, and an empty row keeps its unknown at 0. How much of each row is only rounding is followed from matrix to matrix, so that a part of the system that has shrunk to nothing is recognized. +141 net lines, 99 of them tests.
-- `bismuth_dsparse_solve` on a 1000 × 1000 grid to a residual of 1e-10, in milliseconds, medians of three runs, before and after in turn, alone on an i9-14900KF. The program for this is not in the repository, but a test limits the steps of 12 such systems to 90, and with the old code it fails:
+- Branch `10wh/sparse-singular` (`d83b071`), on top of `main` (`0cb42a6`). `Csr::solve` gave up its multigrid preconditioner when the smallest matrix could not be inverted, as without any fixed point, or when one row was empty, and then took thousands of plain steps. A pseudoinverse now stands in for the inverse, part by part, and an empty row keeps its unknown at 0. How much of each row is only rounding is followed from matrix to matrix, but this estimate counts only where multigrid could not be built before. +283 net lines, 180 of them tests.
+- `bismuth_dsparse_solve` on a 1000 × 1000 grid to a residual of 1e-10, in milliseconds, medians of four runs on one thread and six on 24, before and after in turn, alone on an i9-14900KF, for `f56bd77`. The one later change to the solver acts only on solves that run out of steps. The program for this is not in the repository, but a test limits the steps of 12 such systems to 90, and with the old code it fails:
 
 | System | Steps before | after | 1 thread, before | after | | 24 threads, before | after | |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|
-| no fixed point | 4601 | 45 | 12332 | 603 | **20.4×** | 1879 | 204 | **9.2×** |
-| one empty row | 2952 | 38 | 14508 | 764 | **19×** | 2713 | 304 | **8.91×** |
-| fixed edge, for comparison | 44 | 44 | 682 | 689 | 0.99× | 260 | 259 | 1.00× |
+| no fixed point | 4601 | 45 | 12315 | 625 | **20×** | 1961 | 252 | **7.8×** |
+| one empty row | 2952 | 38 | 14771 | 780 | **19×** | 2643 | 318 | **8.3×** |
+| fixed edge, for comparison | 44 | 44 | 682 | 697 | 0.98× | 263 | 265 | 0.99× |
 
-- Tests cover free edges in one, two and three dimensions, several free parts at once, parts of very different units, unsymmetric flows and empty rows whose column is used. Systems without a solution are still reported as not converged.
-- `scripts/gate.sh` on `5972fc7`: `GATE PASS`, 161 changed lines, load 9.31 before and 10.71 after. The products of the table below run code that this branch does not change:
+- **A wrong estimate is undone.** If multigrid that rests on the estimate does not get far enough within two short phases, the solve goes back to where it was and continues as `main` does. A test forces a wrong estimate and compares the answer bit by bit. If the steps run out, the better of the two answers is returned.
+- 4550 random systems against `main`, among them shifts near the rounding limit, parts of very different units, unsymmetric flows and empty rows: 2961 were solved, now 3173, and none is lost. 15 systems take over 10% more steps, at most 126 more (the design allows about 220). Of the systems that neither solves within the limit, 47 end with a larger residual than before, at worst 1.2e-4 instead of 4.3e-6. Both report them as not converged.
+- One unknown that is tied to all others still ends multigrid (row for it in its own branch).
+- `scripts/gate.sh` on `d83b071`: `GATE PASS`, 325 changed lines, load 9.64 before and 8.71 after. The products of the table below run code that this branch does not change:
 
 | Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
 |---|---|---|--:|--:|--:|
-| Small (1T) | 16x16x16 | f64 | 1 | 42.42 | 56.24 |
-| Small (1T) | 16x16x16 | f32 | 1 | 69.63 | 101.80 |
-| Small (1T) | 32x32x32 | f64 | 1 | 59.21 | 67.81 |
-| Small (1T) | 32x32x32 | f32 | 1 | 112.34 | 140.87 |
-| Small (1T) | 64x64x64 | f64 | 1 | 62.87 | 74.14 |
-| Small (1T) | 64x64x64 | f32 | 1 | 132.64 | 154.53 |
-| Skinny (1T) | 4096x16x64 | f64 | 1 | 42.97 | 57.61 |
-| Skinny (1T) | 4096x16x64 | f32 | 1 | 103.92 | 128.81 |
-| Skinny (1T) | 16x4096x64 | f64 | 1 | 34.52 | 44.76 |
-| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.37 | 163.34 |
-| Skinny (1T) | 1024x32x1024 | f64 | 1 | 54.40 | 57.52 |
-| Skinny (1T) | 1024x32x1024 | f32 | 1 | 107.12 | 118.80 |
-| Large (1T) | 512x512x512 | f64 | 1 | 73.56 | 81.61 |
-| Large (1T) | 512x512x512 | f32 | 1 | 162.04 | 167.29 |
-| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.28 | 85.27 |
-| Large (1T) | 1024x1024x1024 | f32 | 1 | 166.83 | 171.47 |
-| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.04 | 85.51 |
-| Large (1T) | 2048x2048x2048 | f32 | 1 | 166.84 | 174.28 |
-| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 533.27 | 812.77 |
-| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1105.78 | 1633.16 |
-| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 451.34 | 845.00 |
-| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1137.91 | 1752.08 |
-| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 520.10 | 536.16 |
-| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1093.16 | 1084.80 |
-| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 501.90 | 560.56 |
-| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1164.52 | 1148.19 |
+| Small (1T) | 16x16x16 | f64 | 1 | 42.79 | 56.40 |
+| Small (1T) | 16x16x16 | f32 | 1 | 69.06 | 101.97 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.03 | 68.02 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.24 | 139.96 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.94 | 74.13 |
+| Small (1T) | 64x64x64 | f32 | 1 | 132.37 | 154.44 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.26 | 58.87 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.19 | 129.39 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 35.34 | 44.83 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.33 | 147.42 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 54.33 | 57.81 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 108.44 | 118.33 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.75 | 81.51 |
+| Large (1T) | 512x512x512 | f32 | 1 | 166.17 | 167.40 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.37 | 85.18 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 166.01 | 171.61 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.13 | 85.49 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 166.97 | 174.54 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 532.72 | 813.49 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1094.00 | 1628.27 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 564.93 | 837.84 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1135.25 | 1341.49 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 529.75 | 527.98 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1113.82 | 1093.89 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 557.05 | 538.13 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1162.76 | 1019.92 |
 - The other checks of `scripts/gate_all.sh`, run on their own: all pass.
 
 ## Killed hypotheses
