@@ -7267,6 +7267,57 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 540.06 | 546.36 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1135.27 | 1043.88 |
 
+### Row 307 — 2026-12-26 · Matrices are added and copied along memory
+
+- Branch `10wh/row-major-copies` (`63921fe`), on top of `main` (`a0f4926`). `?geadd` and `?omatcopy`/`?imatcopy` walked row-major matrices across their rows' storage, so that nearly every entry of a large matrix came from main memory, and called a function for each entry. They now walk along memory, in tiles of 8 × 8 for transposes, with vector instructions. +111 net lines, 54 of them tests.
+- `bench_dominance cabi`, which now has rows for both: milliseconds, medians of three runs, before and after in turn, alone on an i9-14900KF:
+
+| Routine | Size | OpenBLAS, 1 thread | before | after | | OpenBLAS, 24 threads | before | after | |
+|---|---|--:|--:|--:|--:|--:|--:|--:|--:|
+| `dgeadd` | 2048 × 2048 by rows | 2.98 | 47.3 | 2.53 | **18.7×** | 3 | 49.3 | 2.48 | **19.9×** |
+| `domatcopy` | 2048 × 2048 by rows | 2.79 | 58.2 | 2.67 | **21.8×** | 2.83 | 52.8 | 2.66 | **19.9×** |
+
+- A local sweep, three runs each while other programs were running, one thread: 2.8 to 19 times faster at 30 × 30 to 500 × 500, in both storage orders and for transposes. No size became slower.
+- The arithmetic of each entry is the same, so the results have the same bits. Tests compare every storage order, transpose, factor and overlap with the definition.
+- **Throughput** of the same rows of `bench_dominance cabi`, with three operations for each entry in `dgeadd` and one in `domatcopy`:
+
+| GFLOP/s | OpenBLAS, 1 thread | before | after | | OpenBLAS, 24 threads | before | after | |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|
+| `dgeadd` 2048 × 2048 by rows | 4.22 | 0.266 | 4.97 | **19×** | 4.19 | 0.255 | 5.07 | **20×** |
+| `domatcopy` 2048 × 2048 by rows | 1.50 | 0.0721 | 1.57 | **22×** | 1.48 | 0.0794 | 1.58 | **20×** |
+- `scripts/gate.sh` on `63921fe`: `GATE PASS`, 159 changed lines, load 5.87 before and 6.00 after.
+- The other checks of `scripts/gate_all.sh`, run on their own: all pass.
+- `scripts/gate.sh` on the branch merged with row 306: `GATE PASS`, 181 changed lines against `main`, load 14.95 before and 12.17 after:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 42.73 | 56.15 |
+| Small (1T) | 16x16x16 | f32 | 1 | 69.94 | 103.02 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.34 | 76.66 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.84 | 142.48 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.21 | 73.93 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.50 | 155.04 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.26 | 58.65 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.66 | 126.13 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 34.60 | 39.51 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.09 | 147.04 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 53.86 | 56.85 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 108.07 | 119.19 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.67 | 81.24 |
+| Large (1T) | 512x512x512 | f32 | 1 | 163.52 | 167.22 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.21 | 84.87 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 159.40 | 171.39 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.01 | 85.79 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 165.92 | 173.36 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 531.53 | 805.14 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 880.16 | 1224.75 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 571.12 | 823.97 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1125.47 | 1728.58 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 506.40 | 523.64 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 941.09 | 975.74 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 480.31 | 495.16 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1151.87 | 1138.78 |
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
