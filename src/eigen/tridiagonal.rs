@@ -1,5 +1,6 @@
-//! Eigenvalues by reduction to a tridiagonal matrix. Small or strongly graded matrices go to the Jacobi rotations.
-use super::accuracy::{loses_digits, probe_agrees, restore_digits, sums_agree};
+//! Eigenvalues by reduction to a tridiagonal matrix. Small or strongly graded matrices go to the Jacobi rotations, and so does
+//! every matrix whose result does not pass a check.
+use super::accuracy::{loses_digits, places_agree, probe_agrees, restore_digits, sums_agree};
 use super::jacobi;
 use crate::number::{axpy, columns, dot, largest, norm, rotate, Number};
 use crate::Uplo;
@@ -12,8 +13,8 @@ const BLOCK: usize = 32;
 /// The rows of eigenvectors that stay in the cache while many rotations pass over them.
 const ROWS: usize = 64;
 /// The rotations find each eigenvalue of a definite D B D, where B has a unit diagonal, with a relative error that does not
-/// depend on D. The reduction makes a rounding error of the largest one, which can be (max D / min D)² times as much. This
-/// limit for that factor admits units that differ by up to 64 and leaves the smallest eigenvalue eleven digits.
+/// depend on D. The reduction loses up to the factor (max D / min D)² of that, which the correction from the eigenvectors wins
+/// back. Above this limit for the factor nothing is left to chance, and the rotations do the work.
 const SPREAD: f64 = 4096.0;
 /// In a matrix with entries around one, what is smaller than this counts as zero. Squares of the others do not vanish.
 const TINY: f64 = 1e-100;
@@ -95,10 +96,13 @@ fn reduce<W: Number>(n: usize, a: &mut [W]) -> (Vec<f64>, Vec<f64>, Vec<W>) {
 /// of the columns i and i + 1 to `turn`. Returns whether it converged.
 fn iterate(d: &mut [f64], e: &mut [f64], mut turn: impl FnMut(usize, f64, f64)) -> bool {
     let n = d.len();
+    let norm = d.iter().chain(&*e).fold(0.0, |m: f64, x| m.max(x.abs()));
     for l in 0..n {
         let mut rounds = 0;
         'again: loop {
-            let small = |i: usize| e[i].abs() <= (f64::EPSILON * 0.5 * (d[i].abs() + d[i + 1].abs())).max(TINY);
+            // Next to larger ones, eigenvalues near zero never settle to their own digits, only to those of the largest.
+            let least = if rounds < 10 { TINY } else { f64::EPSILON * 0.5 * norm };
+            let small = |i: usize| e[i].abs() <= (f64::EPSILON * 0.5 * (d[i].abs() + d[i + 1].abs())).max(least);
             let m = (l..n - 1).find(|&i| small(i)).unwrap_or(n - 1);
             if m == l { break }
             if rounds == 60 { return false }
@@ -188,7 +192,9 @@ fn fast<W: Number>(n: usize, h: &[W], scales: &[f64], vectors: bool) -> Option<E
     let (mut d, mut e) = (diagonal.clone(), beside.clone());
     if !vectors {
         if !iterate(&mut d, &mut e, |_, _, _| ()) || !sums_agree(n, h, &d) { return None }
-        if !loses_digits(&d, scales) { return Some(sorted(n, (d, None))) }
+        d.sort_by(f64::total_cmp);
+        if !places_agree(&diagonal, &beside, &d) { return None }
+        if !loses_digits(&d, scales) { return Some((d, None)) }
         (d, e) = (diagonal, beside);
     }
     // The eigenvectors of the tridiagonal matrix, which are real, in blocks of rows.
@@ -203,13 +209,16 @@ fn fast<W: Number>(n: usize, h: &[W], scales: &[f64], vectors: bool) -> Option<E
     });
     if !converged { return None }
     flush(n, &mut z, &mut turns);
+    let mut order: Vec<_> = (0..n).collect();
+    order.sort_by(|&i, &j| d[i].total_cmp(&d[j]));
     let mut basis = vec![W::default(); n * n];
-    for (j, col) in basis.chunks_mut(n).enumerate() {
+    for (&j, col) in order.iter().zip(basis.chunks_mut(n)) {
         for (block, col) in z.chunks(ROWS * n).zip(col.chunks_mut(ROWS)) {
             for (x, &v) in col.iter_mut().zip(&block[j * (block.len() / n)..]) { *x = W::new([v, 0.0]) }
         }
     }
     drop(z);
+    let mut d: Vec<_> = order.iter().map(|&i| d[i]).collect();
     apply(n, &a, &tau, &mut basis);
     drop(a);
     let sound = restore_digits(n, h, scales, &mut d, &mut basis) && sums_agree(n, h, &d) && probe_agrees(n, h, &d, &basis);

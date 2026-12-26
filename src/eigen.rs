@@ -1,5 +1,5 @@
-//! Symmetric and Hermitian eigensolvers. Jacobi accumulates in f64 for
-//! both precisions and touches only the selected triangle on input.
+//! Symmetric and Hermitian eigensolvers. They compute in f64 for both
+//! precisions and touch only the selected triangle on input.
 use crate::number::{Number, Z};
 use crate::{Layout, Uplo};
 
