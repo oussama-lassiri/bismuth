@@ -6605,6 +6605,7 @@ No historical +3% Complexity Tax approval, merge or default change.
 - Lists that are not run again, alone on the machine: within 6% of before with 1000 to 100,000 tasks. With 10 and 100 tasks the runs scatter by more than the two versions differ; the largest differences were chains, 0.05 ms (10 tasks) and 0.2 ms (100 tasks) slower.
 - The order in which results leave the store is the same: a test compares it with the old list on random calls. The store can now fill the budget it is given; the bookkeeping, a few hundred bytes for each result, is not counted.
 - Left: `Supervisor::submit` in automatic mode needs three timing samples for each class before it keeps results, and its history holds 256 events.
+- **Complexity Tax:** GFLOP/s do not fit. The gain is that tasks are not computed again, for which the benchmarks have no row and OpenBLAS has nothing to compare with. Offered instead, in tasks per second for the list of 2000: 2,980 before and 137,000 after. The test `a_long_list_of_tasks_run_again_comes_from_memory` counts the tasks that are computed again and fails without this change.
 - `scripts/gate.sh` on `c85870a`: `GATE PASS`, 242 changed lines, load 8.23 before and 9.04 after. The products of the table below run code that this branch does not change:
 
 | Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
