@@ -7584,26 +7584,27 @@ The times above, measured alone, are 0.81 and 16.6 GFLOP/s for the kernel matrix
 
 ### Row 313 — 2026-12-26 · Parallel calls do not wait for workers that never began
 
-- Branch `10wh/pool-late-workers` (`23b649f`), on top of `main` (`28e3395`). A parallel call waited until every worker of the pool had taken part, also workers that had not begun because another program held their core. On a busy machine the caller then slept until the system scheduled each of them, long after all work was done. Now the caller closes the job when nothing is left to do, and waits only for the workers that have begun. +23 net lines in the library, +120 with the tests.
-- C library, 24 threads, microseconds, medians of three rounds in turn, with other work on the machine:
+- Branch `10wh/pool-late-workers` (`2775959`), on top of `main` (`9770db2`), so also on top of row 304. A parallel call waited until every worker it had a place for had taken part, also workers that had not begun because another program held their core. On a busy machine the caller then slept until the system scheduled each of them, long after all work was done. Now the caller closes the job when nothing is left to do, and waits only for the workers that have begun.
+- C library, 24 threads, microseconds, medians of five rounds, before and after in turn, alone on the machine but for the load named here. Before is `9770db2`; the two libraries differ in `src/pool.rs` only:
 
 | Other load | Call | OpenBLAS | before | after | |
 |---|---|--:|--:|--:|--:|
-| 7 more processes with the same call | `dgemm` T 100³ | 37 | 1602 | 27 | **59×** |
-| 3 more processes | `dgemm` T 100³ | 34 | 650 | 22 | **30×** |
-| 7 more processes | `dpotrf` L 300 | 293 | 10832 | 1228 | **8.8×** |
-| 3 more processes | `dpotrf` L 300 | 301 | 3551 | 844 | **4.2×** |
-| 1 more process | `dgetrf` 300 | 516 | 2744 | 963 | **2.8×** |
-| 4 busy cores | `dgemm` T 64³ | 22 | 813 | 9 | **90×** |
-| 4 busy cores | `zgemm` 64³ | 18 | 1180 | 51 | **23×** |
-| 4 busy cores | `dpotrf` L 300 | 280 | 6191 | 689 | **9.0×** |
-| none, 1 ms pause before each call | `dtrsm` L 8 × 1000 | 4.9 | 274 | 15 | **18×** |
-| none, 1 ms pause before each call | `dgemm` T 64³ | 8.6 | 124 | 13 | **9.5×** |
+| 7 more processes with the same call | `dgemm` T 100³ | 36.5 | 1213 | 25.5 | **48×** |
+| 3 more processes | `dgemm` T 100³ | 34.5 | 16.8 | 18.3 | 0.92× |
+| 1 more process | `dgemm` T 100³ | 17.8 | 12.8 | 16.1 | 0.80× |
+| 7 more processes | `dpotrf` L 300 | 287 | 3760 | 2051 | **1.8×** |
+| 3 more processes | `dpotrf` L 300 | 282 | 1476 | 806 | **1.8×** |
+| 1 more process | `dpotrf` L 300 | 160 | 614 | 491 | **1.2×** |
+| 3 more processes | `dgetrf` 300 | 17459 | 2121 | 1322 | **1.6×** |
+| 1 more process | `dgetrf` 300 | 500 | 1063 | 694 | **1.5×** |
+| 1 busy core | `zgemm` 64³ | 13.8 | 139 | 34.7 | **4.0×** |
+| 4 busy cores | `zgemm` 64³ | 16.5 | 150 | 49.1 | **3.0×** |
 
-- On a quiet machine, `dgemm`, `dgetrf`, `dpotrf` and `dgemv` in 88 sizes and thread counts take 0.99 times as long as before on average. The smallest jobs (`dgemm` 64³ and 65³ on 24 threads) take 1 to 2 µs longer, up to 9%, in 35 rounds alone on the machine.
-- 560 calls of 12 kinds in all four number types at 1, 2, 4 and 24 threads, alone and in three processes at once: no bit differs.
-- A model of the handover in every order of steps (three workers, four jobs), 3 million random jobs with panics and nested calls, and 3,584 forks: no error. A fault put in on purpose was found by the model and by the random jobs. ARM was not run.
+- The other 18 rows with one or four busy cores lie between 0.79× and 1.20×. The slowest tenth of calls gains more: `dgemm` T 100³ with 3 more processes 877 to 124 µs, with a pause of 1 ms before each call 128 to 31 µs.
+- Alone on the machine, 28 small jobs (`dgemm`, `dgetrf`, `dpotrf`, `dgemv`), 28 rounds in alternating order: 1.02 times the time before, relative to OpenBLAS in the same runs, 95% range 0.98 to 1.06. With the caller tied to one fast core, 36 small jobs: 1.00. Larger jobs, four rounds: 1.01.
+- Six broken copies of the pool fail the tests. Two more, which can lose a wake-up just as a worker falls asleep, are found in 6 of 6 and in 5 of 6 runs. A model of the pool with every order of steps (up to three workers or four jobs) finds no error and finds the four faults put into it. ARM was not run.
 - Left: a worker that has begun and then loses its core still holds the caller. A large job beside a small one of another thread still runs on one thread.
+- The gate below ran before `main` with row 304 was merged:
 - `scripts/gate.sh` on `23b649f`: `GATE PASS`, 176 changed lines, load 7.56 before and 9.34 after. The products of the table below run code that this branch does not change:
 
 | Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
