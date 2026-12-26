@@ -197,7 +197,7 @@ fn strips_have_the_bits_of_the_whole() {
     let known: Vec<u8> = kind.iter().enumerate().map(|(i, &k)| if i % columns < 55 && k > 0 { 1 } else { k }).collect();
     let all = Settings { draws: 20, ..Settings::default() };
     for (height, set) in [
-        (64, all), (1, all), (120, all), (119, all), (115, all), (5000, all), (64, Settings { mask: Some(&known), ..all }), (37, Settings { mask: Some(&known), radius: 2, ..all }),
+        (64, all), (1, all), (120, all), (119, all), (115, all), (5000, all), (usize::MAX, all), (64, Settings { mask: Some(&known), ..all }), (37, Settings { mask: Some(&known), radius: 2, ..all }),
         (50, Settings { region: 0.05, ..all }), (50, Settings { region: 0.0, ..all }), (50, Settings { region: 0.7, ..all }), (128, Settings { background: Some(0.97), ..all }),
         (128, Settings { background: Some(0.97), reference: Some(0.4), transmittance: Some(0.5), retardation: Some(0.1), ..all }), (90, Settings { mask: Some(&vec![0; t.len()]), ..all }),
     ] {

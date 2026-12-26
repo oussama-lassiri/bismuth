@@ -109,6 +109,22 @@ def range_limits():
         assert LIBS[0].cblas_ddot(ct.c_int(n), ptr(x), 1, ptr(one), 1) == 0
 
 
+def norms_without_a_number():
+    """A norm is NaN if any element is, before or after an infinite one, and otherwise infinite if any element is."""
+    for (prefix, dtype, real, _), n, ix, abi in itertools.product(TYPES, (2, 40), (1, 2), (True, False)):
+        name = {"c": "sc", "z": "dz"}.get(prefix, prefix)
+        for first, second in itertools.permutations((np.inf, -np.inf, np.nan, 1), 2):
+            for at in (0, n - 2):
+                x = np.ones(n * ix, dtype)
+                x[at * ix], x[(at + 1) * ix] = first, second
+                args, out = [ct.c_int(n), ptr(x), ct.c_int(ix)], []
+                for lib in LIBS:
+                    norm = getattr(lib, f"cblas_{name}nrm2" if abi else f"{name}nrm2_")
+                    norm.restype = real
+                    out.append(norm(*args if abi else (args[1] if a is args[1] else ct.byref(a) for a in args)))
+                np.testing.assert_equal(*out, err_msg=f"{name}nrm2 {first} {second} {at} {n} {ix} {abi}")
+
+
 if __name__ == "__main__":
     LIBS.extend(load_libraries(sys.argv[1:]))
     for types, n, (ix, iy), abi in itertools.product(TYPES, SIZES, STRIDES, (True, False)):
@@ -117,4 +133,5 @@ if __name__ == "__main__":
         movement(*types, n, ix, iy, abi)
         reductions(*types, n, ix, iy, abi)
     range_limits()
+    norms_without_a_number()
     print("Level-1 CBLAS and Fortran symbols match OpenBLAS")

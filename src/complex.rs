@@ -1228,7 +1228,7 @@ fn fold(parts: &[[f64; 2]], out: &mut [[f64; 2]]) {
             }
         }
         for k in 0..2 {
-            let sum = s[k] + c[k];
+            let sum = if fin[k] { s[k] + c[k] } else { s[k] }; // the correction of an infinite sum is NaN
             o[k] = if !sum.is_finite() && fin[k] { crate::cholesky::inverse_dot(parts.chunks(pairs).map(|p| (p[x][k], 1.0)), 1.0) } else { -sum };
         }
     }

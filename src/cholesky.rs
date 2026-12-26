@@ -780,7 +780,7 @@ pub(crate) fn inverse_dot<T: Into<f64>>(terms: impl Iterator<Item = (T, T)>, dia
         a[k+1] += sign * ((lo >> 64) as i128 + hi as u64 as i128);
         a[k+2] += sign * (hi >> 64) as i128;
     }
-    if special != 0. { return special }
+    if special != 0. { return special / diagonal.into() }
     // The accumulator holds twice the numerator (one guard bit). Normalize the magnitude,
     // divide all digits, and keep the remainder in the sticky bit for nearest-even rounding.
     for k in 0..66 { a[k+1] += a[k] >> 64; a[k] = a[k] as u64 as i128; }
@@ -817,6 +817,19 @@ fn inverse_preserves_small_entry() {
     assert!((a[1]/-1e-50-1.).abs() < 1e-14);
     let h = 2f64.powi(650);
     assert_eq!(inverse_dot([(h,1.),(h,-1.)].into_iter(), 2f64.powi(-400)), 0.);
+}
+
+#[test]
+fn infinite_entries_keep_the_sign_of_the_diagonal() {
+    // The inverse of [1 0; h d] is [1 0; -h/d 1/d], so the entry beside the diagonal is -h/d^2 for either sign of d.
+    for (h, d) in [(f64::INFINITY, 1.), (f64::INFINITY, -1.), (f64::NEG_INFINITY, 1.), (f64::NEG_INFINITY, -1.)] {
+        for (uplo, at) in [(Uplo::Lower, 1), (Uplo::Upper, 2)] {
+            let mut a = [1., 0., 0., d];
+            a[at] = h;
+            potri_f64(uplo, 2, &mut a, 2).unwrap();
+            assert_eq!((a[0], a[at], a[3]), (f64::INFINITY, -h, 1.), "{h} {d}");
+        }
+    }
 }
 
 #[test]

@@ -31,8 +31,10 @@ unsafe extern "C" fn first_largest<T: Copy, R: Copy + PartialOrd>(n: usize, x: *
 
 fn scaled_norm(components: impl Iterator<Item = f64>) -> f64 {
     let (mut scale, mut sum) = (0.0, 0.0);
-    for abs in components.map(f64::abs) {
-        if !abs.is_finite() { return abs }
+    let mut components = components.map(f64::abs);
+    while let Some(abs) = components.next() {
+        // Infinity stays unless an element that is not a number follows.
+        if !abs.is_finite() { return components.fold(abs, |sum, abs| sum + abs) }
         if abs > scale {
             let ratio = scale / abs;
             sum = 1.0 + sum * ratio * ratio;

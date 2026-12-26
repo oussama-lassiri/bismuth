@@ -231,7 +231,8 @@ fn ffi_info(name: Routine, info: *mut BlasInt, f: impl FnOnce(*mut BlasInt)) {
     // SAFETY: ABI caller provides a writable info scalar or null. A failure inside is not an illegal argument, and
     // almost always missing memory: LAPACK_WORK_MEMORY_ERROR, which LAPACKE turns into LAPACK_TRANSPOSE_MEMORY_ERROR.
     unsafe { set_info(info, if ok { status } else { -1010 }) };
-    if ok && status < 0 { diagnostic::report(name, -status); }
+    // A driver passes this status on from the routine that it calls.
+    if ok && status < 0 && status != -1010 { diagnostic::report(name, -status); }
 }
 unsafe fn wr_piv(ipiv: *mut BlasInt, piv: &[usize]) {
     // SAFETY: caller passes writable `ipiv` for `piv.len()` BlasInts (raw write handles uninitialized Fortran storage).

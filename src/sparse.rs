@@ -38,6 +38,7 @@ impl<T: Copy> Csr<T> {
     }
     fn collect(rows: usize, cols: usize, entries: &[(usize, usize, T)], add: fn(T, T) -> T) -> Result<Self, &'static str> {
         if entries.iter().any(|e| e.0 >= rows || e.1 >= cols) { return Err("entry outside the matrix") }
+        if rows >= isize::MAX as usize / size_of::<usize>() { return Err("more rows than memory can hold") }
         let mut start = vec![0; rows + 1];
         // Room for every entry at once keeps the peak memory low. What repeated positions leave over is given back.
         let (mut col, mut val) = (Vec::with_capacity(entries.len()), Vec::<T>::with_capacity(entries.len()));

@@ -143,7 +143,7 @@ where T: Copy + Send + Sync + PartialOrd + Sub<Output = T> + Mul<Output = T> + D
     let e1 = if keep { Ok(()) } else { rec(o, s, m, n1, l, lda, p1) };
     let (lf, p1, t) = (&*l, &*p1, crate::pool::threads());
     let upd = |r: &mut [T], c: usize, s: &mut Vec<T>| { // the update of `c` columns of `r`, `lda` unchanged
-        if s.len() < n1*c { s.resize(n1*c, zero) }
+        if s.len() < n1*c { crate::extend(s, n1*c, zero) }
         let prepare = |cols: &mut [T], dst: &mut [T]| {
             let count = dst.len()/n1;
             plaswp(cols, lda, count, p1, 0);
@@ -402,7 +402,7 @@ where T: Copy + Send + Sync + PartialOrd + Sub<Output=T> + Mul<Output=T> + Div<O
     #[expect(clippy::eq_op, reason = "Subtracting the typed one gives positive zero.")]
     let ((_,trsm,abs,one,_),zero)=(o,o.3-o.3);
     let (b,t)=(piv.len(),pool::threads());
-    if s.len()<m*b { s.resize(m*b,zero); }
+    if s.len()<m*b { crate::extend(s,m*b,zero); }
     let p=&mut s[..m*b];
     let jobs=Mutex::new(p.chunks_mut(8*m).zip(a.chunks(8*lda)));
     pool::run(t,&|| loop {

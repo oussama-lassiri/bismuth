@@ -232,7 +232,7 @@ Where a program can notice that it runs on Bismuth:
 - Arrays may lie at any address. A scalar passed by reference must have the alignment of its type, or the program may stop.
 - Calls work in a forked child, in exit handlers and in static destructors.
 - `LAPACKE_NANCHECK=0` in the environment switches the checks for NaN off, as in the reference LAPACKE.
-- `bismuth.h` takes the place of `cblas.h`. Include a vendor's `lapacke.h` before it.
+- `bismuth.h` takes the place of `cblas.h`, but leaves out OpenBLAS's complex types and its bfloat16, float16 and affinity functions. Include a vendor's `lapacke.h` before it.
 - `bismuth_dirac_setup` returns `NULL` for links that are off SU(3) by more than 1e-5.
 
 On Linux, `openblas_getaffinity` and `openblas_setaffinity` access native worker CPU masks

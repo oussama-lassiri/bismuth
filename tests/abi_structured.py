@@ -96,6 +96,20 @@ def rank_one_extremes():
             np.testing.assert_allclose(a, [value, 0, value, value], rtol=2e-15, atol=0)
 
 
+def rank_one_without_a_number():
+    """An element of 0 leaves its line as it is, also next to infinite ones, but only in the real updates."""
+    for symbol, dtype, real in (("ssyr", np.float32, ct.c_float), ("dsyr", np.float64, ct.c_double), ("cher", np.complex64, ct.c_float), ("zher", np.complex128, ct.c_double),
+                                ("sspr", np.float32, ct.c_float), ("dspr", np.float64, ct.c_double), ("chpr", np.complex64, ct.c_float), ("zhpr", np.complex128, ct.c_double)):
+        for order, up, step, values in itertools.product((101, 102), (121, 122), (1, 2), itertools.product((0, 1, np.inf, np.nan), repeat=3)):
+            x, out = np.zeros(6, dtype), []
+            x[:3 * step:step] = values
+            for lib in (bismuth, reference):
+                a = np.full(9, 5, dtype)
+                getattr(lib, "cblas_" + symbol)(order, up, 3, real(1), ptr(x), step, ptr(a), *([3] if symbol[2:] in ("yr", "er") else []))
+                out.append(a)
+            np.testing.assert_array_equal(*out, err_msg=f"{symbol} {order} {up} {step} {values}")
+
+
 if __name__ == "__main__":
     bismuth, reference = load_libraries(sys.argv[1:])
     assert bismuth._handle != reference._handle and reference.openblas_get_config
@@ -104,4 +118,5 @@ if __name__ == "__main__":
         for abi, row in ((False, False), (True, False), (True, True)):
             check(prefix, np.dtype(dtype), real, abi, row)
     rank_one_extremes()
+    rank_one_without_a_number()
     print("Structured level-2 CBLAS and Fortran symbols match OpenBLAS")

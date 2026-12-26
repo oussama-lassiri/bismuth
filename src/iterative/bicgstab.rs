@@ -21,6 +21,7 @@ pub fn zbicgstab(n: usize, nrhs: usize, a: &Rows<Z>, b: &[Z], set: &Settings) ->
 /// Solves the groups of [`drive`] one after the other, each with its own limit of steps.
 fn solve(n: usize, nrhs: usize, parts: usize, a: &Rows<f64>, b: &[f64], set: &Settings, inner: &Inner) -> (Vec<f64>, Report) {
     if n == 0 || nrhs * parts <= 8 { return group(n, nrhs, parts, a, b, set, inner) }
+    assert_eq!(Some(b.len()), (n * parts).checked_mul(nrhs), "bismuth::iterative: b must hold n * nrhs numbers");
     let mut all = (Vec::new(), Report { steps: 0, residuals: Vec::new(), converged: true });
     for b in b.chunks(n * 8) {
         let (x, report) = group(n, b.len() / (n * parts), parts, a, b, set, inner);
