@@ -6942,6 +6942,132 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 560.17 | 548.99 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1162.76 | 1149.19 |
 
+### Row 300 — 2026-12-26 · Run a measurement at a quiet moment
+
+- Branch `compute/quiet-bench` (`fc4bc4c`, `3a57c81`), on top of row 299. +37 net lines: a shell script of 35 and two in the README. No library code changes, so no throughput row can move, and the change is below the limit of the Complexity Tax.
+- `scripts/quiet.sh COMMAND` waits until the other programs use less than one processor, runs the command once, and then says how much they used meanwhile. It is for measurements on a computer that is not idle; the gate and the benchmarks do not call it.
+- **Checked** on a busy computer: it gives up with status 75 and starts nothing, it passes on the exit status of its command, it does not count the command's own processors, and it does count a foreign load. How many repeated measurements it saves is not known.
+- After the review its description says when it gives up: after a busy sample that ends later than the limit. The samples and the decision did not change.
+- `scripts/gate.sh` on the branch merged with row 299: `GATE PASS`, 35 changed lines (the gate leaves out the README), load 1.47 before and 7.67 after:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 42.93 | 56.39 |
+| Small (1T) | 16x16x16 | f32 | 1 | 69.81 | 103.07 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.28 | 78.07 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.83 | 142.49 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.03 | 73.89 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.32 | 154.99 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.52 | 58.90 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.73 | 126.87 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 34.94 | 45.44 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.16 | 147.50 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 54.13 | 58.73 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 107.93 | 119.76 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.60 | 80.89 |
+| Large (1T) | 512x512x512 | f32 | 1 | 163.22 | 167.73 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.20 | 85.32 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 158.52 | 171.55 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 75.97 | 84.49 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 165.41 | 173.68 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 533.04 | 818.65 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1113.05 | 1655.63 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 453.39 | 825.19 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1154.61 | 1782.79 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 529.17 | 534.63 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1126.23 | 1113.24 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 502.28 | 492.99 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1187.84 | 1159.18 |
+
+### Row 301 — 2026-12-26 · Compare results in the interface tests at a fraction of the time
+
+- Branch `tcw/quick-interface-tests` (`eca2fce`), on top of row 300. +13 net lines in two tests of the C interface. No library code changes, so no throughput row can move.
+- `abi_level1.py` and `abi_level2.py` sent every comparison through `assert_allclose`, which takes far longer than the products it checks. A cheap comparison now accepts the clear cases; everything else still goes to `assert_allclose`. `abi_unaligned.py` starts 17 children that abort on purpose, and each started the system's crash reporter; they now switch that off for themselves.
+- **Checked**: 180,000 random comparisons with NaN, infinities, wrong shapes and small errors: the cheap comparison accepted nothing that `assert_allclose` rejects. An independent review found that deliberate errors are still caught.
+- **Before and after**, on `main` as of 25 December (`258f594`), i9-14900KF: the whole check once per version with no other heavy work, the three tests three times in turn while other programs ran, medians:
+
+| | Before | After |
+|---|--:|--:|
+| `scripts/check_abi.sh`, both libraries rebuilt | 95.5 s | 49.8 s |
+| `abi_unaligned.py` | 21.5 s | 1.2 s |
+| `abi_level2.py` | 64.1 s | 27.5 s |
+| `abi_level1.py` | 9.0 s | 3.9 s |
+
+- `scripts/gate.sh` on the branch merged with row 300: `GATE PASS`, 17 changed lines, load 1.09 before and 9.36 after:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 43.06 | 56.34 |
+| Small (1T) | 16x16x16 | f32 | 1 | 69.79 | 103.09 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.28 | 78.08 |
+| Small (1T) | 32x32x32 | f32 | 1 | 113.09 | 142.57 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.25 | 73.90 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.70 | 154.96 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.16 | 58.74 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.95 | 127.69 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 35.29 | 45.25 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.13 | 146.15 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 54.12 | 58.52 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 108.44 | 119.80 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.62 | 81.53 |
+| Large (1T) | 512x512x512 | f32 | 1 | 164.61 | 167.39 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.02 | 85.33 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 159.19 | 171.85 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 75.88 | 85.24 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 165.86 | 173.40 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 533.64 | 817.55 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1111.57 | 1647.55 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 568.17 | 842.61 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 912.51 | 1795.81 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 531.30 | 537.61 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1118.19 | 1097.99 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 554.10 | 557.28 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1034.89 | 1028.52 |
+
+### Row 302 — 2026-12-26 · Run the checks beside the gate with fewer threads and builds
+
+- Branch `compute/gate-all-sharing` (`a7ece9f`), on top of row 301. +3 net lines in two scripts. No library code changes, so no throughput row can move.
+- `scripts/gate_all.sh` runs eight checks side by side after the gate, and each started as many threads as the computer has. They now use eight Bismuth threads each (`BISMUTH_NUM_THREADS` overrides this), `campaign` and `pli` share one build folder, and the `core` build of `check_rust_core.sh` stays in `target/core-plain` for the next run. The same eight checks run.
+- **Before and after**, three pairs in turn from empty build folders without the gate, on `main` as of 25 December (`258f594`), i9-14900KF, medians, other programs running:
+
+| The eight checks | Before | After |
+|---|--:|--:|
+| Processor time | 1397 s | 797 s |
+| Elapsed time | 128 s | 111 s |
+| Peak memory, with page cache | 5.3 GB | 4.4 GB |
+
+- One test loses its point with eight threads: `no_core_gets_two_workers` needs more threads than cores. The gate runs the same test with every processor. A defect of the C interface alone that needs more than eight threads would no longer be found by `gate_all.sh`; `BISMUTH_NUM_THREADS=32 scripts/gate_all.sh` still looks for one.
+- `scripts/gate.sh` on the branch merged with row 301: `GATE PASS`, 28 changed lines together with row 301, load 2.57 before and 12.29 after:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 42.95 | 56.30 |
+| Small (1T) | 16x16x16 | f32 | 1 | 69.86 | 103.06 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.26 | 78.00 |
+| Small (1T) | 32x32x32 | f32 | 1 | 113.01 | 142.44 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.16 | 73.90 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.41 | 154.98 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.30 | 59.15 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.68 | 128.07 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 35.06 | 45.24 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.15 | 147.47 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 53.89 | 57.68 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 107.91 | 68.10 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.39 | 81.72 |
+| Large (1T) | 512x512x512 | f32 | 1 | 163.37 | 167.63 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.28 | 85.15 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 158.01 | 171.78 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.03 | 85.17 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 165.80 | 173.89 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 531.69 | 819.90 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1117.45 | 1660.22 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 568.29 | 845.48 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 913.09 | 1798.85 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 531.46 | 542.60 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1112.71 | 1119.37 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 557.20 | 561.72 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1029.07 | 1025.94 |
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
