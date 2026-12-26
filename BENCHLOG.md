@@ -6788,6 +6788,59 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 553.22 | 547.35 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1038.14 | 994.02 |
 
+### Row 297 — 2026-12-26 · Apply four columns per pass in gemv
+
+- Branch `trim-gemv-columns` (`d9e9230`), on top of row 296. +67 net lines, 36 of them a test.
+- **What was slow**: a product with a matrix that is not transposed adds one column after the other to the result, and loaded and stored the whole result for every column. Four columns now share one pass over it. Every element gets the same additions in the same order. Banded matrices, and four columns of which one would lose digits, take the old path.
+- **Same bits**: a test compares four columns per pass with single columns for real, complex and conjugated numbers, with infinities, tiny numbers and a column that loses digits. Three deliberate errors (order of the additions, conjugation, the check for lost digits) made it fail. 135,700 random level 1, level 2 and band calls against the library of `f3b7269`, one and eight threads: only bits inside NaN values differ, and those change with every build.
+- **Before and after**, category `cabi` of `bench_dominance`, i9-14900KF, builds in turn under the exclusive machine lock, two runs each. One thread: load 9.7 at the start and 1.5 at the end; 24 threads: 7.7 and 6.9. 100x100 and 2000x2000 are rows of the benchmark; the others come from a scratch copy with more sizes:
+
+| Routine, not transposed | Threads | Before, us | After, us | Throughput | OpenBLAS, us |
+|---|--:|--:|--:|--:|--:|
+| `dgemv` 100x100 of 300 | 1 | 1.637 to 1.640 | 1.199 to 1.204 | +36% | 0.778 |
+| `dgemv` 100x100 of 300 | 24 | 1.450 to 1.519 | 1.148 to 1.262 | +23% | 0.735 |
+| `dgemv` 2000x2000 of 2100 | 1 | 906 to 932 | 659 to 660 | +39% | 605 |
+| `dgemv` 2000x2000 of 2100 | 24 | 293 to 362 | 236 to 252 | +34% | 141 |
+| `dgemv` 4x4 of 1000 | 1 | 0.0551 to 0.0554 | 0.0495 to 0.0560 | +5% | 0.0115 |
+| `dgemv` 16x16 of 1000 | 1 | 0.141 | 0.103 to 0.104 | +36% | 0.026 |
+| `dgemv` 1000x4 of 1000 | 1 | 1.510 to 1.514 | 1.326 to 1.328 | +14% | 0.233 |
+| `sgemv` 100x100 of 1000 | 1 | 1.077 to 1.080 | 0.718 to 0.721 | +50% | 0.214 |
+| `zgemv` 100x100 of 1000 | 1 | 5.90 to 5.97 | 3.51 to 3.87 | +61% | 1.58 |
+| `zgemv` 1000x1000 of 1000 | 1 | 562 | 308 | +83% | 199 |
+| `zgemv` 1000x1000 of 1000 | 24 | 166 to 293 | 230 to 239 | within the spread | 26.2 |
+
+- The transposed product did not change; its rows moved between -6% and +10% in both directions, from where the code lies. Narrow bands (`dgbmv`), which take the old path, moved between 0 and +9%, 50 + 50 diagonals with 24 threads by +22%.
+- `scripts/gate.sh` on the branch merged with row 296: `GATE PASS`, 71 changed lines, load 13.6 before and 8.9 after. The code of the matrix products did not change:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 43.06 | 56.33 |
+| Small (1T) | 16x16x16 | f32 | 1 | 69.86 | 103.06 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.28 | 77.83 |
+| Small (1T) | 32x32x32 | f32 | 1 | 113.07 | 142.50 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.19 | 73.93 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.52 | 155.01 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.57 | 58.98 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.78 | 128.43 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 34.41 | 45.25 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.07 | 145.80 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 54.03 | 58.37 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 108.16 | 119.09 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.73 | 81.83 |
+| Large (1T) | 512x512x512 | f32 | 1 | 164.11 | 167.12 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.38 | 85.38 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 163.74 | 171.98 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.12 | 85.39 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 165.93 | 173.29 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 535.13 | 816.95 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1112.60 | 1639.22 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 568.54 | 641.25 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1081.43 | 1787.36 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 524.37 | 534.02 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1104.73 | 1100.74 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 553.17 | 490.15 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1033.00 | 1162.12 |
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
