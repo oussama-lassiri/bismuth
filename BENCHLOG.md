@@ -6592,6 +6592,56 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 558.37 | 555.35 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1170.99 | 1159.14 |
 
+### Row 295 — 2026-12-26 · The inverse of kernel matrices and of matrices in unusual units
+
+- Branch `10wh/potri-range` (`dd2714b`), on top of `main` (`8acdad4`). `?potri` summed every entry exactly, on one thread, as soon as one entry of the inverse factor lay outside 1e-150 to 1e90 (single precision 1e-18 to 1e6). That is ordinary for a Gaussian kernel matrix, and for data in small or large units. Now the rows of the factor are divided by powers of two, the fast products run on that in double precision, and exact sums remain for the few entries that such a product may lose. +141 net lines, 95 of them tests.
+- The inverse of a matrix with 1000 rows, milliseconds, medians of two rounds, before and after in turn, alone on an i9-14900KF. The rows were built for this measurement and are not part of the branch:
+
+| Routine | Matrix | OpenBLAS, 1 thread | before | after | | OpenBLAS, 24 threads | before | after | |
+|---|---|--:|--:|--:|--:|--:|--:|--:|--:|
+| `dpotri` | Gaussian kernel | 26.8 | 827 | 40.2 | **21×** | 29.5 | 804 | 13.0 | **62×** |
+| `dpotri` | small units | 12.1 | 1018 | 14.4 | **71×** | 3.4 | 948 | 5.9 | **160×** |
+| `dpotri` | tridiagonal | 156 | 485 | 101 | **4.8×** | 312 | 484 | 117 | **4.1×** |
+| `spotri` | Gaussian kernel | 56.4 | 682 | 17.6 | **39×** | 87.6 | 630 | 5.6 | **112×** |
+| `spotri` | small units | 6.4 | 1033 | 18.4 | **56×** | 2.0 | 971 | 6.0 | **161×** |
+| `spotri` | tridiagonal | 158 | 472 | 21.8 | **22×** | 308 | 450 | 37.1 | **12×** |
+| `dpotri` | ordinary | 12.3 | 11.8 | 11.8 | 1.00× | 3.4 | 3.4 | 3.3 | 1.03× |
+
+- Matrices inside the old limits keep their bits (3,200 comparisons on 1, 2, 4 and 24 threads).
+- **Accuracy outside them**, 16,898 matrices against a reference with 100 digits: the largest error next to the diagonal rises by at most 8 % (kernels: from 11.3 to 12.1 units), and single precision is as good or better. **Entries far smaller than the diagonal lose digits in double precision**, down to the level of OpenBLAS: for kernels with a short length about half of them have more than ten times the old error, at most 100 units; for wider ones 3 %, at worst 900 times the old error.
+- The new way needs 16 n² bytes more; without them it falls back to exact sums, now on all workers.
+- `scripts/gate.sh` on `dd2714b`: `GATE PASS`, 223 changed lines, load 9.04 before and 7.81 after. The products of the table below run code that this branch does not change:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 43.15 | 56.42 |
+| Small (1T) | 16x16x16 | f32 | 1 | 70.24 | 102.04 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.25 | 68.11 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.29 | 140.96 |
+| Small (1T) | 64x64x64 | f64 | 1 | 63.02 | 74.09 |
+| Small (1T) | 64x64x64 | f32 | 1 | 132.52 | 154.46 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.50 | 59.04 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 103.93 | 128.62 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 34.74 | 45.23 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.41 | 148.28 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 54.12 | 58.37 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 108.23 | 119.24 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.70 | 81.58 |
+| Large (1T) | 512x512x512 | f32 | 1 | 164.36 | 167.69 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.37 | 85.58 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 166.76 | 172.15 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.14 | 85.56 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 166.63 | 173.83 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 532.72 | 818.27 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1115.92 | 1653.31 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 570.79 | 844.27 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1145.03 | 1781.80 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 527.96 | 543.10 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1128.72 | 1122.29 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 502.09 | 563.41 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1035.47 | 1021.45 |
+- The other checks of `scripts/gate_all.sh`, run on their own: all pass.
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
