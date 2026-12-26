@@ -6640,6 +6640,59 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 548.05 | 542.78 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1012.42 | 1004.68 |
 
+### Row 306 — 2026-12-26 · Build sparse matrices from unsorted entries row by row
+
+- Branch `10wh/sparse-entries` (`6eeb710`), on top of `main` (`28e3395`). `Csr::from_entries` and `from_complex_entries` sorted all entries by position at once, through a list of indices, so that every comparison of a large matrix read from main memory. Unsorted entries are now counted into their rows, and only each row is sorted. Sorted entries are read as they are. +81 net lines, 58 of them tests.
+- One thread, alone on an i9-14900KF, milliseconds, medians of three rounds in turn, square matrices with about 5 entries for each row:
+
+| Entries | before | after | | Peak memory before, MB | after |
+|---|--:|--:|--:|--:|--:|
+| 5 million, shuffled | 990 | 129 | **7.7×** | 182 | 156 |
+| 5 million, sorted by column | 963 | 113 | **8.5×** | 182 | 156 |
+| 5 million, with repeated positions | 975 | 129 | **7.5×** | 115 | 156 |
+| 5 million complex, shuffled | 1078 | 168 | **6.4×** | 283 | 236 |
+| 5 million in a single row | 954 | 212 | **4.5×** | 115 | 196 |
+| 5 million, sorted by row | 205 | 99 | **2.1×** | 182 | 156 |
+| 5 million, sorted | 75 | 45 | **1.7×** | 182 | 68 |
+| 1 million, shuffled | 60 | 25 | **2.5×** | 26 | 31 |
+| 10,000, shuffled | 0.256 | 0.125 | **2.0×** | 0.36 | 0.31 |
+| 1000 in 10 million rows | 39.6 | 41.3 | 0.96× | 80 | 80 |
+
+- Slower: 10,000 entries in a single row by 11%, and 100 entries with many repeats, 0.98 instead of 0.85 µs.
+- The matrix is the same bit for bit, with repeated entries added in the given order: every real timing case, 400 random matrices in a new test, and 600 solutions through the C interface.
+- Merge rule: GFLOP/s do not fit. Building the matrix is sorting and copying, for which the benchmarks have no row and OpenBLAS has nothing to compare with. Offered instead: the times and the test `entries_give_the_plain_result_bit_for_bit`, which compares 400 matrices with a plain sort.
+- `scripts/gate.sh` on `6eeb710`: `GATE PASS`, 89 changed lines, load 9.36 before and 9.48 after. The products of the table below run code that this branch does not change:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 42.93 | 56.22 |
+| Small (1T) | 16x16x16 | f32 | 1 | 69.80 | 102.00 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.05 | 67.97 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.31 | 140.51 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.99 | 74.03 |
+| Small (1T) | 64x64x64 | f32 | 1 | 132.54 | 154.46 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.18 | 58.77 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.26 | 126.87 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 35.11 | 44.97 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.38 | 148.39 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 54.25 | 57.81 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 108.10 | 118.89 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.43 | 81.68 |
+| Large (1T) | 512x512x512 | f32 | 1 | 163.14 | 166.30 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.11 | 85.40 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 166.64 | 171.57 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.01 | 85.49 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 166.72 | 174.07 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 532.46 | 814.53 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1112.18 | 1652.65 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 568.70 | 841.59 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1141.84 | 1766.39 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 516.16 | 539.00 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1094.04 | 1106.03 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 553.74 | 533.16 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1152.59 | 1142.78 |
+- The other checks of `scripts/gate_all.sh`, run on their own: all pass.
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
