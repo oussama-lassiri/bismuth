@@ -7930,6 +7930,48 @@ The times above, measured alone, are 0.81 and 16.6 GFLOP/s for the kernel matrix
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 545.23 | 542.88 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1113.29 | 1105.78 |
 
+### Row 320 — 2026-12-26 · The errors found by the audit are repaired
+
+- Branch `audit/bug-fixes` (`e47df26`, and a test that now sets the memory it reads). The 20 bugs and two wrong statements that the audit of 24 December had found. Each bug has a test that fails without its repair. +243 net lines, most of them tests.
+- **Too little memory**: LU factorizations and triangular solves return a status instead of ending the program, and `posv` no longer reports the lack of memory as an illegal argument.
+- **Wrong or missing numbers**: `nrm2` with an infinity before a NaN, the sign of infinite entries in the inverse from a Cholesky factor, `syr` and `spr` with a zero beside infinite entries, an infinite meson trace that became NaN, zero links of open boundaries in a gauge transformation, FGMRES with a small preconditioner.
+- **3D-PLI**: directions just below pi, inclinations beyond the normal, the myelin probability where a threshold is zero, the thickness error of the fit, strips of any height, and `part` for stacks from NumPy, NIfTI and TIFF files.
+- **Invalid input**: unknown transpositions in `geadd`, unknown kinds of orientation images, sparse matrices with more rows than memory can hold, rows outside a prepared sparse matrix, right-hand sides of the wrong length in `bicgstab`, and the right argument number for a missing diagonal in `LAPACKE_?gttrf`.
+- **README and `bismuth.h` were wrong**: they said the header replaces OpenBLAS's `cblas.h`. Both now name what it leaves out. `geev` states that it refuses infinite entries and NaN.
+- **Left out**: a repair of `idamax` for widely spaced numbers. The reported slowdown did not show in measurements, and the repair made most searches through 1,000 such numbers about half as fast.
+- One test that failed now and then, `any_number_of_workers_gives_the_same_bits`, now has the solver to itself: 0 of 40 runs failed.
+- An outside review reproduced both aborts without memory on `main` and not on this branch, and found 144 ordinary `syr` and `spr` calls unchanged. The PLI tests ran with HDF5 files.
+- `scripts/gate.sh` on the branch merged with row 319: `GATE PASS`, 315 changed lines, load 8.70 before and 7.84 after. The code of the matrix products did not change except for how `syrk`, `trsm` and LU ask for memory:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 42.74 | 56.13 |
+| Small (1T) | 16x16x16 | f32 | 1 | 69.24 | 99.02 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.28 | 76.71 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.82 | 140.78 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.22 | 73.92 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.28 | 154.36 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.01 | 57.99 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 105.14 | 129.67 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 33.13 | 45.11 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.09 | 146.32 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 53.84 | 58.15 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 107.76 | 119.28 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.51 | 81.45 |
+| Large (1T) | 512x512x512 | f32 | 1 | 162.02 | 165.69 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.35 | 84.75 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 158.77 | 165.68 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 75.93 | 82.40 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 164.91 | 172.07 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 530.61 | 814.06 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1110.50 | 1646.71 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 562.70 | 635.36 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1154.08 | 1771.15 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 519.60 | 530.21 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1086.53 | 1100.70 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 558.53 | 480.41 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1162.10 | 1154.96 |
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
