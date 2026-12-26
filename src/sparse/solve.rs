@@ -1,7 +1,7 @@
 //! One call to solve a sparse system: picks the method, checks the answer, and falls back when it is not good enough.
 use super::{multigrid::{Fast, Multigrid, Stages}, Csr, Prepared};
-use crate::iterative::{drive, each, measure, promising, residuals, Phase, Precond, Report, Settings, CHUNK};
-use core::{cell::{Cell, OnceCell}, ops::{Add, Mul, Range, Sub}};
+use crate::iterative::{drive, each, measure, Line, promising, residuals, Phase, Precond, Report, Settings, CHUNK};
+use core::{cell::{Cell, OnceCell, RefCell}, ops::{Add, Mul, Range, Sub}};
 use std::sync::{atomic::{AtomicBool, Ordering::Relaxed}, Mutex};
 
 /// Method that produced the answer of [`Csr::solve`].
@@ -99,11 +99,23 @@ impl Csr<f64> {
         let back = |k: usize, x: &mut [f32]| if !cg { for (x, d) in x.chunks_mut(k).zip(inverse) { x.iter_mut().for_each(|x| *x = (f64::from(*x) * d) as f32) } };
         let back64 = |k: usize, x: &mut [f64]| if !cg { for (x, d) in x.chunks_mut(k).zip(inverse) { x.iter_mut().for_each(|x| *x *= d) } };
         let quick = Phase { op: &op, whole: false, cg: cg.then_some(Precond::Diagonal(inverse)), back: &back, limit: QUICK };
-        let rough = Cell::new(false);
+        // What multigrid had reached when it was undone, and its `|r|^2`.
+        let (rough, reached) = (Cell::new(false), RefCell::new(None::<(Vec<f64>, Line)>));
         drive(self.rows, nrhs, 1, &full, b, set, &|sys, b, r, x, goal, budget| {
             let (mut steps, mut now) = (0, [f64::INFINITY; 8]);
+            let mut before: Option<(Vec<f64>, bool)> = None; // `x` and `rough` before multigrid that rests on a guess
+            if budget == set.max_steps { reached.replace(None); } // other right-hand sides
             for next in 0..6 {
                 if steps >= budget || (0..8).all(|j| now[j] <= goal[j]) { break }
+                if let (4, Some((first, was)), Some(Some(stages))) = (next, &before, stages.get()) {
+                    if (0..8).all(|j| now[j] <= 4.0 * goal[j]) { break } // good enough, `goal` is half of what was asked for
+                    // The guess was wrong. From here on everything is as if there had been no multigrid, except for the steps.
+                    stages.refused.set(true);
+                    reached.replace(Some((x.to_vec(), now)));
+                    x.copy_from_slice(first);
+                    now = sys.residual(x, b, r, &sys.sums());
+                    rough.set(*was);
+                }
                 // Phases 0, 2 and 4 are in f32. Slow multigrid is tried again in f64 in any case: rounding inside the cycle
                 // spoils it without a trace in the residual.
                 if [0, 2, 4].contains(&next) && rough.get() || next == 1 && !rough.get() { continue }
@@ -113,20 +125,23 @@ impl Csr<f64> {
                     4 => Phase { limit: (400, 1000), ..quick }.run(sys, single, b, r, x, goal, left, &rough),
                     2 | 3 => {
                         let Some(stages) = stages.get_or_init(|| Stages::new(self, symmetric)) else { continue };
+                        if stages.refused.get() { continue }
+                        if stages.guess && before.is_none() { before = Some((x.to_vec(), rough.get())) }
+                        let (fast, fine) = if stages.guess { (GUESS, GUESS) } else { (FAST_GRID, GRID) };
                         let plain = plain.get_or_init(|| self.prepare());
                         if next == 2 {
                             let m = grid.get_or_init(|| Multigrid::new(self, stages, single));
                             if cg {
                                 let m = |_: Range<usize>, k: usize, r: &[f32], z: &mut [f32]| m.apply(k, r, z);
-                                Phase { cg: Some(Precond::Whole(&m)), limit: FAST_GRID, ..quick }.run(sys, single, b, r, x, goal, left, &rough)
-                            } else { right(plain, m, single, |p| p.run(sys, double, b, r, x, goal, left, &rough)) }
+                                Phase { cg: Some(Precond::Whole(&m)), limit: fast, ..quick }.run(sys, single, b, r, x, goal, left, &rough)
+                            } else { right(plain, m, single, fine, |p| p.run(sys, double, b, r, x, goal, left, &rough)) }
                         } else {
                             let m = fine_grid.get_or_init(|| Multigrid::new(self, stages, double));
                             if cg {
                                 let m = |_: Range<usize>, k: usize, r: &[f64], z: &mut [f64]| m.apply(k, r, z);
                                 let op = |rows: Range<usize>, k: usize, x: &[f64], y: &mut [f64]| plain.mul_rows(rows, k, x, y);
-                                Phase { op: &op, whole: false, cg: Some(Precond::Whole(&m)), back: &back64, limit: GRID }.run(sys, double, b, r, x, goal, left, &rough)
-                            } else { right(plain, m, double, |p| p.run(sys, double, b, r, x, goal, left, &rough)) }
+                                Phase { op: &op, whole: false, cg: Some(Precond::Whole(&m)), back: &back64, limit: fine }.run(sys, double, b, r, x, goal, left, &rough)
+                            } else { right(plain, m, double, fine, |p| p.run(sys, double, b, r, x, goal, left, &rough)) }
                         }
                     }
                     _ => {
@@ -137,6 +152,10 @@ impl Csr<f64> {
                     }
                 };
                 (steps, now) = (steps + more.0, more.1);
+            }
+            // Out of steps: what was undone is still the answer if it was better.
+            if let (true, Some((other, norm))) = (steps >= budget, reached.take()) {
+                for (e, (x, other)) in x.iter_mut().zip(other).enumerate() { if norm[e % 8] < now[e % 8] { *x = other } }
             }
             steps
         })
@@ -204,7 +223,7 @@ impl Csr<[f64; 2]> {
 }
 
 /// Hands `run` BiCGStab on `A M`, in f64 even if `M` works in f32: the smooth vectors it returns nearly cancel in the product.
-fn right<T, F, R>(a: &Prepared, m: &Multigrid<T, F>, cast: F, run: impl FnOnce(Phase<f64>) -> R) -> R
+fn right<T, F, R>(a: &Prepared, m: &Multigrid<T, F>, cast: F, limit: (usize, usize), run: impl FnOnce(Phase<f64>) -> R) -> R
 where T: Copy + Default + PartialEq + Into<f64> + Send + Sync + 'static + Add<Output = T> + Sub<Output = T> + Mul<Output = T>, F: Fn(f64) -> T + Copy + Sync {
     let between = Mutex::new((Vec::new(), Vec::new(), Vec::new()));
     let through = |k: usize, x: &[f64], then: &mut dyn FnMut(&[f64])| {
@@ -220,7 +239,7 @@ where T: Copy + Default + PartialEq + Into<f64> + Send + Sync + 'static + Add<Ou
     };
     let op = |_: Range<usize>, k: usize, x: &[f64], y: &mut [f64]| through(k, x, &mut |z| a.mul(k, z, y));
     let back = |k: usize, x: &mut [f64]| { let given = x.to_vec(); through(k, &given, &mut |z| x.copy_from_slice(z)) };
-    run(Phase { op: &op, whole: true, cg: None, back: &back, limit: GRID })
+    run(Phase { op: &op, whole: true, cg: None, back: &back, limit })
 }
 
 /// Cheap steps go on after the 30th only while they promise to be done by the 110th. Such early estimates are optimistic:
@@ -229,3 +248,54 @@ const QUICK: (usize, usize) = (30, 110);
 /// The same for steps with multigrid. They usually take 15 to 30, so more in f32 is a sign of rounding.
 const FAST_GRID: (usize, usize) = (15, 80);
 const GRID: (usize, usize) = (30, 250);
+/// The same for multigrid that rests on a guess. A wrong one costs at most two such phases, one in f32 and one in f64.
+const GUESS: (usize, usize) = (10, 110);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Free grids of 45 x 45 unknowns side by side, with something added to the diagonal of each.
+    fn grids(more: &[f64]) -> Csr<f64> {
+        const M: usize = 45;
+        let mut e = Vec::new();
+        for (p, more) in more.iter().enumerate() { for i in 0..M * M {
+            let at = p * M * M + i;
+            e.push((at, at, *more));
+            for (inside, j) in [(i % M + 1 < M, at + 1), (i / M + 1 < M, at + M)] {
+                if inside { e.extend([(at, at, 1.0), (j, j, 1.0), (at, j, -1.0), (j, at, -1.0)]) }
+            }
+        } }
+        Csr::from_entries(more.len() * M * M, more.len() * M * M, &e).unwrap()
+    }
+
+    /// Multigrid may take numbers for rounding that matter. Here it is built as if the small shifts of six grids were
+    /// nothing, although the right-hand side needs them. The solve must undo what it did and end with the same bits as
+    /// without multigrid, after no more than the two phases that it was given.
+    #[test]
+    fn a_wrong_guess_is_undone_and_costs_few_steps() {
+        let a = grids(&[6e-6, 9e-6, 1.5e-5, 2.4e-5, 3e-5, 6e-5, 0.0]);
+        let (n, mut random) = (a.rows, crate::dirac::gauge::Rng(5));
+        let mut b: Vec<f64> = (0..n).map(|_| random.sym()).collect();
+        let free = &mut b[n / 7 * 6..];
+        let mean = free.iter().sum::<f64>() / free.len() as f64;
+        free.iter_mut().for_each(|b| *b -= mean); // or the last grid has no solution
+        let inverse: Vec<f64> = a.diagonal().iter().map(|d| 1.0 / d).collect();
+        for cg in [true, false] {
+            let run = |stages: &_, max_steps| a.iterate(1, &b, &Settings { tol: 1e-6, max_steps, ..Settings::default() }, &inverse, stages, true, cg);
+            let wrong = || OnceCell::from(Stages::new(&grids(&[0.0; 7]), true));
+            // Where the steps are not enough for either way, the better of the two answers counts.
+            let (_, few) = run(&OnceCell::from(None), 200);
+            let (_, best) = run(&wrong(), 200);
+            println!("{cg}: {few:?} without, {best:?} with a wrong guess");
+            assert!(best.residuals[0] < 0.5 * few.residuals[0]); // only what multigrid had reached is that good here
+            let (x, plain) = run(&OnceCell::from(None), 5000);
+            let wrong = wrong();
+            let (tried, again) = (run(&wrong, 5000), run(&wrong, 5000));
+            let refused = wrong.get().unwrap().as_ref().unwrap().refused.get();
+            println!("{cg}: {plain:?} without, {:?} with a wrong guess, {} the second time, refused: {refused}", tried.1, again.1.steps);
+            assert!(plain.converged && refused && tried.0 == x && again.0 == x && again.1.steps == plain.steps);
+            assert!((plain.steps + GUESS.0..=plain.steps + 2 * GUESS.1).contains(&tried.1.steps));
+        }
+    }
+}

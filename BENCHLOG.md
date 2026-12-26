@@ -7474,6 +7474,54 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 544.53 | 554.26 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1158.52 | 1153.32 |
 
+### Row 311 — 2026-12-26 · Sparse systems without a fixed point keep multigrid
+
+- Branch `10wh/sparse-singular` (`d83b071`), on top of `main` (`0cb42a6`). `Csr::solve` gave up its multigrid preconditioner when the smallest matrix could not be inverted, as without any fixed point, or when one row was empty, and then took thousands of plain steps. A pseudoinverse now stands in for the inverse, part by part, and an empty row keeps its unknown at 0. How much of each row is only rounding is followed from matrix to matrix, but this estimate counts only where multigrid could not be built before. +283 net lines, 180 of them tests.
+- `bismuth_dsparse_solve` on a 1000 × 1000 grid to a residual of 1e-10, in milliseconds, medians of four runs on one thread and six on 24, before and after in turn, alone on an i9-14900KF, for `f56bd77`. The one later change to the solver acts only on solves that run out of steps. The program for this is not in the repository, but a test limits the steps of 12 such systems to 90, and with the old code it fails:
+
+| System | Steps before | after | 1 thread, before | after | | 24 threads, before | after | |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|
+| no fixed point | 4601 | 45 | 12315 | 625 | **20×** | 1961 | 252 | **7.8×** |
+| one empty row | 2952 | 38 | 14771 | 780 | **19×** | 2643 | 318 | **8.3×** |
+| fixed edge, for comparison | 44 | 44 | 682 | 697 | 0.98× | 263 | 265 | 0.99× |
+
+- **A wrong estimate is undone.** If multigrid that rests on the estimate does not get far enough within two short phases, the solve goes back to where it was and continues as `main` does. A test forces a wrong estimate and compares the answer bit by bit. If the steps run out, the better of the two answers is returned.
+- 4550 random systems against `main`, among them shifts near the rounding limit, parts of very different units, unsymmetric flows and empty rows: 2879 were solved, now 3173, and none is lost. 15 systems take over 10% more steps, at most 126 more (the design allows about 220). Of the systems that neither solves within the limit, 47 end with a larger residual than before, at worst 1.2e-4 instead of 4.3e-6. Both report them as not converged.
+- One unknown that is tied to all others no longer ends multigrid either, since row 308.
+- No row of the benchmarks solves a sparse system. The gain is fewer steps, not faster arithmetic.
+- `scripts/gate.sh` on `d83b071`: `GATE PASS`, 325 changed lines, load 9.64 before and 8.71 after.
+- The other checks of `scripts/gate_all.sh`, run on their own: all pass.
+- `scripts/gate.sh` on the branch merged with row 310: `GATE PASS`, 325 changed lines against `main`, load 55.02 before and 12.88 after:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 42.93 | 56.18 |
+| Small (1T) | 16x16x16 | f32 | 1 | 69.87 | 103.10 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.41 | 77.82 |
+| Small (1T) | 32x32x32 | f32 | 1 | 113.08 | 142.37 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.32 | 73.26 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.44 | 154.58 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.32 | 58.89 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.91 | 126.12 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 34.92 | 45.63 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.16 | 147.30 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 53.26 | 39.08 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 72.09 | 82.60 |
+| Large (1T) | 512x512x512 | f64 | 1 | 72.87 | 80.93 |
+| Large (1T) | 512x512x512 | f32 | 1 | 160.15 | 111.96 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 73.86 | 83.90 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 123.88 | 116.88 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 75.41 | 84.53 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 163.87 | 171.34 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 533.70 | 804.55 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1103.68 | 1630.11 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 454.12 | 638.32 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1159.32 | 1758.36 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 521.69 | 528.64 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1100.73 | 1088.46 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 550.11 | 499.13 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1173.84 | 1144.07 |
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.

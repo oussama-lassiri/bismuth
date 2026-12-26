@@ -241,6 +241,39 @@ fn slow_systems_are_solved_in_few_steps() {
     }
 }
 
+/// Next to an unknown without a row or a part without a fixed point, multigrid must tell rounding from small numbers. Both
+/// kinds are here: free parts of three unknowns, which shrink to nothing but rounding, and grids that only a tiny shift
+/// keeps regular. Their right-hand sides need that shift. Neither may depend on the unit of the matrix.
+#[test]
+fn rounding_is_told_from_small_numbers_at_any_scale() {
+    let (m, mut random) = (20 * 900, Rng(8));
+    let block = |at: usize, a: &Csr<f64>| (0..a.shape().0).flat_map(|i| a.row(i).map(move |(j, v)| (at + i, at + j, v)).collect::<Vec<_>>()).collect::<Vec<_>>();
+    let nearly: Vec<_> = (0..20).flat_map(|p| block(p * 900, &flow([30, 30, 1], 1e-10 * 1.7f64.powi(p as i32 % 12), |_, _| 1.0))).collect();
+    let mut small = block(0, &flow([150, 120, 1], 0.0, |_, _| 1.0));
+    for i in (0..1500).map(|p| m + 3 * p) { for i in [i, i + 1] {
+        let c = 1.5 + random.sym();
+        small.extend([(i, i, c), (i + 1, i + 1, c), (i, i + 1, -c), (i + 1, i, -c)]);
+    } }
+    let mut both = nearly.clone();
+    both.extend(block(m, &flow([100, 100, 1], 0.0, |_, _| 1.0)));
+    for (name, n, entries, needs) in [("shifts and empty row", m + 1, nearly, m), ("shifts and free grid", m + 10_000, both, m), ("small free parts", m + 4500, small, 0)] {
+        let mut steps = Vec::new();
+        for scale in [1.0, 1e150, 1e-150] {
+            let a = Csr::from_entries(n, n, &entries.iter().map(|e| (e.0, e.1, e.2 * scale)).collect::<Vec<_>>()).unwrap();
+            let x = numbers(n, 4);
+            // The first `needs` equations have a solution for every right-hand side, the others for this one.
+            let b: Vec<f64> = (0..n).map(|i| if i < needs { x[i] * scale } else { a.row(i).map(|(j, v)| v * x[j]).sum() }).collect();
+            let (x, report, _) = a.solve(1, &b, &Settings { tol: 1e-6, ..SET });
+            let unit = |b: &[f64]| b.iter().map(|b| b / scale).collect::<Vec<_>>();
+            let one = Csr::from_entries(n, n, &entries).unwrap();
+            println!("{name} times {scale:e}: {} steps, {:?}", report.steps, report.residuals);
+            assert!(report.converged && check(&one, &unit(&b), &x) <= 1.01e-6, "{name} times {scale:e}: {report:?}");
+            steps.push(report.steps);
+        }
+        assert!(steps.iter().all(|&s| s <= 130), "{name}: {steps:?}");
+    }
+}
+
 /// Coarse matrices of graphs without any geometry fill in. The solver must notice and do without them.
 #[test]
 fn graphs_that_fill_in_are_still_solved() {
