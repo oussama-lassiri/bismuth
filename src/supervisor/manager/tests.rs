@@ -763,22 +763,40 @@ fn cheaper_device_choice_decides_as_before() {
 }
 
 #[test]
-fn automatic_mode_dispatches_about_as_fast_as_passive_mode() {
-    let tasks: Vec<_> = (0..4000).map(|i| leaf(i, 0)).collect();
-    let mut devices: Vec<_> = (0..8).map(Device::cpu).collect();
-    // Never measured for these tasks, so it stays idle while they queue.
-    devices.push(Device::gpu(0));
-    let time = |mode| {
-        let mut m = Manager::new(1, 1 << 20, None);
-        m.max_batch = 64;
-        m.run(mode, &tasks, &devices, |_| Ok(calculate), |_, _| true)
-            .unwrap()
-            .stats
-            .elapsed
-    };
-    let (passive, automatic) = (time(Mode::Observe), time(Mode::Auto));
-    assert!(
-        automatic < passive * 20 + Duration::from_secs(1),
-        "{automatic:?} against {passive:?}"
-    );
+fn waiting_tasks_are_judged_once_for_each_kind_and_not_while_all_devices_work() {
+    let kinds: Vec<_> = (1..4)
+        .map(|rows| {
+            let mut job = leaf(0, 0).job;
+            job.rows = rows;
+            job
+        })
+        .collect();
+    let devices = [Device::cpu(0), Device::cpu(1)];
+    let mut model = Model::open(0, None);
+    for &job in &kinds {
+        for (d, ms) in devices.iter().zip([1, 100]) {
+            for _ in 0..4 {
+                model.record(job, *d, Duration::from_millis(ms));
+            }
+        }
+    }
+    let busy = Some((kinds[0], 1, Instant::now()));
+    // With the fast device busy, the tasks wait for it: each judgement reads its clock.
+    for (running, seen, judged) in [([busy, None], 4000, 3), ([busy, busy], 0, 0)] {
+        let state = State {
+            model: &model,
+            devices: &devices,
+            running: &running,
+            active: true,
+            auto: true,
+            ahead: 1,
+        };
+        let (tasks, clocks) = (std::cell::Cell::new(0), std::cell::Cell::new(0));
+        let queue = (0..4000).map(|i| (kinds[i % 3], &[][..]));
+        let first = state.first(queue.inspect(|_| tasks.set(tasks.get() + 1)), |_| {
+            clocks.set(clocks.get() + 1);
+            Duration::ZERO
+        });
+        assert_eq!((first, tasks.get(), clocks.get()), (None, seen, judged));
+    }
 }
