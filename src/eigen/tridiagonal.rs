@@ -283,15 +283,16 @@ pub(crate) fn decompose<W: Number>(
     }
     let (count, block) = blocks(n, &h);
     if count == 1 { return whole(n, h, vectors) }
-    // Rounding errors of one block must not reach the small eigenvalues of another.
+    // Rounding errors of one block must not reach the small eigenvalues of another, and those that take the place of a zero
+    // should be as small as they can be next to them: hence the vectors in any case.
     let mut basis = vec![W::default(); if vectors { len } else { 0 }];
     let mut d = Vec::with_capacity(n);
     for b in 0..count {
         let rows: Vec<_> = (0..n).filter(|&i| block[i] == b).collect();
         let m = rows.len();
         let part = crate::gather(m * m, rows.iter().flat_map(|&j| rows.iter().map(move |&i| (i, j))).map(|(i, j)| h[i + j * n]));
-        let (values, part) = whole(m, part, vectors)?;
-        for (j, col) in part.iter().flat_map(|part| part.chunks(m)).enumerate() {
+        let (values, part) = whole(m, part, true)?;
+        for (j, col) in part.iter().filter(|_| vectors).flat_map(|part| part.chunks(m)).enumerate() {
             for (&i, &x) in rows.iter().zip(col) { basis[i + (d.len() + j) * n] = x }
         }
         d.extend(values);
