@@ -34,10 +34,9 @@ macro_rules! complex_trsm { ($cblas:ident, $fortran:ident, $func:ident, $real:ty
                 let mut sa = tri_ref(a, d, lda, stored_uplo(lay, up), unit);
                 // This copy has initialized zeros in the ignored triangle and unit diagonal.
                 if conjugate { for entry in &mut sa { entry[1] = -entry[1]; } }
-                let mut sb = vec![[0.0; 2]; minor * major];
-                copy_cols(b, ldb, sb.as_mut_ptr(), minor, None, minor, major);
-                $func(lay, sd, up, ta, dg, m, n, al, &sa, d, &mut sb, minor);
-                copy_cols(sb.as_ptr(), minor, b, ldb, None, minor, major);
+                // A is private by now, so B may lie over it.
+                let mut sb = ColMut::new(b, None, minor, major, ldb, false);
+                $func(lay, sd, up, ta, dg, m, n, al, &sa, d, sb.slice(), minor);
             }
         });
     }
@@ -75,13 +74,13 @@ macro_rules! complex_herk { ($cblas:ident, $fortran:ident, $func:ident, $real:ty
             if lda < minor.max(1) || ldc < n { return }
             let product = alpha != 0.0 && k != 0;
             if (!product && beta == 1.0) || !matrix_ok(c, n, n, ldc) || (product && !matrix_ok(a, minor, major, lda)) { return }
-            let mut sa = if product { vec![[0.0; 2]; minor * major] } else { Vec::new() };
             let mut sc = vec![[0.0; 2]; n * n];
             let part = stored_uplo(lay, up);
             // SAFETY: ABI caller supplies live A cells and the selected C triangle. C is read
             // only when beta is nonzero, and on its diagonal only the initialized real component.
             unsafe {
-                if product { copy_cols(a, lda, sa.as_mut_ptr(), minor, None, minor, major); }
+                // C is private until A, which it may overlap, is no longer used.
+                let sa = if product { col_ref(a, minor, major, lda) } else { Default::default() };
                 if beta != 0.0 {
                     for j in 0..n { for i in live_rows(Some(part), n, j) {
                         let src = c.add(j * ldc + i);
@@ -89,6 +88,7 @@ macro_rules! complex_herk { ($cblas:ident, $fortran:ident, $func:ident, $real:ty
                     } }
                 }
                 $func(lay, up, tr, n, k, alpha, &sa, minor.max(1), beta, &mut sc, n);
+                drop(sa);
                 copy_cols(sc.as_ptr(), n, c, ldc, Some(part), n, n);
             }
         });

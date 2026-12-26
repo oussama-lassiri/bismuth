@@ -26,6 +26,14 @@ def size(a):
     return np.abs(np.nan_to_num(a)).max()
 
 
+def close(got, want, bound):
+    """True only where assert_allclose agrees, at a fraction of its time; it judges and reports the rest, such as infinities."""
+    if np.shape(got) != np.shape(want) or not bound < np.inf:
+        return False
+    with np.errstate(all="ignore"):
+        return bool(((np.abs(got - want) <= bound) | (np.isnan(got) & np.isnan(want))).all())
+
+
 def same(name, abi, args, bound=0, ret=None):
     """Both libraries on private copies of the arrays: the same return value and arrays, within bound."""
     results = []
@@ -36,9 +44,12 @@ def same(name, abi, args, bound=0, ret=None):
         value = fn(*(ptr(a) if isinstance(a, np.ndarray) else a if abi else ct.byref(a) for a in own))
         value = complex(value.re, value.im) if isinstance(value, ct.Structure) else value
         results.append([0 if value is None else value, *(a for a in own if isinstance(a, np.ndarray))])
-    case = f"{abi=} {[getattr(a, 'value', a) for a in args if not isinstance(a, np.ndarray)]}"
     for got, want, given in zip(*results, (0, *(a for a in args if isinstance(a, np.ndarray)))):
-        assert np.isnan(want).sum() <= np.isnan(given).sum(), f"{name}: the reference read a NaN cell, {case}"
+        fine = np.isnan(want).sum() <= np.isnan(given).sum()
+        if fine and close(got, want, bound):
+            continue
+        case = f"{abi=} {[getattr(a, 'value', a) for a in args if not isinstance(a, np.ndarray)]}"
+        assert fine, f"{name}: the reference read a NaN cell, {case}"
         np.testing.assert_allclose(got, want, rtol=0, atol=bound, err_msg=f"{name}: {case}")
 
 
