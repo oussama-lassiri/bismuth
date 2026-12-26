@@ -6610,6 +6610,14 @@ No historical +3% Complexity Tax approval, merge or default change.
 - Matrices inside the old limits keep their bits (3,200 comparisons on 1, 2, 4 and 24 threads).
 - **Accuracy outside them**, 16,898 matrices against a reference with 100 digits: the largest error next to the diagonal rises by at most 8 % (kernels: from 11.3 to 12.1 units), and single precision is as good or better. **Entries far smaller than the diagonal lose digits in double precision**, down to the level of OpenBLAS: for kernels with a short length about half of them have more than ten times the old error, at most 100 units; for wider ones 3 %, at worst 900 times the old error.
 - The new way needs 16 n² bytes more; without them it falls back to exact sums, now on all workers.
+- **Throughput**, for the merge rule. `bench_dominance cabi` now has the first and the last line of this table as rows, `dpotri kernel` and `dpotri`. Measured with them afterwards, before and after in turn, medians of three rounds, while other programs took part of the cores, with 2n³/3 operations:
+
+| GFLOP/s | 1 thread, before | after | | 24 threads, before | after | |
+|---|--:|--:|--:|--:|--:|--:|
+| `dpotri kernel` | 0.667 | 10.1 | **15×** | 0.907 | 34.8 | **38×** |
+| `dpotri` | 26.4 | 27.2 | 1.03× | 50.4 | 78.9 | noise, 7 to 70 ms before |
+
+The times above, measured alone, are 0.81 and 16.6 GFLOP/s for the kernel matrix on one thread, 0.83 and 51.3 on 24.
 - `scripts/gate.sh` on `dd2714b`: `GATE PASS`, 223 changed lines, load 9.04 before and 7.81 after. The products of the table below run code that this branch does not change:
 
 | Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
