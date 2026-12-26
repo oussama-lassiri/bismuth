@@ -7632,6 +7632,52 @@ The times above, measured alone, are 0.81 and 16.6 GFLOP/s for the kernel matrix
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 549.37 | 549.44 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1141.37 | 1021.67 |
 
+### Row 314 — 2026-12-26 · The task manager keeps as many results as its budget allows
+
+- Branch `10wh/keep-results` (`c85870a`), on top of `main` (`8acdad4`). The task manager and the supervisor kept at most 256 finished results, whatever their memory budget, and found them by walking through a list. A list of 300 tasks that was run again reused nothing. The limit is now one result per KiB of budget, at least 256, and results are found by a hash. +174 net lines, 144 of them tests.
+- Rows of the task manager, built for this measurement and not part of the branch: the same list again, tasks of 0.2 ms, µs per task, medians of three rounds, before and after in turn, with other work on the machine:
+
+| Tasks | before | after | |
+|---|--:|--:|--:|
+| 300 | 334 (all computed again) | 12.6 (all reused) | **27×** |
+| 2000 | 336 (all computed again) | 7.3 (all reused) | **46×** |
+
+- Lists that are not run again, alone on the machine: within 6% of before with 1000 to 100,000 tasks. With 10 and 100 tasks the runs scatter by more than the two versions differ; the largest differences were chains, 0.05 ms (10 tasks) and 0.2 ms (100 tasks) slower.
+- The order in which results leave the store is the same: a test compares it with the old list on random calls. The store can now fill the budget it is given; the bookkeeping, a few hundred bytes for each result, is not counted.
+- Left: `Supervisor::submit` in automatic mode needs three timing samples for each class before it keeps results, and its history holds 256 events.
+- The benchmarks have no row for the task manager. In tasks per second for the list of 2000: 2,980 before and 137,000 after. The test `a_long_list_of_tasks_run_again_comes_from_memory` counts the tasks that are computed again and fails without this change.
+- `scripts/gate.sh` on `9274b86`: `GATE PASS`, 216 changed lines, load 19.41 before and 14.59 after.
+- `scripts/gate.sh` on the branch merged with row 313: `GATE PASS`, 636 changed lines together with row 313, load 13.75 before and 11.31 after:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 27.11 | 32.81 |
+| Small (1T) | 16x16x16 | f32 | 1 | 30.52 | 102.76 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.24 | 56.69 |
+| Small (1T) | 32x32x32 | f32 | 1 | 91.06 | 140.94 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.06 | 73.78 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.29 | 154.82 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 28.56 | 17.91 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 73.53 | 67.64 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 26.71 | 35.06 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 103.33 | 142.90 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 47.71 | 38.82 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 70.91 | 112.98 |
+| Large (1T) | 512x512x512 | f64 | 1 | 72.78 | 77.00 |
+| Large (1T) | 512x512x512 | f32 | 1 | 150.12 | 155.30 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.14 | 81.61 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 159.60 | 166.99 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.00 | 82.28 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 162.96 | 169.44 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 532.13 | 812.74 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1097.51 | 1249.80 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 454.18 | 847.89 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1134.14 | 1762.10 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 508.73 | 527.10 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 858.21 | 546.58 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 473.33 | 486.51 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1135.75 | 1108.25 |
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.

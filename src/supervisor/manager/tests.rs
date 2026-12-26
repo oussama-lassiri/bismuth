@@ -599,6 +599,28 @@ fn an_impossible_task_fails_its_own_request_only() {
     assert_eq!(bad.recv().unwrap().err(), Some("invalid task"));
 }
 
+#[test]
+fn a_long_list_of_tasks_run_again_comes_from_memory() {
+    for n in [257, 300, 5000] {
+        let tasks: Vec<_> = (0..n).map(|i| leaf(i, 0)).collect();
+        let mut m = Manager::new(1, 1 << 23, None);
+        for round in 0..3 {
+            let stats = m
+                .run(
+                    Mode::Active,
+                    &tasks,
+                    &[Device::cpu(0)],
+                    |_| Ok(calculate),
+                    |_, _| true,
+                )
+                .unwrap()
+                .stats;
+            let hits = if round == 0 { 0 } else { n as usize };
+            assert_eq!((stats.memory_hits, stats.cpu), (hits, n as usize - hits));
+        }
+    }
+}
+
 /// The decision before it was made cheaper, kept as the reference.
 fn old_choose(
     s: &State<'_>,
