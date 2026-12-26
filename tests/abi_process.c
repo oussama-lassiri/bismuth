@@ -172,6 +172,19 @@ static int many(int kibibytes) {
     dgels_("N", &one, &one, &sides, &a, &one, b, &one, w, &room, &info);
     return answered(info) && (info != 0 || (b[0] == 0 && b[SIDES - 1] == 3));
 }
+/* Large enough for the store of the rows above the update, which is taken in the middle of the factorization. */
+static int factors(int room) {
+    enum { N = 3000 };
+    double *a = calloc(N * N, sizeof *a);
+    static int pivot[N];
+    int n = N, info = 1;
+    if (!a) return 0;
+    for (int i = 0; i < N; i++) a[i * (N + 1)] = 1;
+    openblas_set_num_threads(2);
+    if (!works() || !leave(room << 10)) return 0;
+    dgetrf_(&n, &n, a, &n, pivot, &info);
+    return answered(info);
+}
 static int survives_lack_of_memory(int room) {
     enum { LARGE = 1500, SMALL = 300, HALF = 700 };
     size_t bytes = sizeof(double[LARGE * LARGE]);
@@ -300,6 +313,7 @@ int main(void) {
     for (int room = 1; room <= 28; room += room < 8 ? 1 : 2)
         if (((room <= 8 || room == 16) && (status = in_child(survives_lack_of_memory, room)) != 0) || (room > 8 && (status = in_child(wide, room)) != 0))
             return fprintf(stderr, "no answer with %d MiB: status %x\n", room, status), 1;
+    for (int room = 1; room <= 24; room += room < 8 ? 1 : 4) if ((status = in_child(factors, room)) != 0) return fprintf(stderr, "no status of dgetrf_ with %d MiB: %x\n", room, status), 1;
     for (int room = 1000; room <= 8000; room += 200) if (in_child(many, room) != 0) return fprintf(stderr, "no status with %d KiB\n", room), 1;
     for (int room = 0; room <= 8000; room += 400) if (in_child(silent, room) != 0) return fprintf(stderr, "wrong report with %d KiB\n", room), 1;
     puts("Process edge checks passed");
