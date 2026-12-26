@@ -132,3 +132,18 @@ fn repeated_values_of_real_matrices() {
         }
     }
 }
+
+#[test]
+fn signed_zeros_below_the_subdiagonal_keep_the_order() {
+    // Real entries with imaginary parts -0: a sweep that leaves out the zeros below its bulge reorders these values.
+    let a = [-1., 2., 0., 0., 1., 0., 2., 0., 0., 1., 1., 1., 2., 2., 0., -1.].map(|v| [v, -0.0]);
+    let want = [[2.698805504285623, 0.], [-2.393282658217046, 0.], [-0.6527614230342881, -1.1965675874952297],
+                [-0.6527614230342882, 1.1965675874952302]];
+    let double = zgeev(4, &a, 4, false, false).unwrap().values;
+    let single = cgeev(4, &a.map(|z| z.map(|v| v as f32)), 4, false, false).unwrap().values;
+    for (i, w) in want.iter().enumerate() {
+        for k in 0..2 {
+            assert!((double[i][k] - w[k]).abs() < 1e-12 && (f64::from(single[i][k]) - w[k]).abs() < 1e-6, "{double:?}");
+        }
+    }
+}

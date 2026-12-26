@@ -16,7 +16,7 @@ mod tests;
 
 use crate::complex::MesonTable;
 use std::cell::Cell;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -95,10 +95,33 @@ pub type Answer = Result<Arc<MesonTable>, &'static str>;
 type Flight = Arc<OnceLock<Answer>>;
 const HISTORY: usize = 256;
 
+/// Finished answers in the order of their last use. Every use takes a new, higher
+/// number: the lowest number goes first, and a key is found without a walk.
+#[derive(Default)]
+struct Retained {
+    entries: HashMap<Key, (u64, Arc<MesonTable>)>,
+    order: BTreeMap<u64, Key>,
+    uses: u64,
+}
+
+impl Retained {
+    fn insert(&mut self, key: Key, answer: Arc<MesonTable>) {
+        self.uses += 1;
+        self.order.insert(self.uses, key);
+        self.entries.insert(key, (self.uses, answer));
+    }
+
+    fn remove(&mut self, key: &Key) -> Option<Arc<MesonTable>> {
+        let (used, answer) = self.entries.remove(key)?;
+        self.order.remove(&used);
+        Some(answer)
+    }
+}
+
 #[derive(Default)]
 struct Register {
     events: VecDeque<Event>,
-    ready: VecDeque<(Key, Arc<MesonTable>)>,
+    ready: Retained,
     bytes: usize,
     pending: HashMap<Key, Flight>,
     busy: [Option<(Job, Instant)>; 2],
@@ -110,12 +133,30 @@ impl Register {
         if size > limit {
             return;
         }
-        while self.bytes > limit - size || self.ready.len() >= HISTORY {
-            let (_, old) = self.ready.pop_front().unwrap();
-            self.bytes -= old.view().2.len() * 16;
+        // One entry per KiB of budget, at least 256: an entry costs a few hundred
+        // bytes beside its answer, and answers can be as small as 16 bytes.
+        let most = 256.max(limit / 1024);
+        self.take(&job.key());
+        while self.bytes > limit - size || self.ready.entries.len() >= most {
+            let key = *self.ready.order.values().next().unwrap();
+            self.take(&key);
         }
-        self.ready.push_back((job.key(), answer));
+        self.ready.insert(job.key(), answer);
         self.bytes += size;
+    }
+
+    /// Remove an answer and give back its part of the budget.
+    fn take(&mut self, key: &Key) -> Option<Arc<MesonTable>> {
+        let answer = self.ready.remove(key)?;
+        self.bytes -= answer.view().2.len() * 16;
+        Some(answer)
+    }
+
+    /// A delivery from memory: the answer becomes the last one to be evicted.
+    fn reuse(&mut self, key: Key) -> Option<Arc<MesonTable>> {
+        let answer = self.ready.remove(&key)?;
+        self.ready.insert(key, answer.clone());
+        Some(answer)
     }
 }
 
@@ -216,10 +257,7 @@ impl Supervisor {
         };
         let mut claim = None;
         if active {
-            let hit = if let Some(i) = state.ready.iter().position(|(id, _)| *id == key) {
-                let item = state.ready.remove(i).unwrap();
-                let result = item.1.clone();
-                state.ready.push_back(item);
+            let hit = if let Some(result) = state.reuse(key) {
                 Some((Route::Memory, Ok(result)))
             } else if let Some(flight) = state.pending.get(&key).cloned() {
                 while flight.get().is_none() {

@@ -33,8 +33,8 @@ macro_rules! symm {
             let (minor, major) = storage(lay, m, n);
             if lda < d || ldb < minor || ldc < minor { return }
             let zero = <$ty>::default();
-            // SAFETY: ABI caller provides scalar arguments and live matrix cells; inputs are
-            // staged before writing C, and ignored cells are never read.
+            // SAFETY: ABI caller provides scalar arguments and live matrix cells; A is copied before
+            // C is written, B is only borrowed beside a C apart from it, and ignored cells are never read.
             unsafe {
                 let (alpha, beta) = (value!($mode, al), value!($mode, be));
                 if alpha == zero && beta == $one { return }
@@ -47,16 +47,28 @@ macro_rules! symm {
                 let part = stored_uplo(lay, up);
                 let mut sa = tri_ref(a, d, lda, part, $strict);
                 let mirror: fn($ty) -> $ty = $mirror;
-                for j in 0..d {
-                    let rows = if part == Uplo::Upper { 0..j } else { j + 1..d };
-                    for i in rows { sa[i * d + j] = mirror(sa[j * d + i]); }
-                }
+                // Square tiles keep both the cells read and the cells written close together.
+                const TILE: usize = 32;
+                for jt in (0..d).step_by(TILE) { for it in (0..d).step_by(TILE) {
+                    for j in jt..d.min(jt + TILE) {
+                        let rows = if part == Uplo::Upper { 0..j } else { j + 1..d };
+                        for i in rows.start.max(it)..rows.end.min(it + TILE) { sa[i * d + j] = mirror(sa[j * d + i]); }
+                    }
+                } }
+                // A is complete and private from here on, so C may lie over it.
                 complete_diag!($kind, a, lda, sa, d);
-                let sb = rect_ref(b, minor, major, ldb);
-                let mut sc = if beta == zero { vec![zero; minor * major] } else { rect_ref(c, minor, major, ldc) };
-                let ((lhs, ldl), (rhs, ldr)) = if sd == Side::Left { ((&sa, d), (&sb, minor)) } else { ((&sb, minor), (&sa, d)) };
-                $gemm(lay, $tr::NoTrans, $tr::NoTrans, m, n, d, alpha, lhs, ldl, rhs, ldr, beta, &mut sc, minor);
-                copy_cols(sc.as_ptr(), minor, c, ldc, None, minor, major);
+                let span = |ld| dims(Layout::ColMajor, minor, major, ld);
+                let aliased = overlaps(b, span(ldb), c, span(ldc));
+                let mut sc = if beta == zero && (aliased || !is_packed(c, minor, major, ldc)) {
+                    ColMut::zeroed(c, None, minor, major, ldc)
+                } else {
+                    // In place C is packed and apart from B; with beta zero it is written before it is borrowed.
+                    if beta == zero { scale_rect(lay, m, n, ldc, c, zero, true, |x| x) }
+                    ColMut::new(c, None, minor, major, ldc, aliased)
+                };
+                let sb = col_ref(b, minor, major, ldb);
+                let ((lhs, ldl), (rhs, ldr)) = if sd == Side::Left { ((&sa[..], d), (&sb[..], minor)) } else { ((&sb[..], minor), (&sa[..], d)) };
+                $gemm(lay, $tr::NoTrans, $tr::NoTrans, m, n, d, alpha, lhs, ldl, rhs, ldr, beta, sc.slice(), minor);
             }
         });
     }
