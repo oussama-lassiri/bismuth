@@ -435,10 +435,12 @@ fn report(v: [f64; 3], deviation: f64, m: [f64; 6], free: usize, pixels: f64) ->
         + p[1] * (cof[1] * q[0] + cof[3] * q[1] + cof[4] * q[2]) + p[2] * (cof[2] * q[0] + cof[4] * q[1] + cof[5] * q[2]));
     // Derivatives of direction = atan2(y, x), inclination = atan2(z, across) and thickness = n.
     let (by_direction, by_inclination) = ([-y / h, x / h, 0.0], [-x * z / (across * n), -y * z / (across * n), across / n]);
-    let direction = y.atan2(x);
+    // Just below pi, f32 rounds up to it. The same axis then has the direction 0 and the opposite slope.
+    let direction = y.atan2(x) as f32;
+    let (direction, z) = if f64::from(direction) >= PI { (0.0, -z) } else { (direction, z) };
     let [vd, vi, vt] = [by_direction, by_inclination, [2.0 * x, 2.0 * y, 2.0 * z]].map(|d| product(d, d));
     Fibre {
-        direction: if direction >= PI { 0.0 } else { direction as f32 }, inclination: z.atan2(across) as f32, thickness: n as f32,
+        direction, inclination: z.atan2(across) as f32, thickness: n as f32,
         direction_error: vd.sqrt() as f32, inclination_error: vi.sqrt() as f32, thickness_error: vt.sqrt() as f32,
         axis_error: (vd * h / n + vi).sqrt() as f32, deviation: (deviation / pixels) as f32, pixels: pixels as f32,
     }

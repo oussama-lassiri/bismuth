@@ -524,6 +524,19 @@ fn wrong_input_is_refused() {
     assert!(distributions([0, 4, 4], [1; 3], &[], &[], None, 6).is_empty());
 }
 
+/// Directions so close to pi that f32 rounds them up to it are 0, and the slope then points the other way.
+#[test]
+fn directions_just_below_pi_stay_in_range() {
+    let setup = Setup::five(0.1, 9, 1.6);
+    for (k, slope) in (1..200).flat_map(|k| [(k, 0.2), (k, -0.2)]) {
+        let direction = PI - 1e-9 * f64::from(k);
+        let images: Vec<f64> = signal(&setup, direction, slope, 0.3).iter().map(|s| 1000.0 * (1.0 + s)).collect();
+        let found = fit(&setup, &images)[0];
+        let along: f64 = axis(direction, slope).iter().zip(axis(found.direction.into(), found.inclination.into())).map(|(a, b)| a * b).sum();
+        assert!((0.0..PI).contains(&f64::from(found.direction)) && along.abs() > 1.0 - 1e-9, "{direction}: {found:?}");
+    }
+}
+
 /// Without any retardation its thresholds are 0, and the transmittance alone decides.
 #[test]
 fn thresholds_of_zero_still_give_a_probability() {
