@@ -1,6 +1,6 @@
 //! Steps in f32 or f64 on a system whose solution and residual are kept in f64. In f32 they move half the data for the
 //! same checked accuracy, and a phase that makes too little progress can hand over to another method.
-use super::{bicgstab, cg, each, on_course, Line, More, Precond, Refresh, Rows, System, CHUNK};
+use super::{bicgstab, cg, each, loops::dot, on_course, Line, More, Precond, Refresh, Rows, System, CHUNK};
 use core::array::from_fn;
 use std::cell::{Cell, RefCell};
 
@@ -19,15 +19,16 @@ pub(crate) struct Phase<'a, T> {
 }
 
 impl<T: Copy + Default + Into<f64> + Send + Sync> Phase<'_, T> {
-    /// Improves `x` until `|r|^2 <= goal`, for at most `budget` steps. Leaves the true residual in `r` and returns the
-    /// steps taken and `|r|^2`. Sets `rough` and ends when rounding undoes more than half of the progress. Vectors whose
-    /// residual has become ten times larger go back to where they started.
+    /// Improves `x` until `|r|^2 <= goal`, for at most `budget` steps. `r` must hold `b - A x` on entry. Leaves the true
+    /// residual in `r` and returns the steps taken and `|r|^2`. Sets `rough` and ends when rounding undoes more than half
+    /// of the progress. Vectors whose residual has become ten times larger go back to where they started.
     #[allow(clippy::too_many_arguments)]
     pub fn run(&self, sys: &System<f64>, cast: impl Fn(f64) -> T + Copy + Sync, b: &[f64], r: &mut [f64], x: &mut [f64],
                goal: Line, budget: usize, rough: &Cell<bool>) -> (usize, Line) {
         let own = System { n: sys.n, k: sys.k, parts: sys.parts, a: self.op, whole: self.whole };
         let (mut small, mut dx, sums) = (own.zeros(), own.zeros(), sys.sums());
-        let (first, start) = (x.to_vec(), sys.residual(x, b, r, &sums));
+        each(r.chunks(CHUNK).zip(&sums), |(r, sum)| *sum.lock().unwrap() = dot(r, r));
+        let (first, start) = (x.to_vec(), sys.total(&sums));
         convert(r, &mut small, |v, _| cast(*v));
         let lost = Cell::new(false);
         let more = |steps: usize, now: &Line| steps < budget && !lost.get() && (steps < self.limit.0 || on_course(self.limit.1, steps, &start, now, &goal));
@@ -51,7 +52,8 @@ impl<T: Copy + Default + Into<f64> + Send + Sync> Phase<'_, T> {
             Some(m) => cg::run(&own, cast, m, often, &mut small, &mut dx, goal, more),
             None => bicgstab::run::<T, false>(&own, cast, often, &mut small, &mut dx, goal, more),
         };
-        refresh(&mut dx, &mut small, &[f64::INFINITY; 8]);
+        // Without a correction, `x`, `r` and `|r|^2` are already what a refresh would give.
+        if dx.iter().any(|&d| d.into() != 0.0) { refresh(&mut dx, &mut small, &[f64::INFINITY; 8]) }
         let (x, r, mut now) = state.into_inner();
         let worse: [bool; 8] = from_fn(|j| start[j].is_finite() && !(now[j] <= goal[j].max(100.0 * start[j])));
         if worse.contains(&true) {
