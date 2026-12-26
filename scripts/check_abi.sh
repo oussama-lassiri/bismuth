@@ -44,21 +44,20 @@ wait $!
 
 logs=$(mktemp -d "$output/logs-XXXXXX")
 trap 'rm -rf -- "$logs"' EXIT
+touch "$logs/.passed" # a line for each test that passed: not every bash keeps the exit status of a job that ended early
+started=0
 running=0
-failed=0
-finish() { wait -n || failed=1; running=$((running - 1)); }
 start() { # start NAME COMMAND...: runs a test next to the others, at most ABI_JOBS (4) at a time
-    if ((running >= ${ABI_JOBS:-4})); then finish; fi
+    if ((running >= ${ABI_JOBS:-4})); then wait -n || :; running=$((running - 1)); fi
     (
         code=0
         "${@:2}" >"$logs/$1" 2>&1 || code=$?
         flock 9 # one report at a time
-        if ((code == 0)); then cat "$logs/$1"; else echo "FAILED: $1"; tail -n 40 "$logs/$1"; fi
-        exit "$code"
+        if ((code == 0)); then cat "$logs/$1"; echo "$1" >>"$logs/.passed"; else echo "FAILED: $1"; tail -n 40 "$logs/$1"; fi
     ) 9>"$logs/.lock" &
-    running=$((running + 1))
+    started=$((started + 1)) running=$((running + 1))
 }
-finish_all() { while ((running > 0)); do finish; done; }
+finish_all() { wait; running=0; }
 
 compiler=("${CC:-cc}" -std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror -Iinclude)
 linked() { # linked BINARY DIRECTORY SOURCE FLAG...: builds a C caller of the library and runs it
@@ -92,5 +91,5 @@ start abi_threads.py python3 -B tests/abi_threads.py "$lp64_lib" "$reference"
 start abi_threads_ilp64 python3 -B tests/abi_threads.py "$ilp64_lib" --ilp64
 finish_all
 
-((failed == 0)) || exit 1
+(($(wc -l <"$logs/.passed") == started)) || exit 1
 echo 'ABI CONFORMANCE PASS'
