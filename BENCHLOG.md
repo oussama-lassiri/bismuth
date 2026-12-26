@@ -6594,7 +6594,7 @@ No historical +3% Complexity Tax approval, merge or default change.
 
 ### Row 294 — 2026-12-26 · The dispatcher of the task manager stops guessing while all devices are busy
 
-- Branch `10wh/idle-choice` (`66f593e`), on top of `main` (`8acdad4`). In automatic mode the dispatcher of the task manager estimated the cost of every waiting task on every device each time a result came in, also while all devices were busy and nothing could start. It now looks at the waiting tasks only when a device is free, and once per kind of task. +256 net lines, 185 of them tests.
+- Branch `10wh/idle-choice` (`66f593e`), on top of `main` (`8acdad4`). In automatic mode the dispatcher of the task manager estimated the cost of every waiting task on every device each time a result came in, also while all devices were busy and nothing could start. It now looks at the waiting tasks only when a device is free, and once per kind of task. +274 net lines, 203 of them tests.
 - Rows of the task manager with empty tasks, built for this measurement and not part of the branch: milliseconds for the whole list, medians of three runs, before and after in turn. Other work ran on the machine at the same time.
 
 | Mode | Tasks | Devices | before | after | |
@@ -6607,9 +6607,9 @@ No historical +3% Complexity Tax approval, merge or default change.
 
 - With tasks of 0.1 ms on 8 devices, 2000 tasks take 62 to 81 ms instead of 474 to 543 in automatic mode; the other modes stay the same.
 - In a quiet run, medians of six rounds, the other modes stay within 6 %, apart from two rows that vary by themselves; active mode with 8 devices gains 1.3 to 1.6 times.
-- Every choice is the same as before: a test compares 30,000 random states with the old code, and each branch is reached. The timing test takes 10.6 s of dispatching on the old code.
+- Every choice is the same as before: a test compares 30,000 random states with the old code, and each branch is reached. Another test counts how often tasks are judged: once for each kind, and never while all devices work.
 - Left: a GPU that is idle and has never been timed, while CPU tasks wait. The dispatcher still walks the queue there (4000 tasks: 0.13 to 0.76 s, before 2.8 to 7.4 s, in active mode 0.02 s).
-- **Complexity Tax:** GFLOP/s do not fit. The tasks are empty and the gain is in the dispatcher, for which the benchmarks have no row and OpenBLAS has nothing to compare with. Offered instead, in tasks per second for the first row: 1,206 before and 154,000 after. The test `automatic_mode_dispatches_about_as_fast_as_passive_mode` compares the times and fails without this change.
+- **Complexity Tax:** GFLOP/s do not fit. The tasks are empty and the gain is in the dispatcher, for which the benchmarks have no row and OpenBLAS has nothing to compare with. Offered instead, in tasks per second for the first row: 1,206 before and 154,000 after. The test `waiting_tasks_are_judged_once_for_each_kind_and_not_while_all_devices_work` counts the work of the dispatcher.
 - `scripts/gate.sh` on `66f593e`: `GATE PASS`, 402 changed lines, load 6.90 before and 8.23 after. The products of the table below run code that this branch does not change:
 
 | Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
