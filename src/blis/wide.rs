@@ -88,11 +88,11 @@ unsafe fn gemm<T, const MR: usize>(
             let kc = KC.min(k - pc);
             let beta = if pc == 0 { beta } else { one };
             let pb = &mut pb[..nc.next_multiple_of(NR) * kc];
-            pack_into(pb, &b[jc * br + pc * bp..], nc, kc, br, bp, NR);
+            pack_into::<T, NR>(pb, &b[jc * br + pc * bp..], nc, kc, br, bp);
             for ic in (0..m).step_by(MC) {
                 let mc = MC.min(m - ic);
                 let pa = &mut pa[..mc.next_multiple_of(MR) * kc];
-                pack_into(pa, &a[ic * ar + pc * ap..], mc, kc, ar, ap, MR);
+                pack_into::<T, MR>(pa, &a[ic * ar + pc * ap..], mc, kc, ar, ap);
                 for (j, b) in pb.chunks_exact(NR * kc).enumerate() {
                     let jr = j * NR;
                     for (i, a) in pa.chunks_exact(MR * kc).enumerate() {

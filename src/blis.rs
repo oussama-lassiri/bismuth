@@ -88,26 +88,27 @@ fn pack<T: Copy + From<i8> + 'static, const W: usize>(dst: &mut Vec<T>, src: &[T
     }
     off
 }
-/// Packs x(r, p) = src[r*rs + p*cs] (r < rows, p < kc) into the whole w-lane panels of dst, (r, p) at
-/// [(r/w)*w*kc + w*p + r%w], pads 0.0.
+/// Packs x(r, p) = src[r*rs + p*cs] (r < rows, p < kc) into the whole W-lane panels of dst, (r, p) at
+/// [(r/W)*W*kc + W*p + r%W], pads 0.0.
 #[cfg(any(
     target_arch = "x86_64",
     target_arch = "aarch64",
     all(target_arch = "powerpc64", target_endian = "little", target_os = "linux"),
     all(target_arch = "riscv64", target_os = "linux"),
 ))]
-fn pack_into<T: Copy + From<i8>>(dst: &mut [T], src: &[T], rows: usize, kc: usize, rs: usize, cs: usize, w: usize) {
-    // Full panels, lanes contiguous: sweep each source column once, scattering w-wide runs into the panels (one stream).
-    let full = if rs == 1 { (rows / w).min(dst.len() / (w * kc)) } else { 0 };
+fn pack_into<T: Copy + From<i8>, const W: usize>(dst: &mut [T], src: &[T], rows: usize, kc: usize, rs: usize, cs: usize) {
+    // Full panels, lanes contiguous: sweep each source column once, scattering W-wide runs into the panels (one stream).
+    let full = if rs == 1 { (rows / W).min(dst.len() / (W * kc)) } else { 0 };
     for p in (0..kc).filter(|_| full > 0) {
-        let col = &src[p * cs..p * cs + full * w];
-        for q in 0..full { dst[q * w * kc + w * p..q * w * kc + w * p + w].copy_from_slice(&col[q * w..q * w + w]); }
+        let col = &src[p * cs..p * cs + full * W];
+        for q in 0..full { dst[q * W * kc + W * p..q * W * kc + W * p + W].copy_from_slice(&col[q * W..q * W + W]); }
     }
-    for (q, panel) in dst.chunks_exact_mut(w * kc).enumerate().skip(full) {
-        for p in 0..kc {
-            for (l, x) in panel[w * p..w * p + w].iter_mut().enumerate() {
-                *x = if q * w + l < rows { src[(q * w + l) * rs + p * cs] } else { T::from(0) };
-            }
+    // Lanes past the last row stay zero. Only live ones cost a load, however thin the operand is.
+    for (q, panel) in dst.chunks_exact_mut(W * kc).enumerate().skip(full) {
+        let live = rows.saturating_sub(q * W).min(W);
+        for (p, line) in panel.as_chunks_mut::<W>().0.iter_mut().enumerate() {
+            *line = [T::from(0); W];
+            for (l, x) in line[..live].iter_mut().enumerate() { *x = src[(q * W + l) * rs + p * cs]; }
         }
     }
 }
@@ -459,10 +460,10 @@ fn stream_pack<T: Copy + From<i8> + 'static, const W: usize>(dst: &mut [T], src:
             for (p, row) in panel.as_chunks_mut::<W>().0.iter_mut().enumerate() { *row = core::array::from_fn(|l| lanes[l][p]); }
         }
         if !tail.is_empty() {
-            pack_into(tail, &src[full * rs..], rows - full, kc, rs, cs, W);
+            pack_into::<T, W>(tail, &src[full * rs..], rows - full, kc, rs, cs);
         }
     } else {
-        pack_into(dst, src, rows, kc, rs, cs, W);
+        pack_into::<T, W>(dst, src, rows, kc, rs, cs);
     }
 }
 /// Skip only structurally zero terms of the indicated triangular operand.
