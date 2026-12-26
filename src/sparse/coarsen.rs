@@ -77,9 +77,12 @@ const NONE: u32 = u32::MAX;
 /// Interpolation from groups of unknowns that depend strongly on each other, smoothed by one Jacobi step.
 /// A coupling is strong if, in either direction, it exceeds `weak` times the geometric mean of the largest ones of both
 /// rows. All others are added to the diagonal. Rows that are coupled mostly in one direction, as by a strong flow, are not
-/// smoothed: that would make the smaller systems unstable.
+/// smoothed: that would make the smaller systems unstable. An unknown that is coupled to very many others, such as the
+/// surroundings of a body, stays an unknown of its own in every smaller system. In a group with the others it would couple all
+/// groups to each other, and the smaller systems would fill in.
 pub(super) fn interpolation(a: &Csr<f64>, symmetric: bool, weak: f64) -> Option<Csr<f64>> {
     let range = |i: usize| a.start[i]..a.start[i + 1];
+    let hub = |i: usize| range(i).len() > 500 && range(i).len() > 10 * (a.val.len() / a.rows);
     let mut most = vec![0.0; a.rows];
     each(most.chunks_mut(CHUNK).enumerate(), |(c, most)| for (i, most) in most.iter_mut().enumerate() {
         *most = a.row(c * CHUNK + i).filter(|e| e.0 != c * CHUNK + i).fold(0.0, |m: f64, e| m.max(e.1.abs()));
@@ -101,19 +104,21 @@ pub(super) fn interpolation(a: &Csr<f64>, symmetric: bool, weak: f64) -> Option<
             if j == i { diagonal = v.abs(); continue }
             let back = if symmetric { v } else { reverse(i, j) };
             others += v.abs();
-            *strong = f64::max(v * v, back * back) > weak * weak * most[i] * most[j];
+            *strong = f64::max(v * v, back * back) > weak * weak * most[i] * most[j] && !hub(i) && !hub(j);
             any |= *strong;
             if *strong { gap += f64::abs(v - back); both += v.abs() + back.abs() }
         }
         *one_way = gap > 0.5 * both;
         // Next to much larger couplings, a row may have only weak ones. It follows the largest of them, unless the diagonal
         // outweighs them all: then it stays out, because smoothing alone solves it.
-        if !any && others > 0.2 * diagonal { for ((j, v), strong) in a.row(i).zip(part) { *strong = j != i && v.abs() == most[i] } }
+        if !any && others > 0.2 * diagonal && !hub(i) { for ((j, v), strong) in a.row(i).zip(part) { *strong = j != i && v.abs() == most[i] } }
     });
     let mut group = vec![NONE; a.rows];
     let mut groups = 0;
+    for i in (0..a.rows).filter(|&i| hub(i)) { group[i] = groups; groups += 1 }
     for i in 0..a.rows {
         if group[i] != NONE || !strong[range(i)].contains(&true) { continue }
+        if let Some(e) = range(i).find(|&e| strong[e] && hub(a.col[e] as usize)) { group[i] = group[a.col[e] as usize]; continue }
         group[i] = groups;
         for e in range(i).filter(|&e| strong[e]) { group[a.col[e] as usize] = groups }
         for e in range(i).filter(|&e| strong[e]) {
@@ -138,7 +143,7 @@ pub(super) fn interpolation(a: &Csr<f64>, symmetric: bool, weak: f64) -> Option<
         for e in range(i) { if strong[e] { others += a.val[e].abs() } else { diagonal += a.val[e] } }
         // Large positive couplings may leave a small or negative diagonal. It is kept, or constants would no longer be
         // interpolated exactly, but its absolute value bounds the step.
-        let omega = if one_way[i] { 0.0 } else { 4.0 / 3.0 / (f64::abs(diagonal) + others) };
+        let omega = if one_way[i] || hub(i) { 0.0 } else { 4.0 / 3.0 / (f64::abs(diagonal) + others) };
         if group[i] != NONE { row.add(group[i], 1.0 - omega * diagonal) }
         for e in range(i).filter(|&e| strong[e]) {
             let g = group[a.col[e] as usize];
