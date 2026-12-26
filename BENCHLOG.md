@@ -7590,8 +7590,8 @@ The times above, measured alone, are 0.81 and 16.6 GFLOP/s for the kernel matrix
 | Other load | Call | OpenBLAS | before | after | |
 |---|---|--:|--:|--:|--:|
 | 7 more processes with the same call | `dgemm` T 100³ | 36.5 | 1213 | 25.5 | **48×** |
-| 3 more processes | `dgemm` T 100³ | 34.5 | 16.8 | 18.3 | 0.92× |
-| 1 more process | `dgemm` T 100³ | 17.8 | 12.8 | 16.1 | 0.80× |
+| 3 more processes | `dgemm` T 100³ | 34.5 | 16.8 | 18.3 | takes 9% longer |
+| 1 more process | `dgemm` T 100³ | 17.8 | 12.8 | 16.1 | takes 26% longer |
 | 7 more processes | `dpotrf` L 300 | 287 | 3760 | 2051 | **1.8×** |
 | 3 more processes | `dpotrf` L 300 | 282 | 1476 | 806 | **1.8×** |
 | 1 more process | `dpotrf` L 300 | 160 | 614 | 491 | **1.2×** |
@@ -7600,9 +7600,9 @@ The times above, measured alone, are 0.81 and 16.6 GFLOP/s for the kernel matrix
 | 1 busy core | `zgemm` 64³ | 13.8 | 139 | 34.7 | **4.0×** |
 | 4 busy cores | `zgemm` 64³ | 16.5 | 150 | 49.1 | **3.0×** |
 
-- The other 18 rows with one or four busy cores lie between 0.79× and 1.20×. The slowest tenth of calls gains more: `dgemm` T 100³ with 3 more processes 877 to 124 µs, with a pause of 1 ms before each call 128 to 31 µs.
+- The other 18 rows with one or four busy cores lie between 27% longer (`dgemm` T 8000 × 8 × 8, 83 to 106 µs) and 16% shorter (`dgetrf` 300, 741 to 619 µs). The slowest tenth of calls gains more: `dgemm` T 100³ with 3 more processes 877 to 124 µs, with a pause of 1 ms before each call 128 to 31 µs.
 - Alone on the machine, 28 small jobs (`dgemm`, `dgetrf`, `dpotrf`, `dgemv`), 28 rounds in alternating order: 1.02 times the time before, relative to OpenBLAS in the same runs, 95% range 0.98 to 1.06. With the caller tied to one fast core, 36 small jobs: 1.00. Larger jobs, four rounds: 1.01.
-- Six broken copies of the pool fail the tests. Two more, which can lose a wake-up just as a worker falls asleep, are found in 6 of 6 and in 5 of 6 runs. A model of the pool with every order of steps (up to three workers or four jobs) finds no error and finds the four faults put into it. ARM was not run.
+- Six broken copies of the pool fail the tests. Two more can lose a wake-up just as a worker falls asleep. The test finds the one in which the caller looks at the flag too early in 7 of 7 runs, and the one in which the worker sets its flag too late in 5 of 7 runs, so a single run can miss it. A model of the pool with every order of steps (up to three workers or four jobs) finds no error and finds the four faults put into it. It assumes one order of all atomic steps. ARM is untested.
 - Left: a worker that has begun and then loses its core still holds the caller. A large job beside a small one of another thread still runs on one thread.
 - The gate below ran before `main` with row 304 was merged:
 - `scripts/gate.sh` on `23b649f`: `GATE PASS`, 176 changed lines, load 7.56 before and 9.34 after. The products of the table below run code that this branch does not change:
