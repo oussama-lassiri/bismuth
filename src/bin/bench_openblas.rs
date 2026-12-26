@@ -222,9 +222,13 @@ fn run_suite(suite: &Suite) {
         "[{}] openblas_get_corename() = {} | openblas_get_num_threads() = {} | cpus = {:?}",
         suite.name, ob::corename(), got, suite.cpus
     );
-    // What Bismuth's pool really runs on: every participant of a team enters the closure once.
+    // What Bismuth's pool really runs on: every participant of a team enters the closure once. The caller does not wait for
+    // a thread that has not come yet, so it stays long enough for all of them.
     let team = std::sync::atomic::AtomicUsize::new(0);
-    bismuth::parallel_team(usize::MAX, &|| { team.fetch_add(1, std::sync::atomic::Ordering::Relaxed); });
+    bismuth::parallel_team(usize::MAX, &|| {
+        team.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    });
     println!("[{}] Bismuth threads = {}", suite.name, team.into_inner());
 
     // A NaN peak is reported as N/A.

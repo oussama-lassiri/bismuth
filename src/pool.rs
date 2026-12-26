@@ -1,5 +1,6 @@
 //! Persistent spin-then-park worker pool for the parallel BLIS driver: `cpus() - 1` workers, the caller is
-//! participant 0. Work is pulled from the job's own atomics, so any participant count is correct.
+//! participant 0. Work is pulled from the job's own atomics, so any participant count is correct. The caller does not
+//! wait for a worker that has not begun when nothing is left to do, for example because its core is busy.
 use std::any::Any;
 use std::cell::{Cell, RefCell, UnsafeCell};
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
@@ -44,15 +45,17 @@ fn count_forks() {
 #[derive(Default)]
 struct Pool {
     epoch: AtomicU64, // (job counter << 16) | participants; changed only by the caller holding `busy`
-    job: UnsafeCell<Option<Job>>, // written only while every worker that reads it has finished (see `run`)
+    open: AtomicU64, // (job counter << 16) | workers that began the job; 0 as soon as nobody may begin it any more
+    job: UnsafeCell<Option<Job>>, // written only while no worker can read it (see `begin`)
     done: AtomicUsize, // workers that finished the current job
     busy: Mutex<()>,
     panics: Mutex<Vec<Box<dyn Any + Send>>>,
     workers: OnceLock<Vec<Worker>>,
 }
 struct Worker { handle: JoinHandle<()>, asleep: Arc<AtomicBool> } // `asleep`: parked or about to park
-// SAFETY: `job` is written only by the `busy` holder before its SeqCst epoch bump and read only by workers after an
-// Acquire load of that epoch, never while a reader of the previous job is still running; all else is sync types.
+// SAFETY: all fields but `job` are sync types. The `busy` holder writes `job` only while `open` is 0, before the Release
+// store that opens the job, and a worker reads it only after `begin`. The caller closes the job and then waits for all
+// that began it, so nobody reads `job` or uses the closure behind it once the caller has gone on.
 unsafe impl Sync for Pool {}
 static POOL: PerProcess<Pool> = PerProcess::new();
 const SPIN: Duration = Duration::from_micros(100);
@@ -164,15 +167,19 @@ fn worker(pool: &Pool, i: usize, asleep: &AtomicBool) {
     loop {
         let e = pool.epoch.load(Acquire);
         if mine(e, seen) {
-            seen = e;
-            // SAFETY: the Acquire load saw the epoch published after `job` was set; `run` keeps `f` alive (and
-            // `job` unchanged) until `done` counts this worker, which happens only after its last use of `f`.
-            let f = unsafe { &*(*pool.job.get()).unwrap() };
-            let _j = InJob::enter(); // until this job's bookkeeping ends
-            // Never drop a panic payload before signaling completion. Its
-            // destructor may itself panic, stranding the waiting caller.
-            if let Err(p) = catch_unwind(AssertUnwindSafe(f)) { pool.panics.lock().unwrap().push(p); }
-            pool.done.fetch_add(1, Release);
+            seen = e; // so nobody begins a job twice
+            #[cfg(test)]
+            while HOLD.load(Relaxed) { std::thread::yield_now() }
+            if begin(pool, e) {
+                // SAFETY: `begin` counted this worker while the job was open. The caller keeps `f` alive and `job`
+                // unchanged until `done` counts it too, which happens only after its last use of `f`.
+                let f = unsafe { &*(*pool.job.get()).unwrap() };
+                let _j = InJob::enter(); // until this job's bookkeeping ends
+                // Never drop a panic payload before signaling completion. Its
+                // destructor may itself panic, stranding the waiting caller.
+                if let Err(p) = catch_unwind(AssertUnwindSafe(f)) { pool.panics.lock().unwrap().push(p); }
+                pool.done.fetch_add(1, Release);
+            }
             last = Instant::now();
         } else if last.elapsed() < SPIN {
             std::hint::spin_loop();
@@ -183,14 +190,27 @@ fn worker(pool: &Pool, i: usize, asleep: &AtomicBool) {
         }
     }
 }
-/// Starts the job in `pool.job` on the first `p - 1` workers. Only the `busy` holder calls this.
+/// Counts the calling worker into the job of epoch `e`, or returns false if its caller has already closed it. One atomic
+/// word holds the job's number and the count. So either this exchange comes first, and the closing swap returns a count
+/// with this worker in it, or the swap comes first, and the number no longer fits, also when the next job is open already.
+fn begin(pool: &Pool, e: u64) -> bool {
+    let mut open = pool.open.load(Acquire);
+    while open >> 16 == e >> 16 {
+        match pool.open.compare_exchange_weak(open, open + 1, AcqRel, Acquire) { Ok(_) => return true, Err(now) => open = now }
+    }
+    false
+}
+/// Opens the job in `pool.job` for the first `p - 1` workers. Only the `busy` holder calls this.
 fn publish(pool: &Pool, p: usize) {
+    let job = ((pool.epoch.load(Relaxed) >> 16) + 1) << 16;
     pool.done.store(0, Relaxed);
-    pool.epoch.store(((pool.epoch.load(Relaxed) >> 16) + 1) << 16 | p as u64, SeqCst);
+    pool.open.store(job, Release);
+    pool.epoch.store(job | p as u64, SeqCst);
     for w in &pool.workers.get().expect("started by the caller")[..p - 1] { if w.asleep.load(SeqCst) { w.handle.thread().unpark() } }
 }
-/// Runs `f` once on each of `threads` participants (the caller is one of them) and returns when all have
-/// returned. `f` pulls its work from shared atomics, so correctness never depends on how many participants run.
+/// Runs `f` on the caller and on those of `threads - 1` workers that begin before the caller has finished; returns when
+/// all of them have. `f` pulls its work from shared atomics until none is left, so correctness never depends on how many
+/// participants run. A closure that every worker must run needs `for_each_worker`.
 pub(crate) fn run(threads: usize, f: &(dyn Fn() + Sync)) {
     Dispatch::current().run(threads, f);
 }
@@ -237,14 +257,15 @@ fn run_native(threads: usize, f: &(dyn Fn() + Sync)) {
     let p = if threads > 1 { threads.min(workers().len() + 1) } else { 1 };
     let busy = if p > 1 { pool.busy.try_lock().ok() } else { None };
     let Some(busy) = busy else { let _j = InJob::enter(); return f() }; // one participant, or another caller owns the pool
-    // SAFETY: only the `busy` holder writes `job`, and every worker of the previous job was counted in `done`
-    // before that `run` returned. Erasing the lifetime is sound because this `run` neither returns nor unwinds
-    // until `done` reaches p - 1, and workers skipped by the participant count never read `job`.
+    // SAFETY: only the `busy` holder writes `job`, and the previous job is closed and all who began it are done.
+    // Erasing the lifetime is sound because this function neither returns nor unwinds until this job is closed and
+    // all who began it are done, and nobody else reads `job`.
     unsafe { *pool.job.get() = Some(std::mem::transmute::<&(dyn Fn() + Sync), &'static (dyn Fn() + Sync)>(f) as Job) };
     publish(pool, p);
     let mine = { let _j = InJob::enter(); catch_unwind(AssertUnwindSafe(f)) };
+    let begun = (pool.open.swap(0, AcqRel) & 0xFFFF) as usize; // closed: the others are too late, and nothing is left for them
     let mut spins = 0u32;
-    while pool.done.load(Acquire) < p - 1 {
+    while pool.done.load(Acquire) < begun {
         if spins < 1 << 14 { spins += 1; std::hint::spin_loop() } else { std::thread::yield_now() }
     }
     let errors = std::mem::take(&mut *pool.panics.lock().unwrap());
@@ -269,11 +290,12 @@ pub(crate) fn for_each_worker(f: &(dyn Fn() + Sync)) {
     let busy = pool.busy.lock().unwrap_or_else(|e| e.into_inner());
     let p = pool.workers.get().map_or(1, |workers| workers.len() + 1);
     if p <= 1 { let _j = InJob::enter(); f(); return }
-    // SAFETY: `busy` is held exclusively; `job` stays alive until `done` reaches `p - 1`.
+    // SAFETY: as in `run_native`. This job stays open until each of the p - 1 workers has begun it and is done.
     unsafe { *pool.job.get() = Some(std::mem::transmute::<&(dyn Fn() + Sync), &'static (dyn Fn() + Sync)>(f) as Job) };
     publish(pool, p);
     let mine = { let _j = InJob::enter(); catch_unwind(AssertUnwindSafe(f)) };
     while pool.done.load(Acquire) < p - 1 { std::thread::yield_now() }
+    pool.open.store(0, Relaxed);
     let errors = std::mem::take(&mut *pool.panics.lock().unwrap_or_else(|e| e.into_inner()));
     drop(busy);
     if let Err(p) = mine { if let Err(n) = catch_unwind(AssertUnwindSafe(|| drop(p))) { std::mem::forget(n) } }
@@ -356,6 +378,31 @@ mod capi {
     pub extern "C" fn openblas_get_corename() -> *const c_char { b"Bismuth\0".as_ptr().cast() }
 }
 
+#[cfg(test)]
+static HOLD: AtomicBool = AtomicBool::new(false); // stops workers between seeing a job and beginning it
+/// A participant that waits for the whole team, because `run` itself does not. A missing one shows in the count.
+#[cfg(test)]
+fn arrive(calls: &AtomicUsize, team: usize) {
+    let start = Instant::now();
+    calls.fetch_add(1, Relaxed);
+    while calls.load(Relaxed) < team && start.elapsed() < Duration::from_secs(20) { std::thread::yield_now() }
+}
+/// The pool belongs to the whole process, so a test that stops workers runs in a child of its own: true there. The parent
+/// waits for it, but no longer than a minute, because a job that never ends is one of the failures to find.
+#[cfg(test)]
+fn in_child(test: &str) -> bool {
+    if std::env::var_os("BISMUTH_POOL_LATE_CHILD").is_some() { return true }
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap()).arg(test)
+        .env("BISMUTH_POOL_LATE_CHILD", "1").env("BISMUTH_NUM_THREADS", "4").spawn().unwrap();
+    let start = Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if start.elapsed() > Duration::from_secs(60) { let _ = child.kill(); }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(child.wait().unwrap().success(), "{} failed or did not end", test);
+    false
+}
+
 #[test]
 fn thread_cap_from_environment() {
     // The limit is read once per process, so check its effect in a child that starts with the variable set.
@@ -389,7 +436,7 @@ fn thread_cap_from_environment() {
         assert_eq!(threads(), expected);
     }
     let calls = AtomicUsize::new(0);
-    run(8, &|| { calls.fetch_add(1, Relaxed); });
+    run(8, &|| arrive(&calls, expected));
     assert_eq!(calls.load(Relaxed), expected);
     assert_eq!(POOL.workers.get().map_or(0, Vec::len), expected - 1);
 }
@@ -408,21 +455,89 @@ fn nested_and_panicking_jobs() {
     run(1, &|| run(4, &|| { calls.fetch_add(1, Relaxed); }));
     assert_eq!(calls.load(Relaxed), 1);
     calls.store(0, Relaxed);
-    run(4, &|| { calls.fetch_add(1, Relaxed); });
-    let count = calls.swap(0, Relaxed);
+    let count = threads().min(workers().len() + 1).min(4);
     if count == 1 { return } // Single allowed CPU or no spawned workers.
+    run(4, &|| arrive(&calls, count));
+    assert_eq!(calls.swap(0, Relaxed), count);
     struct Bomb;
     impl Drop for Bomb { fn drop(&mut self) { panic!("secondary payload") } }
     let me = std::thread::current().id();
     let failure = catch_unwind(|| run(4, &|| {
-        calls.fetch_add(1, Relaxed);
+        arrive(&calls, count);
         if std::thread::current().id() == me { panic!("primary") }
         std::panic::panic_any(Bomb);
     })).unwrap_err();
     assert_eq!(failure.downcast_ref::<&str>(), Some(&"primary"));
     assert_eq!(calls.swap(0, Relaxed), count);
-    run(4, &|| { calls.fetch_add(1, Relaxed); });
+    run(4, &|| arrive(&calls, count));
     assert_eq!(calls.load(Relaxed), count);
+}
+
+#[test]
+fn late_workers_do_not_hold_up_the_caller() {
+    if !in_child("late_workers_do_not_hold_up_the_caller") { return }
+    let team = workers().len() + 1;
+    if team == 1 { return }
+    let (first, second, all) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0));
+    HOLD.store(true, Relaxed);
+    run(team, &|| { first.fetch_add(1, Relaxed); }); // returns although no worker can begin
+    assert_eq!(first.load(Relaxed), 1);
+    // All held workers now come too late for the first job. Only one of them has a place in the second.
+    run(2, &|| { HOLD.store(false, Relaxed); arrive(&second, 2); std::thread::sleep(Duration::from_millis(20)) });
+    assert_eq!((first.load(Relaxed), second.load(Relaxed)), (1, 2));
+    HOLD.store(true, Relaxed);
+    for_each_worker(&|| { HOLD.store(false, Relaxed); all.fetch_add(1, Relaxed); }); // must reach every worker, late or not
+    assert_eq!(all.load(Relaxed), team);
+}
+
+#[test]
+fn no_worker_uses_a_job_after_its_caller_has_returned() {
+    if !in_child("no_worker_uses_a_job_after_its_caller_has_returned") { return }
+    #[derive(Default)]
+    struct Shared { // outlives all jobs of its caller, so that a late worker is counted and does not read freed memory
+        live: AtomicBool, factor: AtomicUsize, next: AtomicUsize, inside: AtomicUsize, wrong: AtomicUsize, out: [AtomicUsize; 16],
+    }
+    struct Inside<'a>(&'a Shared);
+    impl Drop for Inside<'_> { fn drop(&mut self) { self.0.inside.fetch_sub(1, SeqCst); } }
+    let shared: Vec<_> = (0..5).map(|_| Shared::default()).collect();
+    let stop = AtomicBool::new(false);
+    let hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(|_| {})); // hundreds of panics on purpose
+    std::thread::scope(|s| {
+        s.spawn(|| while !stop.load(Relaxed) { // hold workers up between seeing a job and beginning it
+            HOLD.store(true, Relaxed);
+            for _ in 0..200 { std::hint::spin_loop() }
+            HOLD.store(false, Relaxed);
+            for _ in 0..200 { std::hint::spin_loop() }
+        });
+        let callers: Vec<_> = shared.iter().map(|x| s.spawn(move || for k in 1..40_001 {
+            x.factor.store(k, Relaxed);
+            x.next.store(0, Relaxed);
+            x.live.store(true, SeqCst);
+            let done = catch_unwind(AssertUnwindSafe(|| run(4, &|| {
+                x.inside.fetch_add(1, SeqCst);
+                let _leaves = Inside(x);
+                if !x.live.load(SeqCst) { x.wrong.fetch_add(1, Relaxed); }
+                loop {
+                    let i = x.next.fetch_add(1, Relaxed);
+                    if i >= 16 { break }
+                    if i == 5 && k % 16 == 0 { panic!("on purpose") }
+                    x.out[i].fetch_add(i * x.factor.load(Relaxed), Relaxed);
+                }
+            }))).is_ok();
+            x.live.store(false, SeqCst);
+            let sums: Vec<_> = x.out.iter().map(|v| v.swap(0, Relaxed)).collect();
+            let exact = k % 16 == 0 || sums.iter().enumerate().all(|(i, &v)| v == i * k);
+            if x.inside.load(SeqCst) != 0 || done != (k % 16 != 0) || !exact { x.wrong.fetch_add(1, Relaxed); }
+        })).collect();
+        for (c, x) in callers.into_iter().zip(&shared) { if c.join().is_err() { x.wrong.fetch_add(1, Relaxed); } }
+        stop.store(true, Relaxed);
+    });
+    std::panic::set_hook(hook);
+    assert_eq!(shared.iter().map(|x| x.wrong.load(Relaxed)).sum::<usize>(), 0);
+    let (calls, team) = (AtomicUsize::new(0), workers().len() + 1);
+    run(team, &|| arrive(&calls, team)); // every worker is still there
+    assert_eq!(calls.load(Relaxed), team);
 }
 
 #[test]
@@ -436,20 +551,37 @@ fn small_jobs_leave_the_other_workers_asleep() {
         return;
     }
     if cpus() < 3 { return }
-    let calls = AtomicUsize::new(0);
-    run(cpus(), &|| { calls.fetch_add(1, Relaxed); });
-    let rest = &workers()[1..];
-    let start = Instant::now();
-    while !rest.iter().all(|w| w.asleep.load(SeqCst)) {
-        assert!(start.elapsed() < Duration::from_secs(30), "idle workers do not park");
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    calls.store(0, Relaxed);
+    // `run` does not wait for a worker that has not begun, so here the caller waits inside the job until its team is there.
+    // A worker clears its flag before it begins, so a flag seen after that belongs to a new sleep.
+    let team = |n: usize| {
+        let calls = AtomicUsize::new(0);
+        run(n, &|| arrive(&calls, n));
+        assert_eq!(calls.load(Relaxed), n, "a worker sleeps through a job that needs it");
+    };
+    let all_asleep = |w: &[Worker]| w.iter().all(|w| w.asleep.load(SeqCst));
+    let settle = || {
+        let start = Instant::now();
+        while !all_asleep(workers()) {
+            assert!(start.elapsed() < Duration::from_secs(30), "idle workers do not park");
+            std::thread::yield_now();
+        }
+    };
+    team(workers().len() + 1);
+    settle();
     for _ in 0..1000 {
-        run(2, &|| { calls.fetch_add(1, Relaxed); });
-        assert!(rest.iter().all(|w| w.asleep.load(SeqCst)));
+        team(2);
+        assert!(all_asleep(&workers()[1..]));
     }
-    assert_eq!(calls.swap(0, Relaxed), 2000);
-    run(cpus(), &|| { calls.fetch_add(1, Relaxed); }); // and they still come when a job needs them
-    assert_eq!(calls.load(Relaxed), workers().len() + 1);
+    for _ in 0..100 { // the needed worker comes out of its sleep each time, the others stay in theirs
+        settle();
+        team(2);
+        assert!(all_asleep(&workers()[1..]));
+    }
+    for k in 0..10_000 { // and it misses no job that comes just as it falls asleep, in steps of 5 ns around that moment
+        let start = Instant::now();
+        while start.elapsed() < SPIN + Duration::from_nanos(k % 400 * 5) - Duration::from_micros(1) { std::hint::spin_loop() }
+        team(2);
+    }
+    settle();
+    team(workers().len() + 1); // the others still come when a job needs them
 }

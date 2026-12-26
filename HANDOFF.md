@@ -5,7 +5,7 @@ step. Newest entry first.
 
 ---
 
-## 2026-12-26 · Less memory traffic and less repeated work in the C library — see BENCHLOG rows 286 to 319
+## 2026-12-26 · Less memory traffic and less repeated work in the C library — see BENCHLOG rows 286 to 321
 
 The cost review of 24 to 26 December and the hunt for large speedups are merged, each with its own row. The ones a caller notices most: symmetric eigenvalues, singular values of tall matrices, `trmm`, band systems, solves with one right-hand side, sparse systems with an unusual structure, and the task manager with long lists. Results of the review's own changes have the same bits as before, except for the bits inside a NaN.
 
@@ -13,10 +13,11 @@ The cost review of 24 to 26 December and the hunt for large speedups are merged,
 
 **Known and open**:
 
+- **Small losses on one thread**, larger than the scatter in two comparisons of two runs each (`bench_dominance cabi`, i9-14900KF, the library after row 319 against the one before row 304). `ztrsm` 100 × 100 takes 6% longer (0.208 to 0.218 ms before, 0.221 to 0.231 after) and `zherk` 100 × 100 4 to 10% (0.129 to 0.139, then 0.137 to 0.154). Row 304 does not show it, so it came with rows 305 to 319. `dgemv` T 100 × 100 takes 9 to 14% longer (1.52 to 1.62 µs before, 1.75 to 1.78 after); row 319 names that one.
 - `syr2k`, `gemmt` and complex `syrk` still compute the full square and use half of it. `cpotrs` converts the factor twice.
 - The nonsymmetric eigenvalue solver gave up on three extreme random sparse matrices.
 
-Next: a fix for the thread pool that lets callers go on without workers that got no processor, once it is reviewed against row 304.
+The errors found by the audit of 24 December are repaired as well (row 320), and parallel calls no longer wait for workers that got no processor (row 321). The gate's symbol check now finds a `cblas_dgemm` of our own in large programs too; before, it missed one in 50 of 50 runs.
 
 ## 2026-12-26 · The owner removed the Complexity Tax
 
