@@ -155,28 +155,35 @@ gemv!([f64; 2], ptr, cblas_zgemv, zgemv_);
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{Duration, Instant};
 
     #[test]
-    fn nonfinite_number_does_not_make_the_product_slow() {
+    fn nonfinite_number_is_found_at_once_in_the_next_row() {
+        let (seen, looks) = (AtomicUsize::new(0), std::cell::Cell::new(0));
+        let pair = |j: usize| { looks.set(looks.get() + 1); Some((1.0f32, if j == 499 { f32::NAN } else { 1.0 })) };
+        assert!(hopeless(0.0, 1.0, 0..500, &seen, pair) && looks.get() <= 501);
+        looks.set(0);
+        for _ in 0..500 { assert!(hopeless(0.0, 1.0, 0..500, &seen, pair)) }
+        assert_eq!(looks.get(), 500);
+        assert!(!hopeless(0.0, 1.0, 0..499, &seen, pair));
+    }
+
+    #[test]
+    fn nonfinite_numbers_reach_every_row_they_touch() {
         const N: usize = 500;
         for trans in [111, 112] {
             let (mut a, mut x, mut y) = (vec![1.0f32; N * N], vec![1.0f32; N], vec![0.0f32; N]);
-            let mut time = |a: &[f32], x: &[f32], want: f32| (0..5).map(|_| {
-                let start = Instant::now();
+            let mut check = |a: &[f32], x: &[f32], want: f32| {
                 // SAFETY: A holds N * N numbers and the vectors hold N.
                 unsafe { cblas_sgemv(102, trans, N as BlasInt, N as BlasInt, 1.0, a.as_ptr(), N as BlasInt, x.as_ptr(), 1, 0.0, y.as_mut_ptr(), 1) }
-                let taken = start.elapsed();
                 assert!(y.iter().all(|&v| v == want || v.is_nan() && want.is_nan()));
-                taken
-            }).min().unwrap_or(Duration::MAX);
-            let ordinary = time(&a, &x, N as f32);
+            };
+            check(&a, &x, N as f32);
             x[N - 1] = f32::NAN;
-            assert!(time(&a, &x, f32::NAN) < 20 * ordinary, "NaN in x");
+            check(&a, &x, f32::NAN);
             // The last column of op(A).
             x[N - 1] = 1.0;
             for i in 0..N { a[if trans == 111 { (N - 1) * N + i } else { i * N + N - 1 }] = f32::INFINITY }
-            assert!(time(&a, &x, f32::INFINITY) < 20 * ordinary, "infinite column of A");
+            check(&a, &x, f32::INFINITY);
         }
     }
 }
