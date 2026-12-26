@@ -192,6 +192,13 @@ with tempfile.TemporaryDirectory() as folder:
         assert np.array_equal(pli.read(folder / "image.nii")[0], light), (slope, start)
     nifti(folder / "image.nii", light, "<", 2, 1)
     assert np.array_equal(pli.read(folder / "image.nii")[0], light * 2 + 1)
+    # `part` means rows and columns, also when filter angles come before them or colours after them.
+    stack = np.arange(9 * 10 * 12, dtype=np.float32).reshape(9, 10, 12)
+    for image, want in ((stack, stack[:, 2:5, 3:4]), (stack[0], stack[0, 2:5, 3:4]), (stack[:, :, :3], stack[2:5, 3:4, :3])):
+        np.save(folder / "stack.npy", image)
+        assert np.array_equal(pli.read(folder / "stack.npy", part=np.s_[2:5, 3:4])[0], want), image.shape
+    np.save(folder / "stack.npy", stack)
+    assert np.array_equal(pli.read(folder / "stack.npy", part=np.s_[2:5])[0], stack[:, 2:5])
     try:
         import h5py
     except ImportError:

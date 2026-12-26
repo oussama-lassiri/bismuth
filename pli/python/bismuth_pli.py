@@ -619,7 +619,10 @@ def read(path, dataset="/Image", part=None):
     and compressed, which needs hdf5plugin, or older ones. The image is divided by its normalization_value. Several filter
     angles come first: [filter angle, rows, columns]. pixel_height and pixel_width are in micrometres."""
     with _opened(path, dataset=dataset) as (image,):
-        found = image[() if part is None else part]
+        part = () if part is None else part if isinstance(part, tuple) else (part,)
+        if not isinstance(image, _File):  # filter angles come before the rows, colours after the columns
+            part = (slice(None),) * (len(image.shape) - 2 - (len(image.shape) > 2 and image.shape[-1] in (3, 4))) + part
+        found = image[part]
         return np.array(found) if isinstance(found, np.memmap) else found, getattr(image, "attributes", {})
 
 
