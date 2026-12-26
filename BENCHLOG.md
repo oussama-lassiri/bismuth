@@ -6594,7 +6594,7 @@ No historical +3% Complexity Tax approval, merge or default change.
 
 ### Row 300 — 2026-12-26 · Matrix-vector products with an infinity or NaN
 
-- Branch `10wh/nonfinite-vectors` (`25aae83`), on top of `main` (`8acdad4`). Every row of a matrix-vector product whose sum is not finite is added up again in a wide format that cannot overflow. With an infinity or NaN among the numbers of the row this is in vain, and it made the product hundreds of times slower. The code now looks for such a number first, starting where it found the last one. `?gemv`, `?gbmv`, `?symv` and `?hemv`. +83 net lines, 61 of them tests.
+- Branch `10wh/nonfinite-vectors` (`25aae83`), on top of `main` (`8acdad4`). Every row of a matrix-vector product whose sum is not finite is added up again in a wide format that cannot overflow. With an infinity or NaN among the numbers of the row this is in vain, and it made the product hundreds of times slower. The code now looks for such a number first, starting where it found the last one. `?gemv`, `?gbmv`, `?symv` and `?hemv`. +82 net lines, 60 of them tests.
 - C library, one NaN in the vector, 1000 × 1000, one thread, milliseconds, medians of three rounds, before and after in turn, with other work on the machine:
 
 | Routine | before | after | | OpenBLAS |
