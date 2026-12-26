@@ -376,7 +376,7 @@ impl Dispatch<'_, '_> {
             .filter(|&i| !self.supervising[i])
             .collect::<Vec<_>>();
         while !idle.is_empty()
-            || (self.manager.directory.is_none() && self.manager.cache.ready.is_empty())
+            || (self.manager.directory.is_none() && self.manager.cache.ready.entries.is_empty())
         {
             let duty = if !idle.is_empty() && !self.checking.is_empty() {
                 self.checking.pop_front().unwrap()
@@ -394,15 +394,7 @@ impl Dispatch<'_, '_> {
                 let node = &self.plan.nodes[id];
                 let key = node.job.key();
                 let cache = &mut self.manager.cache;
-                let cached = if self.active {
-                    cache.ready.iter().position(|(k, _)| *k == key).map(|i| {
-                        let (_, answer) = cache.ready.remove(i).unwrap();
-                        cache.bytes -= node.job.bytes().unwrap();
-                        answer
-                    })
-                } else {
-                    None
-                };
+                let cached = if self.active { cache.take(&key) } else { None };
 
                 self.outstanding += 1;
                 let packet = Packet {

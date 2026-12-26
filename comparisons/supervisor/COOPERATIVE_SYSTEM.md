@@ -311,7 +311,7 @@ The system manages explicit buffers. It cannot reserve CPU cache lines or promis
 |---|---|
 | Operator and host basis | Immutable borrows for the campaign. Fingerprint once per import. CPU strips borrow rather than duplicate the entire basis. |
 | Unverified output payloads | `max_in_flight_bytes` defaults to 1 GiB. Each item must also fit `max_item_bytes`, initially `usize::MAX`. No automatic subdivision of oversized generic nodes. |
-| Retained answers | `Manager::new(environment, retained_bytes, directory)`; zero disables RAM retention. Up to 256 records, evicting older entries for space. |
+| Retained answers | `Manager::new(environment, retained_bytes, directory)`; zero disables RAM retention. Up to one record per KiB of budget (at least 256 if their payloads fit), evicting the least recently used for space; the few hundred bytes of bookkeeping per record are not counted. |
 | Live dependencies / results | Separate `Arc` references. Output aliases, callback copies, queues, workspaces, disk serialization and user allocations are outside the admission bound. |
 | Device basis | At most one resident upload per active campaign GPU worker/session. Each GPU needs its own copy. No retention across separate dispatches. |
 
