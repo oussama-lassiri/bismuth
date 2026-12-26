@@ -6592,6 +6592,51 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 558.37 | 555.35 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1170.99 | 1159.14 |
 
+### Row 296 — 2026-12-26 · The task manager keeps as many results as its budget allows
+
+- Branch `10wh/keep-results` (`c85870a`), on top of `main` (`8acdad4`). The task manager and the supervisor kept at most 256 finished results, whatever their memory budget, and found them by walking through a list. A list of 300 tasks that was run again reused nothing. The limit is now one result per KiB of budget, at least 256, and results are found by a hash. +200 net lines, 170 of them tests.
+- Rows of the task manager, built for this measurement and not part of the branch: the same list again, tasks of 0.2 ms, µs per task, medians of three rounds, before and after in turn, with other work on the machine:
+
+| Tasks | before | after | |
+|---|--:|--:|--:|
+| 300 | 334 (all computed again) | 12.6 (all reused) | **27×** |
+| 2000 | 336 (all computed again) | 7.3 (all reused) | **46×** |
+
+- Lists that are not run again, alone on the machine: within 6% of before with 1000 to 100,000 tasks. With 10 and 100 tasks the runs scatter by more than the two versions differ; the largest differences were chains, 0.05 ms (10 tasks) and 0.2 ms (100 tasks) slower.
+- The order in which results leave the store is the same: a test compares it with the old list on random calls. The store can now fill the budget it is given; the bookkeeping, a few hundred bytes for each result, is not counted.
+- Left: `Supervisor::submit` in automatic mode needs three timing samples for each class before it keeps results, and its history holds 256 events.
+- `scripts/gate.sh` on `c85870a`: `GATE PASS`, 242 changed lines, load 8.23 before and 9.04 after. The products of the table below run code that this branch does not change:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 43.15 | 56.49 |
+| Small (1T) | 16x16x16 | f32 | 1 | 70.27 | 102.04 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.28 | 68.15 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.29 | 141.05 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.96 | 74.14 |
+| Small (1T) | 64x64x64 | f32 | 1 | 132.41 | 154.14 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.27 | 58.89 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.27 | 128.77 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 34.99 | 45.42 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.36 | 148.49 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 54.36 | 58.14 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 108.51 | 118.55 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.76 | 81.67 |
+| Large (1T) | 512x512x512 | f32 | 1 | 163.95 | 167.34 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.55 | 85.12 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 167.07 | 171.82 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.11 | 85.97 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 166.68 | 174.65 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 534.72 | 817.20 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1113.66 | 1661.39 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 570.16 | 841.85 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 915.45 | 1812.45 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 534.86 | 541.46 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1131.51 | 1117.95 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 568.28 | 560.40 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1018.14 | 1026.32 |
+- The other checks of `scripts/gate_all.sh`, run on their own: all pass.
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
