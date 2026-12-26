@@ -6740,6 +6740,54 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 559.28 | 560.80 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1155.25 | 1024.18 |
 
+### Row 296 — 2026-12-26 · Copy the band of a band solve by columns
+
+- Branch `trim-band-copy` (`b62ff53`), on top of row 295. +14 net lines, 10 of them a test.
+- **What was slow**: a solve with band factors first copies the band, and did so element by element, computing both places and checking the bounds each time. With one right-hand side the copy cost as much as a good part of the solve. The stored cells of a column are adjacent, so each column is now one copy. The factorization uses the same two copies.
+- **Same bits**: random calls of the level 1, level 2 and band routines against the library of `f3b7269`, four seeds: 0 differ, padding and unaligned bands included. Three deliberate errors were caught. The new test covers columns that lie wholly outside the matrix, whose row ranges are inverted.
+- **Before and after**, category `cabi` of `bench_dominance`, `dgbtrs` of order 10,000 with one right-hand side, i9-14900KF, builds in turn, two runs each. One thread: load 52 at the start of the run and 2.3 at the end; 24 threads: 6.1 and 4.5. The first row is in the benchmark; the others come from a scratch copy with more shapes:
+
+| Diagonals | Mode | Threads | Before, ms | After, ms | Throughput | OpenBLAS, ms |
+|---|---|--:|--:|--:|--:|--:|
+| 5 + 5 | N | 1 | 0.370 to 0.374 | 0.309 to 0.322 | +18% | 0.161 |
+| 5 + 5 | N | 24 | 0.364 to 0.367 | 0.303 to 0.308 | +20% | 0.154 |
+| 5 + 5 | T | 1 | 0.370 to 0.380 | 0.331 to 0.332 | +13% | 0.189 |
+| 1 + 1 | N | 1 | 0.134 to 0.138 | 0.125 to 0.127 | +8% | 0.142 |
+| 50 + 50 | N | 1 | 3.44 to 3.48 | 2.92 to 2.99 | +17% | 0.326 |
+| 50 + 50 | N | 24 | 3.20 to 3.57 | 2.67 to 2.93 | +21% | 0.297 |
+
+- With ten right-hand sides the copy hardly counts: between -1% and +3%.
+- `scripts/gate.sh` on the branch merged with row 295: `GATE PASS`, 107 changed lines with row 295, load 20.8 before and 9.5 after. The code of the matrix products did not change:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 42.93 | 53.75 |
+| Small (1T) | 16x16x16 | f32 | 1 | 69.79 | 100.01 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.28 | 77.60 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.89 | 157.70 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.20 | 73.88 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.41 | 154.74 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 42.02 | 58.92 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.93 | 127.42 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 35.39 | 44.78 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.12 | 147.33 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 54.27 | 58.22 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 108.31 | 119.31 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.74 | 81.14 |
+| Large (1T) | 512x512x512 | f32 | 1 | 164.24 | 167.60 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.23 | 85.36 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 160.40 | 171.89 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.12 | 85.55 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 166.41 | 174.16 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 535.67 | 815.13 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1107.32 | 1651.79 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 569.07 | 840.91 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 965.26 | 1355.02 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 529.48 | 534.44 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1108.82 | 1100.25 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 553.22 | 547.35 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1038.14 | 994.02 |
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
