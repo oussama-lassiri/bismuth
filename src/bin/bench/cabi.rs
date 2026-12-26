@@ -123,6 +123,17 @@ pub(super) fn rows(th: &str) {
         row("ztrsm", &shape, th, &z, 1e-12, |lib| { let f: Ztrsm = unsafe { lib.sym("cblas_ztrsm") }; let h = &h; move |out| unsafe { f(102, 141, 122, 111, 131, d, d, [1.0, 0.0].as_ptr(), h.as_ptr(), d, out.as_mut_ptr(), d) } });
         row("zpotrf", &shape, th, &h, 1e-12, |lib| { let f: Potrf = unsafe { lib.sym("LAPACKE_zpotrf") }; move |out| assert_eq!(unsafe { f(102, b'L' as i8, d, out.as_mut_ptr(), d) }, 0) });
     }
+    // Inverses of an ordinary matrix and of one with a Gaussian kernel, whose inverse decays to almost nothing.
+    let n = 1000;
+    let ordinary = |i: usize, j: usize| if i == j { 2.0 * n as f64 } else { a[i + j * n] };
+    let kernel = |i: usize, j: usize| (((i - j) * (i - j)) as f64 / -8.0).exp() + if i == j { 0.01 } else { 0.0 };
+    for (name, entry) in [("dpotri", &ordinary as &dyn Fn(usize, usize) -> f64), ("dpotri kernel", &kernel)] {
+        let mut l = vec![0.0; n * n];
+        for j in 0..n { for i in j..n { l[i + j * n] = entry(i, j) } }
+        // SAFETY: as above.
+        unsafe { assert_eq!(Lib::lapack().sym::<Potrf>("LAPACKE_dpotrf")(102, b'L' as i8, n as I, l.as_mut_ptr(), n as I), 0) }
+        row(name, "1000x1000", th, &l, 1e-9, |lib| { let f: Potrf = unsafe { lib.sym("LAPACKE_dpotri") }; move |out| assert_eq!(unsafe { f(102, b'L' as i8, n as I, out.as_mut_ptr(), n as I) }, 0) });
+    }
     type Con = unsafe extern "C" fn(I, i8, I, P, I, f64, M) -> I;
     type Geqrf = unsafe extern "C" fn(I, I, I, M, I, M) -> I;
     type Syev = unsafe extern "C" fn(I, i8, i8, I, M, I, M) -> I;
