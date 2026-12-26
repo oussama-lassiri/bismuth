@@ -524,6 +524,15 @@ fn wrong_input_is_refused() {
     assert!(distributions([0, 4, 4], [1; 3], &[], &[], None, 6).is_empty());
 }
 
+/// Without any retardation its thresholds are 0, and the transmittance alone decides.
+#[test]
+fn thresholds_of_zero_still_give_a_probability() {
+    let (t, none) = (Threshold { value: 0.4, above: 0.45, below: 0.35 }, Threshold { value: 0.0, above: 0.0, below: 0.0 });
+    let mut out = [0.0; 4];
+    probability(&[0.0, 0.4, 1.0, 1.0], &[0.0, 0.0, 0.0, 0.1], &t, &none, &mut out);
+    assert!(out[0] > 0.98 && (out[1] - 0.5).abs() < 1e-6 && out[2] < 0.01 && out[3] == 1.0, "{out:?}");
+}
+
 /// An axis is the same half a turn further on, also when the inclination passes the upright position on the way.
 #[test]
 fn histograms_count_steep_axes_beyond_upright() {
