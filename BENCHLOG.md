@@ -7647,7 +7647,7 @@ The times above, measured alone, are 0.81 and 16.6 GFLOP/s for the kernel matrix
 - Left: `Supervisor::submit` in automatic mode needs three timing samples for each class before it keeps results, and its history holds 256 events.
 - The benchmarks have no row for the task manager. In tasks per second for the list of 2000: 2,980 before and 137,000 after. The test `a_long_list_of_tasks_run_again_comes_from_memory` counts the tasks that are computed again and fails without this change.
 - `scripts/gate.sh` on `9274b86`: `GATE PASS`, 216 changed lines, load 19.41 before and 14.59 after.
-- `scripts/gate.sh` on the branch merged with row 313: `GATE PASS`, 636 changed lines, load 13.75 before and 11.31 after:
+- `scripts/gate.sh` on the branch merged with row 313: `GATE PASS`, 636 changed lines together with row 313, load 13.75 before and 11.31 after:
 
 | Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
 |---|---|---|--:|--:|--:|
