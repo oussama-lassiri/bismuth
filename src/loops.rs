@@ -126,6 +126,26 @@ pub(crate) unsafe fn add_scaled<T: Scalar>(n: usize, f: T, conj: bool, (x, sx): 
     unsafe { if (sx, sy) == (1, 1) { fastest!(run(n, f, conj, x, 1, y, 1)) } else { run(n, f, conj, x, sx, y, sy) } }
 }
 
+/// `add_scaled` of the four arrays at `x` with step one, one after the other for each element of `y`, which is loaded and
+/// stored once.
+/// # Safety
+/// `n` elements are initialized in all arrays, readable at `x` and writable at `y`, which overlaps no `x`.
+pub(crate) unsafe fn add_four<T: Scalar>(n: usize, f: [T; 4], conj: bool, x: [*const T; 4], y: *mut T) {
+    #[inline(always)]
+    unsafe fn run<T: Scalar>(n: usize, f: [T; 4], conj: bool, x: [*const T; 4], y: *mut T) {
+        for i in 0..n {
+            // SAFETY: the caller's; every i is below n.
+            unsafe {
+                let term = |k: usize| { let v = x[k].add(i).read_unaligned(); f[k].mul(if conj { v.conj() } else { v }) };
+                let p = y.add(i);
+                p.write_unaligned(p.read_unaligned().add(term(0)).add(term(1)).add(term(2)).add(term(3)));
+            }
+        }
+    }
+    // SAFETY: as in `sum`.
+    unsafe { fastest!(run(n, f, conj, x, y)) }
+}
+
 /// `start + Σ f a x` over the pairs `(a, x)`, right wherever the result is in range, however large or small the products
 /// are on the way: each keeps its power of two apart. It is slow. `None` if a number is not finite.
 #[cold]
