@@ -204,12 +204,13 @@ pub unsafe extern "C" fn bismuth_pli_modalities(angles: usize, offset: f64, pixe
     })
 }
 
-/// `kind`: 0 hue and black, 1 axes, each 3 bytes per pixel in `out`; 2 unit vectors, 3 images of f32 in `out`.
+/// `kind`: 0 hue and black, 1 axes, each 3 bytes per pixel in `out`; 2 unit vectors, 3 images of f32 in `out`. No other.
 /// # Safety
 /// All pointers must be valid for the given sizes; `mask` may be null.
 #[no_mangle]
 pub unsafe extern "C" fn bismuth_pli_orientation(pixels: usize, direction: *const f32, inclination: *const f32, mask: *const u8, kind: c_int, out: *mut u8) -> c_int {
     guard(|| {
+        assert!((0..=2).contains(&kind), "bismuth::pli: unknown kind of orientation image");
         // SAFETY: the caller vouches for the sizes, and for the alignment of `out` for f32 with `kind` 2.
         unsafe {
             let (d, i) = (from_raw_parts(direction, pixels), from_raw_parts(inclination, pixels));
