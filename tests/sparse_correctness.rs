@@ -183,6 +183,16 @@ fn slow_systems_are_solved_in_few_steps() {
         for i in 1..n { e.extend([(0, i, -1e-3), (i, 0, -1e-3), (i, i, 1e-3), (0, 0, 1e-3)]) }
         Csr::from_entries(n, n, &e).unwrap()
     };
+    // Bodies in one or two common surroundings, which are unknowns too: coupled to every cell, weakly or strongly.
+    let surrounded = |first: bool, count: usize, leak: f64| {
+        let (cells, n) = (40_000, 40_000 + count);
+        let (body, hubs) = if first { (count, 0) } else { (0, cells) };
+        let grid = flow([200, 200, 1], 0.0, |_, _| 1.0);
+        let mut e: Vec<_> = (0..cells).flat_map(|i| grid.row(i).map(move |(j, v)| (body + i, body + j, v))).collect();
+        for h in hubs..hubs + count { e.push((h, h, 1.0)); for i in body..body + cells { e.extend([(h, i, -leak), (i, h, -leak), (i, i, leak), (h, h, leak)]) } }
+        Csr::from_entries(n, n, &e).unwrap()
+    };
+    let (weakly, strongly, twice) = (surrounded(false, 1, 1e-4), surrounded(true, 1, 0.1), surrounded(false, 2, 1e-5));
     let flat = flow([200, 200, 1], 1e-5, |_, d| if d == 0 { 1.0 } else { 1e-3 });
     // So close to singular that f32 loses the constant part of the solution.
     let nearly_singular = flow([200, 200, 1], 1e-7, |_, _| 1.0);
@@ -215,7 +225,8 @@ fn slow_systems_are_solved_in_few_steps() {
     };
     use Method::{BiCgStab, ConjugateGradients};
     let cases = [("smooth", &smooth, ConjugateGradients, 80), ("turned", &turned(&smooth), ConjugateGradients, 80), ("jumps", &jumps, ConjugateGradients, 90),
-        ("cubes", &cubes, ConjugateGradients, 80), ("flat", &flat, ConjugateGradients, 90), ("sheets", &sheets, ConjugateGradients, 270), ("hub", &hub, ConjugateGradients, 90), ("nearly singular", &nearly_singular, ConjugateGradients, 100), ("chain", &chain, ConjugateGradients, 100),
+        ("cubes", &cubes, ConjugateGradients, 80), ("flat", &flat, ConjugateGradients, 90), ("sheets", &sheets, ConjugateGradients, 270), ("hub", &hub, ConjugateGradients, 90), ("weakly surrounded", &weakly, ConjugateGradients, 90), ("strongly surrounded", &strongly, ConjugateGradients, 90),
+        ("two surroundings", &twice, ConjugateGradients, 90), ("nearly singular", &nearly_singular, ConjugateGradients, 100), ("chain", &chain, ConjugateGradients, 100),
         ("box", &box27, ConjugateGradients, 80), ("wind", &grid(200, 0.02), BiCgStab, 110), ("strong wind", &grid(200, 0.4), BiCgStab, 120),
         ("swirl", &swirl(3.0), BiCgStab, 130), ("strong swirl", &swirl(300.0), BiCgStab, 250)];
     for (name, a, want, most) in cases {
