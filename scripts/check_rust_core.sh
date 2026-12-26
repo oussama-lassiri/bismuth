@@ -5,7 +5,7 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 
-cargo build --release --locked --offline --manifest-path core/Cargo.toml --target-dir "$scratch/target"
+cargo build --release --locked --offline --manifest-path core/Cargo.toml --target-dir target/core-plain
 rustc -D warnings --crate-type rlib src/lib.rs --out-dir "$scratch"
 rustc -D warnings --edition 2021 --crate-name bismuth --crate-type rlib \
     -C opt-level=3 src/lib.rs --out-dir "$scratch"
