@@ -497,6 +497,16 @@ fn perambulators_name_a_failed_solve() {
     build_perambulator_slice(&op, &DistillationBasis::random_orthonormal(&lat, 2, 1), 0, 8, |_| Vec::new());
 }
 
+/// Fields with open boundaries have links of zeros, which no gauge transformation changes.
+#[test]
+fn gauge_transformations_keep_links_of_zeros() {
+    let mut gf = GaugeField::thermalized(Lattice::new([4, 4, 4, 4]), 5.8, 2, 1);
+    for id in (0..gf.lat.vol).step_by(3) { gf.links[4 * id] = [[[0.0; 2]; 3]; 3] }
+    let turned = gf.gauge_transform(&random_gauge_transform(gf.lat.vol, 7));
+    let zero = |u: &bismuth::dirac::Su3| u.iter().flatten().flatten().all(|&v| v == 0.0);
+    for (u, v) in gf.links.iter().zip(&turned.links) { assert!(zero(u) == zero(v) && v.iter().flatten().flatten().all(|v| v.is_finite())) }
+}
+
 #[test]
 fn two_grid_setup_names_a_bad_block_size() {
     use bismuth::dirac::mg::TwoGridMg;
