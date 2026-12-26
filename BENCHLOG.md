@@ -6314,51 +6314,61 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 288.13 | 557.55 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1011.83 | 1011.38 |
 
-### Row 290 — 2026-12-25 · Symmetric eigenvalues through a tridiagonal matrix
+### Row 301 — 2026-12-26 · Symmetric eigenvalues through a tridiagonal matrix
 
-- Branch `10wh/eigen-tridiagonal` (`268b298`), on top of `main` (`a0f4926`). Symmetric and Hermitian eigenvalues came from Jacobi rotations of the whole matrix, over and over. From 8 rows on, blocked reflections now make the matrix tridiagonal, the implicit QL method finds its eigenvalues, and the vectors are turned back in blocks. +297 net lines, 71 of them tests.
-- `bench_dominance cabi`, which now times values alone (`N`) as well as vectors (`V`), and 400 × 400: milliseconds, medians of three runs, before and after in turn, alone on an i9-14900KF:
+- Branch `10wh/eigen-tridiagonal` (`850d4ca`), on top of `main` (`a0f4926`). Symmetric and Hermitian eigenvalues came from Jacobi rotations of the whole matrix, over and over. From 16 rows on, blocked reflections now make the matrix tridiagonal, the implicit QL method finds its eigenvalues, and the vectors are turned back in blocks. The eigenvalues are then computed once more from their vectors and the matrix itself, which wins back the digits that the reduction costs, with and without vectors asked for. +562 net lines, 157 of them tests.
+- Alone on an i9-14900KF, milliseconds, `N` without and `V` with vectors, medians of three runs in turn (1000 × 1000: one run):
 
-| Routine | Size | OpenBLAS, 1 thread | before | after | | OpenBLAS, 24 threads | before | after | |
-|---|---|--:|--:|--:|--:|--:|--:|--:|--:|
-| `dsyev N` | 100 × 100 | 0.212 | 3.89 | 0.324 | **12×** | 0.217 | 3.78 | 0.311 | **12.1×** |
-| `dsyev V` | 100 × 100 | 1.17 | 4.81 | 0.652 | **7.38×** | 1.16 | 4.52 | 0.635 | **7.12×** |
-| `dsyev N` | 400 × 400 | 4.23 | 550 | 6.2 | **88.7×** | 3.87 | 494 | 6 | **82.4×** |
-| `dsyev V` | 400 × 400 | 37.3 | 625 | 23.8 | **26.2×** | 38.8 | 592 | 12.1 | **48.9×** |
+| Milliseconds | OpenBLAS, 1 thread | before | after | | OpenBLAS, 24 threads | before | after | |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|
+| `dsyev` 20 × 20 | 0.0093 | 0.0472 | 0.0234 | **2.0×** | 0.0093 | 0.0472 | 0.0226 | **2.1×** |
+| `dsyev` 100 × 100 | 0.212 | 3.88 | 0.768 | **5.1×** | 0.207 | 3.84 | 0.777 | **4.9×** |
+| `dsyev` 400 × 400 | 4.28 | 545 | 26.8 | **20×** | 3.76 | 532 | 13 | **41×** |
+| `dsyev` 1000 × 1000 | 42.4 | 9194 | 334 | **28×** | 23.8 | 8704 | 120 | **73×** |
+| `dsyev` 20 × 20, with vectors | 0.0300 | 0.0558 | 0.0239 | **2.3×** | 0.0303 | 0.0561 | 0.0238 | **2.4×** |
+| `dsyev` 100 × 100, with vectors | 1.19 | 4.86 | 0.775 | **6.3×** | 1.18 | 4.62 | 0.779 | **5.9×** |
+| `dsyev` 400 × 400, with vectors | 37.8 | 639 | 24.2 | **26×** | 38.7 | 607 | 13.7 | **44×** |
+| `dsyev` 1000 × 1000, with vectors | 507 | 10719 | 333 | **32×** | 478 | 10064 | 119 | **84×** |
+| `zheev` 20 × 20 | 0.0117 | 0.0895 | 0.0489 | **1.8×** | 0.0118 | 0.0860 | 0.0462 | **1.9×** |
+| `zheev` 100 × 100 | 0.436 | 8.18 | 1.64 | **5.0×** | 0.414 | 7.86 | 1.55 | **5.1×** |
+| `zheev` 400 × 400 | 12.9 | 704 | 55.5 | **13×** | 10.5 | 684 | 32.6 | **21×** |
+| `zheev` 20 × 20, with vectors | 0.0346 | 0.11 | 0.0492 | **2.2×** | 0.0340 | 0.111 | 0.0477 | **2.3×** |
+| `zheev` 100 × 100, with vectors | 1.52 | 10.4 | 1.63 | **6.3×** | 1.8 | 10.2 | 1.67 | **6.1×** |
+| `zheev` 400 × 400, with vectors | 53.3 | 929 | 52.5 | **18×** | 51.7 | 915 | 33.4 | **27×** |
 
-- A local sweep, three runs each while other programs were running: at 1000 × 1000 without vectors 9.6 seconds became 0.071 on one thread and 8.7 became 0.067 on 24, with vectors 11.4 became 0.34 and 10.1 became 0.13. No size from 10 × 10 on became slower.
-- **Accuracy.** 408,000 random matrices of up to 20 kinds (dependent, repeated, clustered, near the ends of the number range): residuals and orthogonality within 2.5 units of order × rounding error, OpenBLAS up to 2.5. **Graded matrices**, whose small eigenvalues rotations find to all digits and the new method would not, are recognized by their diagonal and still take the old way. They are correct as before, and as slow. A matrix just below that limit keeps at least eleven digits of its smallest eigenvalue, where the rotations kept nearly all.
-- What is left to OpenBLAS is the reduction for values alone, which runs on one thread and takes 1.4 to 1.6 times as long.
-- `scripts/gate.sh` on `268b298`: `GATE PASS`, 319 changed lines, load 2.12 before and 6.91 after. The products of the table below run code that this branch does not change:
+- **Accuracy.** 26,424 random matrices of 61 kinds with 8 to 220 rows, against quadruple precision: next to the rotations, no eigenvalue loses more than 1.17 digits, and one matrix in 25,000 loses more than one. The rotations differ by up to 1.36 digits from themselves when the rows are put in another order. 1.64 million random matrices: no failed call, residual and orthogonality as in `main`.
+- **Checks in the library.** Sum and sum of squares of the eigenvalues, and H V = V Λ and Vᴴ V = I in two random directions. What does not pass is computed with the rotations. 15 faults put into the code on purpose gave no wrong answer; without the checks 12 of them did.
+- **The rotations stay** for fewer than 16 rows, for a diagonal that spans more than a factor of 4096, and for matrices that need few rotations, such as almost diagonal ones, which are as fast as before. Slower than before are star and arrow matrices with 16 to 23 rows, by up to 10 µs (real) and 38 µs (complex, busy machine), and sparse graphs in strongly mixed units of that size, by up to 1.3 times.
+- `scripts/gate.sh` on `850d4ca`: `GATE PASS`, 632 changed lines, load 6.75 before and 9.71 after. The products of the table below run code that this branch does not change:
 
 | Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
 |---|---|---|--:|--:|--:|
-| Small (1T) | 16x16x16 | f64 | 1 | 43.04 | 56.44 |
-| Small (1T) | 16x16x16 | f32 | 1 | 69.10 | 102.04 |
-| Small (1T) | 32x32x32 | f64 | 1 | 59.33 | 67.88 |
-| Small (1T) | 32x32x32 | f32 | 1 | 112.33 | 140.95 |
-| Small (1T) | 64x64x64 | f64 | 1 | 63.00 | 74.14 |
-| Small (1T) | 64x64x64 | f32 | 1 | 132.58 | 154.43 |
-| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.39 | 59.03 |
-| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.33 | 127.15 |
-| Skinny (1T) | 16x4096x64 | f64 | 1 | 34.98 | 45.12 |
-| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.33 | 148.49 |
-| Skinny (1T) | 1024x32x1024 | f64 | 1 | 54.19 | 57.97 |
-| Skinny (1T) | 1024x32x1024 | f32 | 1 | 108.41 | 118.47 |
-| Large (1T) | 512x512x512 | f64 | 1 | 73.69 | 81.55 |
-| Large (1T) | 512x512x512 | f32 | 1 | 163.64 | 167.26 |
-| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.33 | 85.45 |
-| Large (1T) | 1024x1024x1024 | f32 | 1 | 163.16 | 171.73 |
-| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.10 | 85.40 |
-| Large (1T) | 2048x2048x2048 | f32 | 1 | 166.87 | 174.49 |
-| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 529.87 | 812.40 |
-| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1104.88 | 1642.08 |
-| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 569.03 | 840.77 |
-| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1138.30 | 1765.74 |
-| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 474.77 | 539.47 |
-| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1101.51 | 979.17 |
-| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 575.83 | 559.66 |
-| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1173.24 | 1148.51 |
+| Small (1T) | 16x16x16 | f64 | 1 | 42.90 | 56.35 |
+| Small (1T) | 16x16x16 | f32 | 1 | 69.04 | 102.01 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.31 | 67.86 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.22 | 141.00 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.98 | 74.16 |
+| Small (1T) | 64x64x64 | f32 | 1 | 132.58 | 154.40 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.52 | 59.14 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.09 | 127.27 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 35.42 | 45.35 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.37 | 153.93 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 54.18 | 57.74 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 108.72 | 118.80 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.76 | 81.89 |
+| Large (1T) | 512x512x512 | f32 | 1 | 165.99 | 167.44 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.34 | 85.22 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 165.74 | 171.16 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.05 | 85.74 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 166.95 | 174.14 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 534.28 | 817.71 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1113.61 | 1652.42 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 453.51 | 819.01 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1157.94 | 1783.07 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 536.39 | 545.01 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1132.91 | 1117.54 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 501.38 | 499.39 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1194.46 | 1163.86 |
 - The other checks of `scripts/gate_all.sh`, run on their own: all pass.
 
 ## Killed hypotheses
