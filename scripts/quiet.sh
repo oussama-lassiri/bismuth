@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Runs a measurement once, at a quiet moment, instead of again and again on a busy computer:
 #   scripts/quiet.sh scripts/gate_mt.sh
-# Waits until the other programs have used less than QUIET_CPUS (1) processors for QUIET_SECONDS (20), at most
-# QUIET_WAIT (3600) seconds, and then starts the command. Afterwards it says how much they used meanwhile.
+# Waits until the other programs have used less than QUIET_CPUS (1) processors for QUIET_SECONDS (20), and then starts
+# the command. Gives up after a busy sample that ends later than QUIET_WAIT (3600) seconds. Afterwards it says how much
+# the others used meanwhile.
 # Exit status: that of the command, or 75 if the computer never became quiet; then nothing was started. Linux only.
 set -uo pipefail
-(( $# )) || { sed -n '2,6s/^# \?//p' "$0"; exit 2; }
+(( $# )) || { sed -n '2,7s/^# \?//p' "$0"; exit 2; }
 limit=${QUIET_CPUS:-1} span=${QUIET_SECONDS:-20} patience=${QUIET_WAIT:-3600}
 hz=$(getconf CLK_TCK)
 busy() { awk '/^cpu /{print $2 + $3 + $4 + $7 + $8 + $9}' /proc/stat; }       # ticks of all programs since the start
