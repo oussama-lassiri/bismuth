@@ -5,6 +5,10 @@ step. Newest entry first.
 
 ---
 
+## 2026-12-26 · The owner removed the Complexity Tax
+
+A change above 50 net lines no longer has to show 3% more GFLOP/s. The rule did not fit changes that save work instead of calculating faster, such as #51, #56 and #60, which the owner approved with this decision. The gate, a `BENCHLOG.md` row for every merge, and the owner's approval of new operations stay. `AGENTS.md` (sections 3 and 4) and the message in `scripts/gate_arch.py` are changed; older entries still mention the rule.
+
 ## 2026-12-23 · The race solvers are timed, and the processor one leaves room for other programs — see BENCHLOG row 285
 
 The branch `race-timing` adds `bench_dirac --fast`, which times both optional solvers against the present ones on the same systems. On an i9-14900KF `solve_mrhs_fast` took 28 to 52% of the time of `solve_mrhs_bicgstab`, with all processors. On an RTX 5080 `dirac_gpu_solve_duet_f64` took 53 to 91% of the time of `dirac_gpu_solve_full_f64` (mode 4, Poly8) with its defaults, and 45 to 75% with the policies of the race. All of this is for 16 right-hand sides on generated fields. Nothing was timed on an A100.
@@ -841,8 +845,7 @@ fewer lines or split it into cosmetic tickets to hide its cost.
   and boundaries between modules in review; a formatter is not a complexity metric.
 - A PASS alone is insufficient. Report the diff including net code, load,
   measured rows, matched correctness controls and no-spill results in BENCHLOG.
-  Keep the +3.0% same-host, same-suite Complexity Tax above 50 net lines
-  (`AGENTS.md` section 4, which also covers new operations).
+  A new operation also needs the owner's approval (`AGENTS.md` section 4).
   Retain independent CUDA compilation and spill scans where applicable;
   the frozen gate alone only scans CPU micro-kernels.
 - This is a per-ticket route, not a formatter for the assembled history.
