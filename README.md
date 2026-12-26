@@ -161,13 +161,15 @@ The function uses f64 throughout. It computes the full residual `R = I − AX` a
 
 **Not every operation is equally fast.** Matrix products, triangular solves with matrices, real symmetric updates, LU and real Cholesky are tuned for all cores. Against OpenBLAS on one thread the others take, through the C library:
 
-- vector operations: 0.2 to 0.7 times as long for `dnrm2`, 0.9 to 1.3 for `ddot`, 1.0 to 1.7 for `daxpy`;
-- matrix-vector operations: 1.0 to 1.4 times as long for `dger` and `dtrsv`, 1.3 to 2.6 for `dgemv`, 1.8 to 3.7 for `dsymv`;
-- QR 1.2 to 1.3 times, complex `herk` and Cholesky 1.1 to 2.6 times, condition estimates 2.3 to 3.7 times as long;
-- symmetric eigenvalues 0.6 times as long with vectors and 1.5 times without. Matrices whose diagonal spans more than a factor of 4096 still take Jacobi rotations, which are many times slower but keep the digits of small eigenvalues;
-- singular values 1.5 times as long at 100 × 100, the only size timed. They use Jacobi rotations, so expect larger gaps for larger matrices.
+- vector operations: 0.2 to 0.5 times as long for `dnrm2`, 0.7 to 1.0 for `idamax`, 0.9 to 1.1 for `ddot`, 1.2 to 1.4 for `daxpy`;
+- matrix-vector operations: 1.0 to 1.3 times as long for `dger` and `dtrsv`, 1.0 to 2.6 for `dgemv`, 2.1 to 3.7 for `dsymv`;
+- `dtrmm` 1.6 to 2.7 times, QR and least squares 1.2 to 1.3 times, complex `herk` and Cholesky 1.1 to 2.8 times, condition estimates 2.1 to 3.0 times as long;
+- band systems 1.2 times as long with 20 diagonals on each side and 2.8 times with 200;
+- symmetric eigenvalues 0.6 times as long with vectors, but 3.5 times at 100 × 100 and 6 times at 400 × 400 without. Matrices whose diagonal spans more than a factor of 4096 still take Jacobi rotations, which are many times slower but keep the digits of small eigenvalues;
+- nonsymmetric eigenvalues 2.5 times as long at 100 × 100, and 3.5 times with vectors;
+- singular values 1.5 times as long at 100 × 100. Tall matrices take 0.3 times as long at 2000 × 50 with all vectors and 1.2 times at 10,000 × 100 without. Other matrices use Jacobi rotations at full size, so expect larger gaps: about 20 times at 400 × 400 without vectors.
 
-On many threads the gaps can be larger, because vector operations, most matrix-vector operations, condition estimates, eigenvalues without vectors and singular values run on one thread here. The largest that were measured with 24 threads are 10 to 13 times, for `ddot` with a million numbers and `dsymv` at 2000 × 2000. Indefinite solves and nonsymmetric eigenvalues are not timed. The `cabi` category of `bench_dominance` measures all this on your machine.
+On many threads the gaps can be larger, because vector operations, most matrix-vector operations, condition estimates, band systems, nonsymmetric eigenvalues and the rotations for singular values run on one thread here. The largest that were measured with 24 threads are 13 to 16 times, for `dsymv` at 2000 × 2000 and `ddot` with a million numbers. Solves with symmetric indefinite factors and one right-hand side take 0.8 times as long as in OpenBLAS; their factorization is not timed. The `cabi` category of `bench_dominance` measures all this on your machine.
 
 | Operation | Rust API |
 |---|---|
