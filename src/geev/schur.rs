@@ -1,4 +1,5 @@
 use super::{abs, add, conj, mul, sub, Schur, Z, ONE, ZERO};
+use std::ops::Range;
 
 fn givens(x: Z, y: Z) -> (f64, Z) {
     if y == ZERO { return (1.0, ZERO) }
@@ -11,15 +12,16 @@ fn givens(x: Z, y: Z) -> (f64, Z) {
     (a / norm, mul(phase, conj(y.map(|v| v / norm))))
 }
 
-fn rotate_columns(a: &mut [Z], n: usize, i: usize, c: f64, s: Z) {
+fn rotate_columns(a: &mut [Z], n: usize, i: usize, rows: Range<usize>, c: f64, s: Z) {
     let (lo, hi) = a.split_at_mut((i + 1) * n);
+    let (lo, hi) = (&mut lo[i * n..][rows.clone()], &mut hi[rows]);
     if s[1] == 0.0 { // half the work for the rotations of real matrices
-        for (x, y) in lo[i * n..].iter_mut().flatten().zip(hi[..n].iter_mut().flatten()) {
+        for (x, y) in lo.iter_mut().flatten().zip(hi.iter_mut().flatten()) {
             (*x, *y) = (c * *x + s[0] * *y, c * *y - s[0] * *x);
         }
         return;
     }
-    for (x, y) in lo[i * n..].iter_mut().zip(&mut hi[..n]) {
+    for (x, y) in lo.iter_mut().zip(hi) {
         let t = add(x.map(|v| c * v), mul(conj(s), *y));
         *y = sub(y.map(|v| c * v), mul(s, *x));
         *x = t;
@@ -33,15 +35,22 @@ fn sqrt(z: Z) -> Z {
 }
 
 impl Schur {
-    fn rotate(&mut self, i: usize, start: usize, (c, s): (f64, Z)) {
-        for j in start..self.n {
+    /// Rotates rows `i`, `i + 1` of H in `cols`, then its columns `i`, `i + 1` in `rows`, and all of those of Q.
+    fn rotate(&mut self, i: usize, cols: Range<usize>, rows: Range<usize>, (c, s): (f64, Z)) {
+        for j in cols {
             let at = i + j * self.n;
             let (x, y) = (self.h[at], self.h[at + 1]);
             self.h[at] = add(x.map(|v| c * v), mul(s, y));
             self.h[at + 1] = sub(y.map(|v| c * v), mul(conj(s), x));
         }
-        rotate_columns(&mut self.h, self.n, i, c, s);
-        if !self.q.is_empty() { rotate_columns(&mut self.q, self.n, i, c, s); }
+        rotate_columns(&mut self.h, self.n, i, rows, c, s);
+        if !self.q.is_empty() { rotate_columns(&mut self.q, self.n, i, 0..self.n, c, s); }
+    }
+
+    /// The rows and columns of H that a step on the block `lo..hi` updates: without vectors nothing outside the
+    /// block is read again.
+    fn window(&self, lo: usize, hi: usize) -> Range<usize> {
+        if self.q.is_empty() { lo..hi } else { 0..self.n }
     }
 
     fn deflatable(&self, i: usize) -> bool {
@@ -93,7 +102,8 @@ impl Schur {
     /// Makes the real 2 x 2 block at `i` upper triangular. The values of a conjugate pair stay exact conjugates.
     fn split(&mut self, i: usize) {
         let (z, d, below) = (self.offset(i), self.at(i + 1, i + 1)[0], i + 1 + i * self.n);
-        self.rotate(i, i, givens(z, self.h[below]));
+        let window = self.window(i, i + 2);
+        self.rotate(i, i..window.end, window.start..i + 2, givens(z, self.h[below]));
         self.h[below] = ZERO;
         if z[1] != 0.0 {
             self.h[i + i * self.n] = [d + z[0], z[1]];
@@ -114,17 +124,19 @@ impl Schur {
         let size = x.abs() + im.abs() + below.abs();
         let first = [x * (x / size) + im * (im / size) + h(lo, lo + 1) * (below / size),
                      below / size * (x + y), below / size * h(lo + 2, lo + 1)].map(|v| [v, 0.0]);
+        let window = self.window(lo, hi);
         for i in lo..hi - 1 {
             let from = if i == lo { lo } else { i - 1 };
+            let rows = window.start..hi.min(i + 4); // below, the columns that are rotated here are zero
             let [x, mut y, z] = if i == lo { first } else {
                 [self.at(i, from), self.at(i + 1, from), if i + 2 < hi { self.at(i + 2, from) } else { ZERO }]
             };
             if z != ZERO {
                 let (c, s) = givens(y, z);
-                self.rotate(i + 1, from, (c, s));
+                self.rotate(i + 1, from..window.end, rows.clone(), (c, s));
                 y = add(y.map(|v| c * v), mul(s, z));
             }
-            self.rotate(i, from, givens(x, y));
+            self.rotate(i, from..window.end, rows, givens(x, y));
             if i != lo { for below in i + 1..hi.min(i + 3) { self.h[below + from * self.n] = ZERO; } }
         }
     }
@@ -134,10 +146,14 @@ impl Schur {
             for i in (j + 1..self.n - 1).rev() {
                 let y = self.at(i + 1, j);
                 if y == ZERO { continue }
-                self.rotate(i, j, givens(self.at(i, j), y));
+                self.rotate(i, j..self.n, 0..self.n, givens(self.at(i, j), y));
                 self.h[i + 1 + j * self.n] = ZERO;
             }
         }
+        // A complex sweep may leave out the zeros below its bulge only if they are all +0: rotating a -0 can change
+        // its sign, and with it the order of the eigenvalues.
+        let short = real || self.h.chunks_exact(self.n).enumerate()
+            .all(|(j, col)| col.iter().skip(j + 2).flatten().all(|v| v.to_bits() == 0));
         let mut hi = self.n;
         let mut iteration = 0;
         while hi > 1 {
@@ -161,11 +177,13 @@ impl Schur {
                 continue;
             }
             let shift = self.shift(hi, iteration);
+            let window = self.window(lo, hi);
             for i in lo..hi - 1 {
                 let from = if i == lo { lo } else { i - 1 };
                 let x = if i == lo { sub(self.at(i, i), shift) } else { self.at(i, from) };
                 let y = self.at(i + 1, from);
-                self.rotate(i, from, givens(x, y));
+                let bottom = if short { hi.min(i + 3) } else { self.n };
+                self.rotate(i, from..window.end, window.start..bottom, givens(x, y));
                 if i != lo { self.h[i + 1 + from * self.n] = ZERO; }
             }
         }
