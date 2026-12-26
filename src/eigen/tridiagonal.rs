@@ -1,6 +1,6 @@
 //! Eigenvalues by reduction to a tridiagonal matrix. The Jacobi rotations keep the matrices that are small, strongly graded or
 //! almost diagonal, and every matrix whose result does not pass a check.
-use super::accuracy::{probe_agrees, restore_digits, sums_agree};
+use super::accuracy::{loses_digits, places_agree, probe_agrees, restore_digits, sums_agree};
 use super::jacobi::{fill, solve, Eigen};
 use crate::number::{axpy, columns, dot, largest, norm, rotate, Number};
 use crate::Uplo;
@@ -182,10 +182,17 @@ fn sorted<W: Number>(n: usize, (d, basis): Eigen<W>) -> Eigen<W> {
 }
 
 /// The eigenvalues and eigenvectors of `h`, whose rows have the scales `scales`, through the tridiagonal matrix. `None` if that
-/// did not converge, or if the result is not what `h` demands.
-fn fast<W: Number>(n: usize, h: &[W], scales: &[f64]) -> Option<Eigen<W>> {
+/// did not converge, or if the result is not what `h` demands. With `direct`, eigenvalues alone if that costs few digits.
+fn fast<W: Number>(n: usize, h: &[W], scales: &[f64], direct: bool) -> Option<Eigen<W>> {
     let mut a = crate::gather(n * n, h.iter().copied());
     let (mut d, mut e, tau) = reduce(n, &mut a);
+    if direct {
+        let (mut values, mut rest) = (d.clone(), e.clone());
+        if iterate(&mut values, &mut rest, |_, _, _| ()) && sums_agree(n, h, &values) {
+            values.sort_by(f64::total_cmp);
+            if places_agree(&d, &e, &values) && !loses_digits(&values, scales) { return Some((values, None)) }
+        }
+    }
     // The eigenvectors of the tridiagonal matrix, which are real, in blocks of rows.
     let (mut z, mut turns) = (vec![0.0; n * n], crate::gather(16 * n, None));
     for (b, block) in z.chunks_mut(ROWS * n).enumerate() {
@@ -225,8 +232,8 @@ fn few<W: Number>(n: usize, h: &[W]) -> Option<usize> {
     if above().filter(|&(p, q, x)| x > f64::EPSILON * root[p] * root[q]).nth(most).is_none() { Some(most + 1) } else { None }
 }
 
-/// The eigenvalues of a matrix `h` with both triangles that does not fall into blocks.
-fn whole<W: Number>(n: usize, mut h: Vec<W>, vectors: bool) -> Result<Eigen<W>, usize> {
+/// The eigenvalues of a matrix `h` with both triangles that does not fall into blocks. With `direct`, see `fast`.
+fn whole<W: Number>(n: usize, mut h: Vec<W>, vectors: bool, direct: bool) -> Result<Eigen<W>, usize> {
     if n < SMALL { return solve(n, h, vectors, usize::MAX) }
     let mut scales: Vec<f64> = h.chunks(n).enumerate().map(|(j, col)| largest(&col[..j]).max(largest(&col[j + 1..]))).collect();
     let peak = (0..n).fold(0.0, |m: f64, j| m.max(scales[j]).max(h[j + j * n].size()));
@@ -237,7 +244,7 @@ fn whole<W: Number>(n: usize, mut h: Vec<W>, vectors: bool) -> Result<Eigen<W>, 
     let scale = f64::from_bits((peak.to_bits() & 0x7ff << 52).max(1));
     for x in &mut h { *x = x.map(|v| v / scale) }
     for x in &mut scales { *x /= scale }
-    let (mut d, basis) = match fast(n, &h, &scales) { Some(found) => found, None => solve(n, h, vectors, usize::MAX)? };
+    let (mut d, basis) = match fast(n, &h, &scales, direct) { Some(found) => found, None => solve(n, h, vectors, usize::MAX)? };
     for x in &mut d { *x *= scale }
     Ok((d, basis.filter(|_| vectors)))
 }
@@ -270,15 +277,16 @@ pub(crate) fn decompose<W: Number>(
         match solve(n, h, vectors, most) { Err(0) => h = fill(n, uplo, &read)?, done => return done }
     }
     let (count, block) = blocks(n, &h);
-    if count == 1 { return whole(n, h, vectors) }
-    // Rounding errors of one block must not reach the small eigenvalues of another.
+    if count == 1 { return whole(n, h, vectors, !vectors) }
+    // Rounding errors of one block must not reach the small eigenvalues of another, and those that take the place of a zero
+    // should be as small as they can be next to them: hence never the direct way.
     let mut basis = vec![W::default(); if vectors { n * n } else { 0 }];
     let mut d = Vec::with_capacity(n);
     for b in 0..count {
         let rows: Vec<_> = (0..n).filter(|&i| block[i] == b).collect();
         let m = rows.len();
         let part = crate::gather(m * m, rows.iter().flat_map(|&j| rows.iter().map(move |&i| (i, j))).map(|(i, j)| h[i + j * n]));
-        let (values, part) = whole(m, part, vectors)?;
+        let (values, part) = whole(m, part, vectors, false)?;
         for (j, col) in part.iter().flat_map(|part| part.chunks(m)).enumerate() {
             for (&i, &x) in rows.iter().zip(col) { basis[i + (d.len() + j) * n] = x }
         }
