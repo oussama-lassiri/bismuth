@@ -6326,6 +6326,12 @@ No historical +3% Complexity Tax approval, merge or default change.
 
 - A local sweep, three runs each while other programs were running, one thread: 2.8 to 19 times faster at 30 × 30 to 500 × 500, in both storage orders and for transposes. No size became slower.
 - The arithmetic of each entry is the same, so the results have the same bits. Tests compare every storage order, transpose, factor and overlap with the definition.
+- **Throughput** of the same rows of `bench_dominance cabi`, for the Complexity Tax, with three operations for each entry in `dgeadd` and one in `domatcopy`:
+
+| GFLOP/s | OpenBLAS, 1 thread | before | after | | OpenBLAS, 24 threads | before | after | |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|
+| `dgeadd` 2048 × 2048 by rows | 4.22 | 0.266 | 4.97 | **19×** | 4.19 | 0.255 | 5.07 | **20×** |
+| `domatcopy` 2048 × 2048 by rows | 1.50 | 0.0721 | 1.57 | **22×** | 1.48 | 0.0794 | 1.58 | **20×** |
 - `scripts/gate.sh` on `63921fe`: `GATE PASS`, 159 changed lines, load 5.87 before and 6.00 after. The products of the table below run code that this branch does not change:
 
 | Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
