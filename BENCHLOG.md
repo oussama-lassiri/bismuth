@@ -6592,6 +6592,58 @@ No historical +3% Complexity Tax approval, merge or default change.
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 558.37 | 555.35 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1170.99 | 1159.14 |
 
+### Row 300 — 2026-12-26 · Matrix-vector products with an infinity or NaN
+
+- Branch `10wh/nonfinite-vectors` (`25aae83`), on top of `main` (`8acdad4`). Every row of a matrix-vector product whose sum is not finite is added up again in a wide format that cannot overflow. With an infinity or NaN among the numbers of the row this is in vain, and it made the product hundreds of times slower. The code now looks for such a number first, starting where it found the last one. `?gemv`, `?gbmv`, `?symv` and `?hemv`. +83 net lines, 61 of them tests.
+- C library, one NaN in the vector, 1000 × 1000, one thread, milliseconds, medians of three rounds, before and after in turn, with other work on the machine:
+
+| Routine | before | after | | OpenBLAS |
+|---|--:|--:|--:|--:|
+| `sgemv` N | 41.0 | 0.138 | **297×** | 0.081 |
+| `sgemv` T | 34.8 | 1.10 | **32×** | 0.080 |
+| `dgemv` N | 42.2 | 0.381 | **111×** | 0.254 |
+| `dgemv` T | 44.7 | 1.80 | **25×** | 0.207 |
+| `cgemv` N | 118 | 2.47 | **48×** | 0.203 |
+| `cgemv` T | 60.3 | 5.76 | **10×** | 0.206 |
+| `ssymv` | 50.6 | 1.27 | **40×** | 0.058 |
+| `dsymv` | 49.9 | 1.39 | **36×** | 0.101 |
+| `chemv` | 85.9 | 4.89 | **18×** | 0.495 |
+
+- Ordinary numbers, alone on the machine, five rounds: 17 of 18 rows within 4%. `dgemv` T 100 × 100 is 17% slower (1.41 instead of 1.21 µs), although it never runs the new code. Moving the search out of line did not change that.
+- 42,000 random calls at 1, 2, 4 and 24 threads: every number has the same bits as before, NaN are in the same places. The bits inside a complex NaN can differ.
+- Left: transposed and symmetric products with a NaN take 3 to 20 times as long as without one, and sums that really overflow take the slow way as before.
+- `scripts/gate.sh` on `25aae83`: `GATE PASS`, 89 changed lines, load 8.54 before and 7.56 after. The products of the table below run code that this branch does not change:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 43.06 | 56.44 |
+| Small (1T) | 16x16x16 | f32 | 1 | 70.26 | 102.10 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.17 | 68.18 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.29 | 140.96 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.87 | 74.11 |
+| Small (1T) | 64x64x64 | f32 | 1 | 132.60 | 154.41 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.46 | 58.88 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.33 | 127.58 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 35.11 | 45.04 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.37 | 166.73 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 53.95 | 57.94 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 108.01 | 119.03 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.67 | 80.84 |
+| Large (1T) | 512x512x512 | f32 | 1 | 162.51 | 167.97 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 74.95 | 83.91 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 163.25 | 170.56 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 75.99 | 85.62 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 166.88 | 174.45 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 533.34 | 819.87 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1119.75 | 1249.33 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 579.52 | 849.18 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1151.42 | 1784.05 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 533.81 | 541.95 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1127.90 | 982.77 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 505.48 | 566.71 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1159.92 | 1137.59 |
+- The other checks of `scripts/gate_all.sh`, run on their own: all pass.
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
