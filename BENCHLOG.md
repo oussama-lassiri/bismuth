@@ -6705,6 +6705,12 @@ No historical +3% Complexity Tax approval, merge or default change.
 - **Accuracy.** One-sided Jacobi keeps small singular values next to huge ones, and QR first can lose that. The fast way is therefore taken only where the columns, scaled to length one, are far from dependent: the inverse of the triangle must have a norm below 100, or 10 times the root of the number of columns if there are more than 100. Against quadruple precision, in a build without the lower limits on the size: 10,482 small tall and wide matrices of 22 kinds (graded rows and columns, copied and tiny columns, near the ends of the number range) and 2,638 matrices with 64 to 200 rows. No value lost a digit, and the largest growth of an error is 5.8 times (2.2 times in the second set), from errors close to rounding.
 - **Checks in the library.** Each fast result is tested in one direction against the matrix, and also the total length and the product of the values. If a test fails, the old way computes it again. 13 faults put into the code on purpose were all found.
 - Nearly dependent tall matrices take the old way and pay for the attempt, at most about 8% (estimated from the parts). Square matrices gain nothing: `dgesvd` 400 × 400 without vectors still takes about 20 times as long as in OpenBLAS.
+- **Throughput** of the same rows of `bench_dominance cabi`, for the Complexity Tax. Each version counts as the same work, 4m²n + 8mn² + 9n³ operations with all vectors and 4mn² - 4n³/3 without, so the gain is that of the times above:
+
+| GFLOP/s | OpenBLAS, 1 thread | before | after | | OpenBLAS, 24 threads | before | after | |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|
+| `dgesvd A` 2000 × 50 | 11.6 | 0.526 | 36.4 | **69×** | 66.2 | 0.513 | 95.7 | **187×** |
+| `dgesvd N` 10000 × 100 | 24.2 | 1.83 | 19.7 | **10.8×** | 49.9 | 2.27 | 21.2 | **9.4×** |
 - `scripts/gate.sh` on `7a0a14e`: `GATE PASS`, 280 changed lines, load 2.63 before and 6.75 after. The products of the table below run code that this branch does not change:
 
 | Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
