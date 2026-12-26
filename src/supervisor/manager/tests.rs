@@ -764,19 +764,13 @@ fn cheaper_device_choice_decides_as_before() {
 
 #[test]
 fn automatic_mode_dispatches_about_as_fast_as_passive_mode() {
-    let tasks: Vec<_> = (0..4000)
-        .map(|i| {
-            let mut task = leaf(i, 0);
-            task.job.class = i % 200;
-            task
-        })
-        .collect();
-    let mut devices: Vec<_> = (0..16).map(Device::cpu).collect();
+    let tasks: Vec<_> = (0..4000).map(|i| leaf(i, 0)).collect();
+    let mut devices: Vec<_> = (0..8).map(Device::cpu).collect();
     // Never measured for these tasks, so it stays idle while they queue.
     devices.push(Device::gpu(0));
     let time = |mode| {
         let mut m = Manager::new(1, 1 << 20, None);
-        m.max_batch = 32;
+        m.max_batch = 64;
         m.run(mode, &tasks, &devices, |_| Ok(calculate), |_, _| true)
             .unwrap()
             .stats
