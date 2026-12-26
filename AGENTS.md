@@ -2,7 +2,8 @@
 
 Frozen at Phase 0 (2026-12-11). Only the owner changes this file, on `main`. `scripts/gate.sh`
 rejects any branch that touches it. On 2026-12-22 the owner removed the fixed cap of 120 changed lines
-per ticket and the standing coordinator; older records still mention both.
+per ticket and the standing coordinator, and on 2026-12-26 the Complexity Tax (+3.0% GFLOP/s for every
+change above 50 net lines); older records still mention all three.
 
 ## 1. Roles
 
@@ -31,21 +32,15 @@ A ticket, or library code the owner assigned directly, merges into `main` only w
 1. `scripts/gate.sh [cap]` exit 0, ending in `GATE PASS` (correctness, frozen files, changed lines, symbol
    provenance, spill scan, bench);
 2. a new `BENCHLOG.md` row with the gate's measured numbers (commit, date, load average, the table rows
-   the change targets);
-3. the Complexity Tax satisfied (section 4).
+   the change targets).
 
 "Should be faster", "looks correct" and "the auditor agreed" are not evidence. Only the gate and the
 bench count.
 
-## 4. Complexity Tax
+## 4. New operations and changed lines
 
-A change with **more than 50 net LOC** (added minus deleted, code files only) must show **at least
-+3.0% measured GFLOP/s** on the rows it targets, against the previous BENCHLOG row on the same host
-and suite. Otherwise it is reverted without discussion: undo the attempt's own changes, nobody else's,
-and delete the new files it created.
-
-A new operation has no earlier row to compare with. It needs passing conformance tests and the owner's
-approval instead. Existing routines get no such exemption.
+A new operation has no earlier BENCHLOG row to compare with. It needs passing conformance tests and the
+owner's approval.
 
 There is no fixed cap on changed lines (added + deleted): the gate reports them, and enforces a cap only
 when it is given one.
