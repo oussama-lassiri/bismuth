@@ -4,7 +4,7 @@ use super::super::eigen::{read_c, read_d, read_s, read_z};
 use super::super::indefinite::{factor_matrix, solve_matrix};
 use crate::number::{Number, Z};
 
-unsafe fn run_indefinite<T: Copy + Default, W: Number>(
+unsafe fn run_indefinite<T: Copy + Default + 'static, W: Number + 'static>(
     name: Routine, high: bool, factor: bool, order: c_int, up: c_char, n: BlasInt, a: *const T, lda: BlasInt, ipiv: *const BlasInt,
     rhs: Option<(*mut T, BlasInt, BlasInt)>, work: Option<(*mut T, BlasInt)>, one: T,
     read: unsafe fn(*const T, bool) -> W, write: fn(W) -> T,

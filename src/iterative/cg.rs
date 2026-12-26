@@ -76,13 +76,16 @@ pub(super) fn run<T: Copy + Default + Into<f64> + Send + Sync>(
             *norms[c].lock().unwrap() = rr;
             *products[c].lock().unwrap() = rz;
         });
-        if let Precond::Rows(f) | Precond::Whole(f) = m {
+        let rr = sys.total(&norms);
+        // Without another step there is no new direction, so nothing reads M r.
+        let need = (0..8).any(|j| rr[j] > goal[j] && !dead[j]) && more(steps, &rr);
+        if let (true, Precond::Rows(f) | Precond::Whole(f)) = (need, m) {
             let whole = sys.whole || matches!(m, Precond::Whole(_));
             sys.apply(f, whole, r, &mut z, |c, z| *products[c].lock().unwrap() = dot(z, &r[c * CHUNK..]))
         }
-        let (rr, rz) = (sys.total(&norms), sys.total(&products));
+        let rz = sys.total(&products);
         let live: [bool; 8] = from_fn(|j| rr[j] > goal[j] && rz[j] > 0.0 && !dead[j]);
-        let go = live.contains(&true) && more(steps, &rr);
+        let go = need && live.contains(&true); // after a skip, `rz` is not <r, M r>
         if fresh { top = rr }
         let due = !fresh && refresh.is_some() && (!go || (0..8).any(|j| live[j] && rr[j] < drop * top[j]));
         let beta: Line = from_fn(|j| if live[j] && was[j] { rz[j] / old[j] } else { 0.0 });
