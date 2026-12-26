@@ -7773,6 +7773,56 @@ The times above, measured alone, are 0.81 and 16.6 GFLOP/s for the kernel matrix
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 480.76 | 487.18 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1157.01 | 1144.03 |
 
+### Row 317 — 2026-12-26 · Stored results are read without checking them bit by bit
+
+- Branch `10wh/stored-results` (`10077c2`), on top of `main` (`f3b7269`). Results in the result directory of the task manager carry a CRC-32, and files are identified by SHA-256. Both were computed slowly, the CRC bit by bit. CRC-32 now takes 16 bytes at a time from tables, SHA-256 uses the processor's instructions for it where there are any, and a finished file is read before the work is reserved. +110 net lines, 31 of them tests.
+- Task manager with four callers, medians of three rounds, before and after in turn, with other work on the machine. Time for each result:
+
+| | before | after | |
+|---|--:|--:|--:|
+| read 1000 results of 16 bytes | 48.8 µs | 9.3 µs | **5.2×** |
+| read 100 results of 1 MB | 2.86 ms | 0.645 ms | **4.4×** |
+| read 4 results of 64 MB | 246 ms | 88 ms | **2.8×** |
+| save 100 results of 1 MB | 2.20 ms | 1.19 ms | **1.9×** |
+| save 4 results of 64 MB | 190 ms | 77 ms | **2.5×** |
+| save 1000 results of 16 bytes | 634 µs | 629 µs | 1.0× |
+| SHA-256 of 4 MB | 14.9 ms | 1.64 ms | **9.1×** |
+
+- The files and the digests are the same, byte for byte. Tests compare CRC-32 with the bitwise form for 100 lengths, and SHA-256 with published values, with texts cut in six ways, and with and without the instructions.
+- Saving a small result takes as long as before, because the disk has to confirm it.
+- `scripts/gate.sh` on `10077c2`: `GATE PASS`, 174 changed lines, load 8.74 before and 9.71 after.
+- The other checks of `scripts/gate_all.sh`, run on their own: all pass.
+- `scripts/gate.sh` on the branch merged with row 316: `GATE PASS`, 426 changed lines against `main`, load 13.50 before and 10.67 after:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 42.68 | 56.29 |
+| Small (1T) | 16x16x16 | f32 | 1 | 68.92 | 98.90 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.11 | 77.64 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.68 | 141.43 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.27 | 73.74 |
+| Small (1T) | 64x64x64 | f32 | 1 | 133.36 | 153.97 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.00 | 58.45 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.51 | 126.44 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 33.34 | 42.03 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.13 | 145.14 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 54.02 | 57.37 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 107.03 | 118.46 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.34 | 81.19 |
+| Large (1T) | 512x512x512 | f32 | 1 | 162.00 | 164.64 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.12 | 83.87 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 157.24 | 170.47 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.09 | 84.71 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 165.07 | 172.54 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 529.72 | 724.62 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1091.83 | 1624.34 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 563.22 | 629.09 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 1109.91 | 1748.75 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 524.57 | 521.23 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1110.87 | 1076.46 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 431.80 | 448.40 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 789.38 | 1072.06 |
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
