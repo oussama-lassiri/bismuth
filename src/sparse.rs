@@ -38,11 +38,12 @@ impl<T: Copy> Csr<T> {
     }
     fn collect(rows: usize, cols: usize, entries: &[(usize, usize, T)], add: fn(T, T) -> T) -> Result<Self, &'static str> {
         if entries.iter().any(|e| e.0 >= rows || e.1 >= cols) { return Err("entry outside the matrix") }
-        let mut order: Vec<usize> = (0..entries.len()).collect();
-        order.sort_by_key(|&e| (entries[e].0, entries[e].1)); // stable: duplicates add up in the given order
-        let (mut start, mut col, mut val) = (vec![0; rows + 1], Vec::new(), Vec::<T>::new());
+        let mut start = vec![0; rows + 1];
+        // Room for every entry at once keeps the peak memory low. What repeated positions leave over is given back.
+        let (mut col, mut val) = (Vec::with_capacity(entries.len()), Vec::<T>::with_capacity(entries.len()));
         let mut last = None;
-        for (i, j, v) in order.into_iter().map(|e| entries[e]) {
+        // Takes the entries by row, then column, with duplicates in the given order.
+        let mut put = |(i, j, v): (usize, usize, T)| {
             if last == Some((i, j)) {
                 let sum = val.last_mut().unwrap();
                 *sum = add(*sum, v);
@@ -52,8 +53,30 @@ impl<T: Copy> Csr<T> {
                 col.push(j as u32);
                 val.push(v);
             }
+        };
+        if entries.is_sorted_by_key(|e| (e.0, e.1)) {
+            entries.iter().for_each(|&e| put(e));
+        } else if rows > entries.len() { // mostly empty rows: not worth a pass over all of them
+            let mut order: Vec<usize> = (0..entries.len()).collect();
+            order.sort_by_key(|&e| (entries[e].0, entries[e].1)); // stable
+            order.into_iter().for_each(|e| put(entries[e]));
+        } else { // counting by row and then sorting each row is much faster than sorting everything at once
+            let mut end = vec![0; rows + 1];
+            for e in entries { end[e.0 + 1] += 1 }
+            for i in 0..rows { end[i + 1] += end[i] } // end[i] is where row i begins
+            let mut by_row: Vec<(usize, T)> = entries.iter().map(|e| (e.1, e.2)).collect();
+            for &(i, j, v) in entries { by_row[end[i]] = (j, v); end[i] += 1 } // and now where it ends
+            let mut from = 0;
+            for (i, &to) in end[..rows].iter().enumerate() {
+                let row = &mut by_row[from..to];
+                from = to;
+                row.sort_by_key(|e| e.0); // stable
+                for &(j, v) in row.iter() { put((i, j, v)) }
+            }
         }
         for i in 0..rows { start[i + 1] += start[i] }
+        col.shrink_to_fit();
+        val.shrink_to_fit();
         Self::new(rows, cols, start, col, val)
     }
 }
@@ -105,5 +128,63 @@ impl Prepared<'_> {
     pub fn mul_rows(&self, rows: Range<usize>, k: usize, x: &[f64], y: &mut [f64]) {
         let a = self.matrix;
         if k != 1 || !self.slices.mul(a, &a.val, |v| v, rows.clone(), x, y) { a.mul_rows(rows, k, x, y) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type Arrays = (Vec<usize>, Vec<u32>, Vec<u64>);
+    /// The plain way: one stable sort of all entries by position, then add up equal neighbours.
+    fn plain(rows: usize, entries: &[(usize, usize, f64)]) -> Arrays {
+        let mut sorted = entries.to_vec();
+        sorted.sort_by_key(|e| (e.0, e.1));
+        let mut sums: Vec<(usize, usize, f64)> = Vec::new();
+        for (i, j, v) in sorted {
+            match sums.last_mut() {
+                Some(s) if (s.0, s.1) == (i, j) => s.2 += v,
+                _ => sums.push((i, j, v)),
+            }
+        }
+        let start = (0..=rows).map(|i| sums.iter().filter(|s| s.0 < i).count()).collect();
+        (start, sums.iter().map(|s| s.1 as u32).collect(), sums.iter().map(|s| s.2.to_bits()).collect())
+    }
+
+    #[test]
+    fn entries_give_the_plain_result_bit_for_bit() {
+        let mut s = 1u64;
+        let mut next = |n: usize| { s ^= s << 13; s ^= s >> 7; s ^= s << 17; (s % n as u64) as usize };
+        // Sizes that make the order of addition visible, and signed zeros.
+        let values = [1e16, 1.0, -1e16, 3.0, 1e-16, -0.0, 0.0, 0.1];
+        for case in 0..400 {
+            // Every tenth matrix has long rows with many repeated positions.
+            let (rows, cols, n) = if case % 10 == 0 { (1 + next(4), 1 + next(40), next(3000)) } else { (1 + next(30), 1 + next(30), next(80)) };
+            let mut entries: Vec<_> = (0..n).map(|_| (next(rows), next(cols), values[next(values.len())])).collect();
+            match case % 4 { 1 => entries.sort_by_key(|e| e.0), 2 => entries.sort_by_key(|e| e.1), 3 => entries.sort_by_key(|e| (e.0, e.1)), _ => {} }
+            let want = plain(rows, &entries);
+            let a = Csr::<f64>::from_entries(rows, cols, &entries).unwrap();
+            assert_eq!((a.start.to_vec(), a.col.to_vec(), a.val.iter().map(|v| v.to_bits()).collect()), want);
+            let pairs: Vec<_> = entries.iter().map(|&(i, j, v)| (i, j, [v, -v])).collect();
+            let z = Csr::<[f64; 2]>::from_complex_entries(rows, cols, &pairs).unwrap();
+            let negated = plain(rows, &entries.iter().map(|&(i, j, v)| (i, j, -v)).collect::<Vec<_>>()).2;
+            assert_eq!((z.start.to_vec(), z.col.to_vec()), (want.0, want.1));
+            assert_eq!(z.val.iter().map(|v| (v[0].to_bits(), v[1].to_bits())).collect::<Vec<_>>(), want.2.into_iter().zip(negated).collect::<Vec<_>>());
+        }
+    }
+
+    #[test]
+    fn entries_outside_and_empty_matrices() {
+        let outside = Err("entry outside the matrix");
+        let wide = u32::MAX as usize + 1;
+        for entries in [&[(2, 0, 1.0)][..], &[(0, 3, 1.0)], &[(0, 0, 1.0), (2, 3, 1.0)]] {
+            assert_eq!(Csr::<f64>::from_entries(2, 3, entries), outside);
+        }
+        assert_eq!(Csr::<f64>::from_entries(2, wide, &[(2, 0, 1.0)]), outside);
+        assert_eq!(Csr::<f64>::from_entries(2, wide, &[(0, wide - 1, 1.0)]), Err("more than 2^32 - 1 columns"));
+        for rows in [0, 3] {
+            let a = Csr::<f64>::from_entries(rows, 5, &[]).unwrap();
+            assert_eq!((a.shape(), a.stored(), a.start.len()), ((rows, 5), 0, rows + 1));
+        }
     }
 }

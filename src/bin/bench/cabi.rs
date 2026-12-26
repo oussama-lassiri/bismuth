@@ -208,6 +208,23 @@ pub(super) fn rows(th: &str) {
             }
         });
     }
+    // Band systems with as many diagonals below the main one as above, and one right-hand side.
+    type Gbsv = unsafe extern "C" fn(I, I, I, I, I, M, I, *mut I, M, I) -> I;
+    let n = 10_000;
+    for k in [20, 200] {
+        let ld = 3 * k + 1;
+        let b = rand(n, 11);
+        let both: Vec<f64> = b.iter().copied().chain(rand(ld * n, 12)).collect();
+        row("dgbsv", &format!("{n}, {k} + {k} diagonals"), th, &both, 1e-6, |lib| {
+            let f: Gbsv = unsafe { lib.sym("LAPACKE_dgbsv") };
+            let mut piv = vec![0; n];
+            move |out| {
+                let (x, a) = out.split_at_mut(n);
+                assert_eq!(unsafe { f(102, n as I, k as I, k as I, 1, a.as_mut_ptr(), ld as I, piv.as_mut_ptr(), x.as_mut_ptr(), n as I) }, 0);
+                a.fill(0.0);
+            }
+        });
+    }
     // One right-hand side and factors that OpenBLAS computed, so the time is that of the triangular solves.
     type Sytrf = unsafe extern "C" fn(I, i8, I, M, I, *mut I) -> I;
     type Solve = unsafe extern "C" fn(*const i8, *const I, *const I, P, *const I, *const I, M, *const I, *mut I);
