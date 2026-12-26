@@ -60,6 +60,7 @@ impl<T: Copy + Default + PartialEq + Into<f64> + Send + Sync + 'static> Slices<T
         if self.cols > 1 << 31 { return false } // the AVX2 gather reads its positions as signed 32-bit numbers
         let step = self.step;
         if rows.start % step != 0 || (rows.end % step != 0 && rows.end != a.rows) { return false }
+        assert!(rows.start <= rows.end && rows.end <= a.rows, "bismuth::sparse: rows out of range");
         assert!(x.len() >= self.cols && y.len() == rows.len(), "bismuth::sparse: x or y has the wrong length");
         for ((t, task), y) in self.tasks.iter().enumerate().skip(rows.start / step).zip(y.chunks_mut(step)) {
             let start = &a.start[t * step..];
