@@ -6606,37 +6606,36 @@ No historical +3% Complexity Tax approval, merge or default change.
 - The order in which results leave the store is the same: a test compares it with the old list on random calls. The store can now fill the budget it is given; the bookkeeping, a few hundred bytes for each result, is not counted.
 - Left: `Supervisor::submit` in automatic mode needs three timing samples for each class before it keeps results, and its history holds 256 events.
 - **Complexity Tax:** GFLOP/s do not fit. The gain is that tasks are not computed again, for which the benchmarks have no row and OpenBLAS has nothing to compare with. Offered instead, in tasks per second for the list of 2000: 2,980 before and 137,000 after. The test `a_long_list_of_tasks_run_again_comes_from_memory` counts the tasks that are computed again and fails without this change.
-- `scripts/gate.sh` on `c85870a`: `GATE PASS`, 242 changed lines, load 8.23 before and 9.04 after. The products of the table below run code that this branch does not change:
+- `scripts/gate.sh` on `9274b86`: `GATE PASS`, 216 changed lines, load 19.41 before and 14.59 after. The products of the table below run code that this branch does not change:
 
 | Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
 |---|---|---|--:|--:|--:|
-| Small (1T) | 16x16x16 | f64 | 1 | 43.15 | 56.49 |
-| Small (1T) | 16x16x16 | f32 | 1 | 70.27 | 102.04 |
-| Small (1T) | 32x32x32 | f64 | 1 | 59.28 | 68.15 |
-| Small (1T) | 32x32x32 | f32 | 1 | 112.29 | 141.05 |
-| Small (1T) | 64x64x64 | f64 | 1 | 62.96 | 74.14 |
-| Small (1T) | 64x64x64 | f32 | 1 | 132.41 | 154.14 |
-| Skinny (1T) | 4096x16x64 | f64 | 1 | 43.27 | 58.89 |
-| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.27 | 128.77 |
-| Skinny (1T) | 16x4096x64 | f64 | 1 | 34.99 | 45.42 |
-| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.36 | 148.49 |
-| Skinny (1T) | 1024x32x1024 | f64 | 1 | 54.36 | 58.14 |
-| Skinny (1T) | 1024x32x1024 | f32 | 1 | 108.51 | 118.55 |
-| Large (1T) | 512x512x512 | f64 | 1 | 73.76 | 81.67 |
-| Large (1T) | 512x512x512 | f32 | 1 | 163.95 | 167.34 |
-| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.55 | 85.12 |
-| Large (1T) | 1024x1024x1024 | f32 | 1 | 167.07 | 171.82 |
-| Large (1T) | 2048x2048x2048 | f64 | 1 | 76.11 | 85.97 |
-| Large (1T) | 2048x2048x2048 | f32 | 1 | 166.68 | 174.65 |
-| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 534.72 | 817.20 |
-| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1113.66 | 1661.39 |
-| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 570.16 | 841.85 |
-| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 915.45 | 1812.45 |
-| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 534.86 | 541.46 |
-| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 1131.51 | 1117.95 |
-| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 568.28 | 560.40 |
-| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1018.14 | 1026.32 |
-- The other checks of `scripts/gate_all.sh`, run on their own: all pass.
+| Small (1T) | 16x16x16 | f64 | 1 | 42.76 | 56.33 |
+| Small (1T) | 16x16x16 | f32 | 1 | 69.01 | 102.08 |
+| Small (1T) | 32x32x32 | f64 | 1 | 59.17 | 67.97 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.23 | 140.43 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.96 | 74.11 |
+| Small (1T) | 64x64x64 | f32 | 1 | 132.34 | 154.50 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 42.31 | 56.47 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 103.50 | 126.38 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 32.37 | 42.77 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 105.22 | 148.17 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 53.59 | 56.75 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 106.41 | 117.51 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.48 | 81.36 |
+| Large (1T) | 512x512x512 | f32 | 1 | 162.63 | 167.45 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.07 | 84.06 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 151.81 | 139.94 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 75.12 | 78.38 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 137.03 | 158.25 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 508.18 | 754.13 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1083.02 | 1593.74 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 336.87 | 609.84 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 590.20 | 1679.93 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 435.55 | 504.85 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 446.88 | 1018.78 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 272.70 | 327.07 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 409.92 | 836.32 |
 
 ## Killed hypotheses
 
