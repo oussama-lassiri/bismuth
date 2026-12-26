@@ -6609,6 +6609,7 @@ No historical +3% Complexity Tax approval, merge or default change.
 - In a quiet run, medians of six rounds, the other modes stay within 6 %, apart from two rows that vary by themselves; active mode with 8 devices gains 1.3 to 1.6 times.
 - Every choice is the same as before: a test compares 30,000 random states with the old code, and each branch is reached. The timing test takes 10.6 s of dispatching on the old code.
 - Left: a GPU that is idle and has never been timed, while CPU tasks wait. The dispatcher still walks the queue there (4000 tasks: 0.13 to 0.76 s, before 2.8 to 7.4 s, in active mode 0.02 s).
+- **Complexity Tax:** GFLOP/s do not fit. The tasks are empty and the gain is in the dispatcher, for which the benchmarks have no row and OpenBLAS has nothing to compare with. Offered instead, in tasks per second for the first row: 1,206 before and 154,000 after. The test `automatic_mode_dispatches_about_as_fast_as_passive_mode` compares the times and fails without this change.
 - `scripts/gate.sh` on `66f593e`: `GATE PASS`, 402 changed lines, load 6.90 before and 8.23 after. The products of the table below run code that this branch does not change:
 
 | Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
