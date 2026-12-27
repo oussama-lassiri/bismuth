@@ -1071,21 +1071,27 @@ fn unusual_numbers_do_not_switch_to_exact_sums() {
 }
 
 /// A matrix that stops being positive definite at one column: the factor of everything before its tile is complete, and
-/// nothing behind it has changed, whatever the workers were doing.
+/// nothing behind it has changed, whatever the workers were doing. This asks the tiled method itself: while another test holds
+/// its cache, `potrf_f64` takes another method, with other blocks.
+#[cfg(target_arch = "x86_64")]
 #[test]
 fn a_failed_factorization_leaves_whole_columns() {
+    if !crate::avx2_fma() { return }
+    let factor = |uplo, a: &mut [f64]| loop {
+        if let Some(done) = potrf_tiled_f64(uplo, 600, a, 603) { return done }
+        std::thread::yield_now();
+    };
     let (n, ld) = (600, 603);
     let good: Vec<f64> = (0..ld * n).map(|q| { let (i, j) = (q % ld, q / ld); if i == j { 700. } else { ((i * j + i + j) % 7) as f64 / 7. } }).collect();
     for uplo in [Uplo::Lower, Uplo::Upper] {
         let place = |i: usize, j: usize| if uplo == Uplo::Lower { i + j * ld } else { j + i * ld };
         let mut whole = good.clone();
-        potrf_f64(uplo, n, &mut whole, ld).unwrap();
+        factor(uplo, &mut whole).unwrap();
         for bad in [0, 5, 48, 311, 335, 599] { for _ in 0..8 {
             let mut a = good.clone();
             a[bad * (ld + 1)] = -1.;
             let given = a.clone();
-            assert_eq!(potrf_f64(uplo, n, &mut a, ld), Err(bad));
-            if crate::pool::threads() == 1 || !crate::avx2_fma() { continue } // another method, with other blocks
+            assert_eq!(factor(uplo, &mut a), Err(bad));
             let first = bad / 48 * 48;
             for j in 0..n { for i in j..n {
                 let at = place(i, j);
