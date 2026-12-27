@@ -317,7 +317,7 @@ pub(crate) mod cancel;
 #[cfg(feature = "capi")]
 #[allow(clippy::manual_c_str_literals)] // C-string literals do not parse in the bare rustc build (edition 2015).
 mod capi {
-    use super::{cpus, limits, AtomicUsize, Cell, Relaxed};
+    use super::{cpus, limits, AtomicUsize, Relaxed};
     use std::ffi::{c_char, c_int};
 
     fn max_threads() -> usize { cpus().min(u16::MAX as usize) }
@@ -328,29 +328,21 @@ mod capi {
         &LIMIT
     }
 
-    thread_local!(static LOCAL: Cell<usize> = const { Cell::new(0) }); // this thread's own limit; 0: that of the process
+    /// What was set, but no more than this process can use: a forked child may be tied to fewer CPUs than its parent.
+    pub(super) fn limit() -> usize { configured_limit().load(Relaxed).min(max_threads()) }
 
-    /// What was set for this thread or else for the process, but no more than this process can use: a forked child may be
-    /// tied to fewer CPUs than its parent.
-    pub(super) fn limit() -> usize {
-        let own = LOCAL.try_with(Cell::get).unwrap_or(0);
-        if own > 0 { own } else { configured_limit().load(Relaxed) }.min(max_threads())
-    }
-
-    /// Sets the limit for calls from this thread alone and returns the one that was in force. Zero or less changes nothing.
+    /// Sets the limit of the process and returns the one before, as in OpenBLAS with its own threads: despite the name it is
+    /// not for the calling thread alone. Zero or less changes nothing.
     #[no_mangle]
     pub extern "C" fn openblas_set_num_threads_local(threads: c_int) -> c_int {
-        let before = limit() as c_int;
-        if threads > 0 { let _ = LOCAL.try_with(|own| own.set((threads as usize).min(max_threads()))); }
-        before
+        if threads <= 0 { return limit() as c_int }
+        let next = (threads as usize).min(max_threads());
+        configured_limit().swap(next, Relaxed).min(max_threads()) as c_int
     }
 
-    /// Sets the limit of the process. The calling thread gives up a limit of its own, so that this one holds for it too.
     #[no_mangle]
     pub extern "C" fn openblas_set_num_threads(threads: c_int) {
-        if threads <= 0 { return }
-        configured_limit().store((threads as usize).min(max_threads()), Relaxed);
-        let _ = LOCAL.try_with(|own| own.set(0));
+        openblas_set_num_threads_local(threads);
     }
 
     #[no_mangle]
@@ -458,21 +450,21 @@ fn thread_cap_from_environment() {
 
 #[cfg(feature = "capi")]
 #[test]
-fn a_local_limit_holds_for_its_own_thread_only() {
-    if !in_child("a_local_limit_holds_for_its_own_thread_only") { return } // the limit belongs to the whole process
+fn a_local_limit_holds_for_the_process_as_in_openblas() {
+    if !in_child("a_local_limit_holds_for_the_process_as_in_openblas") { return } // the limit belongs to the whole process
     let most = cpus().min(4);
     if most < 3 { return }
     let elsewhere = || std::thread::spawn(threads).join().unwrap();
     capi::openblas_set_num_threads(most as _);
     assert_eq!(capi::openblas_set_num_threads_local(2), most as _);
-    assert_eq!((threads(), capi::openblas_get_num_threads(), elsewhere()), (2, 2, most));
+    assert_eq!((threads(), capi::openblas_get_num_threads(), elsewhere()), (2, 2, 2));
     let calls = AtomicUsize::new(0);
-    run(most, &|| arrive(&calls, 2)); // the jobs of this thread keep to its limit as well
+    run(most, &|| arrive(&calls, 2)); // jobs keep to the limit as well
     assert_eq!(calls.load(Relaxed), 2);
     assert_eq!((capi::openblas_set_num_threads_local(0), capi::openblas_set_num_threads_local(-1), threads()), (2, 2, 2));
     assert_eq!(capi::openblas_set_num_threads_local(most as _), 2);
     assert_eq!(threads(), most);
-    // The limit of the process holds for its caller too, and Fortran may pass it at any address.
+    // Fortran may pass the limit at any address.
     let mut bytes = [0u8; 12];
     let at = (0..4).find(|&i| !bytes[i..].as_ptr().cast::<i32>().is_aligned()).unwrap();
     bytes[at..at + 4].copy_from_slice(&3i32.to_ne_bytes());

@@ -37,8 +37,8 @@ void cblas_zherk(int order, int uplo, int trans, bismuth_int n, bismuth_int k, d
 #endif
 void openblas_set_num_threads(int threads);
 void goto_set_num_threads(int threads);
-/* Limits only the calling thread and returns the limit it had. That stays so until the thread calls this again or
- * openblas_set_num_threads, which sets the limit of all threads without one of their own, and of its caller. */
+/* As openblas_set_num_threads, and returns the limit before. As in OpenBLAS with its own threads, and despite the name,
+ * it holds for the whole process. Zero or less changes nothing. */
 int openblas_set_num_threads_local(int threads);
 int openblas_get_num_threads(void);
 int openblas_get_num_procs(void);
