@@ -2,7 +2,8 @@
 #define BISMUTH_H
 /* Takes the place of cblas.h: programs that keep to the CBLAS standard compile with this one alone, and a cblas.h or
  * f77blas.h included later is skipped. Of OpenBLAS's additions it leaves out the complex types, such as
- * openblas_complex_double, the bfloat16 and float16 functions, openblas_setaffinity and openblas_getaffinity.
+ * openblas_complex_double, and the bfloat16 and float16 functions. openblas_setaffinity and openblas_getaffinity are
+ * declared on Linux if _GNU_SOURCE is defined before any system header.
  * A vendor's lapacke.h declares more than Bismuth has; include it before this header. */
 #ifdef OPENBLAS_F77BLAS_H
 #error "bismuth.h declares the Fortran BLAS itself: leave out f77blas.h or include it after bismuth.h"
@@ -36,6 +37,8 @@ void cblas_zherk(int order, int uplo, int trans, bismuth_int n, bismuth_int k, d
 #endif
 void openblas_set_num_threads(int threads);
 void goto_set_num_threads(int threads);
+/* Limits only the calling thread and returns the limit it had. That stays so until the thread calls this again or
+ * openblas_set_num_threads, which sets the limit of all threads without one of their own, and of its caller. */
 int openblas_set_num_threads_local(int threads);
 int openblas_get_num_threads(void);
 int openblas_get_num_procs(void);
