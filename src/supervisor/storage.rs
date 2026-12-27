@@ -1,5 +1,5 @@
 //! Optional private store. No scanning, no shared temp names, no partial reads.
-use super::{manager::Manifest, Job, Key, MesonTable};
+use super::{manager::Manifest, unsigned_zero, Job, Key, MesonTable};
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -29,7 +29,7 @@ pub(super) fn load(path: &Path, job: Job) -> Result<MesonTable, &'static str> {
     file.take(size + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| "cannot read report")?;
-    if bytes.len() as u64 != size || bytes[..8] != job.tolerance.to_le_bytes() {
+    if bytes.len() as u64 != size || bytes[..8] != unsigned_zero(job.tolerance).to_le_bytes() {
         return Err("wrong report accuracy");
     }
     let (record, sum) = bytes.split_at(bytes.len() - 32);
@@ -54,7 +54,11 @@ pub(super) fn save(dir: &Path, key: Key, table: &MesonTable) -> io::Result<()> {
 }
 
 pub(super) fn atomic_write(destination: &Path, parts: &[&[u8]]) -> io::Result<()> {
-    let dir = destination.parent().unwrap();
+    // The parent of a bare file name is the empty path, which names no directory.
+    let dir = match destination.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir,
+        _ => Path::new("."),
+    };
     static SERIAL: AtomicU64 = AtomicU64::new(0);
     fs::create_dir_all(dir)?;
     let temp = dir.join(format!(

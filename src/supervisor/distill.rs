@@ -129,6 +129,7 @@ impl Series<'_> {
             || n > i32::MAX as usize / 4
             || !(1..=32).contains(&self.batch)
             || self.iterations < 0
+            || self.starts.is_empty()
             || self.starts.len() > i32::MAX as usize
             || self.starts.iter().any(|&t| t < 0 || t as usize >= lt)
             || (3 * v3).checked_mul(lt).and_then(|len| len.checked_mul(n)) != Some(self.basis.len())
@@ -160,6 +161,9 @@ impl Series<'_> {
                     });
                 }
                 let worker = gpu.as_mut().ok_or("missing GPU")?;
+                if worker.ctx.is_null() {
+                    return Err("missing GPU context");
+                }
                 values.resize(count, [f64::NAN; 2]);
                 let pointers: Vec<_> = values
                     .chunks_exact_mut(job.rows)
@@ -197,6 +201,7 @@ impl Series<'_> {
                 worker.stats = Some(stats);
                 if rc != 0
                     || !stats.worst_residual.is_finite()
+                    || stats.worst_residual < 0.0
                     || stats.worst_residual > job.tolerance
                 {
                     return Err("GPU solve failed");

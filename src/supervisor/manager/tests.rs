@@ -822,3 +822,45 @@ fn waiting_tasks_are_judged_once_for_each_kind_and_not_while_all_devices_work() 
         assert_eq!((first, tasks.get(), clocks.get()), (None, seen, judged));
     }
 }
+
+#[test]
+fn serve_refuses_unusable_resources_before_it_receives() {
+    let nothing = |_| Ok(|_: &[Task], batch: &[Work]| calculate(batch));
+    let cpu = Device::cpu(0);
+    for (devices, supervisors, batch) in [
+        (&[] as &[Device], 1, 1),
+        (&[cpu, cpu], 1, 1),
+        (&[cpu], 0, 1),
+        (&[cpu], 1, 0),
+    ] {
+        // No request ever arrives: an empty queue must not turn these into success.
+        let (department, queue) = inbox(1);
+        drop(department);
+        let mut manager = fresh();
+        (manager.max_supervisors, manager.max_batch) = (supervisors, batch);
+        let served = manager.serve(
+            queue,
+            Mode::Auto,
+            devices,
+            1,
+            Duration::ZERO,
+            nothing,
+            |_, _| true,
+            |_| {},
+        );
+        assert_eq!(served, Err("invalid or duplicate resources"));
+    }
+}
+
+#[test]
+fn minus_zero_tolerance_is_the_same_task_and_cost() {
+    let [mut plus, mut minus] = [leaf(0, 1), leaf(0, 2)];
+    (plus.job.tolerance, minus.job.tolerance) = (0.0, -0.0);
+    let plan = Plan::new(&[plus.clone(), minus.clone()], Mode::Active).unwrap();
+    assert_eq!((plan.repeats, plan.nodes.len()), (1, 1));
+    let mut model = Model::open(0, None);
+    for _ in 0..3 {
+        model.record(plus.job, Device::cpu(0), Duration::from_millis(1));
+    }
+    assert!(model.cost(minus.job, Device::cpu(0)).is_some());
+}

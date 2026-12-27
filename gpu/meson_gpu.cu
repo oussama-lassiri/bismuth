@@ -132,7 +132,8 @@ struct GpuCtx {
         if (h) { cublasStatus_t s = cublasDestroy(h); if (s == CUBLAS_STATUS_SUCCESS) h = nullptr; else if (!rc) rc = (int)s; }
         return rc;
     }
-    ~GpuCtx() { destroy(); }
+    // No destructor: the only instance is static, and at process exit the CUDA runtime and cuBLAS may be gone already.
+    // meson_gpu_release frees the cache while they are alive.
 };
 static std::mutex g_meson_mu;
 static GpuCtx g_meson_ctx;
@@ -148,7 +149,9 @@ static int meson_locked(GpuCtx &g, int N, const double *f, const double *r, cons
     double pf = 0, pr_ = 0, ph = 0;
     bool use4m = host_imbal(f, L, pf) | host_imbal(r, L, pr_);
     for (int j = 0; j < 28; j++) use4m |= host_imbal(hs[j], (size_t)H * H, ph);
-    double bound = pf * pr_ * (ph > 1.0 ? ph * ph : 1.0);
+    double pd = 0; // the diagonals are real and scale f and r like the blocks hs
+    for (int j = 0; j < 14; j++) for (int i = 0; i < N; i++) pd = fmax(pd, fabs(ds[j][i]));
+    double side = fmax(ph, pd), bound = pf * pr_ * (side > 1.0 ? side * side : 1.0);
     OK(cudaMemcpyAsync(g.x, f, L * sizeof(Z), cudaMemcpyHostToDevice, g.st));
     OK(cudaMemcpyAsync(g.x + L, r, L * sizeof(Z), cudaMemcpyHostToDevice, g.st));
     for (int j = 0; j < 14; j++) OK(cudaMemcpyAsync(g.d + (size_t)j * N, ds[j], N * sizeof(double), cudaMemcpyHostToDevice, g.st));

@@ -23,12 +23,13 @@ extern "C" {
    f, r: N x N complex. ds: 14 arrays of N doubles (0..6 go with f, 7..13 with r). hs: 28 complex (N/2) x (N/2)
    matrices (0..13 go with f, 14..27 with r). out: 21 x 21 complex, left untouched unless the call returns 0. */
 int bismuth_gpu_meson(int N, const double *f, const double *r, const double *const *ds, const double *const *hs, double *out);
-/* Frees the cached device memory, stream and cuBLAS handle. 0, or the CUDA or cuBLAS code of the first failure. */
+/* Frees the cached device memory, stream and cuBLAS handle; nothing else does, not the end of the process either.
+   0, or the CUDA or cuBLAS code of the first failure. */
 int meson_gpu_release(void);
 
 /* Dirac solver. Sites are ordered even first: id = parity * half_vol + s. links12: [vol][4][12], the first two rows of
    each link. A Clover holds the two Hermitian 6 x 6 blocks of a site: real diagonals and the upper triangle by rows.
-   fwd, bwd: [vol][4], s of the neighbour. twrap: [vol], bits 1, 2 flip the forward, backward time hop, 4 removes every
+   fwd, bwd: [vol][4], s of the neighbour, below half_vol also where a hop is removed. twrap: [vol], bits 1, 2 flip the forward, backward time hop, 4 removes every
    hop, 8, 16 the forward, backward time hop. A spinor is 24 reals, spin x colour x (re, im); a block of R <= 32 of them
    is [half_vol][24][R], except [24][half_vol] with prec_mode 2 (R = 1). Solvers return 0, 1, -1, -2, -3 or -5. */
 struct Clover32 { float d[2][6]; float u[2][15][2]; };

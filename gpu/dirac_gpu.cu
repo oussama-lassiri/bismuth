@@ -851,8 +851,13 @@ DiracGpuCtx* dirac_gpu_create(
 ) {
     if (lt < 2 || lx < 2 || ly < 2 || lz < 2 || (lt & 1) || (lx & 1) || (ly & 1) || (lz & 1)) return nullptr;
     if (!links12_f32 || !cl_f32 || !cl_inv_f32 || !links12_f64 || !cl_f64 || !cl_inv_f64 || !fwd || !bwd || !twrap) return nullptr;
-    size_t v_sz = (size_t)lt * (size_t)lx * (size_t)ly * (size_t)lz;
-    if (v_sz == 0 || v_sz > 16000000ULL) return nullptr;
+    size_t v_sz = 1;
+    for (size_t d : {(size_t)lt, (size_t)lx, (size_t)ly, (size_t)lz}) { // checked before each step: the product cannot wrap
+        if (d > 16000000ULL / v_sz) return nullptr;
+        v_sz *= d;
+    }
+    for (size_t i = 0, half = v_sz / 2; i < v_sz * 4; ++i) // the kernels load these sites even where twrap removes the hop
+        if (fwd[i] < 0 || (size_t)fwd[i] >= half || bwd[i] < 0 || (size_t)bwd[i] >= half) return nullptr;
 
     (void)cudaGetLastError(); // an earlier call's error must not fail this one
     DiracGpuCtx *ctx = new DiracGpuCtx{};
@@ -984,6 +989,7 @@ int dirac_gpu_bench_schur(
     CK_CLEAN(cudaStreamSynchronize(ctx->stream));
 
 cleanup:
+    if (cudaStreamSynchronize(ctx->stream) != cudaSuccess) rc = -2; // no copy or kernel outlives the call
     if (ev0) cudaEventDestroy(ev0);
     if (ev1) cudaEventDestroy(ev1);
     cudaFree(hx); cudaFree(ht); cudaFree(hy); cudaFree(sx); cudaFree(st); cudaFree(sy);
@@ -1238,7 +1244,7 @@ static int solve_schur_dev_locked(DiracGpuCtx *ctx, int R, int prec_mode, double
             apply_inner(d_p, d_v); matvecs++;
             CK_CLEAN(dot_coal(d_r0, d_v, h_red2, nullptr));
             for (int r = 0; r < R; ++r) {
-                if (!act[r] || hypot(h_red2[r*2], h_red2[r*2+1]) < 1e-30 || !std::isfinite(h_red2[r*2])) { act[r]=0; al[r*2]=0; al[r*2+1]=0; }
+                if (!act[r] || hypot(h_red2[r*2], h_red2[r*2+1]) < 1e-30 || !std::isfinite(h_red2[r*2]) || !std::isfinite(h_red2[r*2+1])) { act[r]=0; al[r*2]=0; al[r*2+1]=0; }
                 else cdiv_d(h_red[r*2], h_red[r*2+1], h_red2[r*2], h_red2[r*2+1], al[r*2], al[r*2+1]);
             }
             CK_CLEAN(cudaMemcpyAsync(d_al, al, R*16, cudaMemcpyHostToDevice, ctx->stream));
@@ -1249,7 +1255,7 @@ static int solve_schur_dev_locked(DiracGpuCtx *ctx, int R, int prec_mode, double
             apply_inner(d_s, d_t); matvecs++;
             CK_CLEAN(dot_coal(d_t, d_s, h_red2, h_n2));
             for (int r = 0; r < R; ++r) {
-                if (!act[r] || h_n2[r] < 1e-30 || !std::isfinite(h_n2[r])) { om[r*2]=0; om[r*2+1]=0; }
+                if (!act[r] || h_n2[r] < 1e-30 || !std::isfinite(h_n2[r]) || !std::isfinite(h_red2[r*2]) || !std::isfinite(h_red2[r*2+1])) { om[r*2]=0; om[r*2+1]=0; }
                 else { om[r*2] = h_red2[r*2]/h_n2[r]; om[r*2+1] = h_red2[r*2+1]/h_n2[r]; }
             }
             CK_CLEAN(cudaMemcpyAsync(d_om, om, R*16, cudaMemcpyHostToDevice, ctx->stream));
@@ -1268,25 +1274,27 @@ static int solve_schur_dev_locked(DiracGpuCtx *ctx, int R, int prec_mode, double
             int rem = 0;
             for (int r = 0; r < R; ++r) {
                 if (!act[r]) continue;
-                if (!std::isfinite(h_n2[r]) || sqrt(h_n2[r]) <= inner_tol || hypot(om[r*2], om[r*2+1]) < 1e-30) act[r] = 0;
+                if (!std::isfinite(h_n2[r]) || !std::isfinite(om[r*2]) || !std::isfinite(om[r*2+1]) || sqrt(h_n2[r]) <= inner_tol || hypot(om[r*2], om[r*2+1]) < 1e-30) act[r] = 0;
                 else rem = 1;
             }
             if (!rem) break;
         }
         if (cur_prec == 3 || cur_prec == 4) {
             int deg = (cur_prec == 4) ? 7 : 1;
-            auto post_poly = [&](auto tag) {
+            auto post_poly = [&](auto tag) -> cudaError_t {
                 constexpr int RT = decltype(tag)::value;
-                cudaMemcpyAsync(d_to, d_dx, nf*4, cudaMemcpyDeviceToDevice, ctx->stream);
+                cudaError_t e = cudaMemcpyAsync(d_to, d_dx, nf*4, cudaMemcpyDeviceToDevice, ctx->stream);
+                if (e) return e;
                 for (int k = 0; k < deg; ++k) {
                     pack_scaled_fp16_k<RT><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, R, d_to, d_hx, d_sx);
                     hop_fused_mrhs_fp16_k<RT><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, 1, 0, ctx->d_links12_h, ctx->d_cl_inv_h, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, d_hx, d_sx, nullptr, nullptr, d_ht, d_st, nullptr, nullptr, R);
                     hop_fused_mrhs_fp16_k<RT><<<grd_op, blk, 0, ctx->stream>>>(ctx->half_vol, 0, 3, ctx->d_links12_h, ctx->d_cl_inv_h, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, d_ht, d_st, nullptr, nullptr, nullptr, nullptr, d_dx, d_to, R);
                 }
+                return cudaGetLastError();
             };
-            if (rtile == 8) post_poly(std::integral_constant<int, 8>{});
-            else if (rtile == 16) post_poly(std::integral_constant<int, 16>{});
-            else post_poly(std::integral_constant<int, 32>{});
+            if (rtile == 8) CK_CLEAN(post_poly(std::integral_constant<int, 8>{}));
+            else if (rtile == 16) CK_CLEAN(post_poly(std::integral_constant<int, 16>{}));
+            else CK_CLEAN(post_poly(std::integral_constant<int, 32>{}));
             f32_accum_to_f64_k<<<grd_vec24, 256, 0, ctx->stream>>>(ctx->half_vol, R, is_soa1, d_to, d_sc, d_xe64);
         } else {
             f32_accum_to_f64_k<<<grd_vec24, 256, 0, ctx->stream>>>(ctx->half_vol, R, is_soa1, d_dx, d_sc, d_xe64);
@@ -1296,7 +1304,7 @@ static int solve_schur_dev_locked(DiracGpuCtx *ctx, int R, int prec_mode, double
     }
 
     if (rsc == 1 && !has_nan) { // judge what the scaling back below leaves of the solution, which can round to 0 or overflow
-        for (const double *f : {rips, rps}) { CK_CLEAN(cudaMemcpyAsync(d_sc, f, R * 8, cudaMemcpyHostToDevice, ctx->stream)); f64_scale_rhs_k<<<grd_vec24, 256, 0, ctx->stream>>>(ctx->half_vol, R, is_soa1, d_xe64, d_sc); }
+        for (const double *f : {rips, rps}) { CK_CLEAN(cudaMemcpyAsync(d_sc, f, R * 8, cudaMemcpyHostToDevice, ctx->stream)); f64_scale_rhs_k<<<grd_vec24, 256, 0, ctx->stream>>>(ctx->half_vol, R, is_soa1, d_xe64, d_sc); CK_CLEAN(cudaGetLastError()); }
         converged = false;
     }
     if (!has_nan && !converged) {
@@ -1310,7 +1318,8 @@ static int solve_schur_dev_locked(DiracGpuCtx *ctx, int R, int prec_mode, double
     }
 
     if (rsc == 1) { CK_CLEAN(cudaMemcpyAsync(d_sc, rips, R * 8, cudaMemcpyHostToDevice, ctx->stream)); f64_scale_rhs_k<<<grd_vec24, 256, 0, ctx->stream>>>(ctx->half_vol, R, is_soa1, d_xe64, d_sc);
-        f64_scale_rhs_k<<<grd_vec24, 256, 0, ctx->stream>>>(ctx->half_vol, R, is_soa1, d_to64, d_sc); } // solve_full subtracts to64 = A_oo^-1 D_oe x_e, so scale it back too
+        f64_scale_rhs_k<<<grd_vec24, 256, 0, ctx->stream>>>(ctx->half_vol, R, is_soa1, d_to64, d_sc); // solve_full subtracts to64 = A_oo^-1 D_oe x_e, so scale it back too
+        CK_CLEAN(cudaGetLastError()); }
     CK_CLEAN(cudaEventRecord(ev1, ctx->stream));
     CK_CLEAN(cudaEventSynchronize(ev1));
     CK_CLEAN(cudaEventElapsedTime(&ms, ev0, ev1));
@@ -1335,7 +1344,7 @@ static cudaError_t full_resid_locked(DiracGpuCtx *ctx, int R, int rt, double *rn
     auto size_less = [&](const double *even, const double *odd, double *norms) { // ||b - (even, odd)||
         auto launch = [&](double up) { by_rt(rt, [&](auto tag) { constexpr int RT = decltype(tag)::value;
             f64_norm2_acc_k<RT><<<grd_red, 256, 0, st>>>(hv, R, ctx->ws_be64, even, ctx->ws_n2, up); f64_norm2_acc_k<RT><<<grd_red, 256, 0, st>>>(hv, R, ctx->ws_bo64, odd, ctx->ws_n2, up); }); };
-        cudaMemsetAsync(ctx->ws_n2, 0, R * 8, st); launch(1.0); return f64_roots_locked(ctx, R, norms, launch); }; // errors surface there
+        cudaError_t m = cudaMemsetAsync(ctx->ws_n2, 0, R * 8, st); if (m) return m; launch(1.0); return f64_roots_locked(ctx, R, norms, launch); }; // launch errors surface there
     cudaError_t e = size_less(ctx->ws_r64, to64, rn);
     return e ? e : size_less(nullptr, nullptr, bn);
 }
@@ -1358,18 +1367,20 @@ static int solve_full_dev_locked(DiracGpuCtx *ctx, int R, int prec_mode, double 
         return (cudaMemsetAsync(ctx->ws_xe64, 0, nb, st) || cudaMemsetAsync(ctx->ws_xo64, 0, nb, st)) ? -2 : -3;
     }
     if (rsc < 0) return rsc;
-    auto back = [&](const double *f) { unsigned gv = (unsigned)(((size_t)hv * 24 * R + 255) / 256); cudaMemcpyAsync(ctx->ws_sc, f, R * 8, cudaMemcpyHostToDevice, st); // errors surface via cudaGetLastError
-        for (double *x : {ctx->ws_xe64, ctx->ws_xo64}) f64_scale_rhs_k<<<gv, 256, 0, st>>>(hv, R, prec_mode == 2, x, ctx->ws_sc); };
+    auto back = [&](const double *f) -> cudaError_t { unsigned gv = (unsigned)(((size_t)hv * 24 * R + 255) / 256);
+        cudaError_t e = cudaMemcpyAsync(ctx->ws_sc, f, R * 8, cudaMemcpyHostToDevice, st); if (e) return e;
+        for (double *x : {ctx->ws_xe64, ctx->ws_xo64}) f64_scale_rhs_k<<<gv, 256, 0, st>>>(hv, R, prec_mode == 2, x, ctx->ws_sc);
+        return cudaGetLastError(); };
     by_rt(rt, [&](auto tag) { constexpr int RT = decltype(tag)::value;
         auto hop = [&](int par, int mode, const Clover64 *cl, const double *xin, const double *xd, double *y) { hop_fused_mrhs_k<double, Clover64, RT><<<grd, 128, 0, st>>>(hv, par, mode, ctx->d_links12_64, cl, ctx->d_fwd, ctx->d_bwd, ctx->d_twrap, xin, xd, y, R); };
         apply_cl_inv_t_k<double, Clover64, RT><<<grd, 128, 0, st>>>(hv, R, ctx->d_cl64_inv + hv, ctx->ws_bo64, ctx->ws_xo64); hop(0, 2, ctx->d_cl64, ctx->ws_xo64, ctx->ws_be64, ctx->ws_bt64); // ws_xo64 = A_oo^{-1} b_o; bt_e = b_e - D_eo ws_xo64
         int lm = 0; if ((rc = solve_schur_dev_locked(ctx, R, prec_mode, tol, max_iters, &lm, out_restarts, out_gpu_ms)) == -1 || rc == -2) return;
         if (out_matvecs) *out_matvecs = lm; if (lm > 0) f64_sub_inplace_k<<<((size_t)hv * 24 * R + 255) / 256, 256, 0, st>>>((size_t)hv * 24 * R, ctx->ws_xo64, to64); // x_o = A_oo^{-1} b_o - A_oo^{-1} D_oe x_e (exact reuse of launch_f64's to64!)
-        if (rsc == 1) for (const double *f : {rips, rps}) { back(f); } // judge what the scaling back leaves of the solution, which can round to 0 or overflow
+        if (rsc == 1) for (const double *f : {rips, rps}) { if (back(f)) { rc = -2; return; } } // judge what the scaling back leaves of the solution, which can round to 0 or overflow
     });
     if (rc == -1 || rc == -2) return rc;
     if (full_resid_locked(ctx, R, rt, rn, bn)) return -2;
-    if (rsc == 1) { back(rips); if (cudaGetLastError()) return -2; }
+    if (rsc == 1 && back(rips)) return -2;
     rc = full_status(R, rn, bn, tol, &mx); // of the exact full FP64 residual, like solve_schur
     if (out_max_res) *out_max_res = mx; return rc;
 }

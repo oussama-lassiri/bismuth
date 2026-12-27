@@ -435,3 +435,150 @@ fn the_budget_and_not_256_limits_the_retained_entries() {
         }
     }
 }
+
+#[test]
+fn minus_zero_tolerance_names_the_same_result() {
+    let dir = std::env::temp_dir().join(format!("bi-zero-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    for (first, second) in [(0.0, -0.0), (-0.0, 0.0)] {
+        let id = 40 + u8::from(f64::is_sign_negative(first));
+        let [a, b] = [first, second].map(|tolerance| Job {
+            tolerance,
+            ..job(id)
+        });
+        assert_eq!(a.key(), b.key());
+        let memory = Supervisor::new(32, None);
+        memory.submit(Mode::Active, a, work, valid).unwrap();
+        memory.submit(Mode::Active, b, unexpected, valid).unwrap();
+        let disk = || Supervisor::new(0, Some(dir.clone()));
+        disk().submit(Mode::Active, a, work, valid).unwrap();
+        disk().submit(Mode::Active, b, unexpected, valid).unwrap();
+    }
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn atomic_write_takes_a_bare_file_name() {
+    let name = format!("bi-bare-{}.tmp", std::process::id());
+    let written = storage::atomic_write(std::path::Path::new(&name), &[b"ab", b"c"]);
+    let read = fs::read(&name);
+    let _ = fs::remove_file(&name);
+    written.unwrap();
+    assert_eq!(read.unwrap(), b"abc");
+}
+
+#[test]
+fn another_supervisor_may_be_called_from_a_worker_but_not_the_same_one() {
+    let [a, b] = [(); 2].map(|_| Supervisor::new(0, None));
+    let outer = a.submit(
+        Mode::Active,
+        job(50),
+        |route| {
+            let inner = b.submit(
+                Mode::Active,
+                job(51),
+                |route| {
+                    for busy in [&a, &b] {
+                        let again = busy.submit(Mode::Active, job(52), unexpected, valid);
+                        assert_eq!(again.err(), Some("recursive submission"));
+                    }
+                    work(route)
+                },
+                valid,
+            );
+            assert!(inner.is_ok());
+            assert!(b.submit(Mode::Active, job(53), work, valid).is_ok());
+            work(route)
+        },
+        valid,
+    );
+    assert!(outer.is_ok());
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        a.submit(Mode::Observe, job(54), |_| panic!("worker"), valid)
+    }));
+    assert!(panicked.is_err());
+    assert!(a.submit(Mode::Active, job(55), work, valid).is_ok());
+}
+
+struct FakeSeries {
+    rows: usize,
+    residual: f64,
+    calls: usize,
+}
+
+/// Stands in for dirac_gpu_distill_series: ctx is a FakeSeries, every output is zero and the call succeeds.
+unsafe extern "C" fn fake_series(
+    ctx: *mut std::ffi::c_void,
+    count: i32,
+    _: *const i32,
+    _: i32,
+    _: i32,
+    _: i32,
+    _: f64,
+    _: i32,
+    _: *const f64,
+    outputs: *const *mut f64,
+    _: i32,
+    _: u64,
+    stats: *mut distill::Stats,
+) -> i32 {
+    // SAFETY: the test passes a live FakeSeries as ctx, and Series::submit passes `count` outputs of `rows`
+    // complex numbers each and a live Stats.
+    unsafe {
+        let fake = &mut *ctx.cast::<FakeSeries>();
+        fake.calls += 1;
+        for i in 0..count as usize {
+            std::ptr::write_bytes(*outputs.add(i), 0, 2 * fake.rows);
+        }
+        (*stats).worst_residual = fake.residual;
+    }
+    0
+}
+
+#[test]
+fn gpu_series_refuses_a_null_context_a_negative_residual_and_no_starts() {
+    use crate::dirac::{distill::DistillationBasis, op::DiracOp, GaugeField, Lattice};
+    let field = GaugeField::thermalized(Lattice::new([4, 2, 2, 2]), 5.8, 2, 77);
+    let basis = DistillationBasis::random_orthonormal(&field.lat, 1, 111)
+        .vecs
+        .concat();
+    let op = DiracOp::new(&field, 0.15, 1.769);
+    let series = distill::Series {
+        op: &op,
+        starts: &[0],
+        basis: &basis,
+        vectors: 1,
+        batch: 4,
+        iterations: 1,
+    };
+    let run = |series: &distill::Series<'_>, residual: f64, null: bool| {
+        let mut fake = FakeSeries {
+            rows: 4 * 4 * 4,
+            residual,
+            calls: 0,
+        };
+        let ctx = if null {
+            std::ptr::null_mut()
+        } else {
+            std::ptr::from_mut(&mut fake).cast()
+        };
+        // SAFETY: fake_series matches the signature, and ctx is null or outlives the worker.
+        let mut gpu = unsafe { distill::Cuda::new(&op, ctx, fake_series) };
+        let job = Job {
+            preferred: Route::Gpu,
+            ..job(60)
+        };
+        let supervisor = Supervisor::new(0, None);
+        let answer = series.submit(&supervisor, Mode::Observe, job, Some(&mut gpu), |_| true);
+        (answer.err(), fake.calls)
+    };
+    assert_eq!(run(&series, 0.0, false), (None, 1));
+    assert_eq!(run(&series, -1.0, false), (Some("GPU solve failed"), 1));
+    assert_eq!(run(&series, 0.0, true), (Some("missing GPU context"), 0));
+    let none = distill::Series {
+        starts: &[],
+        ..series
+    };
+    assert_eq!(run(&none, 0.0, false), (Some("invalid series"), 0));
+}

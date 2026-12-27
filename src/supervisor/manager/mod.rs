@@ -18,7 +18,7 @@ mod service;
 #[cfg(test)]
 mod tests;
 
-use super::{storage, Job, MesonTable, Mode, Output, Register, Route};
+use super::{storage, unsigned_zero, Job, MesonTable, Mode, Output, Register, Route};
 pub use identity::{digest, Manifest};
 use model::Model;
 use plan::Plan;
@@ -189,8 +189,8 @@ impl Manager {
         self.schedule(mode, tasks, devices, initialize, inspect, None)
     }
 
-    /// The plan of these tasks, if these devices and budgets can carry it out.
-    fn admit(&self, mode: Mode, tasks: &[Task], devices: &[Device]) -> Result<Plan, &'static str> {
+    /// Devices and caps that no run can do without, whatever its tasks.
+    fn resources(&self, devices: &[Device]) -> Result<(), &'static str> {
         if self.max_supervisors == 0
             || self.max_batch == 0
             || devices.is_empty()
@@ -200,6 +200,12 @@ impl Manager {
         {
             return Err("invalid or duplicate resources");
         }
+        Ok(())
+    }
+
+    /// The plan of these tasks, if these devices and budgets can carry it out.
+    fn admit(&self, mode: Mode, tasks: &[Task], devices: &[Device]) -> Result<Plan, &'static str> {
+        self.resources(devices)?;
         let plan = Plan::new(tasks, mode)?;
         if plan
             .nodes

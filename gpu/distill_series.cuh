@@ -269,9 +269,15 @@ int dirac_gpu_distill_strip(DiracGpuCtx *ctx, double **resident, int start, int 
         return -1;
     std::lock_guard<std::mutex> lock(ctx->mtx);
     if (!columns) {
-        cudaError_t status = cudaFree(*resident);
+        if (!*resident)
+            return 0;
+        if (!on_device(ctx))
+            return BISMUTH_GPU_WRONG_DEVICE;
+        (void)cudaGetLastError();
+        if (cudaFree(*resident) != cudaSuccess)
+            return -2;
         *resident = nullptr;
-        return status == cudaSuccess ? 0 : -2;
+        return 0;
     }
     if (!distill_valid(ctx, n, width, 4, tol, iters) || !stats || !basis || !output || first < 0 ||
         columns < 1 || columns > 4 * n - first || start < 0 || start >= ctx->lt)

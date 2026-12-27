@@ -1,4 +1,4 @@
-use super::{Job, Manifest, Mode, Report, Route, Task};
+use super::{unsigned_zero, Job, Manifest, Mode, Report, Route, Task};
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
 use std::time::Instant;
@@ -47,7 +47,8 @@ impl Plan {
             let mut m = Manifest::default();
             m.update(b"bismuth/task/v2");
             m.update(&j.id);
-            for x in [j.rows as u64, j.cols as u64, j.tolerance.to_bits()] {
+            let tolerance = unsigned_zero(j.tolerance).to_bits();
+            for x in [j.rows as u64, j.cols as u64, tolerance] {
                 m.update(&x.to_le_bytes());
             }
             m.update(&[if j.flexible {

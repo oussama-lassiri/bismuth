@@ -47,6 +47,7 @@ impl Manager {
     /// report. A request with a task that cannot run is answered alone, with its
     /// error, and is not gathered. A bad group does not end the service. Zero delay drains only
     /// submissions already waiting. No work occurs while the inbox is empty.
+    /// Unusable devices or caps end the service at once, before anything is received.
     #[allow(clippy::too_many_arguments)]
     pub fn serve<F>(
         &mut self,
@@ -65,6 +66,7 @@ impl Manager {
         if max_requests == 0 {
             return Err("empty gathering limit");
         }
+        self.resources(devices)?;
         while let Ok(first) = inbox.0.recv() {
             let start = Instant::now();
             let mut requests = vec![first];
