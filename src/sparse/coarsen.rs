@@ -87,6 +87,8 @@ pub(super) fn interpolation(a: &Csr<f64>, symmetric: bool, weak: f64) -> Option<
     each(most.chunks_mut(CHUNK).enumerate(), |(c, most)| for (i, most) in most.iter_mut().enumerate() {
         *most = a.row(c * CHUNK + i).filter(|e| e.0 != c * CHUNK + i).fold(0.0, |m: f64, e| m.max(e.1.abs()));
     });
+    // Products of two entries can leave the range where the entries do not.
+    let root: Vec<f64> = most.iter().map(|v| v.sqrt()).collect();
     let (mut strong, mut one_way) = (vec![false; a.val.len()], vec![false; a.rows]);
     let mut rest = &mut strong[..];
     let mut parts = Vec::new();
@@ -104,7 +106,7 @@ pub(super) fn interpolation(a: &Csr<f64>, symmetric: bool, weak: f64) -> Option<
             if j == i { diagonal = v.abs(); continue }
             let back = if symmetric { v } else { reverse(i, j) };
             others += v.abs();
-            *strong = f64::max(v * v, back * back) > weak * weak * most[i] * most[j] && !hub(i) && !hub(j);
+            *strong = f64::max(v.abs(), back.abs()) > weak * root[i] * root[j] && !hub(i) && !hub(j);
             any |= *strong;
             if *strong { gap += f64::abs(v - back); both += v.abs() + back.abs() }
         }

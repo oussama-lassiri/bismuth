@@ -16,6 +16,7 @@ are computed strip by strip, with the same results.
 import contextlib
 import ctypes
 import json
+import math
 import os
 import re
 import sys
@@ -262,6 +263,8 @@ def median(image, radius=5, mask=None):
     """Median over the round window of PLImig. With a mask, of any type, only pixels with the same mask value count: whole
     numbers from 0 to 255 are kept apart, any other value but 0 counts as 1."""
     (image,), mask, address = _images(image, mask=mask)
+    if image.ndim != 2:
+        raise ValueError("image must be [rows, columns]")
     out = np.empty_like(image)
     _check(_lib.bismuth_pli_median(image.size, image.ctypes.data, address, image.shape[-1], radius, out.ctypes.data))
     return out
@@ -383,6 +386,8 @@ def region(transmittance, retardation, levels, rows, columns, mask=None):
     if isinstance(levels, (str, Path)):
         levels = dict(zip((*LEVELS, "radius"), read(levels, part=np.s_[:1, :1])[1]["bismuth_levels"]))
     radius, numbers = int(levels["radius"]), np.array([float(levels[name]) for name in LEVELS])
+    if radius < 0:
+        raise ValueError("the radius in levels must not be negative")
     (top, bottom), (left, right) = rows, columns
     if not (0 <= top < bottom and 0 <= left < right):
         raise ValueError("rows and columns must be (first, end) with first < end")
@@ -410,6 +415,8 @@ def _three(shape, out, *images):
 def modalities(images, offset=0.0, out=None):
     """Transmittance (twice the mean, as in fastPLI), direction and retardation from images [filter angle, ...pixels].
     out: float32 array [3, ...pixels] that takes the results."""
+    if np.ndim(images) < 1:  # _array would make it one filter angle
+        raise ValueError("images must be [filter angle, ...pixels]")
     images = _array(images)
     out = _three(images.shape[1:], out, images)
     _check(_lib.bismuth_pli_modalities(len(images), offset, out[0].size, images.ctypes.data, *(o.ctypes.data for o in out)))
@@ -571,13 +578,23 @@ def _nifti(path):
     import gzip
     with (gzip.open if str(path).lower().endswith(".gz") else open)(path, "rb") as file:
         data = file.read()
-    order = "<" if data[:4] == (348).to_bytes(4, "little") else ">"
+    order = {(348).to_bytes(4, "little"): "<", (348).to_bytes(4, "big"): ">"}.get(data[:4])
+    if order is None or len(data) < 348:
+        raise ValueError(f"{path} is not a NIfTI-1 file: it does not begin with a header of 348 bytes")
     head = lambda kind, at, count=1: np.frombuffer(data, order + kind, count, at)
     kinds = {2: "u1", 4: "i2", 8: "i4", 16: "f4", 64: "f8", 256: "i1", 512: "u2", 768: "u4"}
-    shape = head("i2", 40, 8)
-    image = head(kinds[int(head("i2", 70)[0])], int(head("f4", 108)[0]), int(np.prod(shape[1:1 + shape[0]], dtype=np.int64)))
+    (axes, *shape), kind, offset = head("i2", 40, 8).tolist(), int(head("i2", 70)[0]), float(head("f4", 108)[0])
+    shape = shape[:max(axes, 0)]
+    if not 1 <= axes <= 7 or min(shape) < 1:
+        raise ValueError(f"{path} has a damaged header: {axes} axes of the lengths {shape}")
+    if kind not in kinds:
+        raise ValueError(f"{path} has numbers of the NIfTI type {kind}, which cannot be read")
+    size = math.prod(shape)  # in Python's integers, which do not overflow
+    if not 348 <= offset <= len(data) - size * np.dtype(kinds[kind]).itemsize:  # NaN fails too
+        raise ValueError(f"{path} is damaged or cut off: {size} pixels from byte {offset:g} on do not fit into {len(data)} bytes")
+    image = head(kinds[kind], int(offset), size)
     slope, start = head("f4", 112, 2)
-    image = image.reshape(shape[1:1 + shape[0]][::-1]).squeeze()
+    image = image.reshape(shape[::-1]).squeeze()
     unscaled = slope == 0 or not np.isfinite(slope) or (slope == 1 and start == 0)  # NIfTI-1: a slope of 0 means no scaling
     return image if unscaled else image * slope + start
 
@@ -627,7 +644,8 @@ def read(path, dataset="/Image", part=None):
 
 
 class _Writer:
-    """Writes what `write` describes, any number of rows at a time. The file gets its name when it is complete."""
+    """Writes what `write` describes, any number of rows at a time. The file gets its name when it is complete. Until then it has
+    one that no other program uses. At the end of a `with` block a file that is not complete is removed."""
 
     def __init__(self, path, kind, **like):
         """kind: the image_modality. like: the shape and the type of every dataset, first of all of Image."""
@@ -640,8 +658,16 @@ class _Writer:
         self.kind = "transmittance" if kind.endswith("transmittance") else kind
         # In the group's published files the smaller levels of the transmittance are means, all others show every second pixel.
         self.means = self.kind == "transmittance" and np.dtype(dtype).kind == "f"
-        self.part = self.path.with_name(self.path.name + ".part")
-        self.file = h5py.File(self.part, "w")
+        self.part = self.path.with_name(f"{self.path.name}.{os.getpid()}-{os.urandom(4).hex()}.part")
+        self.file = h5py.File(self.part, "x")
+        try:
+            self._lay_out(h5py, like, packed)
+        except BaseException:
+            self.discard()
+            raise
+
+    def _lay_out(self, h5py, like, packed):
+        shape, dtype = like["Image"]
         self.data = {name: self.file.create_dataset(name, shape, dtype, chunks=tuple(min(n, 2048) for n in shape[:2]) + shape[2:], **packed)
                      for name, (shape, dtype) in like.items()}
         self.file["pyramid/00"] = h5py.SoftLink("/Image")
@@ -651,6 +677,19 @@ class _Writer:
             self.levels.append(self.file.create_dataset(f"pyramid/{len(self.levels):02}", shape, dtype))
         self.block = max(2048, 2 ** (len(self.levels) - 1))  # rows written at once: whole chunks, and whole rows of the last level
         self.done, self.waiting, self.limits = dict.fromkeys(like, 0), {}, None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *error):
+        self.discard()
+
+    def discard(self):
+        """Removes the file, unless `close` has given it its name."""
+        try:
+            self.file.close()
+        finally:
+            self.part.unlink(missing_ok=True)
 
     def add(self, **images):
         """The next rows of these datasets."""
@@ -713,9 +752,9 @@ def write(path, image, attributes=None, **more):
     direction, inclination (both in degrees), mask. pixel_height and pixel_width are in micrometres.
     more: further datasets for the same file."""
     attributes, images = attributes or {}, {name: np.asarray(data) for name, data in {"Image": image, **more}.items()}
-    writer = _Writer(path, attributes.get("image_modality"), **{name: (data.shape, data.dtype) for name, data in images.items()})
-    writer.add(**images)
-    writer.close(attributes)
+    with _Writer(path, attributes.get("image_modality"), **{name: (data.shape, data.dtype) for name, data in images.items()}) as writer:
+        writer.add(**images)
+        writer.close(attributes)
 
 
 def _available():
@@ -788,29 +827,30 @@ def _main():
             for kind, images in files.items():
                 if first == 0:
                     path = args.output / (name.replace("Mask", kind) + ".h5")
-                    writers[kind] = _Writer(path, kind, **{key: (shape, found[what].dtype) for key, what in images.items()})
+                    writers[kind] = unfinished.enter_context(_Writer(path, kind, **{key: (shape, found[what].dtype) for key, what in images.items()}))
                 writers[kind].add(**{key: found[what] for key, what in images.items()})
 
-        with _opened(transmittance, retardation, dataset=args.dataset) as (t, r), _opened(mask) as (mask,):
-            shape, attributes = t.shape, dict(getattr(t, "attributes", {}))
-            # As in PLImig, a negative level is looked for in the images.
-            settings = [None if v is None or v < 0 else v for v in (args.tback, args.tref, args.tthres, args.rthres)]
-            height = _height(*shape[:2], _available() if args.memory is None else args.memory)
-            if height < shape[0]:
-                print(f"{name}: too large for the memory at once, computed in strips of {height} rows", file=sys.stderr)
-                level = strips(t, r, *settings, seed=args.seed, mask=mask, save=save, height=height)
-            else:
-                t = t[()]
-                found = section(t, r[()], *settings, seed=args.seed, mask=None if mask is None else mask[()])
-                level, found["median"] = found.pop("levels"), median(t)
-                save(0, shape[0], found)
-        attributes["bismuth_levels"] = list(level.values())  # for region
-        limits = {"i_lower": level["transmittance"], "r_thres": level["retardation"], "i_rmax": level["reference"], "i_upper": level["background"]}
-        fibres = {"im": level["dark"], "ic": level["gray"], "rmax_white": level["strong"], "rmax_gray": level["weak"]}
-        for kind, writer in writers.items():
-            values = {"median5NTransmittance": {"median_kernel_size": 5}, "Mask": limits}.get(kind, fibres)
-            writer.close({**attributes, **values, "image_modality": kind, "software": "bismuth_pli.py"})
-        print(name, *(f"{key} {value:.6g}" for key, value in {**limits, **fibres}.items()))
+        with contextlib.ExitStack() as unfinished:  # what is not complete at the end is removed
+            with _opened(transmittance, retardation, dataset=args.dataset) as (t, r), _opened(mask) as (mask,):
+                shape, attributes = t.shape, dict(getattr(t, "attributes", {}))
+                # As in PLImig, a negative level is looked for in the images.
+                settings = [None if v is None or v < 0 else v for v in (args.tback, args.tref, args.tthres, args.rthres)]
+                height = _height(*shape[:2], _available() if args.memory is None else args.memory)
+                if height < shape[0]:
+                    print(f"{name}: too large for the memory at once, computed in strips of {height} rows", file=sys.stderr)
+                    level = strips(t, r, *settings, seed=args.seed, mask=mask, save=save, height=height)
+                else:
+                    t = t[()]
+                    found = section(t, r[()], *settings, seed=args.seed, mask=None if mask is None else mask[()])
+                    level, found["median"] = found.pop("levels"), median(t)
+                    save(0, shape[0], found)
+            attributes["bismuth_levels"] = list(level.values())  # for region
+            limits = {"i_lower": level["transmittance"], "r_thres": level["retardation"], "i_rmax": level["reference"], "i_upper": level["background"]}
+            fibres = {"im": level["dark"], "ic": level["gray"], "rmax_white": level["strong"], "rmax_gray": level["weak"]}
+            for kind, writer in writers.items():
+                values = {"median5NTransmittance": {"median_kernel_size": 5}, "Mask": limits}.get(kind, fibres)
+                writer.close({**attributes, **values, "image_modality": kind, "software": "bismuth_pli.py"})
+            print(name, *(f"{key} {value:.6g}" for key, value in {**limits, **fibres}.items()))
 
 
 if __name__ == "__main__":

@@ -40,11 +40,25 @@ fn pivot<W: Number>(a: &[W], n: usize, k: usize) -> (usize, usize, bool) {
     else { (imax,2,false) }
 }
 
+/// Whether a 1×1 or 2×2 pivot (entry below the diagonal and second diagonal entry) can be divided by.
+pub(super) fn usable<W: Number>(d0: f64, second: Option<(W, f64)>) -> bool {
+    match second {
+        None => d0.is_finite() && d0 != 0.0,
+        Some((b, d1)) => {
+            let [re, im] = b.pair();
+            [d0, d1, re, im].iter().all(|v| v.is_finite()) && { let det = scaled_block(d0,b,d1).4; det.is_finite() && det != 0.0 }
+        }
+    }
+}
+
 pub(crate) fn factor<W: Number>(n: usize, up: Uplo, a: &mut [W], ipiv: &mut [isize]) -> Result<(), usize> {
     let mut status = Ok(());
     let mut k = 0;
     while k < n {
         let (p, width, singular) = pivot(a,n,k);
+        // The chosen block before the interchange. Infinite and NaN pivots would hide in the factor as zeros.
+        let singular = singular || !(if width == 2 { usable(a[k+k*n].pair()[0], Some((a[p+k*n], a[p+p*n].pair()[0]))) } else { usable::<W>(a[p+p*n].pair()[0], None) });
+        let p = if singular { k } else { p };
         let code = (index(n,up,p)+1) as isize;
         if singular {
             if status.is_ok() { status = Err(index(n,up,k)+1); }

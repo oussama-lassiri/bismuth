@@ -24,7 +24,7 @@ pub(super) fn left<W: Number>(m: usize, count: usize, b: &[W], norms: &[f64], or
                 project(&mut x, &basis, m);
                 let d = norm(&x);
                 known = d > 0.5;
-                for v in &mut x { *v = v.map(|v| v / d) }
+                if known { for v in &mut x { *v = v.map(|v| v / d) } }
             }
         }
         if !known {
