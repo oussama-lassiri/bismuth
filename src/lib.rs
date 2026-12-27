@@ -40,19 +40,24 @@ pub(crate) fn filled<T: Clone>(value: T, count: usize) -> Vec<T> {
     let p = unsafe { if zero { std::alloc::alloc_zeroed(layout) } else { std::alloc::alloc(layout) } };
     assert!(!p.is_null(), "bismuth: not enough memory for {} numbers", count);
     // SAFETY: the global allocator gave `p` with the layout of `count` elements of `T`. The length is `count` only if the
-    // bytes are zero and `value` is a number (or a pair) with all bytes zero, so that every element is initialized.
+    // bytes are zero and `value` is made of numbers with all bytes zero, so that every element is initialized.
     let mut v = unsafe { Vec::from_raw_parts(p.cast::<T>(), if zero { count } else { 0 }, count) };
     v.resize(count, value);
     v
 }
-/// Whether `value` is a number, or a pair of them, with all bytes zero. `false` for every other type.
+/// Whether `value` is a number or `bool`, or an array of them however deeply nested, with all bytes zero. `false` for
+/// every other type.
 #[inline]
 fn all_zero<T>(value: &T) -> bool {
-    // A type of this or another crate cannot have one of these names, since its name starts with its path. Should the
-    // standard library ever spell them differently, zeros are merely written like any other value.
-    const NUMBERS: [&str; 8] = ["f32", "f64", "[f32; 2]", "[f64; 2]", "usize", "u32", "u8", "i32"];
-    NUMBERS.contains(&std::any::type_name::<T>()) && {
-        // SAFETY: only the types above get here. They have no padding, so all their bytes are initialized.
+    const NUMBERS: [&str; 15] = ["f32", "f64", "bool", "usize", "u8", "u16", "u32", "u64", "u128",
+                                 "isize", "i8", "i16", "i32", "i64", "i128"];
+    // "[[f64; 2]; 3]" holds f64. A type of this or another crate cannot have one of these names, since its name starts
+    // with its path, and a tuple or reference starts with its sign. Should the standard library ever spell the names
+    // differently, zeros are merely written like any other value.
+    let name = std::any::type_name::<T>();
+    let element = name.trim_start_matches('[').split(';').next().unwrap_or(name);
+    NUMBERS.contains(&element) && {
+        // SAFETY: only the types above and arrays of them get here. They have no padding: every byte is initialized.
         let bytes = unsafe { std::slice::from_raw_parts((value as *const T).cast::<u8>(), size_of::<T>()) };
         bytes.iter().all(|&byte| byte == 0)
     }
@@ -290,7 +295,10 @@ mod allocation_tests {
         assert_eq!(filled(None::<Vec<f64>>, 4), [None, None, None, None]);
         assert_eq!(filled((), usize::MAX).len(), usize::MAX);
         assert!(all_zero(&0.0f64) && all_zero(&[0.0f64; 2]) && all_zero(&0usize));
-        assert!(!all_zero(&-0.0f64) && !all_zero(&[0.0f32, 1.0]) && !all_zero(&(0u8, 0u64)));
+        assert!(all_zero(&[[[[0.0f64; 2]; 3]; 4]; 1]) && all_zero(&[0.0f32; 24]) && all_zero(&false) && all_zero(&0u64));
+        assert!(!all_zero(&-0.0f64) && !all_zero(&[0.0f32, 1.0]) && !all_zero(&true));
+        // Tuples, references and options may hold padding or need their value written.
+        assert!(!all_zero(&(0u8, 0u64)) && !all_zero(&[(0u8, 0u64); 2]) && !all_zero(&&0.0f64) && !all_zero(&None::<u64>));
     }
 
     #[test]

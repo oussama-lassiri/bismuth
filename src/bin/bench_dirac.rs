@@ -102,18 +102,13 @@ fn check_solution(what: &str, op: &DiracOp, x: &[Spinor], b: &[Spinor], tol: f64
     assert!(res <= tol, "{what}: residual on the CPU {res:.2e} > {tol:.0e}");
 }
 
-/// Panics unless the perambulator columns `got` are those the CPU computed, `want`, to 1e-6 of the largest entry.
-/// Returns the largest difference. Both are solved to 1e-10; the margin is for the conditioning of light quarks.
-fn check_columns(got: &[[f64; 2]], want: &[[f64; 2]]) -> f64 {
+/// The largest difference between the perambulator columns `got` and `want`, and the largest entry of `want`.
+fn column_difference(got: &[[f64; 2]], want: &[[f64; 2]]) -> (f64, f64) {
     assert_eq!(got.len(), want.len());
-    let size = want.iter().fold(0.0f64, |m, z| m.max(z[0].hypot(z[1])));
-    let mut far = 0.0f64;
-    for (a, b) in got.iter().zip(want) {
+    got.iter().zip(want).fold((0.0f64, 0.0f64), |(far, size), (a, b)| {
         let d = (a[0] - b[0]).hypot(a[1] - b[1]);
-        assert!(d <= 1e-6 * size, "GPU perambulator differs from the CPU's by {d:.2e}, entries up to {size:.2e}");
-        far = far.max(d);
-    }
-    far
+        (if far.is_nan() || d <= far { far } else { d }, size.max(b[0].hypot(b[1])))
+    })
 }
 
 /// 100% On-GPU mixed-precision solver (`dirac_gpu_solve_schur_f64`) with true unpreconditioned f64 residual check!
@@ -185,15 +180,16 @@ fn bench_solvers(dims: [usize; 4], m0: f64, regime: &str, tol: f64, run_mg: bool
     let t0 = Instant::now();
     let (x1, st1) = solve_single_bicgstab(&op, black_box(&bs[0]), tol, 1500);
     let cpu_r1_ms = t0.elapsed().as_secs_f64() * 1e3;
-    check_solution("CPU R=1 BiCGStab", &op, black_box(&x1), &bs[0], tol);
     println!("  CPU Fair R=1 BiCGStab : {:8.2} ms/RHS | iters={:<4} rst={} res={:.2e}", cpu_r1_ms, st1.inner_matvecs, st1.outer_restarts, st1.max_true_rel_res);
 
     // 2. CPU mRHS-16 BiCGStab
     let t0 = Instant::now();
     let (x16, st16) = solve_mrhs_bicgstab(&op, black_box(&bs), tol, 1500);
     let cpu_m16_ms = t0.elapsed().as_secs_f64() * 1e3 / nrhs as f64;
-    for (x, b) in black_box(&x16).iter().zip(&bs) { check_solution("CPU mRHS-16 BiCGStab", &op, x, b, tol) }
     println!("  CPU mRHS-16 BiCGStab  : {:8.2} ms/RHS | iters={:<4} rst={} res={:.2e} ({:.2}x vs CPU R=1)", cpu_m16_ms, st16.inner_matvecs, st16.outer_restarts, st16.max_true_rel_res, cpu_r1_ms / cpu_m16_ms);
+
+    black_box((&x1, &x16));
+    let mut x_mg = None;
 
     // 3. Adaptive Two-Grid MG (DD-alphaAMG) + FGMRES (on light mass or requested)
     if run_mg {
@@ -203,7 +199,7 @@ fn bench_solvers(dims: [usize; 4], m0: f64, regime: &str, tol: f64, run_mg: bool
         let t0 = Instant::now();
         let (xmg, stmg) = solve_fgmres_precond(&op, black_box(&bs[0]), 24, tol, 120, |re, ze| mg.precondition_schur_vcycle(&op, re, ze));
         let mg_ms = t0.elapsed().as_secs_f64() * 1e3;
-        check_solution("CPU 2-Grid MG FGMRES", &op, black_box(&xmg), &bs[0], tol);
+        x_mg = Some(black_box(xmg));
         println!("  CPU 2-Grid MG FGMRES  : {:8.2} ms/RHS | outer={:<4} rst={} res={:.2e} (setup={:.1} ms, {:.2}x iter cut!)",
                  mg_ms, stmg.inner_matvecs, stmg.outer_restarts, stmg.max_true_rel_res, setup_ms, st1.inner_matvecs as f64 / stmg.inner_matvecs.max(1) as f64);
     }
@@ -225,6 +221,10 @@ fn bench_solvers(dims: [usize; 4], m0: f64, regime: &str, tol: f64, run_mg: bool
         }
         unsafe { (gpu.destroy)(ctx) }; // SAFETY: ctx came from create and is not used again.
     }
+    // The CPU solutions are measured last, so that a failure loses no timing.
+    check_solution("CPU R=1 BiCGStab", &op, &x1, &bs[0], tol);
+    for (x, b) in x16.iter().zip(&bs) { check_solution("CPU mRHS-16 BiCGStab", &op, x, b, tol) }
+    if let Some(x) = x_mg { check_solution("CPU 2-Grid MG FGMRES", &op, &x, &bs[0], tol) }
 }
 
 /// The optional solvers of the race against the present ones: 16 right-hand sides, host time of the whole call.
@@ -478,9 +478,11 @@ fn bench_distill(dims: [usize; 4], n_ev: usize, m0: f64, run_cpu: bool, gpu: Opt
                 (0..dim * dim).map(|i| [buf[off + 2*i], buf[off + 2*i + 1]]).collect()
             };
             let g5_err = perambulator_g5_error(&slice_c64(&h_tau0, 1), &slice_c64(&h_tau1, 0), n_ev);
-            assert!(mres0 <= 1e-10 && mres1 <= 1e-10, "GPU distill residual {mres0:.2e}, {mres1:.2e}");
-            assert!(g5_err <= 1e-6, "GPU perambulators break gamma5 symmetry by {g5_err:.2e}");
-            // Against the CPU: every column if it computed the slice, else one column, solved here.
+            let speedup = |ms: f64| cpu_ms.map_or("n/a".to_string(), |c| format!("{:.1}x", c / ms));
+            println!("  GPU Poly8 Distill (cold): {:7.1} ms call elapsed ({:5.2} ms/RHS, vs CPU: {}) | res={mres0:.2e}", ms0, ms0 / total_rhs as f64, speedup(ms0));
+            println!("  GPU Poly8 Distill (warm): {:7.1} ms call elapsed ({:5.2} ms/RHS, vs CPU: {}) | g5_err={g5_err:.2e} | res={mres1:.2e} | VmHWM={:.1} MiB",
+                     ms1, ms1 / total_rhs as f64, speedup(ms1), read_vm_hwm_mib());
+            // Against the CPU: every column if it computed the slice, else one column, solved here after the timings.
             let one;
             let (want, columns) = match &tau_cpu {
                 Some(tau) => (tau, dim),
@@ -494,12 +496,15 @@ fn bench_distill(dims: [usize; 4], n_ev: usize, m0: f64, run_cpu: bool, gpu: Opt
                     (&one, 1)
                 }
             };
-            let far = (0..dims[0]).fold(0.0f64, |far, t| far.max(check_columns(&slice_c64(&h_tau0, t)[..dim * columns], &want[t])));
-            let diff = format!("{far:.2e} over {columns} columns");
-            let speedup = |ms: f64| cpu_ms.map_or("n/a".to_string(), |c| format!("{:.1}x", c / ms));
-            println!("  GPU Poly8 Distill (cold): {:7.1} ms call elapsed ({:5.2} ms/RHS, vs CPU: {}) | res={mres0:.2e}", ms0, ms0 / total_rhs as f64, speedup(ms0));
-            println!("  GPU Poly8 Distill (warm): {:7.1} ms call elapsed ({:5.2} ms/RHS, vs CPU: {}) | g5_err={g5_err:.2e} | cpu_vs_gpu={diff} | res={mres1:.2e} | VmHWM={:.1} MiB",
-                     ms1, ms1 / total_rhs as f64, speedup(ms1), read_vm_hwm_mib());
+            let (far, size) = (0..dims[0]).fold((0.0f64, 0.0f64), |(far, size), t| {
+                let (d, s) = column_difference(&slice_c64(&h_tau0, t)[..dim * columns], &want[t]);
+                (if far.is_nan() || d <= far { far } else { d }, size.max(s))
+            });
+            println!("  GPU against CPU        : cpu_vs_gpu={far:.2e} over {columns} columns, entries up to {size:.2e}");
+            assert!(mres0 <= 1e-10 && mres1 <= 1e-10, "GPU distill residual {mres0:.2e}, {mres1:.2e}");
+            assert!(g5_err <= 1e-6, "GPU perambulators break gamma5 symmetry by {g5_err:.2e}");
+            // Both are solved to 1e-10; the margin is for the conditioning of light quarks.
+            assert!(far <= 1e-6 * size, "GPU perambulator differs from the CPU's by {far:.2e}");
         } else { println!("  GPU Distill: n/a (library lacks optional symbol dirac_gpu_distill_slice)"); }
         if let Some(rel) = gpu.release_ws { unsafe { rel(ctx) }; } // SAFETY: ctx is alive; it only gives its work arrays back.
         unsafe { (gpu.destroy)(ctx) }; // SAFETY: ctx came from create and is not used again.
@@ -533,6 +538,9 @@ fn bench_stream_em1(m0: f64, regime: &str, tol: f64, gpu: &GpuLib) {
     assert_eq!(unsafe { stream_fn(ctx, 1, r_cnt as c_int, 4, tol, 1500, h_bs.as_ptr(), h_xs.as_ptr(), &mut mres, &mut tot_ms) }, 0); // SAFETY: ctx is alive; every pointer covers 2 * nf pinned numbers, one per batch.
     let rc = unsafe { stream_fn(ctx, nb as c_int, r_cnt as c_int, 4, tol, 1500, h_bs.as_ptr(), h_xs.as_ptr(), &mut mres, &mut tot_ms) }; // SAFETY: ctx is alive; every pointer covers 2 * nf pinned numbers, one per batch.
     assert_eq!(rc, 0, "Em1 stream failed: rc={rc} mres={mres:.2e}");
+    let ms_rhs = tot_ms / (nb * r_cnt) as f64;
+    println!("[EM1 STREAM {regime}] GPU Poly8 tol={tol:.0e} 4x16=64 RHS: call elapsed={tot_ms:.1} ms ({ms_rhs:.2} ms/RHS) | max_true_f64_res={mres:.2e} | 38,400 RHS estimate={:.1} min (linear extrapolation, not measured)",
+             ms_rhs * 38400.0 / 60000.0);
     assert!(mres <= tol, "Em1 stream residual {mres:.2e} > {tol:.0e}");
     for (&pb, &px) in h_bs.iter().zip(&h_xs) {
         // SAFETY: each pinned buffer holds 2 * nf numbers, even half then odd half, and the call that wrote them returned.
@@ -542,9 +550,6 @@ fn bench_stream_em1(m0: f64, regime: &str, tol: f64, gpu: &GpuLib) {
             check_solution("Em1 stream", &op, &field(black_box(x)), &field(b), tol);
         }
     }
-    let ms_rhs = tot_ms / (nb * r_cnt) as f64;
-    println!("[EM1 STREAM {regime}] GPU Poly8 tol={tol:.0e} 4x16=64 RHS: call elapsed={tot_ms:.1} ms ({ms_rhs:.2} ms/RHS) | max_true_f64_res={mres:.2e} | 38,400 RHS estimate={:.1} min (linear extrapolation, not measured)",
-             ms_rhs * 38400.0 / 60000.0);
     if let Some(rel) = gpu.release_ws { unsafe { rel(ctx) }; } // SAFETY: ctx is alive; it only gives its work arrays back.
     unsafe { (gpu.destroy)(ctx) }; // SAFETY: ctx came from create and is not used again.
     for b in 0..nb { unsafe { free_pin(h_bs[b] as *mut c_void); free_pin(h_xs[b] as *mut c_void); } } // SAFETY: pinned above, and freed once after the last use.
