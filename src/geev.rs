@@ -1,6 +1,8 @@
 //! Dense nonsymmetric complex eigenproblems: balancing, Hessenberg reduction,
 //! implicit shifted QR to Schur form, then left/right triangular eigenvector solves.
 
+use std::ops::Range;
+
 mod balance;
 mod schur;
 mod vectors;
@@ -38,11 +40,16 @@ impl Schur {
     fn at(&self, i: usize, j: usize) -> Z { self.h[i + j * self.n] }
 }
 
-/// Divides by the returned number: so that the largest entry is `high` if it is above, or 1 if it is tiny.
-fn rescale(h: &mut [Z], high: f64) -> f64 {
-    let peak = h.iter().flatten().fold(0.0, |m: f64, v| m.max(v.abs()));
+/// The numbers in the diagonal block `part` of `h`.
+fn block(n: usize, h: &mut [Z], part: Range<usize>) -> impl Iterator<Item = &mut f64> {
+    h.chunks_exact_mut(n).take(part.end).skip(part.start).flat_map(move |col| col[part.clone()].as_flattened_mut())
+}
+
+/// Divides a diagonal block by the returned number: so that its largest entry is `high` if it is above, or 1 if it is tiny.
+fn rescale(n: usize, h: &mut [Z], part: Range<usize>, high: f64) -> f64 {
+    let peak = block(n, h, part.clone()).fold(0.0, |m: f64, v| m.max(v.abs()));
     let scale = if peak > high { peak / high } else if peak != 0.0 && peak < 1e-120 { peak } else { return 1.0 };
-    for v in h.iter_mut().flatten() { *v /= scale; }
+    for v in block(n, h, part) { *v /= scale; }
     scale
 }
 
@@ -62,16 +69,20 @@ fn compute<T: Copy, R>(n: usize, a: &[T], lda: usize, left: bool, right: bool, r
         }
     }
     // Balancing can bring a tiny entry level with a huge one, so before it nothing is made smaller than its norms need.
-    let first = rescale(&mut h, 1e305);
+    // The room above grows with n, because the Schur form can be n times larger than the largest entry.
+    let first = rescale(n, &mut h, 0..n, f64::min(1e305, 1e307 / n as f64));
     let (order, part) = balance::isolate(n, &mut h);
     let d = balance::balance(n, &mut h, part.clone());
-    let second = rescale(&mut h, 1e120);
+    // The iteration sees nothing but this block. Scaled for the entries around it, a small one would vanish.
+    let second = rescale(n, &mut h, part.clone(), 1e120);
     let mut q = if left || right { vec![ZERO; n * n] } else { Vec::new() };
     for (j, col) in q.chunks_exact_mut(n).enumerate() { col[j] = ONE; }
     let mut schur = Schur { n, h, q, order, d };
     let unconverged = schur.reduce(real);
+    // The vectors need the block in the units of the entries around it.
+    if second != 1.0 { for v in block(n, &mut schur.h, part.clone()) { *v *= second; } }
     // An eigenvalue that stands alone is an entry of A, which scaling for the others may have rounded to zero.
-    let values = (0..n).map(|i| put(if part.contains(&i) { schur.at(i, i).map(|v| v * second * first) } else { get(a[schur.order[i] * (lda + 1)]) })).collect();
+    let values = (0..n).map(|i| put(if part.contains(&i) { schur.at(i, i).map(|v| v * first) } else { get(a[schur.order[i] * (lda + 1)]) })).collect();
     let vectors = |wanted, adjoint| -> Vec<R> {
         if wanted && unconverged == 0 {
             schur.vectors(adjoint).into_iter().map(put).collect()

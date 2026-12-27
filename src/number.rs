@@ -60,16 +60,19 @@ pub(crate) fn axpy<W: Number>(f: W, x: &[W], y: &mut [W]) {
     unsafe { add_scaled(x.len().min(y.len()), f, false, (x.as_ptr(), 1), (y.as_mut_ptr(), 1)) }
 }
 
-/// The length of `x`, also where the squares overflow or vanish.
+/// The length of `x`, also where the squares overflow or vanish. Infinite if any entry is, else NaN if any entry is NaN.
 pub(crate) fn norm<W: Number>(x: &[W]) -> f64 {
     // SAFETY: the pointers are to the elements of x.
     let squares = unsafe { sum(0.0, x.len(), (x.as_ptr(), 1), (x.as_ptr(), 1), |v, _| { let [a, b] = v.pair(); a * a + b * b }) };
     if (1e-270..=f64::MAX).contains(&squares) { return squares.sqrt() }
     let peak = largest(x);
+    if peak == f64::INFINITY { return peak }
+    if squares.is_nan() { return f64::NAN } // only a NaN in x makes one here
     if peak == 0.0 { return 0.0 }
     peak * x.iter().map(|v| { let [a, b] = v.pair(); (a / peak).powi(2) + (b / peak).powi(2) }).sum::<f64>().sqrt()
 }
 
+/// The largest absolute value of a real or imaginary part. Leaves out NaN.
 pub(crate) fn largest<W: Number>(x: &[W]) -> f64 {
     x.iter().fold(0.0, |m: f64, v| { let [a, b] = v.pair(); m.max(a.abs()).max(b.abs()) })
 }
@@ -92,4 +95,22 @@ pub(crate) fn rotate<W: Number>(x: &mut [W], y: &mut [W], c: f64, s: W) {
     }
     // SAFETY: the macro checks for AVX2.
     unsafe { fastest!(run(x, y, c, s)) }
+}
+
+#[test]
+fn norms_of_numbers_that_are_not_finite() {
+    let (inf, nan) = (f64::INFINITY, f64::NAN);
+    for x in [vec![nan], vec![0., nan], vec![nan, 0.], vec![3., nan, 4.], vec![1e-300, nan], vec![f64::MAX, f64::MAX, nan]] {
+        for size in [x.len(), 40] { // short, and long enough for the vector loop
+            let mut x = x.clone();
+            x.resize(size, 0.);
+            assert!(norm(&x).is_nan() && norm(&x.iter().map(|&v| [0., v]).collect::<Vec<_>>()).is_nan(), "{x:?}");
+            for bad in [inf, -inf] {
+                x[size - 1] = bad;
+                assert_eq!((norm(&x), norm(&x.iter().map(|&v| [v, 0.]).collect::<Vec<_>>())), (inf, inf), "{x:?}");
+            }
+        }
+    }
+    assert_eq!((norm::<f64>(&[]), norm(&[0., -0.]), norm(&[3., 4.])), (0., 0., 5.));
+    for unit in [1e-320, 1e-200, 1e200, 3e307] { assert!((norm(&[3. * unit, 4. * unit]) / (5. * unit) - 1.).abs() < 1e-3) }
 }

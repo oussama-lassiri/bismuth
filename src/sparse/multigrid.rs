@@ -66,10 +66,13 @@ impl Stages {
                 let mut rest = vec![None; a.rows];
                 let rows = weight.chunks_mut(CHUNK).zip(noise.chunks_mut(CHUNK)).zip(rest.chunks_mut(CHUNK));
                 each(rows.enumerate(), |(c, ((w, noise), rest))| for (i, ((w, noise), rest)) in w.iter_mut().zip(noise).zip(rest).enumerate() {
+                    // The unit, a power of two that changes no digit, keeps the squares in range.
+                    let most = a.row(c * CHUNK + i).fold(0.0, |m: f64, e| m.max(e.1.abs()));
+                    let unit = f64::from_bits(most.to_bits() & f64::INFINITY.to_bits()).max(f64::MIN_POSITIVE);
                     let (mut d, mut squares, mut size) = (0.0, 0.0, 0.0);
-                    for (j, v) in a.row(c * CHUNK + i) { squares += v * v; size += v.abs(); if j == c * CHUNK + i { d = v } }
-                    *w = d / squares; // the best multiple of the residual in the row's own norm
-                    // A row without entries, or with nothing but rounding too small to be squared, has none.
+                    for (j, v) in a.row(c * CHUNK + i) { let own = v / unit; squares += own * own; size += v.abs(); if j == c * CHUNK + i { d = own } }
+                    *w = d / squares / unit; // the best multiple of the residual in the row's own norm
+                    // A row without entries, or with nothing but zeros, has none.
                     if size <= *noise { *rest = Some(!w.is_finite()); if !w.is_finite() { *w = 0.0 } }
                     *noise += f64::EPSILON * size;
                 });
@@ -148,7 +151,7 @@ fn pseudoinverse(n: usize, mut a: Vec<f64>, noise: &[f64], symmetric: bool) -> O
     for (j, a) in a.chunks(n).enumerate() { for (i, v) in a.iter().enumerate() { for k in [i, j] { unit[k] = v.abs().max(unit[k]) } } }
     for (u, noise) in unit.iter_mut().zip(noise) { *u = if *u <= *noise { 0.0 } else { 1.0 / u.sqrt() } }
     let turned = |a: &[f64]| (0..n * n).map(|at| a[at / n + at % n * n]).collect::<Vec<_>>();
-    let scale = |a: &mut [f64]| for (a, u) in a.chunks_mut(n).zip(&unit) { for (a, v) in a.iter_mut().zip(&unit) { *a *= u * v } };
+    let scale = |a: &mut [f64]| for (a, u) in a.chunks_mut(n).zip(&unit) { for (a, v) in a.iter_mut().zip(&unit) { *a = *a * u * v } }; // `u * v` can overflow
     scale(&mut a);
     // (A^T A + e)^-1 A^T has s / (s^2 + e) for every singular value s: 1 / s, but next to nothing where s is rounding.
     let norm = (0..n).map(|i| a.iter().skip(i).step_by(n).map(|v| v.abs()).sum()).fold(0.0, f64::max);
@@ -309,6 +312,28 @@ mod tests {
                     let r: Vec<f64> = times(&a, x).iter().zip(b).map(|(y, b)| b - y).collect();
                     assert!(norm(&r) <= 1.01e-10 * norm(b), "{name}");
                 }
+            }
+        }
+    }
+
+    /// A power of two in front of the matrix changes no digit, however large or small it is.
+    #[test]
+    fn the_scale_of_the_matrix_changes_nothing() {
+        for (n, entries) in [(90 * 90, diffusion(0, [90, 90, 1], true)), (90 * 90, swirl(90, 3.0))] {
+            let solved = |unit: f64| {
+                let a = Csr::from_entries(n, n, &entries.iter().map(|e| (e.0, e.1, unit * e.2)).collect::<Vec<_>>()).unwrap();
+                let stages = Stages::new(&a, a.is_symmetric()).unwrap();
+                let (ones, mut x) = (vec![unit; stages.size], vec![0.0; stages.size]);
+                inverse(&stages.last, 1, &ones[..], &mut x);
+                (stages.stages.iter().map(|stage| stage.weight.iter().map(|w| w * unit).collect::<Vec<_>>()).collect::<Vec<_>>(), stages.size, x)
+            };
+            let plain = solved(1.0);
+            assert!(!plain.0.is_empty() && plain.2.iter().all(|x| x.is_finite()));
+            for power in [-900, -560, 560, 900] {
+                let (weights, size, x) = solved(2f64.powi(power));
+                assert!(weights == plain.0 && size == plain.1, "2^{power}");
+                // The dense inverse may round the last digit differently.
+                assert!(x.iter().zip(&plain.2).all(|(x, plain)| (x - plain).abs() <= 1e-14 * plain.abs()), "2^{power}");
             }
         }
     }

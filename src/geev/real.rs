@@ -25,7 +25,7 @@ fn pack<T>(n: usize, values: &[Z], src: &[Z], put: fn(f64) -> T) -> Vec<T> {
 fn real_eigen<T: Copy>(n: usize, a: &[T], lda: usize, left: bool, right: bool,
                       get: fn(T) -> Z, put: fn(f64) -> T) -> Result<RealEigen<T>, usize> {
     let (result, info) = compute(n, a, lda, left, right, true, get, |z| z);
-    if info != 0 { return Err(n) }
+    if info != 0 { return Err(info) }
     let part = |k: usize| result.values.iter().map(|z| put(z[k] + 0.0)).collect();
     let vectors = |src: &[Z]| pack(n, &result.values, src, put);
     Ok(RealEigen { wr: part(0), wi: part(1), left: vectors(&result.left), right: vectors(&result.right) })

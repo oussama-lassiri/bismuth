@@ -397,6 +397,12 @@ fn trsm_rlu(m: usize, n: usize, x: &mut [C], ldx: usize, t: &[C], ldt: usize) {
     zgemm(ColMajor, NoTrans, NoTrans, m, n1, n - n1, NEG, r, ldx, &t[n1..], ldt, ONE, l, ldx);
     trsm_rlu(m, n1, l, ldx, t, ldt);
 }
+/// `u v d` in the order that keeps the product of the first two in range, as in `lu.rs`.
+fn scaled_product(u: C, v: C, d: C) -> C {
+    let mag = |z: C| z[0].abs().max(z[1].abs());
+    let (small, large) = if mag(u) < mag(v) { (u, v) } else { (v, u) };
+    if mag(d) < mag(small) { mul(mul(d, large), small) } else if mag(d) > mag(large) { mul(mul(d, small), large) } else { mul(mul(u, v), d) }
+}
 /// Inverts the upper triangle of the `n x n` block in place (non-unit); the strict lower part stays. Recursion: invert
 /// `U22`, `U12 := -U12 U22^-1` by [`zgemm`] on zero-padded copies, `U12 := U11^-1 U12` by [`trs`], then invert `U11`.
 fn ztrtri(s: &mut Vec<C>, n: usize, a: &mut [C], lda: usize) {
@@ -405,8 +411,8 @@ fn ztrtri(s: &mut Vec<C>, n: usize, a: &mut [C], lda: usize) {
             let d = div(ONE, a[j + j * lda]);
             a[j + j * lda] = d;
             for i in 0..j {
-                let s = (i..j).fold(ZERO, |acc, l| sub(acc, mul(a[i + l * lda], a[l + j * lda])));
-                a[i + j * lda] = mul(s, d);
+                let s = (i..j).fold(ZERO, |acc, l| sub(acc, scaled_product(a[i + l * lda], a[l + j * lda], d)));
+                a[i + j * lda] = s;
             }
         }
         return;
@@ -598,4 +604,15 @@ fn narrow_multiplier_bound() {
         }
         for col in a.chunks(ld) { assert!(col[m..].iter().flatten().all(|v| v.is_nan())) }
     }
+}
+
+#[test]
+fn inverse_entries_in_range_survive_their_products() {
+    // As in `lu.rs`: the product of the first two factors of an entry leaves the range, the entry does not.
+    for (x,y,z,want) in [(1e150,1e-200,1e-150,-1e-200), (1e-300,1e100,1e200,-1e200)] { for turn in [[1.,0.],[0.,1.]] {
+        let mut a = [[x,0.],ZERO,mul([y,0.],turn),[z,0.]];
+        zgetri(2,&mut a,2,&[0,1]).unwrap();
+        let got = mul(a[2],[turn[0],-turn[1]]);
+        assert!((got[0]/want-1.).abs() < 1e-14 && got[1].abs() <= 1e-14*want.abs(), "{a:?}");
+    } }
 }

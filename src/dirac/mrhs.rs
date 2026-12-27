@@ -115,7 +115,7 @@ macro_rules! define_avx2_kernels {
         ) {
             let proj_c = |sp_hi: usize, sp_lo: usize, mode: u8, c: usize| -> ($V, $V) {
                 let (pr, pi) = unsafe { ($load(src.add((sp_hi*3 + c)*2*$W)), $load(src.add(((sp_hi*3 + c)*2 + 1)*$W))) }; // SAFETY: spins below 4 and c < 3 stay inside the 24 * W numbers of src.
-                let (qr, qi) = unsafe { ($load(src.add((sp_lo*3 + c)*2*$W)), $load(src.add(((sp_lo*3 + c)*2 + 1)*$W))) };
+                let (qr, qi) = unsafe { ($load(src.add((sp_lo*3 + c)*2*$W)), $load(src.add(((sp_lo*3 + c)*2 + 1)*$W))) }; // SAFETY: as above, with sp_lo below 4.
                 match mode {
                     0 => ($add(pr, qr), $add(pi, qi)),
                     1 => ($sub(pr, qr), $sub(pi, qi)),
@@ -129,10 +129,10 @@ macro_rules! define_avx2_kernels {
                 let (h2r, h2i) = proj_c(half_sp, q_sp, pmode, 2);
                 for ci in 0..3usize {
                     let row = unsafe { u.add(ci * 6) }; // SAFETY: ci < 3: the row covers six of the 18 numbers of u.
-                    let (u0r, u0i) = unsafe { ($set1(*row), $set1(*row.add(1))) };
+                    let (u0r, u0i) = unsafe { ($set1(*row), $set1(*row.add(1))) }; // SAFETY: six numbers per row, see above.
                     let mut ar = $fnmadd(u0i, h0i, $mul(u0r, h0r));
                     let mut ai = $fmadd(u0i, h0r, $mul(u0r, h0i));
-                    let (u1r, u1i) = unsafe { ($set1(*row.add(2)), $set1(*row.add(3))) };
+                    let (u1r, u1i) = unsafe { ($set1(*row.add(2)), $set1(*row.add(3))) }; // SAFETY: six numbers per row, see above.
                     ar = $fmadd(u1r, h1r, ar); ar = $fnmadd(u1i, h1i, ar);
                     ai = $fmadd(u1r, h1i, ai); ai = $fmadd(u1i, h1r, ai);
                     let (u2r, u2i) = unsafe { ($set1(*row.add(4)), $set1(*row.add(5))) }; // SAFETY: six numbers per row, see above.
@@ -176,7 +176,7 @@ macro_rules! define_avx2_kernels {
                         ($mul(dr, $load(src.add(pr))), $mul(dr, $load(src.add(pr + $W))))
                     };
                     if beta != 0.0 as $T {
-                        unsafe {
+                        unsafe { // SAFETY: r < 6 keeps both loads inside the 24 * W numbers of dst.
                             ar = $fmadd(vb, $load(dst.add(pr)), ar);
                             ai = $fmadd(vb, $load(dst.add(pr + $W)), ai);
                         }
@@ -200,7 +200,7 @@ macro_rules! define_avx2_kernels {
                         ar = $fmadd(mr, vr, ar); ar = $fnmadd(mi, vi, ar);
                         ai = $fmadd(mr, vi, ai); ai = $fmadd(mi, vr, ai);
                     }
-                    unsafe {
+                    unsafe { // SAFETY: r < 6 keeps both stores inside the 24 * W numbers of dst.
                         $store(dst.add(pr), ar);
                         $store(dst.add(pr + $W), ai);
                     }

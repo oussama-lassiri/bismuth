@@ -222,6 +222,8 @@ fn lowest(h: &[f32], from: usize, to: usize) -> usize { (from..to.min(h.len())).
 fn curvature(h: &[f32], low: f32, high: f32) -> Vec<f32> {
     let step = (high - low).abs() / h.len() as f32;
     let mut out = vec![0.0; h.len()];
+    // Without a width, or with one whose square vanishes, there is no slope.
+    if !(step * step > 0.0) { return out }
     for i in 1..h.len() - 1 {
         let d1 = (h[i + 1] - h[i - 1]) / (2.0 * step);
         let d2 = (h[i + 1] - 2.0 * h[i] + h[i - 1]) / (step * step);
@@ -230,7 +232,8 @@ fn curvature(h: &[f32], low: f32, high: f32) -> Vec<f32> {
     out
 }
 
-/// Peaks between `start` and `stop` that stand out by at least 1% of the largest value there.
+/// Peaks between `start` and `stop` that stand out by at least 1% of the largest value there. PLImig never looks at the first
+/// bin when it measures by how much, so it misses peaks that rise from nowhere but there.
 fn peaks(h: &[f32], start: i64, stop: i64) -> Vec<usize> {
     let mut found = Vec::new();
     if stop < start { return found }
@@ -247,8 +250,7 @@ fn peaks(h: &[f32], start: i64, stop: i64) -> Vec<usize> {
     found.retain(|&p| {
         if h[p] == top { return true }
         let (mut left, mut right) = (h[p], h[p]);
-        let mut i = p - 1;
-        while i > 0 && h[i] <= h[p] { left = left.min(h[i]); i -= 1 }
+        for &v in h[..p].iter().rev().take_while(|&&v| v <= h[p]) { left = left.min(v) }
         let mut i = p + 1;
         while i < h.len() && h[i] <= h[p] { right = right.min(h[i]); i += 1 }
         (h[p] - left.max(right)) / top >= 0.01
@@ -352,7 +354,7 @@ pub struct Threshold { pub value: f64, pub above: f64, pub below: f64 }
 
 /// Applies `rule` to the counts and to `draws` random draws of `part` of all pixels (PLImig: 200 and 0.25).
 pub fn bootstrap(counts: &Counts, part: f64, draws: usize, seed: u64, rule: impl Fn(&Counts) -> f64 + Sync) -> Threshold {
-    assert!(part > 0.0, "bismuth::pli: draw a positive part of the pixels");
+    assert!(part > 0.0 && part.is_finite(), "bismuth::pli: draw a positive part of the pixels");
     let value = rule(counts);
     let mut drawn = vec![0.0; draws];
     each(drawn.iter_mut().enumerate(), |(i, out)| *out = rule(&counts.draw(part, seed ^ (i as u64) << 32)));
@@ -386,6 +388,25 @@ fn map [] [] (transmittance: &[f32], retardation: &[f32], t: &Threshold, r: &Thr
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn histograms_without_a_width_have_no_bend() {
+        for (low, high) in [(0.5, 0.5), (0.0, 1e-25), (0.0, f32::NAN)] { assert_eq!(curvature(&[0.0, 1.0, 0.0, 3.0], low, high), [0.0; 4]) }
+        assert!(curvature(&[0.0, 1.0, 0.0, 3.0], 0.0, 1.0)[1] < 0.0);
+    }
+
+    #[test]
+    fn a_peak_may_rise_from_the_first_bin() {
+        assert_eq!(peaks(&[0.0, 5.0, 2.0, 1.0, 9.0, 3.0, 0.0, 0.0], 0, 8), [1, 4]);
+        assert_eq!(peaks(&[4.99, 5.0, 2.0, 1.0, 9.0, 3.0, 0.0, 0.0], 0, 8), [4]); // it stands out by too little
+    }
+
+    #[test]
+    fn draws_need_a_finite_part() {
+        let counts = Counts::of(&[0.0, 0.25, 0.5, 1.0]);
+        for part in [0.0, -1.0, f64::NAN, f64::INFINITY] { assert!(std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| bootstrap(&counts, part, 2, 1, |c| c.high))).is_err(), "{part}") }
+        assert_eq!(bootstrap(&counts, 0.5, 2, 1, |_| 0.5).value, 0.5);
+    }
+
     #[test]
     fn retardation_without_a_peak_is_searched_everywhere() {
         // Even counts that start to rise at 0.4, and many saturated pixels.

@@ -104,7 +104,10 @@ impl Csr<f64> {
         drive(self.rows, nrhs, 1, &full, b, set, &|sys, b, r, x, goal, budget| {
             let (mut steps, mut now) = (0, [f64::INFINITY; 8]);
             let mut before: Option<(Vec<f64>, bool)> = None; // `x` and `rough` before multigrid that rests on a guess
-            if budget == set.max_steps { reached.replace(None); } // other right-hand sides
+            if budget == set.max_steps { // other right-hand sides
+                reached.replace(None);
+                rough.set(false);
+            }
             for next in 0..6 {
                 if steps >= budget || (0..8).all(|j| now[j] <= goal[j]) { break }
                 if let (4, Some((first, was)), Some(Some(stages))) = (next, &before, stages.get()) {
@@ -153,9 +156,9 @@ impl Csr<f64> {
                 };
                 (steps, now) = (steps + more.0, more.1);
             }
-            // Out of steps: what was undone is still the answer if it was better.
+            // Out of steps: what was undone is still the answer if it was better, or if there is no other.
             if let (true, Some((other, norm))) = (steps >= budget, reached.take()) {
-                for (e, (x, other)) in x.iter_mut().zip(other).enumerate() { if norm[e % 8] < now[e % 8] { *x = other } }
+                for (e, (x, other)) in x.iter_mut().zip(other).enumerate() { if norm[e % 8] < now[e % 8] || now[e % 8].is_nan() { *x = other } }
             }
             steps
         })
@@ -267,6 +270,25 @@ mod tests {
             }
         } }
         Csr::from_entries(more.len() * M * M, more.len() * M * M, &e).unwrap()
+    }
+
+    /// That the first eight right-hand sides need f64 says nothing about the next ones.
+    #[test]
+    fn every_group_is_solved_as_if_alone() {
+        let n = 400;
+        let wave = |k: usize| (0..n).map(move |i| (core::f64::consts::PI * (k * (i + 1)) as f64 / (n + 1) as f64).sin());
+        let a = Csr::from_entries(n, n, &(0..n).flat_map(|i| [(i, i, 2.0), (i, (i + 1) % n, if i + 1 < n { -1.0 } else { 0.0 }), ((i + 1) % n, i, if i + 1 < n { -1.0 } else { 0.0 })]).collect::<Vec<_>>()).unwrap();
+        let mut random = crate::dirac::gauge::Rng(5);
+        let hard: Vec<f64> = (0..8 * n).map(|_| random.sym()).collect();
+        let easy: Vec<f64> = (0..8).flat_map(|l| wave(n - l)).collect();
+        let inverse = vec![0.5; n];
+        for cg in [true, false] {
+            let run = |nrhs, b: &[f64]| a.iterate(nrhs, b, &Settings { tol: 1e-13, max_steps: 5000, ..Settings::default() }, &inverse, &OnceCell::from(None), true, cg);
+            let (x, report) = run(16, &[&hard[..], &easy].concat());
+            let alone = run(8, &easy);
+            println!("{cg}: {report:?}, {:?} alone", alone.1);
+            assert!(x[8 * n..] == alone.0 && report.residuals[8..] == alone.1.residuals);
+        }
     }
 
     /// Multigrid may take numbers for rounding that matter. Here it is built as if the small shifts of six grids were
