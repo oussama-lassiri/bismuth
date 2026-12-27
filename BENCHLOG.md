@@ -8026,6 +8026,49 @@ The times above, measured alone, are 0.81 and 16.6 GFLOP/s for the kernel matrix
 | Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 553.46 | 518.89 |
 | Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 1000.49 | 1030.41 |
 
+### Row 322 — 2026-12-27 · The deep audit's repairs, checked and corrected, and the race on other machines
+
+- Branch `audit/remediation-corrected`, on top of `main` (`b0af90a`): the four waves of the audit (`73dc22c`), corrections found by an independent check, and `bench-other-machines` (`BENCH_CORES` and `--suite all` in `bench_dominance`, for machines with other cores than this one).
+- What the repairs change: panics, null and misaligned pointers stay inside the C library; a refused allocation is reported and does not end the program; eigenvectors, norms, pivots and inverses with NaN, Inf or extreme numbers; a defined state after a failed tiled Cholesky factorization; one bad right-hand side no longer spoils the others in the Dirac solvers; damaged input to the PLI tools and the supervisor.
+- What the check corrected in them:
+  - `max_iters` of the CPU Dirac solvers had come to bound operator applications, while `bismuth.h` promises BiCGStab steps of up to two applications. On 8⁴ sites, m0 = -0.05, tolerance 1e-9 and a limit of 40, `bismuth_dirac_solve_mrhs` needs 47 applications: it returned 0 before the repairs and 1 with them. The documented limit is back, and return codes, counts and residuals of 54 solves equal those before.
+  - The peaks of the PLI histograms had left PLImig's rule. In the measured human section the myelin map changed in 27% of the pixels by up to 0.028, the inclination in 4.7% by up to 41 degrees. The rule is back, and all seven images of both measured sections have the bits from before.
+  - `openblas_set_num_threads_local` had come to limit only its thread. It sets the limit of the process again, as OpenBLAS 0.3.34 does with its own threads (the owner's decision).
+  - Two new tests: one filled `usize::MAX` empty values and never ended without optimization; one failed in 9 of 30 runs beside other tests, because `potrf_f64` takes its other method while a test holds the tile cache (now 0 of 30).
+- C library before (`b0af90a`) and with the repairs (`73dc22c`), 3,644 calls of BLAS and LAPACK on random data up to 400 rows, 1 and 4 threads: the same bits except `zgetri`, whose products now keep to the range.
+- GPU (RTX 5080), run on the card before and after: `gpu_smoke` and `gpu_duet` pass, and three block sizes in two precisions give the same steps, restarts, residuals and times. Right-hand sides of 1e-318 to 1e-323 to `dirac_gpu_mg_solve_schur_f64`: before, success with a reported residual of 1e-12; now 1, with the true 9e-6 to 0.96. Neighbours of -1 and of `half_vol` were accepted and are refused.
+- Speed with the repairs before the corrections, `bench_dominance`, medians of four runs in turn: 134 rows of the C library at 0.996 of the speed before. On one thread `dgemv` N 100x100 takes 9% longer (1.21 to 1.32 µs) and `dnrm2` of 1000 numbers 11% (41.7 to 46.3 ns); `dgels` 1000x100 is 13% faster (1.42 to 1.25 ms). GEMM, batch and nested rows: no difference beyond the spread.
+- `scripts/gate_all.sh` on `50bfcc9`: all parts pass, `GATE PASS` with 3090 changed lines at load 29.08. Debug tests with the C interface pass. `scripts/gate.sh` on `0cd4d52`, which differs in `gate_all.sh` only: `GATE PASS`, 3087 changed lines, load 12.41 before and 10.89 after:
+
+| Suite | m x n x k | Type | Threads | OpenBLAS GFLOP/s | Bismuth GFLOP/s |
+|---|---|---|--:|--:|--:|
+| Small (1T) | 16x16x16 | f64 | 1 | 42.72 | 56.13 |
+| Small (1T) | 16x16x16 | f32 | 1 | 68.39 | 97.27 |
+| Small (1T) | 32x32x32 | f64 | 1 | 58.93 | 68.00 |
+| Small (1T) | 32x32x32 | f32 | 1 | 112.04 | 139.97 |
+| Small (1T) | 64x64x64 | f64 | 1 | 62.94 | 74.04 |
+| Small (1T) | 64x64x64 | f32 | 1 | 131.42 | 154.26 |
+| Skinny (1T) | 4096x16x64 | f64 | 1 | 42.96 | 56.71 |
+| Skinny (1T) | 4096x16x64 | f32 | 1 | 104.14 | 127.46 |
+| Skinny (1T) | 16x4096x64 | f64 | 1 | 34.12 | 43.77 |
+| Skinny (1T) | 16x4096x64 | f32 | 1 | 104.99 | 146.31 |
+| Skinny (1T) | 1024x32x1024 | f64 | 1 | 53.32 | 57.50 |
+| Skinny (1T) | 1024x32x1024 | f32 | 1 | 106.70 | 116.96 |
+| Large (1T) | 512x512x512 | f64 | 1 | 73.08 | 81.38 |
+| Large (1T) | 512x512x512 | f32 | 1 | 163.22 | 166.80 |
+| Large (1T) | 1024x1024x1024 | f64 | 1 | 75.19 | 84.74 |
+| Large (1T) | 1024x1024x1024 | f32 | 1 | 162.85 | 170.91 |
+| Large (1T) | 2048x2048x2048 | f64 | 1 | 75.97 | 84.97 |
+| Large (1T) | 2048x2048x2048 | f32 | 1 | 166.34 | 173.43 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f64 | 24 | 521.77 | 777.53 |
+| Large (24 cores, 8P+16E) | 1024x1024x1024 | f32 | 24 | 1085.28 | 1580.21 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f64 | 24 | 557.98 | 788.31 |
+| Large (24 cores, 8P+16E) | 2048x2048x2048 | f32 | 24 | 745.86 | 1273.13 |
+| Large (8 P-cores) | 1024x1024x1024 | f64 | 8 | 430.34 | 485.79 |
+| Large (8 P-cores) | 1024x1024x1024 | f32 | 8 | 854.52 | 1027.28 |
+| Large (8 P-cores) | 2048x2048x2048 | f64 | 8 | 443.03 | 514.97 |
+| Large (8 P-cores) | 2048x2048x2048 | f32 | 8 | 550.70 | 781.78 |
+
 ## Killed hypotheses
 
 - (3D-PLI, row 275) Ideas for tilted views that stayed out. All numbers are from simulated views, in degrees.
