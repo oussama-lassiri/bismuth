@@ -1,5 +1,5 @@
 //! Bounded, hardware-specific history. Corruption only loses timing hints.
-use super::{digest, Device, Job, Route};
+use super::{digest, unsigned_zero, Device, Job, Route};
 use std::collections::VecDeque;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -58,7 +58,7 @@ impl Model {
             j.class,
             j.rows as u64,
             j.cols as u64,
-            j.tolerance.to_bits(),
+            unsigned_zero(j.tolerance).to_bits(),
             u64::from(d.route == Route::Gpu),
             d.index as u64,
             0,
