@@ -232,7 +232,8 @@ fn curvature(h: &[f32], low: f32, high: f32) -> Vec<f32> {
     out
 }
 
-/// Peaks between `start` and `stop` that stand out by at least 1% of the largest value there.
+/// Peaks between `start` and `stop` that stand out by at least 1% of the largest value there. PLImig never looks at the first
+/// bin when it measures by how much, so it misses peaks that rise from nowhere but there.
 fn peaks(h: &[f32], start: i64, stop: i64) -> Vec<usize> {
     let mut found = Vec::new();
     if stop < start { return found }
@@ -249,8 +250,7 @@ fn peaks(h: &[f32], start: i64, stop: i64) -> Vec<usize> {
     found.retain(|&p| {
         if h[p] == top { return true }
         let (mut left, mut right) = (h[p], h[p]);
-        let mut i = p - 1;
-        while i > 0 && h[i] <= h[p] { left = left.min(h[i]); i -= 1 }
+        for &v in h[..p].iter().rev().take_while(|&&v| v <= h[p]) { left = left.min(v) }
         let mut i = p + 1;
         while i < h.len() && h[i] <= h[p] { right = right.min(h[i]); i += 1 }
         (h[p] - left.max(right)) / top >= 0.01
@@ -392,6 +392,12 @@ mod tests {
     fn histograms_without_a_width_have_no_bend() {
         for (low, high) in [(0.5, 0.5), (0.0, 1e-25), (0.0, f32::NAN)] { assert_eq!(curvature(&[0.0, 1.0, 0.0, 3.0], low, high), [0.0; 4]) }
         assert!(curvature(&[0.0, 1.0, 0.0, 3.0], 0.0, 1.0)[1] < 0.0);
+    }
+
+    #[test]
+    fn a_peak_may_rise_from_the_first_bin() {
+        assert_eq!(peaks(&[0.0, 5.0, 2.0, 1.0, 9.0, 3.0, 0.0, 0.0], 0, 8), [1, 4]);
+        assert_eq!(peaks(&[4.99, 5.0, 2.0, 1.0, 9.0, 3.0, 0.0, 0.0], 0, 8), [4]); // it stands out by too little
     }
 
     #[test]
