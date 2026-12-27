@@ -13,8 +13,13 @@ pub(crate) trait Scalar: Copy + Default + PartialEq {
     /// A real number drops the imaginary part.
     fn new(pair: [f64; 2]) -> Self;
     fn pair(self) -> [f64; 2];
-    /// Not a number, infinite, or so small that digits are missing.
-    #[inline(always)] fn lost(self) -> bool { let [a, b] = self.pair().map(f64::abs); !(a.max(b) >= Self::SMALL && a + b - (a + b) == 0.0) }
+    /// Not a number, infinite, or so small that digits are missing: both parts below [`Self::SMALL`], or one of them
+    /// below it without being 0.
+    #[inline(always)] fn lost(self) -> bool {
+        let [a, b] = self.pair().map(f64::abs);
+        let short = |v: f64| v != 0.0 && v < Self::SMALL;
+        !(a.max(b) >= Self::SMALL && a + b - (a + b) == 0.0) || short(a) || short(b)
+    }
     fn add(self, other: Self) -> Self;
     fn mul(self, other: Self) -> Self;
     fn div(self, other: Self) -> Self;
@@ -59,6 +64,9 @@ macro_rules! scalars { ($($t:ident)*) => { $(
 )* } }
 scalars!(f32 f64);
 
+/// Runs `f` compiled with AVX2.
+/// # Safety
+/// The CPU has AVX2.
 #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2"))]
 pub(crate) unsafe fn on_avx2<R>(f: impl FnOnce() -> R) -> R { f() }
 
@@ -104,6 +112,7 @@ pub(crate) unsafe fn sum<T: Copy, R: Scalar>(
         if total.add(total.neg()) == R::default() { return total }
         (0..n).fold(start, |total, i| total.add(at(i)))
     }
+    if n == 0 { return start } // adding the empty sum would turn a -0 into +0
     // SAFETY: the caller's. Adjacent elements get their own copy of the loop, which can load whole registers.
     unsafe { if (sx, sy) == (1, 1) { fastest!(run(start, n, x, 1, y, 1, term)) } else { run(start, n, x, sx, y, sy, term) } }
 }
@@ -188,4 +197,34 @@ pub(crate) fn wide_sum<T: Scalar>(start: T, f: T, pairs: impl Iterator<Item = (T
         let e = (e + top).clamp(-2000, 2000);
         m * 2f64.powi(e / 2) * 2f64.powi(e - e / 2)
     })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_sum_keeps_the_sign_of_its_start() {
+        let x = [1.0f64];
+        for step in [1, 2] {
+            // SAFETY: no element is read for n == 0.
+            let s = unsafe { sum(-0.0f64, 0, (x.as_ptr(), step), (x.as_ptr(), step), f64::mul) };
+            assert_eq!(s.to_bits(), (-0.0f64).to_bits());
+        }
+        // SAFETY: as above.
+        let s = unsafe { sum([-0.0f32; 2], 0, ([[1.0f32; 2]].as_ptr(), 1), ([[1.0f32; 2]].as_ptr(), 1), <[f32; 2]>::mul) };
+        assert_eq!(s.map(f32::to_bits), [(-0.0f32).to_bits(); 2]);
+    }
+
+    #[test]
+    fn a_number_is_lost_if_any_part_lacks_digits() {
+        let tiny = f64::MIN_POSITIVE;
+        for lost in [0.0, -0.0, tiny, f64::NAN, f64::INFINITY] { assert!(lost.lost(), "{lost}") }
+        for kept in [1.0, -1.0, <f64 as Scalar>::SMALL, f64::MAX] { assert!(!kept.lost(), "{kept}") }
+        for lost in [[1.0, tiny], [tiny, 1.0], [-tiny, -1.0], [1.0, f64::NAN], [f64::NAN, 1.0], [0.0, 0.0]] {
+            assert!(lost.lost(), "{lost:?}");
+        }
+        for kept in [[1.0, 0.0], [0.0, -1.0], [1.0, -0.0], [2.0, 3.0]] { assert!(!kept.lost(), "{kept:?}") }
+        assert!([1.0f32, 1e-40].lost() && !1.0f32.lost() && [1e-40f32, 0.0].lost());
+    }
 }

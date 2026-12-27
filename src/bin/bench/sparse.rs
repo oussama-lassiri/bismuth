@@ -17,9 +17,10 @@ type HintMv = unsafe extern "C" fn(Handle, i32, Kind, i32) -> i32;
 type HintMm = unsafe extern "C" fn(Handle, i32, Kind, i32, i32, i32) -> i32;
 type Mv = unsafe extern "C" fn(i32, f64, Handle, Kind, *const f64, f64, *mut f64) -> i32;
 type Mm = unsafe extern "C" fn(i32, f64, Handle, Kind, i32, *const f64, i32, i32, f64, *mut f64, i32) -> i32;
+type Destroy = unsafe extern "C" fn(Handle) -> i32;
 
 /// The arrays outlive the handle, which MKL keeps pointing into them.
-struct Mkl { mv: Mv, mm: Mm, one: usize, eight: usize, n: usize, _start: Vec<i32>, _col: Vec<i32>, _val: Vec<f64> }
+struct Mkl { mv: Mv, mm: Mm, destroy: Destroy, one: usize, eight: usize, n: usize, _start: Vec<i32>, _col: Vec<i32>, _val: Vec<f64> }
 impl Mkl {
     fn new(start: &[usize], col: &[u32], val: &[f64]) -> Self {
         let (lib, n) = (Lib::mkl(), start.len() - 1);
@@ -34,7 +35,7 @@ impl Mkl {
                 assert_eq!(lib.sym::<unsafe extern "C" fn(Handle) -> i32>("mkl_sparse_optimize")(h), 0);
                 h as usize
             };
-            Mkl { mv: lib.sym("mkl_sparse_d_mv"), mm: lib.sym("mkl_sparse_d_mm"), one: make(false), eight: make(true), n, _start: start, _col: col, _val: val }
+            Mkl { mv: lib.sym("mkl_sparse_d_mv"), mm: lib.sym("mkl_sparse_d_mm"), destroy: lib.sym("mkl_sparse_destroy"), one: make(false), eight: make(true), n, _start: start, _col: col, _val: val }
         }
     }
     fn mul(&self, k: usize, x: &[f64], y: &mut [f64]) {
@@ -45,6 +46,17 @@ impl Mkl {
             else { (self.mm)(PLAIN, 1.0, self.eight as Handle, GENERAL, BY_ROW, x.as_ptr(), 8, 8, 0.0, y.as_mut_ptr(), 8) }
         };
         assert_eq!(status, 0);
+    }
+}
+
+/// Frees both handles before the arrays they point into go.
+impl Drop for Mkl {
+    fn drop(&mut self) {
+        for handle in [self.one, self.eight] {
+            // SAFETY: both handles came from `mkl_sparse_d_create_csr`, are used by nothing else and are destroyed once.
+            let status = unsafe { (self.destroy)(handle as Handle) };
+            assert_eq!(status, 0, "mkl_sparse_destroy");
+        }
     }
 }
 
@@ -100,10 +112,18 @@ fn grid(size: [i64; 3], points: usize, wind: f64, varied: bool) -> (Vec<usize>, 
     (start, col, val)
 }
 
-/// Best times of both sides over alternating rounds: a busy host then disturbs both alike.
+/// Best times of both sides over alternating rounds: a busy host then disturbs both alike. Each goes first in turn.
 fn duel(rounds: usize, mut mkl: impl FnMut(), mut own: impl FnMut()) -> (f64, f64) {
     let time = |f: &mut dyn FnMut()| { let t = Instant::now(); f(); t.elapsed().as_secs_f64() };
-    (0..rounds).fold((f64::INFINITY, f64::INFINITY), |(m, o), _| (m.min(time(&mut mkl)), o.min(time(&mut own))))
+    (0..rounds).fold((f64::INFINITY, f64::INFINITY), |(m, o), round| {
+        if round % 2 == 0 {
+            let first = time(&mut mkl);
+            (m.min(first), o.min(time(&mut own)))
+        } else {
+            let first = time(&mut own);
+            (m.min(time(&mut mkl)), o.min(first))
+        }
+    })
 }
 
 fn numbers(n: usize) -> Vec<f64> { (0..n).map(|i| ((i * 2654435761) % 1000003) as f64 / 500001.5 - 1.0).collect() }
@@ -134,14 +154,17 @@ pub fn run(threads: usize) {
         let n = start.len() - 1;
         let a = Csr::new(n, n, start.clone(), col.clone(), val.clone()).unwrap();
         for nrhs in [1, 8] {
-            let (b, mut x, mut steps) = (numbers(n * nrhs), vec![0.0; n * nrhs], 0);
+            let (b, mut x, mut ours, mut steps) = (numbers(n * nrhs), vec![0.0; n * nrhs], Vec::new(), 0);
             let (tm, tb) = duel(2, || pardiso(wind == 0.0, &start, &col, &val, nrhs, &b, &mut x), || {
-                let r = a.solve(nrhs, &b, &set).1;
+                let (solution, r, _) = a.solve(nrhs, &b, &set);
                 assert!(r.converged, "{r:?}");
-                steps = r.steps;
+                (ours, steps) = (solution, r.steps);
             });
-            let reached = residuals(n, nrhs, &|r, k, x, y| a.mul_rows(r, k, x, y), &b, &x);
-            assert!(reached.iter().all(|&r| r <= 1e-10), "PARDISO reached {reached:?}");
+            // Both solutions are measured here: neither side's own word counts.
+            for (name, x) in [("PARDISO", &x), ("Bismuth", &ours)] {
+                let reached = residuals(n, nrhs, &|r, k, x, y| a.mul_rows(r, k, x, y), &b, x);
+                assert!(reached.iter().all(|&r| r <= 1e-10), "{name} reached {reached:?}");
+            }
             println!("SPARSE\t{name}, {n}\tsolve {nrhs}, {steps} steps\t{threads}\t{tm:.3}\t{tb:.3}\t{:.2}", tm / tb);
         }
     }

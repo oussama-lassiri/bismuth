@@ -10,6 +10,7 @@ pub const MR32: usize = 16;
 /// # Safety
 /// CPU has AVX2+FMA; `a` is readable for `8*k` doubles ((i, p) at `a[8*p + i]`), `b` for `6*k` ((p, j) at `b[6*p + j]`);
 /// `c + j*ldc .. c + j*ldc + 8` is readable and writable for every j in 0..6. With `beta == 0.0`, C is never read.
+/// `b` is aligned for `f64`, since its elements are broadcast through a reference (`&*b.add(j)`); A and C may lie anywhere.
 #[inline(never)]
 #[target_feature(enable = "avx2,fma")]
 pub unsafe fn bismuth_ukr_f64_8x6(k: usize, a: *const f64, b: *const f64, c: *mut f64, ldc: usize, alpha: f64, beta: f64) {
@@ -64,6 +65,7 @@ pub unsafe fn bismuth_ukr_f64_8x6(k: usize, a: *const f64, b: *const f64, c: *mu
 /// # Safety
 /// CPU has AVX2+FMA; `a` is readable for `16*k` floats ((i, p) at `a[16*p + i]`), `b` for `6*k` ((p, j) at `b[6*p + j]`);
 /// `c + j*ldc .. c + j*ldc + 16` is readable and writable for every j in 0..6. With `beta == 0.0`, C is never read.
+/// `b` is aligned for `f32`, since its elements are broadcast through a reference (`&*b.add(j)`); A and C may lie anywhere.
 #[inline(never)]
 #[target_feature(enable = "avx2,fma")]
 pub unsafe fn bismuth_ukr_f32_16x6(k: usize, a: *const f32, b: *const f32, c: *mut f32, ldc: usize, alpha: f32, beta: f32) {
@@ -125,13 +127,14 @@ macro_rules! direct {
         /// `b + j*ldb .. b + j*ldb + k` is readable for every j < 4; `c + j*ldc .. c + j*ldc + 2*H` is readable and
         /// writable for every j < 4. With `beta == 0.0`, C is never read. With `PF`, each k-step also prefetches the
         /// line at `a + p*lda + 2*H` (the next row strip; a prefetch never faults, so it need not be readable).
+        /// `b` is aligned for the element type, since its elements are read through references.
         #[inline(never)]
         #[target_feature(enable = "avx2,fma")]
         pub unsafe fn $name<const PF: bool>(k: usize, a: *const $t, lda: usize, b: *const $t, ldb: usize,
                                             c: *mut $t, ldc: usize, alpha: $t, beta: $t) {
             let mut acc = [[$zero(); 2]; 4]; // acc[j][h]: rows h*H..h*H+H of column j
             // wrapping_add: column bases past the caller's B are never dereferenced (k == 0 reads nothing).
-            let bc = [b, b.wrapping_add(ldb), b.wrapping_add(2 * ldb), b.wrapping_add(3 * ldb)];
+            let bc = [b, b.wrapping_add(ldb), b.wrapping_add(ldb.wrapping_mul(2)), b.wrapping_add(ldb.wrapping_mul(3))];
             for p in 0..k { // PF is a constant: each instantiation has one loop, with or without the prefetch
                 // SAFETY: p < k, so a + p*lda + 0..2H and bc[j] + p (j < 4) lie in the caller's A and B (see # Safety);
                 // indexing by p never forms a pointer past the last column of A, which may end at lda*(k-1) + 2H.
@@ -184,13 +187,13 @@ macro_rules! direct6 {
      $bcast:ident, $fmadd:ident, $mul:ident) => {
         $(#[$m])*
         /// # Safety
-        /// As for the 4-column direct kernels without `PF`, for every column j < 6 instead of j < 4.
+        /// As for the 4-column direct kernels without `PF`, for every column j < 6 instead of j < 4, `b` aligned as there.
         #[inline(never)]
         #[target_feature(enable = "avx2,fma")]
         pub unsafe fn $name(k: usize, a: *const $t, lda: usize, b: *const $t, ldb: usize, c: *mut $t, ldc: usize,
                             alpha: $t, beta: $t) {
             // wrapping_add: column bases past the caller's B are never dereferenced (k == 0 reads nothing).
-            let bc: [*const $t; 6] = core::array::from_fn(|j| b.wrapping_add(j * ldb));
+            let bc: [*const $t; 6] = core::array::from_fn(|j| b.wrapping_add(j.wrapping_mul(ldb)));
             macro_rules! kloop { () => {{
                 let mut acc = [[$zero(); 2]; 6]; // acc[j][h]: rows h*H..h*H+H of column j
                 for p in 0..k {
@@ -239,7 +242,7 @@ direct6!(/// Same for f32 with a 16x6 tile.
 // (zero packing changes), <= 11 ymm live (0 spills), exact fused epilogue matching the full 8x6/16x6 kernels.
 macro_rules! packed_tail {
     (fn $fn_m:ident, fn $fn_n:ident, $t:ty, $mr:expr, $h:expr, $zero:ident, $set1:ident, $loadu:ident, $storeu:ident, $bcast:ident, $fmadd:ident, $mul:ident) => {
-        /// # Safety: AVX2+FMA; `a` has `MR*k`, `b` has `6*k`, `c` has `H` rows x 6 cols at stride `ldc` (`beta==0`: C not read).
+        /// # Safety: AVX2+FMA; `a` has `MR*k`, `b` has `6*k` and is element-aligned, `c` has `H` rows x 6 cols at stride `ldc` (`beta==0`: C not read).
         #[inline(never)] #[target_feature(enable = "avx2,fma")]
         pub unsafe fn $fn_m(k: usize, a: *const $t, b: *const $t, c: *mut $t, ldc: usize, alpha: $t, beta: $t) {
             let (mut acc, mut ap, mut bp) = ([$zero(); 6], a, b);
@@ -255,7 +258,7 @@ macro_rules! packed_tail {
                 $storeu(cj, out);
             } }
         }
-        /// # Safety: AVX2+FMA; `a` has `MR*k`, `b` has `6*k`, `c` has `MR` rows x 3 cols at stride `ldc` (`beta==0`: C not read).
+        /// # Safety: AVX2+FMA; `a` has `MR*k`, `b` has `6*k` and is element-aligned, `c` has `MR` rows x 3 cols at stride `ldc` (`beta==0`: C not read).
         #[inline(never)] #[target_feature(enable = "avx2,fma")]
         pub unsafe fn $fn_n(k: usize, a: *const $t, b: *const $t, c: *mut $t, ldc: usize, alpha: $t, beta: $t) {
             let (mut acc, mut ap, mut bp) = ([[$zero(); 2]; 3], a, b);
