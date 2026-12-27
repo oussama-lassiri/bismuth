@@ -25,7 +25,8 @@ checked() { # aborts on arrays read at an address that their type does not allow
 pli() {
     local to=(--manifest-path pli/Cargo.toml --target-dir target/plain)
     python3 -c 'import h5py, hdf5plugin' && "${cargo[@]}" test "${flags[@]}" "${to[@]}" && "${cargo[@]}" build "${flags[@]}" "${to[@]}" &&
-        BISMUTH_LIB="$PWD/target/plain/release/libbismuth_pli.so" python3 -B pli/tests/python.py
+        BISMUTH_LIB="$PWD/target/plain/release/libbismuth_pli.so" python3 -B pli/tests/python.py &&
+        BISMUTH_LIB="$PWD/target/plain/release/libbismuth_pli.so" python3 -B pli/tests/wave2_python.py
 }
 elsewhere() { # compiles for other processors and systems, as far as their standard library is installed
     local target; for target in aarch64-unknown-linux-gnu x86_64-apple-darwin x86_64-pc-windows-gnu; do

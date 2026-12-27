@@ -1,6 +1,6 @@
 use super::super::{
     monitor::{watch, Trace},
-    storage,
+    storage, unsigned_zero,
 };
 use super::lease;
 use super::model::Model;
@@ -189,7 +189,12 @@ impl State<'_> {
         let mut refused = HashSet::new();
         tasks.enumerate().find_map(|(at, (job, tried))| {
             let kind = (
-                (job.class, job.rows, job.cols, job.tolerance.to_bits()),
+                (
+                    job.class,
+                    job.rows,
+                    job.cols,
+                    unsigned_zero(job.tolerance).to_bits(),
+                ),
                 (job.preferred == Route::Gpu, job.flexible, tried),
             );
             if !refused.insert(kind) {

@@ -1,4 +1,4 @@
-use super::{c_char, c_int, BlasInt, f_blas_tr, layout, rd_ch, storage, valid_extent, Layout, given};
+use super::{c_char, c_int, BlasInt, f_blas_tr, layout, rd_ch, storage, valid_extent, Layout, ffi, given};
 use super::level1::Vector;
 use crate::loops::{add_four, add_scaled, sum, wide_sum, Scalar};
 use super::diagnostic::{invalid, routine, Routine};

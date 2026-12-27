@@ -15,7 +15,7 @@ mod storage;
 mod tests;
 
 use crate::complex::MesonTable;
-use std::cell::Cell;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
@@ -56,12 +56,23 @@ pub struct Job {
     pub flexible: bool,
 }
 
+/// -0.0 equals 0.0 in every comparison of accuracies, so wherever one is turned into bits (keys, file names,
+/// identities) both must give the same bits.
+fn unsigned_zero(tolerance: f64) -> f64 {
+    if tolerance == 0.0 {
+        0.0
+    } else {
+        tolerance
+    }
+}
+
 #[derive(PartialEq, Eq, Hash, Clone, Copy, Debug)]
 struct Key([u8; 32], usize, usize, u64);
 
 impl Job {
     fn key(self) -> Key {
-        Key(self.id, self.rows, self.cols, self.tolerance.to_bits())
+        let tolerance = unsigned_zero(self.tolerance).to_bits();
+        Key(self.id, self.rows, self.cols, tolerance)
     }
 
     fn bytes(self) -> Option<usize> {
@@ -167,12 +178,15 @@ pub struct Supervisor {
     directory: Option<PathBuf>,
 }
 
-thread_local! { static SUBMITTING: Cell<bool> = const { Cell::new(false) }; }
+thread_local! {
+    /// The supervisors this thread is inside, by address. The borrow of a running call keeps each in place.
+    static SUBMITTING: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+}
 
-struct Reset;
+struct Reset(usize);
 impl Drop for Reset {
     fn drop(&mut self) {
-        SUBMITTING.set(false);
+        let _ = SUBMITTING.try_with(|inside| inside.borrow_mut().retain(|&x| x != self.0));
     }
 }
 
@@ -201,7 +215,8 @@ impl Supervisor {
 
     /// The inspector should enforce the same independent contract for identical
     /// IDs. It runs on every delivery, including memory, disk and joined answers.
-    /// Callbacks must not wait on other requests to this supervisor.
+    /// Callbacks must not wait on other requests to this supervisor. They may submit to another supervisor,
+    /// but not back to one that is already running a call on this thread.
     pub fn submit(
         &self,
         mode: Mode,
@@ -227,10 +242,20 @@ impl Supervisor {
         {
             return Err("invalid job");
         }
-        if SUBMITTING.replace(true) {
+        let own = std::ptr::from_ref(self) as usize;
+        // The list is gone only while this thread is being torn down; a submission from there goes unchecked.
+        let recursive = SUBMITTING.try_with(|inside| {
+            let mut inside = inside.borrow_mut();
+            let found = inside.contains(&own);
+            if !found {
+                inside.push(own);
+            }
+            found
+        });
+        if recursive.unwrap_or(false) {
             return Err("recursive submission");
         }
-        let _reset = Reset;
+        let _reset = Reset(own);
         let key = job.key();
         let mut state = self.register.lock().unwrap();
         let mode = state.resolve(mode, job);

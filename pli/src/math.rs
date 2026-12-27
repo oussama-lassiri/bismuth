@@ -1,17 +1,19 @@
 //! Elementary functions for eight numbers side by side. Relative errors stay below 2e-8, less than an f32 can show.
 use super::{lane, Lane, L};
 
-/// `e^x` for x between -700 and 700; smaller numbers count as -700.
+/// `e^x`; numbers below -700 count as -700. Infinite where `e^x` is too large for an f64, and NaN for NaN.
 #[inline(always)]
 pub fn exp(x: &Lane) -> Lane {
     lane(|l| {
-        let x = if x[l] > -700.0 { x[l] } else { -700.0 };
+        let x = if x[l] < -700.0 { -700.0 } else { x[l] };
         // 2^52 + 2^51 rounds to a whole number and leaves it in the lowest bits.
         const ROUND: f64 = 6_755_399_441_055_744.0;
         let k = (x * core::f64::consts::LOG2_E + ROUND) - ROUND;
         let r = x - k * core::f64::consts::LN_2;
         let p = 1.0 + r * (1.0 + r * (1.0 / 2.0 + r * (1.0 / 6.0 + r * (1.0 / 24.0 + r * (1.0 / 120.0 + r * (1.0 / 720.0 + r * (1.0 / 5040.0 + r / 40320.0)))))));
-        p * f64::from_bits((k + 1023.0 + ROUND).to_bits() << 52)
+        // Half of the power of two, because 2^1024 is not a number.
+        let y = p * f64::from_bits((k + 1022.0 + ROUND).to_bits() << 52) * 2.0;
+        if x > 709.782_712_893_384 { f64::INFINITY } else { y }
     })
 }
 /// Natural logarithm of positive normal numbers.
@@ -40,7 +42,14 @@ pub fn asin(x: &Lane) -> Lane {
         if half { a } else { core::f64::consts::FRAC_PI_2 - 2.0 * a }
     })
 }
-/// Sine and cosine to about 2e-14 for angles of a few turns.
+/// Replaces results for angles above `most`, where the reduction to a quarter turn loses digits, by those of the standard
+/// library. NaN stays NaN without it.
+macro_rules! far { ($a:ident, $s:ident, $c:ident, $most:literal) => {
+    if $a.iter().any(|a| a.abs() > $most) {
+        for ((a, s), c) in $a.iter().zip(&mut $s).zip(&mut $c) { if a.abs() > $most { (*s, *c) = a.sin_cos() } }
+    }
+} }
+/// Sine and cosine to about 2e-14 for angles of a few turns, and to a few more digits of the angle itself for larger ones.
 #[inline(always)]
 pub fn sin_cos(a: &Lane) -> (Lane, Lane) {
     let (mut s, mut c) = ([0.0; L], [0.0; L]);
@@ -57,6 +66,7 @@ pub fn sin_cos(a: &Lane) -> (Lane, Lane) {
         s[l] = if quarter >= 2.0 { -big } else { big };
         c[l] = if quarter == 1.0 || quarter == 2.0 { -small } else { small };
     }
+    far!(a, s, c, 1e6); // up to here the first product of the reduction is exact
     (s, c)
 }
 /// Sine and cosine to about 1e-7 for angles of a few turns. Polynomials of `sinf` and `cosf` in S. Moshier's Cephes.
@@ -75,6 +85,7 @@ pub fn sin_cos_f32(a: &[f32; 2 * L]) -> ([f32; 2 * L], [f32; 2 * L]) {
         s[l] = f32::from_bits(big.to_bits() ^ ((quarter & 2) << 30));
         c[l] = f32::from_bits(small.to_bits() ^ ((quarter.wrapping_add(1) & 2) << 30));
     }
+    far!(a, s, c, 1e3);
     (s, c)
 }
 /// Angle of the point (x, y), from -pi to pi. The polynomial is that of `atanf` in FreeBSD's libm.
@@ -117,6 +128,10 @@ mod tests {
             w.max((a - b).abs() / b.abs().max(1e-300).min(1.0))
         });
         assert!(worst(exp, f64::exp, -690.0, 3.0) < 1e-8);
+        for x in [100.0, 690.0, 700.0, 709.0, 709.4, 709.78] { assert!((exp(&[x; 8])[5] / f64::exp(x) - 1.0).abs() < 1e-8, "{x}") }
+        for x in [709.79, 710.0, 1e4, 1e300, f64::INFINITY] { assert_eq!(exp(&[x; 8])[2], f64::INFINITY, "{x}") }
+        assert!(exp(&[f64::NAN; 8])[4].is_nan() && erfc(&[f64::NAN; 8])[4].is_nan());
+        for x in [-701.0, -1e300, f64::NEG_INFINITY] { assert!((0.0..1e-300).contains(&exp(&[x; 8])[1])) }
         assert!(worst(ln, f64::ln, 1e-6, 0.99) < 1e-8 && worst(ln, f64::ln, 1.01, 50.0) < 1e-8);
         assert!(worst(asin, f64::asin, 1e-6, 1.0) < 2e-8);
         assert_eq!((ln(&[1.0; 8])[0], asin(&[0.0; 8])[0]), (0.0, 0.0));
@@ -133,6 +148,27 @@ mod tests {
             assert!((f64::from(s[9]) - f64::from(a).sin()).abs() < 1.2e-7 && (f64::from(c[9]) - f64::from(a).cos()).abs() < 1.2e-7, "{a}");
         }
         assert_eq!(atan2(&[0.0; 8], &[0.0; 8])[0], 0.0);
+        // Wherever an angle lies among others, and however large it is.
+        for i in 0..2000 {
+            let a = 1.013f64.powi(i) * if i % 2 == 0 { 1.0 } else { -1.0 };
+            let mut all = [0.5; 8];
+            all[i as usize % 8] = a;
+            let (s, c) = sin_cos(&all);
+            for l in 0..8 { assert!((s[l] - all[l].sin()).abs() < 3e-14 && (c[l] - all[l].cos()).abs() < 3e-14, "{all:?}: {s:?}") }
+            let mut all = [0.5f32; 16];
+            all[i as usize % 16] = a as f32;
+            let (s, c) = sin_cos_f32(&all);
+            for l in (0..16).filter(|&l| all[l].is_finite()) {
+                let a = f64::from(all[l]);
+                assert!((f64::from(s[l]) - a.sin()).abs() < 2e-7 && (f64::from(c[l]) - a.cos()).abs() < 2e-7, "{a}: {} {}", s[l], c[l]);
+            }
+        }
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let (s, c) = sin_cos(&[0.0, bad, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+            assert!(s[1].is_nan() && c[1].is_nan() && (s[0], c[7]) == (0.0, 1.0));
+            let (s, c) = sin_cos_f32(&[bad as f32; 16]);
+            assert!(s.iter().chain(&c).all(|v| v.is_nan()));
+        }
         assert!(erfc(&[f64::INFINITY; 8])[0] == 0.0 || erfc(&[1e5; 8])[0] < 1e-300);
     }
 }

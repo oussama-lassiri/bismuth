@@ -341,7 +341,7 @@ The AddressSanitizer run covered the Rust test suites, including the LU cases wi
 
 ## Reproduction on the audited host
 
-The CPU masks in the harness are specific to this machine. Check numbering, physical cores and affinity before running elsewhere. The solver benchmark needs the LP64 C LAPACK build described above. These commands reproduce the workload order. On the shared test host I also checked for idle CPUs before each run and let the package cool between multi-core groups. Keep standard error for the utilization warnings.
+The CPU masks in the harness default to this machine. Elsewhere set `BENCH_CORES` to at least 24 CPUs, one per physical core and near ones first, for example `BENCH_CORES=0-63`; the suites then use the third, the first 8 and the first 24 of them. `--suite all <category ...>` uses every one. The solver benchmark needs the LP64 C LAPACK build described above. These commands reproduce the workload order. On the shared test host I also checked for idle CPUs before each run and let the package cool between multi-core groups. Keep standard error for the utilization warnings.
 
 ```sh
 set -e

@@ -145,11 +145,12 @@ where T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output
         // the smallest target (56) whose direct update could split a long dot.
         let cap = if ta == NoTrans && direct.is_some_and(|(mr, ..)| o % mr != 0) { 48 } else { 64 };
         let h = (o / (3 * t)).clamp(16, cap) / 16 * 16;
-        let cols = std::sync::Mutex::new(b.chunks_mut(ldb).take(d).map(|c| c[..o].chunks_mut(h)).collect::<Vec<_>>());
+        let cols = std::sync::Mutex::new(crate::gather(d, b.chunks_mut(ldb).take(d).map(|c| c[..o].chunks_mut(h))));
         return crate::pool::run(team(d, o, t), &|| { let (mut s, mut w) = (Vec::new(), Vec::new()); loop {
-            let x: Vec<&mut [T]> = { let mut c = cols.lock().unwrap(); c.iter_mut().map_while(Iterator::next).collect() };
+            let x: Vec<&mut [T]> = { let mut c = cols.lock().unwrap(); crate::gather(d, c.iter_mut().map_while(Iterator::next)) };
             let Some(r) = x.first().map(|c| c.len()) else { break }; // lock released before solving; r rows here
             w.clear();
+            assert!(w.try_reserve(d * r).is_ok(), "bismuth: not enough memory for {} numbers", d * r);
             if ta == Trans { // X A^T = B  <=>  A X^T = B^T: solve the transposed strip (d x r, ld d) from the left
                 w.extend((0..r).flat_map(|i| x.iter().map(move |c| c[i])));
                 // The original NT update always uses balanced K panels. Use d
@@ -341,13 +342,10 @@ where T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output
 #[cfg(target_arch = "x86_64")]
 fn leaf16_f32(fwd: bool, unit: bool, c: &[[f32; 16]; 16], b: &mut [f32], ldb: usize, o: usize) -> usize {
     if !crate::avx2_fma() { return 0 }
-    let n8 = o / 8 * 8;
+    let done = o / 4 * 4;
     // SAFETY: AVX2 and FMA were detected just above; group16 only indexes slices.
-    unsafe {
-        group16::<8>(fwd, unit, c, b, ldb, n8);
-        if o - n8 >= 4 { group16::<4>(fwd, unit, c, &mut b[n8 * ldb..], ldb, 4) }
-    }
-    o / 4 * 4
+    unsafe { group16(fwd, unit, c, b, ldb, done) }
+    done
 }
 
 /// Transpose one 8x8 RHS tile. Rows are contiguous during substitution.
@@ -388,6 +386,8 @@ unsafe fn bismuth_ukr_f32_8x8_transpose(a: &[f32], lda: usize, b: &mut [f32], ld
 }
 
 /// Substitute eight rows in a transposed RHS tile. Keep the scalar arithmetic order.
+/// # Safety
+/// The CPU has AVX2 and FMA. `r` is at most 8 and `rhs` holds eight rows of eight (both asserted).
 #[cfg(target_arch = "x86_64")]
 #[inline(never)]
 #[target_feature(enable = "avx2,fma")]
@@ -406,6 +406,29 @@ unsafe fn bismuth_ukr_f32_8x8_sub<const FWD: bool, const UNIT: bool>(c: &[[f32;1
     }
     // SAFETY: as for the loads, all eight vectors fit.
     for j in 0..8 { unsafe { _mm256_storeu_ps(rhs[j*8..].as_mut_ptr(), v[j]) } }
+}
+
+/// The update between the two substitutions: the eight rows `y` of the tile minus `c[p][r2 + t] * x[p - r1]` over the
+/// eight solved rows `x`, each sum fused per term from zero with sources ascending, then subtracted, as in the GEMM kernel.
+/// # Safety
+/// The CPU has AVX2 and FMA. `r1` and `r2` are at most 8 (asserted).
+#[cfg(target_arch = "x86_64")]
+#[inline(never)]
+#[target_feature(enable = "avx2,fma")]
+unsafe fn bismuth_ukr_f32_8x8_dot(c: &[[f32;16];16], r1: usize, r2: usize, x: &[[f32; 8]; 8], y: &mut [[f32; 8]; 8]) {
+    use core::arch::x86_64::*;
+    assert!(r1 <= 8 && r2 <= 8);
+    let c = &c[r1..r1 + 8];
+    let mut z = [_mm256_setzero_ps(); 8]; // one sum per target row; each solved row is loaded once
+    for (c, x) in c.iter().zip(x) {
+        // SAFETY: a row holds eight floats.
+        let x = unsafe { _mm256_loadu_ps(x.as_ptr()) };
+        for (z, &c) in z.iter_mut().zip(&c[r2..r2 + 8]) { *z = _mm256_fmadd_ps(_mm256_set1_ps(c), x, *z) }
+    }
+    for (y, z) in y.iter_mut().zip(z) {
+        // SAFETY: the row holds eight floats.
+        unsafe { _mm256_storeu_ps(y.as_mut_ptr(), _mm256_sub_ps(_mm256_loadu_ps(y.as_ptr()), z)) }
+    }
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -434,45 +457,39 @@ fn leaf8_f32(fwd: bool, unit: bool, c: &[[f32; 16]; 16], b: &mut [f32], ldb: usi
     o / 8 * 8
 }
 
-/// Solves the first `o / L * L` columns L at a time: eight pivot rows exactly as the d == 8 leaf, the other eight minus
-/// the 8-term dot of the GEMM kernel (fused per term from zero, sources ascending, then subtracted), then those eight.
+/// Solves the first `o` columns (a multiple of 4) eight at a time: eight pivot rows exactly as the d == 8 leaf, the other
+/// eight minus the 8-term dot of the GEMM kernel, then those eight. A last group of four is solved beside four zero columns,
+/// which change nothing in the live ones: every operation works lane by lane.
+/// # Safety
+/// The CPU has AVX2 and FMA.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,fma")]
-fn group16<const L: usize>(fwd: bool, unit: bool, c: &[[f32; 16]; 16], b: &mut [f32], ldb: usize, o: usize) {
+unsafe fn group16(fwd: bool, unit: bool, c: &[[f32; 16]; 16], b: &mut [f32], ldb: usize, o: usize) {
     let sub = sub8(fwd, unit);
     let (r1, r2) = if fwd { (0, 8) } else { (8, 0) };
-    // Each complete group overwrites all 16 rows before substitution.
-    let mut v = [[0f32; L]; 16];
-    for q in b.chunks_mut(L * ldb).take(o / L) {
-        if L == 8 {
-            // SAFETY: group16 requires AVX2/FMA, L is 8, and each of the
-            // eight live RHS columns has at least 16 rows in the source.
-            for r in [0, 8] { unsafe { bismuth_ukr_f32_8x8_transpose(&q[r..], ldb, &mut v[r..].as_flattened_mut(), L) } }
+    let mut v = [[0f32; 8]; 16]; // v[i] = row i of the group's columns
+    for (group, q) in b.chunks_mut(8 * ldb).take(o.div_ceil(8)).enumerate() {
+        let live = 8.min(o - 8 * group);
+        if live == 8 {
+            // SAFETY: AVX2/FMA by this function's contract; eight live RHS columns with at least 16 rows each.
+            for r in [0, 8] { unsafe { bismuth_ukr_f32_8x8_transpose(&q[r..], ldb, v[r..].as_flattened_mut(), 8) } }
         } else {
-            for (l, x) in q.chunks(ldb).enumerate() { for (r, &xi) in v.iter_mut().zip(x) { r[l] = xi } }
+            v = [[0f32; 8]; 16];
+            for (l, x) in q.chunks(ldb).take(live).enumerate() { for (r, &xi) in v.iter_mut().zip(x) { r[l] = xi } }
         }
-        for r0 in [r1, r2] {
-            if r0 == r2 { for t in r2..r2 + 8 {
-                let mut z = [0f32; L];
-                for p in r1..r1 + 8 { for (z, &x) in z.iter_mut().zip(&v[p]) { *z = c[p][t].mul_add(x, *z) } }
-                for (y, z) in v[t].iter_mut().zip(z) { *y = *y - z }
-            } }
-            if L == 8 {
-                // SAFETY: group16 requires AVX2/FMA, r0 is 0 or 8, and eight rows of eight are live.
-                unsafe { sub(c, r0, v[r0..].as_flattened_mut()) }
-                continue
-            }
-            for k in (0..8).map(|i| if fwd { r0 + i } else { r0 + 7 - i }) {
-                if !unit { let dk = c[k][k]; for y in &mut v[k] { *y = *y / dk } }
-                for t in if fwd { k + 1..r0 + 8 } else { r0..k } { let (ct, vk) = (c[k][t], v[k]); for (y, &x) in v[t].iter_mut().zip(&vk) { *y = *y - ct * x } }
-            }
+        let [top, bottom] = v.as_chunks_mut::<8>().0 else { unreachable!("the tile has 16 rows") };
+        let (x, y) = if fwd { (top, bottom) } else { (bottom, top) };
+        // SAFETY: AVX2/FMA by this function's contract; r1 and r2 are 0 and 8, and x and y hold eight rows of eight.
+        unsafe {
+            sub(c, r1, x.as_flattened_mut());
+            bismuth_ukr_f32_8x8_dot(c, r1, r2, x, y);
+            sub(c, r2, y.as_flattened_mut());
         }
-        if L == 8 {
-            // SAFETY: group16 requires AVX2/FMA, L is 8, and each of the
-            // eight live RHS columns has at least 16 rows in the destination.
-            for r in [0, 8] { unsafe { bismuth_ukr_f32_8x8_transpose(v[r..].as_flattened(), L, &mut q[r..], ldb) } }
+        if live == 8 {
+            // SAFETY: as for the transposes into the tile, with the columns writable.
+            for r in [0, 8] { unsafe { bismuth_ukr_f32_8x8_transpose(v[r..].as_flattened(), 8, &mut q[r..], ldb) } }
         } else {
-            for (l, x) in q.chunks_mut(ldb).enumerate() { for (xi, r) in x.iter_mut().zip(&v) { *xi = r[l] } }
+            for (l, x) in q.chunks_mut(ldb).take(live).enumerate() { for (xi, r) in x.iter_mut().zip(&v) { *xi = r[l] } }
         }
     }
 }
@@ -505,6 +522,8 @@ fn tr4(r: [std::arch::x86_64::__m256d; 4]) -> [std::arch::x86_64::__m256d; 4] {
 }
 
 /// Solve one 8x4 tile, preserving the scalar divisions and unfused subtractions.
+/// # Safety
+/// The CPU has AVX2 and FMA. `q` holds four columns at stride `ldb` with at least eight rows each (checked by indexing).
 #[cfg(target_arch = "x86_64")]
 #[inline(never)]
 #[target_feature(enable = "avx2,fma")]
@@ -572,7 +591,7 @@ where T: Copy + PartialEq + Add<Output = T> + Sub<Output = T> + Mul<Output = T> 
     if t > 1 { // disjoint column strips of C: each gets one serial GEMM for its rectangle, then its diagonal triangle
         let cw = (n / (3 * t)).clamp(32, 64) / 16 * 16; // strip i holds columns [i * cw, i * cw + cw.min(n - i * cw))
         let (ta, tb, off) = (if tr { Trans } else { NoTrans }, if tr { NoTrans } else { Trans }, |j| if tr { j * lda } else { j });
-        let mut v: Vec<_> = c.chunks_mut(cw * ldc).take(n.div_ceil(cw)).enumerate().collect();
+        let mut v = crate::gather(n.div_ceil(cw), c.chunks_mut(cw * ldc).take(n.div_ceil(cw)).enumerate());
         if !lower { v.reverse() } // largest rectangles first
         let pieces = std::sync::Mutex::new(v.into_iter());
         return crate::pool::run(t, &|| { let mut s = Vec::new(); loop {
@@ -654,6 +673,30 @@ fn normalized_solve_cancels_the_first_column() {
             assert!(col[n..].iter().all(|&x| x == -123.));
         }
     });
+}
+
+#[test]
+fn sixteen_row_leaf_gives_each_column_the_same_bits_in_any_company() {
+    // Groups of eight columns, a last group of four beside zeros, and the columns after it on the halving path.
+    let (d, ld) = (16, 19);
+    for up in [Uplo::Lower, Uplo::Upper] {
+        for diag in [Diag::NonUnit, Diag::Unit] {
+            let a: Vec<f32> = (0..d * d).map(|e| if e % (d + 1) == 0 { 1.5 } else { ((e * 37) % 101) as f32 / 517.0 - 0.09 }).collect();
+            let rhs: Vec<f32> = (0..ld * 21).map(|e| ((e * 53) % 211) as f32 / 97.0 - 1.0).collect();
+            let solve = |columns: usize, from: usize| {
+                let mut b = rhs[from * ld..(from + columns) * ld].to_vec();
+                trsm_f32(Layout::ColMajor, Side::Left, up, NoTrans, diag, d, columns, 1.0, &a, d, &mut b, ld);
+                b.iter().map(|v| v.to_bits()).collect::<Vec<_>>()
+            };
+            for columns in [4, 8, 12, 13, 20, 21] {
+                let together = solve(columns, 0);
+                // Four columns at a time never leave the leaf, one column at a time never enters it.
+                for from in (0..columns / 4 * 4).step_by(4) {
+                    assert_eq!(together[from * ld..(from + 4) * ld], solve(4, from), "{up:?} {diag:?} {columns} from {from}");
+                }
+            }
+        }
+    }
 }
 
 #[test]

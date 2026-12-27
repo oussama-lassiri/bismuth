@@ -35,18 +35,27 @@ struct Job<'a> {
     state: AtomicU8,
 }
 
+/// Marks a job complete when dropped, also on unwind. The job may be freed right after, so this is the last use of it.
+struct Complete<'a>(&'a AtomicU8);
+impl Drop for Complete<'_> { fn drop(&mut self) { self.0.store(COMPLETE, Release) } }
+
 impl Job<'_> {
     fn run(&self) {
         if self.state.compare_exchange(PENDING, RUNNING, Relaxed, Relaxed).is_err() { return }
-        let _nested = InJob::enter();
-        if let Err(payload) = catch_unwind(AssertUnwindSafe(self.work)) {
-            self.errors.lock().unwrap().push(payload);
-        }
-        self.state.store(COMPLETE, Release);
+        let _complete = Complete(&self.state); // declared first, so it drops last
+        // Nothing may unwind into the foreign scheduler. Only the work itself is expected to panic.
+        let outer = catch_unwind(AssertUnwindSafe(|| {
+            let _nested = InJob::enter();
+            if let Err(payload) = catch_unwind(AssertUnwindSafe(self.work)) {
+                self.errors.lock().unwrap_or_else(|e| e.into_inner()).push(payload);
+            }
+        }));
+        if let Err(payload) = outer { std::mem::forget(payload) } // its destructor could panic again
     }
 }
 
 unsafe extern "C" fn do_job(_thread: c_int, job: *mut c_void, _data: c_int) {
+    if job.is_null() { return }
     // SAFETY: the scheduler is required to pass a pointer to one live, opaque
     // Job from the supplied array, synchronously within its callback.
     unsafe { &*job.cast::<Job<'_>>() }.run();
@@ -66,8 +75,15 @@ pub(super) fn run(callback: Callback, threads: usize, work: &(dyn Fn() + Sync)) 
         // scheduler omitted any job, execute it here rather than drop work.
         if job.state.load(Acquire) == PENDING { job.run() }
     }
+    // A scheduler that returns too early still has threads inside a job, which use `jobs`, `errors` and `work`.
+    for job in &jobs {
+        let mut spins = 0u32;
+        while job.state.load(Acquire) != COMPLETE {
+            if spins < 1 << 14 { spins += 1; std::hint::spin_loop() } else { std::thread::yield_now() }
+        }
+    }
     drop(jobs);
-    finish_job(None, errors.into_inner().unwrap());
+    finish_job(None, errors.into_inner().unwrap_or_else(|e| e.into_inner()));
 }
 
 #[test]
@@ -101,4 +117,29 @@ fn callback_panics_join_without_running_a_job_twice() {
     assert_eq!(runs.load(Relaxed), 2);
     run(scheduler, 2, &|| { runs.fetch_add(1, Relaxed); });
     assert_eq!(runs.load(Relaxed), 4);
+}
+
+#[test]
+fn a_scheduler_that_returns_early_does_not_free_a_running_job() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize};
+    static BEGUN: AtomicBool = AtomicBool::new(false);
+
+    unsafe extern "C" fn hasty(_sync: c_int, run: DoJob, _count: c_int, _stride: usize, data: *mut c_void, run_data: c_int) {
+        // SAFETY: a null job is ignored.
+        unsafe { run(0, std::ptr::null_mut(), run_data) };
+        let job = AtomicPtr::new(data);
+        // SAFETY: data points to the first live job, which `run` keeps until it is complete.
+        std::thread::spawn(move || unsafe { run(1, job.load(Relaxed), run_data) });
+        while !BEGUN.load(Acquire) { std::thread::yield_now() } // returns in the middle of that job
+    }
+
+    let (caller, ended) = (std::thread::current().id(), AtomicUsize::new(0));
+    run(hasty, 2, &|| {
+        if std::thread::current().id() != caller {
+            BEGUN.store(true, Release);
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        ended.fetch_add(1, Release);
+    });
+    assert_eq!(ended.load(Acquire), 2); // the job left out runs on the caller, the other one is waited for
 }

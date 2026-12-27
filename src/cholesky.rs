@@ -47,6 +47,8 @@ static TILE_F64: crate::pool::PerProcess<std::sync::Mutex<Vec<f64>>> = crate::po
 /// Single-barrier pre-packed compact-tile Atomic-DAG Cholesky (f64, Lower & Upper) on 2+ workers.
 /// Tile `b` is a multiple of 24 (`lcm(8,6)`): off-diagonal tiles pack once after TRSM into MR=8 / NR=6
 /// panels so every trailing GEMM and diagonal SYRK calls `bismuth_ukr_f64_8x6` directly with zero re-packing.
+/// When a diagonal tile fails, the tile columns before it are still finished, and in its own the rows before the bad pivot.
+/// The tiles below it and to its right keep the entries of `A`. So `A` does not depend on the order in which the workers ran.
 #[cfg(target_arch = "x86_64")]
 fn potrf_tiled_f64(uplo: Uplo, n: usize, a: &mut [f64], lda: usize) -> Option<Result<(), usize>> {
     use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::{Acquire, Relaxed, Release}};
@@ -70,7 +72,7 @@ fn potrf_tiled_f64(uplo: Uplo, n: usize, a: &mut [f64], lda: usize) -> Option<Re
     let off = tiles.as_ptr().align_offset(64);
     let (ap, tp, busy) = (Ptr(a.as_mut_ptr()), Ptr(tiles[off..].as_mut_ptr()), 1u32 << 31);
     let state: Vec<Slot> = (0..num).map(|_| Slot(AtomicU32::new(0))).collect();
-    let (diag_k, min_col, next_w, abort, err_col) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0), AtomicBool::new(false), AtomicUsize::new(usize::MAX));
+    let (diag_k, min_col, next_w, abort, err_col, stop) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0), AtomicBool::new(false), AtomicUsize::new(usize::MAX), AtomicUsize::new(nt));
     let (id, dim) = (|i: usize, j: usize| i * (i + 1) / 2 + j, |q: usize| b.min(n - q * b));
     struct AbortGuard<'a>(&'a AtomicBool, bool);
     impl Drop for AbortGuard<'_> { fn drop(&mut self) { if !self.1 { self.0.store(true, Release); } } }
@@ -87,9 +89,12 @@ fn potrf_tiled_f64(uplo: Uplo, n: usize, a: &mut [f64], lda: usize) -> Option<Re
                 let _ = min_col.compare_exchange(mc, mc + 1, Relaxed, Relaxed);
                 mc += 1;
             }
+            // Only one diagonal tile can fail, because all later ones wait for it. No tile from its column on is needed any more.
+            let end = stop.load(Acquire);
+            if mc >= end { break }
             let mut worked = false;
             'scan: for pass in 0..1 { let _ = pass;
-                for j in mc..nt { for i in j..nt {
+                for j in mc..end { for i in j..nt {
                     let (q, st) = (id(i, j), state[id(i, j)].0.load(Acquire));
                     if st & busy != 0 || st == (j + 2) as u32 { continue }
                     let ready = if st == 0 {
@@ -135,7 +140,7 @@ fn potrf_tiled_f64(uplo: Uplo, n: usize, a: &mut [f64], lda: usize) -> Option<Re
                                     Err(e) => {
                                         // SAFETY: publish completed prefix 0..e, then freeze tile q in terminal BUSY state.
                                         for c in 0..e { for r in c..rj { unsafe { *ap.add(if lower { (j0 + c) * lda + j0 + r } else { (j0 + r) * lda + j0 + c }) = tile[c * ri8 + r]; } } }
-                                        err_col.store(j * b + e, Release); abort.store(true, Release); state[q].0.store((j + 2) as u32 | busy, Release); break 'scan
+                                        err_col.store(j * b + e, Release); stop.store(j, Release); state[q].0.store((j + 2) as u32 | busy, Release); break 'scan
                                     }
                                 }
                             } else {
@@ -1062,5 +1067,37 @@ fn unusual_numbers_do_not_switch_to_exact_sums() {
         invert_wide(&F64, cast, true, n, &a, n, &mut w);
         let casts = CASTS.load(Relaxed);
         assert!((n*(n+1)/2..=n*(n+1)/2 + n).contains(&casts), "{}", casts);
+    }
+}
+
+/// A matrix that stops being positive definite at one column: the factor of everything before its tile is complete, and
+/// nothing behind it has changed, whatever the workers were doing. This asks the tiled method itself: while another test holds
+/// its cache, `potrf_f64` takes another method, with other blocks.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn a_failed_factorization_leaves_whole_columns() {
+    if !crate::avx2_fma() { return }
+    let factor = |uplo, a: &mut [f64]| loop {
+        if let Some(done) = potrf_tiled_f64(uplo, 600, a, 603) { return done }
+        std::thread::yield_now();
+    };
+    let (n, ld) = (600, 603);
+    let good: Vec<f64> = (0..ld * n).map(|q| { let (i, j) = (q % ld, q / ld); if i == j { 700. } else { ((i * j + i + j) % 7) as f64 / 7. } }).collect();
+    for uplo in [Uplo::Lower, Uplo::Upper] {
+        let place = |i: usize, j: usize| if uplo == Uplo::Lower { i + j * ld } else { j + i * ld };
+        let mut whole = good.clone();
+        factor(uplo, &mut whole).unwrap();
+        for bad in [0, 5, 48, 311, 335, 599] { for _ in 0..8 {
+            let mut a = good.clone();
+            a[bad * (ld + 1)] = -1.;
+            let given = a.clone();
+            assert_eq!(factor(uplo, &mut a), Err(bad));
+            let first = bad / 48 * 48;
+            for j in 0..n { for i in j..n {
+                let at = place(i, j);
+                if j < first || i < bad { assert!((a[at] - whole[at]).abs() < 1e-11, "{uplo:?} {bad}: ({i}, {j})") }
+                else if j > bad || i >= first + 48 { assert!(a[at] == given[at], "{uplo:?} {bad}: ({i}, {j}) has changed") }
+            } }
+        } }
     }
 }

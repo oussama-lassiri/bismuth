@@ -410,6 +410,13 @@ fn keep_verified_inverse_on_worse_or_failed_correction() {
         assert_eq!((steps, x[0], err), (2, first, Some((first - 1.) / (first + 1.))));
     }
 }
+#[test]
+fn an_unproven_inverse_is_corrected_further() {
+    // The first iterate meets the target only because the norm of A is said to be huge.
+    let (mut x, mut steps) = (vec![0.], 0);
+    let err = refine(1,1,&[1.],&[],1e30,&mut x,true,&mut |r,it,_| { steps += 1; if it == 0 { r[0] = 3.; } true });
+    assert_eq!((steps, x[0], err), (2, 1., Some(0.)));
+}
 /// Transform independent strips, retaining finite checks on every element.
 fn strips(x: &mut [f64], f: impl Fn(usize, &mut [f64]) -> bool + Sync) -> bool {
     if x.len() < 1<<18 || crate::pool::threads() == 1 { return f(0,x); }
@@ -456,7 +463,8 @@ fn refine(n: usize, nrhs: usize, a: &[f64], b: &[f64], na: f64, x: &mut Vec<f64>
             if res <= TARGET { return Some(res); } // already in x
             if res <= 1e-13 * (n as f64).sqrt() { best = Some((x.clone(), res)) }
         }
-        if res <= TARGET || it == CORRECTIONS + 1 || res > 0.5 * prev || !solve(&mut r, it, num) { break }
+        // An inverse can have a small residual next to huge norms and still not be proven: then it is corrected further.
+        if it == CORRECTIONS + 1 || res > 0.5 * prev || !solve(&mut r, it, num) { break }
         prev = res;
         if !inverse {
             for ((x, r), s) in x.chunks_exact_mut(n).zip(r.chunks_exact(n)).zip(&scales) {

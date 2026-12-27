@@ -33,6 +33,12 @@ fn cdiv(a: C64, b: C64) -> C64 {
     if d == 0.0 { [0.0, 0.0] } else { [(a[0]*b[0] + a[1]*b[1]) / d, (a[1]*b[0] - a[0]*b[1]) / d] }
 }
 
+/// Whether a scalar product that a recurrence divides by has vanished or left the range.
+fn broken(z: C64) -> bool {
+    let size = z[0].hypot(z[1]);
+    !(size >= 1e-30 && size.is_finite())
+}
+
 #[inline(always)]
 pub(super) fn fmax_nan(a: f64, b: f64) -> f64 {
     if a.is_nan() || b.is_nan() { f64::NAN } else { a.max(b) }
@@ -189,7 +195,7 @@ pub fn solve_single_bicgstab(op: &DiracOp, b: &[Spinor], tol: f64, max_iters: us
         let max_inner = (max_iters - matvecs).min(200);
         for _ in 0..max_inner {
             let rho_new = dot_f32_single(&r0, &r);
-            if rho_new[0].hypot(rho_new[1]) < 1e-30 { break; }
+            if broken(rho_new) { break; }
             let beta = cmul(cdiv(rho_new, rho), cdiv(alpha, omega));
             for i in 0..h { for k in (0..24).step_by(2) {
                 let pr = p[i][k] as f64 - (omega[0]*vv[i][k] as f64 - omega[1]*vv[i][k+1] as f64);
@@ -200,13 +206,15 @@ pub fn solve_single_bicgstab(op: &DiracOp, b: &[Spinor], tol: f64, max_iters: us
             op.apply_schur_single_f32(&p, &mut vv, &mut to32);
             matvecs += 1;
             let r0v = dot_f32_single(&r0, &vv);
-            if r0v[0].hypot(r0v[1]) < 1e-30 { break; }
+            if broken(r0v) { break; }
             alpha = cdiv(rho_new, r0v);
             for i in 0..h { for k in (0..24).step_by(2) {
                 s[i][k] = (r[i][k] as f64 - (alpha[0]*vv[i][k] as f64 - alpha[1]*vv[i][k+1] as f64)) as f32;
                 s[i][k+1] = (r[i][k+1] as f64 - (alpha[0]*vv[i][k+1] as f64 + alpha[1]*vv[i][k] as f64)) as f32;
             }}
-            if norm2_f32_single(&s).sqrt() <= inner_target {
+            let sn = norm2_f32_single(&s).sqrt();
+            if !sn.is_finite() { break; }
+            if sn <= inner_target {
                 for i in 0..h { for k in (0..24).step_by(2) {
                     dx[i][k] = (dx[i][k] as f64 + alpha[0]*p[i][k] as f64 - alpha[1]*p[i][k+1] as f64) as f32;
                     dx[i][k+1] = (dx[i][k+1] as f64 + alpha[0]*p[i][k+1] as f64 + alpha[1]*p[i][k] as f64) as f32;
@@ -217,7 +225,7 @@ pub fn solve_single_bicgstab(op: &DiracOp, b: &[Spinor], tol: f64, max_iters: us
             matvecs += 1;
             let ts = dot_f32_single(&t, &s);
             let tt = norm2_f32_single(&t);
-            if tt < 1e-30 { break; }
+            if !(tt >= 1e-30 && tt.is_finite() && ts[0].is_finite() && ts[1].is_finite()) { break; }
             omega = [ts[0] / tt, ts[1] / tt];
             for i in 0..h { for k in (0..24).step_by(2) {
                 dx[i][k] = (dx[i][k] as f64 + alpha[0]*p[i][k] as f64 - alpha[1]*p[i][k+1] as f64 + omega[0]*s[i][k] as f64 - omega[1]*s[i][k+1] as f64) as f32;
@@ -226,7 +234,8 @@ pub fn solve_single_bicgstab(op: &DiracOp, b: &[Spinor], tol: f64, max_iters: us
                 r[i][k+1] = (s[i][k+1] as f64 - (omega[0]*t[i][k+1] as f64 + omega[1]*t[i][k] as f64)) as f32;
             }}
             rho = rho_new;
-            if norm2_f32_single(&r).sqrt() <= inner_target || omega[0].hypot(omega[1]) < 1e-30 { break; }
+            let rn = norm2_f32_single(&r).sqrt();
+            if !rn.is_finite() || rn <= inner_target || omega[0].hypot(omega[1]) < 1e-30 { break; }
         }
         for i in 0..h { for k in 0..24 {
             xe[i][k/6][(k%6)/2][k%2] += scale * dx[i][k] as f64;
@@ -339,7 +348,9 @@ pub(super) fn par_rhs<I: Iterator + Send>(n: usize, items: I, f: impl Fn(I::Item
 }
 
 /// Multi-RHS even-odd mixed-precision BiCGStab (`W=4` tiles for up to 4 sources, `W=8` above).
-/// Guarantees exact unpreconditioned f64 residual `<= tol` for EVERY individual RHS.
+/// `converged` guarantees an exact unpreconditioned f64 residual `<= tol` for EVERY individual RHS. One whose numbers leave the
+/// range stops alone and returns its best iterate. `max_iters` bounds the BiCGStab steps of up to two operator applications each,
+/// which all RHS share: at most `2 * max_iters` applications and at most `max_iters + 200`, as `bismuth.h` says.
 pub fn solve_mrhs_bicgstab(op: &DiracOp, bs: &[Vec<Spinor>], tol: f64, max_iters: usize) -> (Vec<Vec<Spinor>>, SolveStats) {
     let _timer = crate::monitor::enter("solver.solve_mrhs_bicgstab");
     if bs.len() <= 4 {
@@ -424,13 +435,14 @@ fn solve_mrhs_impl<const W: usize>(
         for r in 0..nrhs {
             if active[r] {
                 let rel = scales[r] / bns[r];
-                active[r] = rel > tol * 0.5;
-                max_rel = fmax_nan(max_rel, rel);
+                active[r] = rel.is_finite() && rel > tol * 0.5;
+                if !rel.is_finite() { continue; } // it stops alone, with its best iterate
+                max_rel = max_rel.max(rel);
                 if rel < 0.5 * marks[r] { (marks[r], marked_at) = (rel, matvecs); }
                 if active[r] && rel < best_rel[r] { best_rel[r] = rel; best[r].clone_from(&xes[r]); }
             }
         }
-        if !max_rel.is_finite() || !active.contains(&true) || matvecs - marked_at >= STALL {
+        if !active.contains(&true) || matvecs - marked_at >= STALL {
             break;
         }
 
@@ -477,7 +489,7 @@ fn solve_mrhs_impl<const W: usize>(
             let mut beta = vec![[0.0; 2]; nrhs];
             for r in 0..nrhs {
                 if !inner_act[r] { continue; }
-                if rho_new[r][0].hypot(rho_new[r][1]) < 1e-30 { inner_act[r] = false; continue; }
+                if broken(rho_new[r]) { inner_act[r] = false; continue; }
                 beta[r] = cmul(cdiv(rho_new[r], rho[r]), cdiv(alpha[r], omega[r]));
             }
             if inner_act.iter().all(|&a| !a) { break; }
@@ -513,7 +525,7 @@ fn solve_mrhs_impl<const W: usize>(
             let r0v = dot_mrhs(&r0_v, &vv_v, nrhs);
             for r in 0..nrhs {
                 if !inner_act[r] { alpha[r] = [0.0, 0.0]; continue; }
-                if r0v[r][0].hypot(r0v[r][1]) < 1e-30 { inner_act[r] = false; alpha[r] = [0.0, 0.0]; continue; }
+                if broken(r0v[r]) { inner_act[r] = false; alpha[r] = [0.0, 0.0]; continue; }
                 alpha[r] = cdiv(rho_new[r], r0v[r]);
             }
             let s_ptrs: Vec<SyncPtr<f32>> = s_v.iter_mut().map(|v| SyncPtr(v.data.as_mut_ptr())).collect();
@@ -542,6 +554,7 @@ fn solve_mrhs_impl<const W: usize>(
             let sn = norm2_mrhs(&s_v, nrhs);
             let mut need_t = false;
             for r in 0..nrhs {
+                if !sn[r].is_finite() { inner_act[r] = false; } // it keeps what it had before this step
                 if inner_act[r] && sn[r].sqrt() > inner_target { need_t = true; }
             }
             if !need_t {
@@ -573,7 +586,7 @@ fn solve_mrhs_impl<const W: usize>(
             let tt = norm2_mrhs(&t_v, nrhs);
             for r in 0..nrhs {
                 if !inner_act[r] { omega[r] = [0.0, 0.0]; continue; }
-                if sn[r].sqrt() <= inner_target || tt[r] < 1e-30 { omega[r] = [0.0, 0.0]; }
+                if sn[r].sqrt() <= inner_target || !(tt[r] >= 1e-30 && tt[r].is_finite() && ts[r][0].is_finite() && ts[r][1].is_finite()) { omega[r] = [0.0, 0.0]; }
                 else { omega[r] = [ts[r][0] / tt[r], ts[r][1] / tt[r]]; }
             }
             let dx_ptrs: Vec<SyncPtr<f32>> = dx_v.iter_mut().map(|v| SyncPtr(v.data.as_mut_ptr())).collect();
@@ -606,7 +619,7 @@ fn solve_mrhs_impl<const W: usize>(
             for r in 0..nrhs {
                 if !inner_act[r] { continue; }
                 rho[r] = rho_new[r];
-                if rn[r].sqrt() <= inner_target || omega[r][0].hypot(omega[r][1]) < 1e-30 { inner_act[r] = false; }
+                if !rn[r].is_finite() || rn[r].sqrt() <= inner_target || omega[r][0].hypot(omega[r][1]) < 1e-30 { inner_act[r] = false; }
             }
             if inner_act.iter().all(|&a| !a) { break; }
         }
@@ -736,7 +749,9 @@ where
             hess[j + 1][j] = [h_next, 0.0];
             // A breakdown leaves only the rounding errors of the new vector, whose size depends on the preconditioner.
             let before = hess[..=j].iter().fold(h_next, |n, row| n.hypot(row[j][0]).hypot(row[j][1]));
-            if h_next > 1e-14 * before {
+            if !before.is_finite() { break; } // this column is lost, the ones before it are not
+            let grows = h_next > 1e-14 * before;
+            if grows {
                 for s in 0..h { for sp in 0..4 { for co in 0..3 {
                     v_basis[j + 1][s][sp][co][0] /= h_next;
                     v_basis[j + 1][s][sp][co][1] /= h_next;
@@ -764,8 +779,9 @@ where
                 g_rhs[j] = g0; g_rhs[j+1] = g1;
             }
             k_done = j + 1;
-            if g_rhs[j+1][0].hypot(g_rhs[j+1][1]) / bn_den <= tol * 0.4 { break; }
+            if !grows || g_rhs[j+1][0].hypot(g_rhs[j+1][1]) / bn_den <= tol * 0.4 { break; } // without a new vector there is no next column
         }
+        if k_done == 0 { break; } // the next cycle would be the same
         // Back-solve upper triangular H y = g
         let mut y = vec![[0.0; 2]; k_done];
         for i in (0..k_done).rev() {
@@ -813,4 +829,63 @@ fn subnormal_sources_are_solved_or_honestly_rejected() {
     let free = b.iter().position(|s| s[0][0][0] == 0.0).unwrap();
     b[free][0][0][0] = 1e-200;
     assert!((true_rel_residual(&op, &src(1.0), &b) * length / 1e-200 - 1.0).abs() < 1e-12);
+}
+
+/// Without links the operator is the clover term, so every site is a system of its own, and a site that overflows in f32
+/// harms only the sources that touch it.
+#[test]
+fn a_source_that_overflows_does_not_stop_the_others() {
+    let mut op = DiracOp::new(&super::GaugeField::thermalized(super::Lattice::new([4; 4]), 5.8, 3, 0x68a1), 0.15, 1.769);
+    let bad = 7;
+    op.links12_f32.iter_mut().for_each(|l| *l = [0.0; 12]);
+    op.links12_f64.iter_mut().for_each(|l| *l = [0.0; 12]);
+    op.clover_f32[bad].d = [[3e38; 6]; 2];
+    let source = |site: usize| { let mut b = vec![[[[0.0; 2]; 3]; 4]; op.lat.vol]; b[site] = [[[1.0, -0.5], [0.25, 2.0], [-1.5, 0.75]]; 4]; b };
+    for nrhs in [3, 11] {
+        let sources: Vec<_> = (0..nrhs).map(|r| source(if r == 1 { bad } else { 20 + r })).collect();
+        let (xs, st) = solve_mrhs_bicgstab(&op, &sources, 1e-11, 400);
+        assert!(!st.converged && st.inner_matvecs <= 600, "{st:?}");
+        for (r, (x, b)) in xs.iter().zip(&sources).enumerate() {
+            let res = true_rel_residual(&op, x, b);
+            assert!(if r == 1 { res <= 1.0 } else { res <= 1e-11 }, "{nrhs}, source {r}: {res:e}");
+        }
+    }
+    let (x, st) = solve_single_bicgstab(&op, &source(bad), 1e-11, 50);
+    assert!(!st.converged && st.max_true_rel_res <= 1.0 && x.iter().flatten().flatten().flatten().all(|v| v.is_finite()), "{st:?}");
+}
+
+#[test]
+fn the_limits_in_the_header_hold() {
+    let op = DiracOp::new(&super::GaugeField::thermalized(super::Lattice::new([4; 4]), 5.8, 3, 0x68a1), 0.15, 1.769);
+    let mut b = vec![[[[0.0; 2]; 3]; 4]; op.lat.vol];
+    b[1][2][0][0] = 1.0;
+    for most in 0..12 {
+        // A BiCGStab step has up to two applications, a step of FGMRES has one.
+        let bicgstab = [solve_single_bicgstab(&op, &b, 1e-10, most).1, solve_mrhs_bicgstab(&op, &[b.clone(), b.clone()], 1e-10, most).1];
+        for st in bicgstab { assert!((most..=2 * most).contains(&st.inner_matvecs) && !st.converged && st.max_true_rel_res <= 1.0, "{most}: {st:?}") }
+        let st = solve_fgmres_precond(&op, &b, 5, 1e-10, most, |r, z| z.copy_from_slice(r)).1;
+        assert!(st.inner_matvecs == most && !st.converged && st.max_true_rel_res <= 1.0, "{most}: {st:?}");
+    }
+    // A limit below the applications that a solve needs is enough if it covers the steps.
+    for sources in [vec![b.clone()], vec![b.clone(); 2]] {
+        let needed = solve_mrhs_bicgstab(&op, &sources, 1e-10, 1000).1.inner_matvecs;
+        let st = solve_mrhs_bicgstab(&op, &sources, 1e-10, needed - 2).1;
+        assert!(st.converged && st.inner_matvecs > needed - 2, "{needed}: {st:?}");
+    }
+}
+
+#[test]
+fn a_cycle_without_a_new_direction_ends() {
+    // Without links and clover term the operator is a multiple of the identity: one vector spans the whole space.
+    let mut op = DiracOp::new(&super::GaugeField::thermalized(super::Lattice::new([4; 4]), 5.8, 3, 0x68a1), 0.15, 0.0);
+    op.links12_f64.iter_mut().for_each(|l| *l = [0.0; 12]);
+    let mut b = vec![[[[0.0; 2]; 3]; 4]; op.lat.vol];
+    b[1][2][0][0] = 1.0;
+    // A tolerance of 0 lets only the breakdown end a cycle.
+    let (x, st) = solve_fgmres_precond(&op, &b, 24, 0.0, 30, |r, z| z.copy_from_slice(r));
+    assert!(st.max_true_rel_res < 1e-15 && x.iter().flatten().flatten().flatten().all(|v| v.is_finite()), "{st:?}");
+    // A preconditioner that fails from its third call on: what the first two gave is kept, and it is not asked for ever.
+    let (op, mut calls) = (DiracOp::new(&super::GaugeField::thermalized(super::Lattice::new([4; 4]), 5.8, 3, 0x68a1), 0.15, 1.769), 0);
+    let (_, st) = solve_fgmres_precond(&op, &b, 24, 1e-10, 5000, |r, z| { calls += 1; z.copy_from_slice(r); if calls > 2 { z[0][0][0][0] = f64::NAN } });
+    assert!(calls < 6 && st.max_true_rel_res < 0.9, "{calls} {st:?}");
 }

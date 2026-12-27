@@ -67,7 +67,7 @@ unsafe impl<T: Send> Sync for CPtr<T> {}
 #[cfg(target_arch = "x86_64")]
 impl<T> CPtr<T> {
     /// # Safety: i must lie inside the validated C length ldc * (n - 1) + m.
-    unsafe fn at(&self, i: usize) -> *mut T { unsafe { self.0.add(i) } }
+    unsafe fn at(&self, i: usize) -> *mut T { unsafe { self.0.add(i) } } // SAFETY: the caller keeps i inside C, see above.
 }
 /// Runs f on `threads` scoped threads; the one spawn site (a persistent pool replaces it). Panics propagate at join.
 #[cfg(target_arch = "x86_64")]
@@ -382,6 +382,9 @@ unsafe fn pack_t_f32_16(dst: &mut [f32], src: &[f32], kc: usize, rs: usize) {
     }
     for pp in p..kc { for l in 0..16 { dst[pp * 16 + l] = src[l * rs + pp]; } }
 }
+/// [`pack_t_f32_16`] for f64 and panels of `W` = 8 or 6.
+/// # Safety
+/// CPU has AVX2; `dst` has `W * kc` and `src` covers `W` rows of stride `rs` and length `kc`.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 unsafe fn pack_t_f64<const W: usize>(dst: &mut [f64], src: &[f64], kc: usize, rs: usize) {
@@ -408,6 +411,9 @@ unsafe fn pack_t_f64<const W: usize>(dst: &mut [f64], src: &[f64], kc: usize, rs
     }
     for pp in p..kc { for l in 0..W { dst[pp * W + l] = src[l * rs + pp]; } }
 }
+/// [`pack_t_f32_16`] for panels of 6.
+/// # Safety
+/// CPU has AVX2; `dst` has `6 * kc` and `src` covers 6 rows of stride `rs` and length `kc`.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 unsafe fn pack_t_f32_6(dst: &mut [f32], src: &[f32], kc: usize, rs: usize) {
@@ -442,14 +448,16 @@ fn stream_pack<T: Copy + From<i8> + 'static, const W: usize>(dst: &mut [T], src:
         let (f32_t, f64_t) = (core::any::TypeId::of::<T>() == core::any::TypeId::of::<f32>(), core::any::TypeId::of::<T>() == core::any::TypeId::of::<f64>());
         for (q, panel) in body.chunks_exact_mut(W * kc).enumerate() {
             let sub = &src[q * W * rs..];
-            // SAFETY: stream_pack is only called from AVX2+FMA backends; sub covers W rows of stride rs and length kc.
             if f32_t && (W == 16 && kc >= 8 || W == 6 && kc >= 4) {
+                // SAFETY: T is f32. stream_pack is only called from AVX2+FMA backends; panel holds W * kc numbers and sub covers
+                // W rows of stride rs and length kc.
                 unsafe {
                     let (d, s) = (core::slice::from_raw_parts_mut(panel.as_mut_ptr() as *mut f32, panel.len()), core::slice::from_raw_parts(sub.as_ptr() as *const f32, sub.len()));
                     if W == 16 { pack_t_f32_16(d, s, kc, rs) } else { pack_t_f32_6(d, s, kc, rs) }
                 }; continue;
             }
             if f64_t && (W == 8 || W == 6) && kc >= 4 {
+                // SAFETY: T is f64, and the rest as above.
                 unsafe {
                     let (d, s) = (core::slice::from_raw_parts_mut(panel.as_mut_ptr() as *mut f64, panel.len()), core::slice::from_raw_parts(sub.as_ptr() as *const f64, sub.len()));
                     pack_t_f64::<W>(d, s, kc, rs);
@@ -688,7 +696,7 @@ fn drive<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T
     // normal K partition and pack only A. All tiles are full for these dimensions.
     // Four-wide endings fuse beta*C rather than alpha*sum. Use them only
     // when both multiplications are exact, including on later K blocks.
-    if guard.is_none() && !custom && cut.is_none() && !ta && !tb && m % MR == 0 && (n % NR == 0 || (n % 4 == 0 && units))
+    if guard.is_none() && !custom && tri.is_none() && cut.is_none() && !ta && !tb && m % MR == 0 && (n % NR == 0 || (n % 4 == 0 && units))
         && m <= 2 * MC && k > 128 {
         // The shared panels are busy. Limit fresh per-caller scratch to one A panel.
         // Keep at most half the P-core L2 occupied by A. If the panel fits,
@@ -700,7 +708,7 @@ fn drive<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T
                 for ic in (0..m).step_by(mb) {
                     let mc = mb.min(m - ic);
                     // Full MR runs, so the parallel packer's constant-width copy also works here.
-                    if pa.len() < mc * kc + MR { pa.resize(mc * kc + MR, zero); }
+                    if pa.len() < mc * kc + MR { crate::extend(pa, mc * kc + MR, zero); }
                     let oa = pa.as_ptr().align_offset(64);
                     stream_pack::<T, MR>(&mut pa[oa..oa+mc*kc], &a[ic + pc * lda..], mc, kc, 1, lda);
                     let mut j = 0;
@@ -741,7 +749,7 @@ fn drive<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T
     let shared = (guard.is_some() || custom) && fringe <= (8 << 20) / size_of::<Mutex<[T;96]>>() && {
         let (va, vb) = guard.as_deref_mut().unwrap_or(&mut local);
         let fits = numa_grow(va, 2 * sa + al) && numa_grow(vb, 2 * sb + al) && tiles.try_reserve_exact(fringe).is_ok();
-        if !fits { *va = Vec::new(); } // the serial path below needs little, but not nothing
+        if !fits { (*va, *vb) = (Vec::new(), Vec::new()); } // the serial path below needs little, but not nothing
         fits
     };
     if shared {
@@ -847,10 +855,11 @@ fn drive<T, const MR: usize, const NR: usize, const KC: usize>(fma: impl Fn(T, T
                     // Omit only a known zero prefix or suffix of the triangular factor.
                     // A right factor can skip an initial panel because its destination starts at zero.
                     // W^T W uses both masks. The two operands are zero up to the
-                    // later of the two panel starts. Ignore C on the first write.
+                    // later of the two panel starts. The first write, in the block
+                    // of K where the tile starts, is the one that applies beta.
                     let lead = if gram { ir.max(jr) } else if cut == Some(Cut::Lower(false)) { jr } else { 0 };
                     let start = lead.saturating_sub(pc).min(kc);
-                    let beta_p = if gram && pc <= lead { zero } else { beta_p };
+                    let beta_p = if (gram || cut == Some(Cut::Lower(false))) && pc <= lead { beta } else { beta_p };
                     let end = match cut {
                         Some(Cut::UpperRight) => (jr+nr).saturating_sub(pc).min(kc),
                         Some(Cut::Lower(true)) if !gram => (ir+mr).saturating_sub(pc).min(kc),
@@ -1003,10 +1012,10 @@ fn serial<T, const MR: usize, const NR: usize, const TRI: bool, const CUT: bool>
                     // CUT products have a lower-triangular left or right factor. Skip
                     // only the zero prefix or suffix inside this same balanced K block.
                     // In a triangular Gram product both operands have a zero prefix.
-                    // Even if we skipped whole panels, the first write ignores C.
+                    // Even if we skipped whole panels, the first write applies beta.
                     let lead = if TRI && CUT { (ic+ir).max(jc+jr) } else if CUT && !lower { jc+jr } else { 0 };
                     let start = lead.saturating_sub(pc).min(kc);
-                    let beta_p = if TRI && CUT && pc <= lead { zero } else { beta_p };
+                    let beta_p = if CUT && (TRI || !lower) && pc <= lead { beta } else { beta_p };
                     let end = if CUT && !TRI && lower { (ic+ir+mr).saturating_sub(pc).min(kc) } else { kc };
                     if CUT && end == start {
                         // No entries of this tile contribute to the current panel.
@@ -1136,6 +1145,45 @@ fn gram_starts_at_first_live_panel() {
             }
         }
     }
+}
+
+/// A product with a lower triangle on the right starts in the block of K that holds a column's first nonzero. Neither there nor
+/// later may it read C.
+#[test]
+#[cfg(target_arch = "x86_64")]
+fn products_with_a_triangle_never_read_the_destination() {
+    if !crate::avx2_fma() { return }
+    let cell = |i: usize, j: usize| ((i * 7 + j * 3) % 5) as f64 - 2.;
+    // The sum of a row of L21 from column j on, which its product with a lower triangle of ones holds there.
+    let tails = |i: usize, n1: usize| { let mut s = 0.; let mut v: Vec<f64> = (0..n1).rev().map(|j| { s += cell(i, j); s }).collect(); v.reverse(); v };
+    let direct = || for (m, k) in [(70, 1100), (9, 530), (600, 600)] {
+        let a: Vec<f64> = (0..m * k).map(|q| cell(q % m, q / m)).collect();
+        let w: Vec<f64> = (0..k * k).map(|q| f64::from(u8::from(q % k >= q / k))).collect();
+        let (mut c, mut d) = (vec![f64::NAN; m * k], vec![f32::NAN; m * k]);
+        gemm::<f64, 8, 6, 384>(f64::mul_add, (bismuth_ukr_f64_8x6, bismuth_ukr_f64_4x6, bismuth_ukr_f64_8x3), bismuth_ukr_f64_8x4_direct::<false>, bismuth_ukr_f64_8x4_direct::<true>, bismuth_ukr_f64_8x6_direct, &BUF64, &SHB64, None, Some(false),
+            false, false, m, k, k, 1., &a, m, &w, k, 0., &mut c, m);
+        let (a, w): (Vec<_>, Vec<_>) = (a.iter().map(|&v| v as f32).collect(), w.iter().map(|&v| v as f32).collect());
+        gemm::<f32, 16, 6, 512>(f32::mul_add, (bismuth_ukr_f32_16x6, bismuth_ukr_f32_8x6, bismuth_ukr_f32_16x3), bismuth_ukr_f32_16x4_direct::<false>, bismuth_ukr_f32_16x4_direct::<true>, bismuth_ukr_f32_16x6_direct, &BUF32, &SHB32, None, Some(false),
+            false, false, m, k, k, 1., &a, m, &w, k, 0., &mut d, m);
+        for i in 0..m { for (j, want) in tails(i, k).into_iter().enumerate() {
+            assert!(c[i + j * m] == want && f64::from(d[i + j * m]) == want, "{m} {k}: ({i}, {j}) is {} and {}, not {want}", c[i + j * m], d[i + j * m]);
+        } }
+    };
+    direct();
+    crate::pool::run(1, &direct);
+    // Large blocks of these sizes keep the first product in the unread upper right quarter instead of new memory.
+    fn whole<T: Copy + Into<f64>>(run: fn(bool, usize, usize, &[T], usize, &mut [T], usize), cast: fn(f64) -> T, n1: usize, tail: impl Fn(usize) -> Vec<f64>, cell: impl Fn(usize, usize) -> f64) {
+        let (n, a) = (2 * n1, (0..n1 * n1).map(|q| cast(cell(q % n1, q / n1))).collect::<Vec<T>>());
+        let mut w = vec![cast(f64::NAN); n * n];
+        for j in 0..n1 { for i in 0..n1 { // W11 is the triangle of ones and W22 the identity
+            w[i + j * n] = cast(f64::from(u8::from(i >= j)));
+            w[(n1 + j) * n + n1 + i] = cast(f64::from(u8::from(i == j)));
+        } }
+        run(true, n1, n1, &a, n1, &mut w, n);
+        for i in 0..n1 { for (j, want) in tail(i).into_iter().enumerate() { assert!(w[n1 + i + j * n].into() == -want, "{n1}: ({i}, {j})") } }
+    }
+    whole::<f64>(cross_f64, |v| v, 1536, |i| tails(i, 1536), cell);
+    whole::<f32>(cross_f32, |v| v as f32, 2048, |i| tails(i, 2048), cell);
 }
 
 #[test]

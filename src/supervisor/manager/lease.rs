@@ -4,6 +4,7 @@ use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 pub(super) struct Lease(PathBuf);
 
@@ -129,8 +130,7 @@ impl Lease {
     }
 }
 
-/// `error`, followed by who has claimed the work at `path`, if anyone has. The
-/// errors are static strings, so this text is leaked: once for a run that failed.
+/// `error`, followed by who has claimed the work at `path`, if anyone has.
 pub(super) fn blocked(error: &'static str, path: &Path) -> &'static str {
     let old = path.with_extension("busy");
     let claim = if old.exists() {
@@ -147,7 +147,41 @@ pub(super) fn blocked(error: &'static str, path: &Path) -> &'static str {
         format!("{dir} was claimed by process {pid} on host {host} ({token})")
     };
     let advice = "once you know that its owner no longer runs, delete that folder";
-    Box::leak(format!("{error}: {claim}; {advice}").into_boxed_str())
+    static KEPT: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+    let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+    keep(&mut kept, error, format!("{error}: {claim}; {advice}"))
+}
+
+/// Errors are static strings. Each distinct message is stored once and at most 64 are stored, so a caller that
+/// keeps asking does not use more memory each time. Once full, a new message is reduced to `error`.
+fn keep(kept: &mut Vec<&'static str>, error: &'static str, message: String) -> &'static str {
+    if let Some(&old) = kept.iter().find(|&&old| old == message) {
+        return old;
+    }
+    if kept.len() == 64 {
+        return error;
+    }
+    let message: &'static str = Box::leak(message.into_boxed_str());
+    kept.push(message);
+    message
+}
+
+#[test]
+fn repeated_and_endless_messages_take_bounded_memory() {
+    let kept = &mut Vec::new(); // not the program's store, which other tests need
+    let first = keep(kept, "busy", "busy: claim 0".into());
+    assert!(std::ptr::eq(
+        first,
+        keep(kept, "busy", "busy: claim 0".into())
+    ));
+    let stored = (1..100)
+        .filter(|i| keep(kept, "busy", format!("busy: claim {i}")) != "busy")
+        .count();
+    assert_eq!((stored, kept.len()), (63, 64));
+    assert!(std::ptr::eq(
+        first,
+        keep(kept, "busy", "busy: claim 0".into())
+    ));
 }
 
 #[test]

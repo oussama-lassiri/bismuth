@@ -16,12 +16,17 @@ inline BismuthSchedStats bismuth_schedule_cpu_gpu(
     const std::function<void(size_t)> &run_gpu, const std::function<void(size_t)> &run_cpu) {
     using clk = std::chrono::steady_clock;
     std::atomic<size_t> next{0}, gpu_busy{0}, cpu_done{0}, gpu_done{0};
-    std::atomic<long long> tg_us{(long long)(t_gpu_ms_est * 1e3)}, tc_us{(long long)(t_cpu_ms_est * 1e3)};
+    auto to_us = [](double ms) { // NaN or negative counts as 0; the bound keeps the cast and the running mean in range
+        double us = ms * 1e3;
+        return !(us > 0.0) ? 0LL : us < 1e15 ? (long long)us : (long long)1e15;
+    };
+    std::atomic<long long> tg_us{to_us(t_gpu_ms_est)}, tc_us{to_us(t_cpu_ms_est)};
+    std::atomic<bool> stop{false}; // set when run_gpu throws: the call fails, so the CPU starts no further table
     std::exception_ptr ex_cpu = nullptr, ex_gpu = nullptr;
     auto t0 = clk::now();
     std::thread cpu_th([&]() {
         try {
-            for (;;) {
+            while (!stop.load(std::memory_order_acquire)) {
                 size_t cur = next.load(std::memory_order_acquire);
                 if (cur >= ntables) break;
                 size_t rem = ntables - cur, inflight = gpu_busy.load(std::memory_order_acquire);
@@ -47,7 +52,7 @@ inline BismuthSchedStats bismuth_schedule_cpu_gpu(
             tg_us.store((tg_us.load(std::memory_order_relaxed) + dt) / 2, std::memory_order_relaxed);
             gpu_done.fetch_add(1, std::memory_order_relaxed);
         }
-    } catch (...) { gpu_busy.store(0, std::memory_order_release); ex_gpu = std::current_exception(); }
+    } catch (...) { stop.store(true, std::memory_order_release); gpu_busy.store(0, std::memory_order_release); ex_gpu = std::current_exception(); }
     cpu_th.join();
     if (ex_gpu) std::rethrow_exception(ex_gpu);
     if (ex_cpu) std::rethrow_exception(ex_cpu);

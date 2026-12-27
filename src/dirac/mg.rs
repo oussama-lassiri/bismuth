@@ -128,6 +128,8 @@ impl TwoGridMg {
         let _timer = crate::monitor::enter("mg.setup");
         let d = op.lat.dims;
         assert!(bdims.iter().zip(d).all(|(&b, d)| b > 0 && d % b == 0), "TwoGridMg::setup: each block size must be positive and divide the lattice");
+        // Two spins and three colours per site and chirality: more vectors than that cannot be independent.
+        assert!(nvec <= 6 * bdims.iter().product::<usize>(), "TwoGridMg::setup: at most 6 test vectors per site of a block");
         let cdims = core::array::from_fn(|mu| d[mu] / bdims[mu]);
         let cvol = cdims[0] * cdims[1] * cdims[2] * cdims[3];
         let bvol = bdims[0] * bdims[1] * bdims[2] * bdims[3];
@@ -365,12 +367,12 @@ impl TwoGridMg {
         let mut ec = vec![[0.0f32; 2]; n];
         let norm2 = |a: &[[f32; 2]]| -> f64 { a.iter().map(|z| (z[0] as f64).powi(2) + (z[1] as f64).powi(2)).sum() };
         let b0 = norm2(rc).sqrt();
-        if b0 < 1e-30 { return ec; }
+        if !(b0 >= 1e-30 && b0.is_finite()) { return ec; }
         let mut r_cur = rc.to_vec();
         let mut ax = vec![[0.0f32; 2]; n];
         for _rst in 0..4 {
             let beta0 = norm2(&r_cur).sqrt();
-            if beta0 / b0 <= tol_c { break; }
+            if !(beta0 / b0 > tol_c && beta0.is_finite()) { break; }
             let mut v = vec![vec![[0.0f32; 2]; n]; m + 1];
             for i in 0..n { v[0][i] = [(r_cur[i][0] as f64 / beta0) as f32, (r_cur[i][1] as f64 / beta0) as f32]; }
             let mut hess = vec![vec![[0.0f64; 2]; m]; m + 1];
@@ -396,7 +398,11 @@ impl TwoGridMg {
                 }
                 let hn = norm2(&right[0]).sqrt();
                 hess[j+1][j] = [hn, 0.0];
-                if hn > 1e-12 { for p in 0..n { right[0][p][0] = (right[0][p][0] as f64 / hn) as f32; right[0][p][1] = (right[0][p][1] as f64 / hn) as f32; } }
+                // Less than the rounding errors of f32 is left of the new vector: it has no direction.
+                let before = hess[..=j].iter().fold(hn, |m, row| m.hypot(row[j][0]).hypot(row[j][1]));
+                if !before.is_finite() { break; }
+                let grows = hn > 1e-7 * before;
+                if grows { for p in 0..n { right[0][p][0] = (right[0][p][0] as f64 / hn) as f32; right[0][p][1] = (right[0][p][1] as f64 / hn) as f32; } }
                 for i in 0..j {
                     let t0 = cadd([cs[i]*hess[i][j][0], cs[i]*hess[i][j][1]], cmul(sn[i], hess[i+1][j]));
                     let t1 = csub([cs[i]*hess[i+1][j][0], cs[i]*hess[i+1][j][1]], cmul(cconj(sn[i]), hess[i][j]));
@@ -415,8 +421,9 @@ impl TwoGridMg {
                     g[j] = g0; g[j+1] = g1;
                 }
                 k_done = j + 1;
-                if g[j+1][0].hypot(g[j+1][1]) / b0 <= tol_c { break; }
+                if !grows || g[j+1][0].hypot(g[j+1][1]) / b0 <= tol_c { break; }
             }
+            if k_done == 0 { break; }
             let mut y = vec![[0.0; 2]; k_done];
             for i in (0..k_done).rev() {
                 let mut s = g[i];
@@ -521,4 +528,32 @@ fn patch_and_coarse_operators_match_direct_application() {
             }
         }
     }
+}
+
+#[test]
+fn more_test_vectors_than_a_block_has_room_for_are_refused() {
+    let op = DiracOp::new(&super::GaugeField::thermalized(Lattice::new([4; 4]), 5.8, 1, 0x251), 0.15, 1.769);
+    assert!(std::panic::catch_unwind(|| TwoGridMg::setup(&op, [1; 4], 7, 1, 1)).is_err());
+    assert_eq!(TwoGridMg::setup(&op, [1; 4], 6, 1, 1).nc, 12);
+}
+
+/// On a multiple of the identity one vector spans the whole Krylov space. A tolerance of 0 lets only that end a cycle.
+#[test]
+fn coarse_cycles_without_a_new_direction_end() {
+    let op = DiracOp::new(&super::GaugeField::thermalized(Lattice::new([4; 4]), 5.8, 1, 0x251), 0.15, 1.769);
+    let mut mg = TwoGridMg::setup(&op, [2; 4], 2, 1, 0x125);
+    let nc = mg.nc;
+    for blocks in &mut mg.dc_f32 { for (dir, block) in blocks.iter_mut().enumerate() { for (at, z) in block.iter_mut().enumerate() {
+        *z = [if dir == 0 && at % (nc + 1) == 0 { 3.0 } else { 0.0 }, 0.0];
+    } } }
+    let mut rng = Rng(3);
+    let mut rc: Vec<_> = (0..mg.cvol * nc).map(|_| [rng.sym() as f32, rng.sym() as f32]).collect();
+    let ec = mg.solve_coarse_gmres(&rc, 0.0, 12);
+    assert!(ec.iter().flatten().zip(rc.iter().flatten()).all(|(e, r)| (3.0 * e - r).abs() < 1e-6));
+    // What is not finite gives no correction instead of spreading.
+    rc[1][0] = f32::NAN;
+    assert!(mg.solve_coarse_gmres(&rc, 0.0, 12).iter().flatten().all(|&e| e == 0.0));
+    rc[1][0] = 1.0;
+    mg.dc_f32[0][0][0][0] = f32::INFINITY;
+    assert!(mg.solve_coarse_gmres(&rc, 0.0, 12).iter().flatten().all(|e| e.is_finite()));
 }

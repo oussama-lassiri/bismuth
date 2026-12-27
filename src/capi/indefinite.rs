@@ -1,7 +1,7 @@
 use super::*;
 use super::complex_lapack::{argument, extent, lapack_info};
 use super::eigen::{read_c, read_d, read_s, read_z};
-use crate::indefinite::{factor, index, packed, solve};
+use crate::indefinite::{factor, index, packed, solve, unusable};
 use crate::number::{Number, Z};
 use std::any::TypeId;
 
@@ -16,8 +16,10 @@ pub(super) unsafe fn factor_matrix<T, W: Number>(
         let mut piv = vec![0; n];
         let status = factor(n, up, &mut matrix, &mut piv);
         for j in 0..n { for i in j..n { a.add(pos(i,j)).write_unaligned(write(matrix[i+j*n])); } }
+        let first = |p: &usize| index(n,up,*p-1);
+        let rounded = unusable(n, up, &piv, |i,j| read(a.add(pos(i,j)), i == j));
         for (i,p) in piv.into_iter().enumerate() { ipiv.add(i).write_unaligned(p as BlasInt); }
-        status.err().map_or(0, |p| p as BlasInt)
+        status.err().into_iter().chain(rounded).min_by_key(first).map_or(0, |p| p as BlasInt)
     }
 }
 

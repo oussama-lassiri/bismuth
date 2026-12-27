@@ -35,9 +35,19 @@ fn rows(cat: &str, th: &str) {
         return
     }
     match cat { "gemm" => rows_gemm(th), "complex"|"trsm"|"syrk" => level::rows(cat,th), "batch"|"nested"|"nested1" => groups::rows(cat,th), "cabi" => cabi::rows(th), c => panic!("unknown category {c}") } }
+/// One logical CPU per core. The default is the i9-14900KF: 8 P-cores with two each, then 16 E-cores. On another machine set BENCH_CORES to
+/// 24 or more such CPUs, near ones first: "0-63" or "0,2,4-9". The names 8p and 24c then mean the first 8 and 24 cores.
+fn cores() -> Vec<usize> {
+    let list = std::env::var("BENCH_CORES").unwrap_or_else(|_| "0,2,4,6,8,10,12,14,16-31".into());
+    let number = |s: &str| s.trim().parse::<usize>().unwrap_or_else(|e| panic!("BENCH_CORES={list}: {e}"));
+    let cores: Vec<usize> = list.split(',').flat_map(|part| match part.split_once('-') {
+        Some((a, b)) => number(a)..=number(b), None => number(part)..=number(part) }).collect();
+    assert!(cores.len() >= 24, "BENCH_CORES={list}: the suites need 24 cores");
+    cores
+}
 fn suite_cpus(name: &str) -> Vec<usize> {
-    let p: Vec<usize> = (0..16).step_by(2).collect(); // one logical CPU per P-core; E-cores are 16-31
-    match name { "1t" => vec![4], "8p" => p, "24c" => p.into_iter().chain(16..32).collect(), s => panic!("{s}?") }
+    let all = cores();
+    match name { "1t" => vec![all[2]], "8p" => all[..8].to_vec(), "24c" => all[..24].to_vec(), "all" => all, s => panic!("{s}?") }
 }
 fn pin_all_threads(cpus: &[usize]) { // every thread of this process, OpenBLAS workers included
     let mask = cpus.iter().fold([0u64; 16], |mut m, &c| { m[c / 64] |= 1 << (c % 64); m });
@@ -151,9 +161,11 @@ fn rows_gemm(th: &str) {
     println!("gemm pass bound = 10 eps sqrt(k) |A||B| (beta 0): f64 {:.1e}, f32 {:.1e}", bound(1e-12), bound(1e-4));
     // SAFETY (both closures): column-major n x n operands with ld = n; a, b, c each hold n * n elements.
     row("gemm", shape, "f64", th, n * n, bound(1e-12), true,
+        // SAFETY: see above.
         |c| unsafe { dg(102, 111, 111, ni, ni, ni, 1.0, a.as_ptr(), ni, b.as_ptr(), ni, 0.0, c.as_mut_ptr(), ni) },
         |c| gemm_f64(ColMajor, NoTrans, NoTrans, n, n, n, 1.0, &a, n, &b, n, 0.0, c, n));
     row("gemm", shape, "f32", th, n * n, bound(1e-4), false,
+        // SAFETY: see above.
         |c| unsafe { sg(102, 111, 111, ni, ni, ni, 1.0, a32.as_ptr(), ni, b32.as_ptr(), ni, 0.0, c.as_mut_ptr(), ni) },
         |c| gemm_f32(ColMajor, NoTrans, NoTrans, n, n, n, 1.0, &a32, n, &b32, n, 0.0, c, n));
 }
@@ -161,7 +173,7 @@ fn is_lapack(cat: &str) -> bool { matches!(cat, "cabi" | "checked" | "auto" | "z
 pub fn run() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| matches!(a.as_str(), "-h" | "--help")) {
-        println!("bench_dominance [category ...]\nStandard suite (default)  {}\nOptional categories  auto (dominant and general solves), checked (solves and verified inverses), cabi (the C library in BISMUTH_CABI_LIB)", CATS.join(" "));
+        println!("bench_dominance [category ...]\nStandard suite (default)  {}\nOptional categories  auto (dominant and general solves), checked (solves and verified inverses), cabi (the C library in BISMUTH_CABI_LIB)\nOther machines  BENCH_CORES=0-63 names one CPU per core; --suite all <category ...> then uses every one of them, with OPENBLAS_NUM_THREADS set to their number", CATS.join(" "));
         return
     }
     if args.first().is_some_and(|a| a == "--suite") { // child: --suite <name> <category ...>
@@ -198,7 +210,7 @@ pub fn run() {
     }
     println!("All worker pools park before each warmup. Timing excludes that wait.");
     if cats.iter().any(|c| *c != "cabi") {
-        println!("Outside cabi, order alternates by precision or caller count, and TRSM includes both RHS resets.");
+        println!("In the gemm, complex, trsm, syrk, batch and nested rows the order alternates by precision or caller count; the other categories outside cabi time the reference first. TRSM includes both RHS resets.");
     }
     println!("load = {}", std::fs::read_to_string("/proc/loadavg").unwrap_or_default());
     let mut table = String::new();

@@ -43,9 +43,9 @@ fn rescale_tiny<W: Number>(kind: Factor, n: usize, factor: &mut Cow<[W]>, lda: &
 fn condition<T: Copy, W: Number>(kind: Factor, n: usize, a: &[T], lda: usize, anorm: f64, get: fn(T) -> W,
     same: fn(&[T]) -> Option<&[W]>) -> f64 {
     assert!(lda >= n.max(1));
+    if anorm.is_nan() || anorm < 0.0 { return f64::NAN }
     if n == 0 { return 1.0 }
     assert!(lda.checked_mul(n - 1).and_then(|v| v.checked_add(n)).is_some_and(|v| v <= a.len()));
-    if anorm.is_nan() || anorm < 0.0 { return f64::NAN }
     if anorm == 0.0 || anorm.is_infinite() { return 0.0 }
 
     let zero = W::default();
@@ -201,4 +201,12 @@ fn only_the_factor_is_read() {
             assert_eq!(dpocon(uplo, n, &a, n + 2, anorm), 0.0);
         }
     }
+}
+
+#[test]
+fn an_impossible_norm_is_reported_for_any_order() {
+    for n in [0, 1] { for bad in [f64::NAN, -1.] {
+        assert!(dgecon(ConditionNorm::One, n, &[1.][..n], 1, bad).is_nan() && dpocon(Uplo::Lower, n, &[1.][..n], 1, bad).is_nan());
+    } }
+    assert_eq!(dgecon(ConditionNorm::One, 0, &[], 1, 0.), 1.);
 }

@@ -22,7 +22,7 @@ pub const WHITE: u8 = 200;
 pub struct Settings<'a> {
     /// Radius of the median filters, in pixels.
     pub radius: usize,
-    /// Size of the region with the strongest retardation, as a part of the tissue.
+    /// Size of the region with the strongest retardation, as a part of the tissue, from 0 to 1.
     pub region: f64,
     /// Random draws for the myelin map, and the part of all pixels in each.
     pub draws: usize,
@@ -386,6 +386,7 @@ fn wider(a: &mut (f32, f32), image: &[f32]) { let b = threshold::ends(image); *a
 
 /// Finds the levels of a section of `pixels` pixels that `pass` shows.
 fn search(pixels: usize, columns: usize, set: &Settings, masked: bool, pass: &mut Pass) -> Levels {
+    assert!((0.0..=1.0).contains(&set.region), "bismuth::pli: the region must be a part of the tissue, from 0 to 1"); // NaN is not
     let mut section = Section { pixels, columns, pass };
     let mut levels = UNKNOWN;
     let nothing = (f32::INFINITY, f32::NEG_INFINITY);

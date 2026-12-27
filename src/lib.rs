@@ -24,10 +24,43 @@ macro_rules! vec {
 }
 #[inline]
 pub(crate) fn filled<T: Clone>(value: T, count: usize) -> Vec<T> {
-    // Asking first, and only for large arrays, keeps the untouched zero pages that the standard macro gets from the system.
-    let large = count.saturating_mul(std::mem::size_of::<T>()) >= 1 << 17;
-    assert!(!large || room::<T>(count), "bismuth: not enough memory for {} numbers", count);
-    ::std::vec![value; count]
+    // One request whose answer is used: asking first and then allocating leaves a gap in which another thread can take
+    // the memory, and the second request then ends the program.
+    let layout = std::alloc::Layout::array::<T>(count).ok();
+    assert!(layout.is_some(), "bismuth: not enough memory for {} numbers", count);
+    let Some(layout) = layout.filter(|layout| layout.size() > 0) else {
+        let mut v = Vec::new(); // nothing to allocate
+        v.resize(count, value);
+        return v;
+    };
+    // Zeros are not written: the pages that the system hands out stay untouched until first use, as with the standard
+    // macro, so that the thread which fills a packing buffer also gets it on its own memory node.
+    let zero = all_zero(&value);
+    // SAFETY: the size of `layout` is not zero.
+    let p = unsafe { if zero { std::alloc::alloc_zeroed(layout) } else { std::alloc::alloc(layout) } };
+    assert!(!p.is_null(), "bismuth: not enough memory for {} numbers", count);
+    // SAFETY: the global allocator gave `p` with the layout of `count` elements of `T`. The length is `count` only if the
+    // bytes are zero and `value` is made of numbers with all bytes zero, so that every element is initialized.
+    let mut v = unsafe { Vec::from_raw_parts(p.cast::<T>(), if zero { count } else { 0 }, count) };
+    v.resize(count, value);
+    v
+}
+/// Whether `value` is a number or `bool`, or an array of them however deeply nested, with all bytes zero. `false` for
+/// every other type.
+#[inline]
+fn all_zero<T>(value: &T) -> bool {
+    const NUMBERS: [&str; 15] = ["f32", "f64", "bool", "usize", "u8", "u16", "u32", "u64", "u128",
+                                 "isize", "i8", "i16", "i32", "i64", "i128"];
+    // "[[f64; 2]; 3]" holds f64. A type of this or another crate cannot have one of these names, since its name starts
+    // with its path, and a tuple or reference starts with its sign. Should the standard library ever spell the names
+    // differently, zeros are merely written like any other value.
+    let name = std::any::type_name::<T>();
+    let element = name.trim_start_matches('[').split(';').next().unwrap_or(name);
+    NUMBERS.contains(&element) && {
+        // SAFETY: only the types above and arrays of them get here. They have no padding: every byte is initialized.
+        let bytes = unsafe { std::slice::from_raw_parts((value as *const T).cast::<u8>(), size_of::<T>()) };
+        bytes.iter().all(|&byte| byte == 0)
+    }
 }
 /// Whether there is memory for `count` numbers.
 pub(crate) fn room<T>(count: usize) -> bool {
@@ -40,12 +73,18 @@ pub(crate) fn room<T>(count: usize) -> bool {
 pub(crate) fn gather<T>(count: usize, items: impl IntoIterator<Item = T>) -> Vec<T> {
     let mut v = Vec::new();
     assert!(v.try_reserve_exact(count).is_ok(), "bismuth: not enough memory for {} numbers", count);
-    v.extend(items);
+    items.into_iter().for_each(|item| {
+        // More items than `count` must not grow the vector by the way that ends the program.
+        if v.len() == v.capacity() {
+            assert!(v.try_reserve(1).is_ok(), "bismuth: not enough memory for more than {} numbers", v.len());
+        }
+        v.push(item);
+    });
     v
 }
 /// `resize` to a larger `count` that panics if the memory is missing.
 pub(crate) fn extend<T: Clone>(v: &mut Vec<T>, count: usize, value: T) {
-    assert!(v.try_reserve(count - v.len()).is_ok(), "bismuth: not enough memory for {} numbers", count);
+    assert!(v.try_reserve(count.saturating_sub(v.len())).is_ok(), "bismuth: not enough memory for {} numbers", count);
     v.resize(count, value);
 }
 
@@ -219,11 +258,13 @@ fn check(
             Layout::RowMajor => (cols, rows),
         };
         assert!(ld >= minor.max(1), "bismuth::gemm: ld{name}={ld} < {}", minor.max(1));
-        let need = if minor == 0 || major == 0 { Some(0) } else { ld.checked_mul(major - 1).and_then(|x| x.checked_add(minor)) };
-        let need = need.unwrap_or_else(|| panic!("bismuth::gemm: ld{name}={ld} * {} + {minor} overflows usize", major - 1));
-        // A and B are not read when k == 0 or the output is empty; C is not read when empty.
+        // A and B are not read when k == 0 or the output is empty; C is not read when empty. An operand that is not read
+        // needs no storage, whatever its stride.
         let used = if name == "C" { m > 0 && n > 0 } else { m > 0 && n > 0 && k > 0 };
-        assert!(!used || len >= need, "bismuth::gemm: {} has {} elements, needs {}", name, len, need);
+        if !used { continue }
+        let need = ld.checked_mul(major - 1).and_then(|x| x.checked_add(minor));
+        let need = need.unwrap_or_else(|| panic!("bismuth::gemm: ld{name}={ld} * {} + {minor} overflows usize", major - 1));
+        assert!(len >= need, "bismuth::gemm: {} has {} elements, needs {}", name, len, need);
     }
 }
 /// Drops grow-only thread-local and shared scratch buffers across caller and all pool workers; returns bytes released.
@@ -235,4 +276,63 @@ pub fn trim_scratch() -> usize {
         freed.fetch_add(b, Relaxed);
     });
     freed.load(Relaxed) + blis::trim_shared() + cholesky::trim_shared()
+}
+
+#[cfg(test)]
+mod allocation_tests {
+    use super::*;
+
+    #[test]
+    fn filled_holds_the_value_in_every_element() {
+        for count in [0, 1, 1000, 1 << 16] {
+            assert!(filled(0.0f64, count).iter().all(|v| v.to_bits() == 0));
+            assert!(filled(-0.0f64, count).iter().all(|v| v.to_bits() == 1 << 63));
+            assert!(filled([0.0f32; 2], count).iter().all(|v| *v == [0.0; 2]));
+            assert!(filled(7usize, count).iter().all(|&v| v == 7));
+            assert_eq!(filled(0u8, count).len(), count);
+        }
+        assert_eq!(filled(vec![1.0f64, 2.0], 3), [[1.0, 2.0]; 3]);
+        assert_eq!(filled(None::<Vec<f64>>, 4), [None, None, None, None]);
+        assert_eq!(filled((), 1000).len(), 1000); // more would take for ever without optimization
+        assert!(all_zero(&0.0f64) && all_zero(&[0.0f64; 2]) && all_zero(&0usize));
+        assert!(all_zero(&[[[[0.0f64; 2]; 3]; 4]; 1]) && all_zero(&[0.0f32; 24]) && all_zero(&false) && all_zero(&0u64));
+        assert!(!all_zero(&-0.0f64) && !all_zero(&[0.0f32, 1.0]) && !all_zero(&true));
+        // Tuples, references and options may hold padding or need their value written.
+        assert!(!all_zero(&(0u8, 0u64)) && !all_zero(&[(0u8, 0u64); 2]) && !all_zero(&&0.0f64) && !all_zero(&None::<u64>));
+    }
+
+    #[test]
+    #[should_panic(expected = "not enough memory")]
+    fn missing_zeros_panic() {
+        std::hint::black_box(filled(0.0f64, usize::MAX / 64));
+    }
+
+    #[test]
+    #[should_panic(expected = "not enough memory")]
+    fn missing_values_panic() {
+        std::hint::black_box(filled(1.0f64, usize::MAX / 64));
+    }
+
+    #[test]
+    fn gather_takes_more_items_than_announced_and_extend_takes_a_smaller_count() {
+        assert_eq!(gather(2, 0..5), [0, 1, 2, 3, 4]);
+        assert_eq!(gather(8, 0..3), [0, 1, 2]);
+        let mut v = vec![1.0f64; 4];
+        extend(&mut v, 2, 0.0);
+        assert_eq!(v, [1.0; 2]);
+        extend(&mut v, 3, 5.0);
+        assert_eq!(v, [1.0, 1.0, 5.0]);
+    }
+
+    #[test]
+    fn unread_operands_need_no_stride_that_fits() {
+        use Transpose::NoTrans;
+        let (a, b) = ([0.0f64; 0], [0.0f64; 0]);
+        // Before, ldb * (n - 1) overflowed although no element of B is read.
+        gemm_f64(Layout::ColMajor, NoTrans, NoTrans, 0, 3, 4, 1.0, &a, 1, &b, usize::MAX, 0.0, &mut [], 1);
+        let mut c = [3.0f64; 6];
+        gemm_f64(Layout::ColMajor, NoTrans, NoTrans, 2, 3, 0, 1.0, &a, usize::MAX, &b, usize::MAX, 0.0, &mut c, 2);
+        assert_eq!(c, [0.0; 6]);
+        gemm_f64(Layout::RowMajor, NoTrans, NoTrans, 3, 0, 4, 1.0, &a, usize::MAX, &b, 1, 0.0, &mut [], usize::MAX);
+    }
 }

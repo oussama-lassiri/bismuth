@@ -95,11 +95,11 @@ macro_rules! complex_pot {
         }
 
         /// Inverts A using its Cholesky factor, returning the zero-based index
-        /// of a zero factor diagonal without changing A if the factor is singular.
+        /// of a factor diagonal that is zero or not finite, without changing A then.
         pub fn $ri(uplo: Uplo, n: usize, a: &mut [[$f; 2]], lda: usize) -> Result<(), usize> {
             check(a.len(), lda, n, n);
             if n == 0 { return Ok(()) }
-            if let Some(j) = (0..n).find(|&j| a[j + j * lda] == [0.0, 0.0]) {
+            if let Some(j) = (0..n).find(|&j| { let d = a[j + j * lda]; d == [0.0, 0.0] || !d.iter().all(|v| v.is_finite()) }) {
                 return Err(j);
             }
             let mut inv = vec![[0.0; 2]; n * n];
@@ -118,3 +118,13 @@ macro_rules! complex_pot {
 
 complex_pot!(cpotrf, cpotrf_part, cpotrs, cpotri, ctrsm, cherk, f32);
 complex_pot!(zpotrf, zpotrf_part, zpotrs, zpotri, ztrsm, zherk, f64);
+
+#[test]
+fn inverses_reject_diagonals_that_are_not_finite() {
+    for uplo in [Uplo::Lower, Uplo::Upper] { for bad in [[f64::NAN, 0.], [f64::INFINITY, 0.], [f64::NEG_INFINITY, 0.], [2., f64::NAN], [0., 0.]] {
+        let mut a = [[1., 0.], [0.5, 0.], [0.5, 0.], bad];
+        let mut b = a.map(|z| z.map(|v| v as f32));
+        assert_eq!((zpotri(uplo, 2, &mut a, 2), cpotri(uplo, 2, &mut b, 2)), (Err(1), Err(1)));
+        assert!(a[..3] == [[1., 0.], [0.5, 0.], [0.5, 0.]] && b[..3] == [[1., 0.], [0.5, 0.], [0.5, 0.]]);
+    } }
+}

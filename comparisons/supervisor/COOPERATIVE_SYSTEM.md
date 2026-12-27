@@ -187,7 +187,7 @@ route_byte  = 0 flexible, 1 CPU-only, 2 GPU-only
 
 `C/plan.rs` derives strip length from the geometry and remaining columns. The gather and contraction inherit field and build identity through their parents. Bank encoding uses u64 lengths and one-byte tags 0/1/2 for Diagonal/Paired/Cross, followed by ordered little-endian scalar bytes. `M/plan.rs` carries full parent multiplicity: `[A,A]` is not `[A]`.
 
-**Deliberate exclusions:** team, deadline, display name, timing class and batching group do not establish mathematical identity. Flexible CPU/GPU preferences may coincide; pinned routes do not. Exact tolerance bits participate, so even signed zero can split entries.
+**Deliberate exclusions:** team, deadline, display name, timing class and batching group do not establish mathematical identity. Flexible CPU/GPU preferences may coincide; pinned routes do not. Exact tolerance bits participate after canonicalizing signed zero (`-0.0` to `+0.0`).
 
 **Caller obligation:** namespace `Job.id` by version, implementation constraints and all immutable non-parent inputs not already fingerprinted. Hardware timing IDs do not isolate results. The legacy `Supervisor` key lacks the manager's route byte. Include route restrictions yourself there. Never persist an example's constant ID for arbitrary jobs.
 

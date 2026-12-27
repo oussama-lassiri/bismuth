@@ -3,7 +3,7 @@
 use super::Widths;
 use crate::supervisor::{
     manager::{digest, Manifest},
-    storage,
+    storage, unsigned_zero,
 };
 use std::path::PathBuf;
 
@@ -31,7 +31,7 @@ impl History {
         m.update(b"strip-width/v1");
         m.update(&self.platform);
         m.update(&field);
-        m.update(&tol.to_le_bytes());
+        m.update(&unsigned_zero(tol).to_le_bytes());
         m.update(&budget.to_le_bytes());
         let key = m.finish();
         let name: String = key.iter().map(|b| format!("{b:02x}")).collect();
@@ -114,6 +114,12 @@ fn restores_partial_and_complete_probes_only_for_exact_scope() {
     assert!(!read(1, 3, 1e-10, 32));
     assert!(!read(1, 2, 1e-9, 32));
     assert!(!read(1, 2, 1e-10, 0));
+    let key = |tol| {
+        let mut h = History::new(dir.clone(), [1; 32]);
+        h.open([2; 32], tol, 32, &mut Widths::default());
+        h.record.unwrap().1
+    };
+    assert_eq!(key(0.0), key(-0.0));
     let file = next.record.unwrap().0;
     let mut bytes = std::fs::read(&file).unwrap();
     bytes[33] ^= 1;
