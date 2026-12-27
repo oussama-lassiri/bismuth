@@ -41,6 +41,7 @@ macro_rules! band_lu {
                 ab: *const $t, ldab: BlasInt, piv: *const BlasInt, b: *mut $t, ldb: BlasInt) -> BlasInt {
                 run(const { routine(stringify!($trs)) }, || {
                     let layout = checked_layout(layout)?;
+                    f_tr((trans as u8).to_ascii_uppercase()).ok_or(-2)?;
                     nonnegative(&[(n, -3), (kl, -4), (ku, -5), (nrhs, -6)])?;
                     let a = BandMatrix::new(ab, layout, [n, n, kl, ku], ldab, -7)?;
                     let b = Matrix::new(b, layout, (n, nrhs), ldb, -11)?;

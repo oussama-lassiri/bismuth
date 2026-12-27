@@ -65,14 +65,18 @@ macro_rules! tridiagonal {
             unsafe fn solve(high: bool, layout: c_int, trans: c_char, n: BlasInt, nrhs: BlasInt,
                 dl: *const $t, d: *const $t, du: *const $t, du2: *const $t, ipiv: *const BlasInt, b: *mut $t, ldb: BlasInt) -> BlasInt {
                 // SAFETY: rhs storage and extents are checked, and the callback scans only initialized factors.
-                run(const { routine(stringify!($trs)) }, || unsafe { solve_rhs(high, layout, (n, nrhs), -3, b, ldb, -10, $nan, |b, ldb| {
-                    if high && nan_check() {
-                        for (p, trim, arg) in [(d, 0, -6), (dl, 1, -5), (du, 1, -7), (du2, 2, -8)] { scan(p, length(n, trim), arg, $nan)? }
-                    }
-                    let mut info = 0;
-                    $trs(&trans, &n, &nrhs, dl, d, du, du2, ipiv, b, &ldb, &mut info);
-                    Ok(shifted(info))
-                }) })
+                run(const { routine(stringify!($trs)) }, || unsafe {
+                    checked_layout(layout)?;
+                    f_tr((trans as u8).to_ascii_uppercase()).ok_or(-2)?;
+                    solve_rhs(high, layout, (n, nrhs), -3, b, ldb, -10, $nan, |b, ldb| {
+                        if high && nan_check() {
+                            for (p, trim, arg) in [(d, 0, -6), (dl, 1, -5), (du, 1, -7), (du2, 2, -8)] { scan(p, length(n, trim), arg, $nan)? }
+                        }
+                        let mut info = 0;
+                        $trs(&trans, &n, &nrhs, dl, d, du, du2, ipiv, b, &ldb, &mut info);
+                        Ok(shifted(info))
+                    })
+                })
             }
 
             unsafe fn driver(high: bool, layout: c_int, n: BlasInt, nrhs: BlasInt,
