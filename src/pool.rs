@@ -61,8 +61,13 @@ static POOL: PerProcess<Pool> = PerProcess::new();
 const SPIN: Duration = Duration::from_micros(100);
 thread_local!(static IN_JOB: Cell<bool> = const { Cell::new(false) }); // true while this thread runs a job closure
 struct InJob(bool); // sets IN_JOB while alive; drop (also on unwind) restores the previous value
-impl InJob { fn enter() -> Self { InJob(IN_JOB.replace(true)) } }
-impl Drop for InJob { fn drop(&mut self) { IN_JOB.set(self.0) } }
+// Exit handlers and destructors of static C++ objects can run when this thread's storage is already gone, hence `try_with`.
+impl InJob { fn enter() -> Self { InJob(IN_JOB.try_with(|j| j.replace(true)).unwrap_or(false)) } }
+impl Drop for InJob { fn drop(&mut self) { let _ = IN_JOB.try_with(|j| j.set(self.0)); } }
+fn in_job() -> bool { IN_JOB.try_with(Cell::get).unwrap_or(false) }
+/// Counts a worker as done when dropped, also on unwind, because the caller waits for every worker that began.
+struct Done<'a>(&'a AtomicUsize);
+impl Drop for Done<'_> { fn drop(&mut self) { self.0.fetch_add(1, Release); } }
 /// Lends out this thread's scratch. A reentrant call from its scheduler gets fresh memory, and so does a call after the
 /// thread gave its scratch back: `atexit` handlers and destructors of static C++ objects run that late.
 pub(crate) fn with_scratch<S: Default + 'static, R>(
@@ -153,7 +158,7 @@ fn workers() -> &'static [Worker] {
 }
 /// Threads to use for parallel work: 1 inside a job (nested calls run serially on their thread).
 pub(crate) fn threads() -> usize {
-    if IN_JOB.get() { return 1 }
+    if in_job() { return 1 }
     #[cfg(feature = "capi")]
     { capi::limit() }
     #[cfg(not(feature = "capi"))]
@@ -171,14 +176,14 @@ fn worker(pool: &Pool, i: usize, asleep: &AtomicBool) {
             #[cfg(test)]
             while HOLD.load(Relaxed) { std::thread::yield_now() }
             if begin(pool, e) {
+                let _done = Done(&pool.done); // declared first, so it drops last
                 // SAFETY: `begin` counted this worker while the job was open. The caller keeps `f` alive and `job`
                 // unchanged until `done` counts it too, which happens only after its last use of `f`.
                 let f = unsafe { &*(*pool.job.get()).unwrap() };
                 let _j = InJob::enter(); // until this job's bookkeeping ends
                 // Never drop a panic payload before signaling completion. Its
                 // destructor may itself panic, stranding the waiting caller.
-                if let Err(p) = catch_unwind(AssertUnwindSafe(f)) { pool.panics.lock().unwrap().push(p); }
-                pool.done.fetch_add(1, Release);
+                if let Err(p) = catch_unwind(AssertUnwindSafe(f)) { pool.panics.lock().unwrap_or_else(|e| e.into_inner()).push(p); }
             }
             last = Instant::now();
         } else if last.elapsed() < SPIN {
@@ -232,13 +237,13 @@ impl Dispatch {
     #[cfg(target_arch = "x86_64")]
     pub(crate) fn custom(&self) -> bool {
         #[cfg(feature = "capi")]
-        { self.callback.is_some() && !IN_JOB.get() }
+        { self.callback.is_some() && !in_job() }
         #[cfg(not(feature = "capi"))]
         { false }
     }
 
     pub(crate) fn run(&self, threads: usize, f: &(dyn Fn() + Sync)) {
-        if IN_JOB.get() { return f() }
+        if in_job() { return f() }
         #[cfg(feature = "capi")]
         {
             let threads = threads.min(capi::limit());
@@ -268,7 +273,7 @@ fn run_native(threads: usize, f: &(dyn Fn() + Sync)) {
     while pool.done.load(Acquire) < begun {
         if spins < 1 << 14 { spins += 1; std::hint::spin_loop() } else { std::thread::yield_now() }
     }
-    let errors = std::mem::take(&mut *pool.panics.lock().unwrap());
+    let errors = std::mem::take(&mut *pool.panics.lock().unwrap_or_else(|e| e.into_inner()));
     drop(busy);
     finish_job(mine.err(), errors);
 }
@@ -285,7 +290,7 @@ fn finish_job(primary: Option<Box<dyn Any + Send>>, mut errors: Vec<Box<dyn Any 
 }
 /// Runs `f` on the caller and every already-spawned pool worker (blocking until active work finishes).
 pub(crate) fn for_each_worker(f: &(dyn Fn() + Sync)) {
-    if IN_JOB.get() { return f() }
+    if in_job() { return f() }
     let pool = &*POOL;
     let busy = pool.busy.lock().unwrap_or_else(|e| e.into_inner());
     let p = pool.workers.get().map_or(1, |workers| workers.len() + 1);
@@ -312,7 +317,7 @@ pub(crate) mod cancel;
 #[cfg(feature = "capi")]
 #[allow(clippy::manual_c_str_literals)] // C-string literals do not parse in the bare rustc build (edition 2015).
 mod capi {
-    use super::{cpus, limits, AtomicUsize, Relaxed};
+    use super::{cpus, limits, AtomicUsize, Cell, Relaxed};
     use std::ffi::{c_char, c_int};
 
     fn max_threads() -> usize { cpus().min(u16::MAX as usize) }
@@ -323,19 +328,29 @@ mod capi {
         &LIMIT
     }
 
-    /// What was set, but no more than this process can use: a forked child may be tied to fewer CPUs than its parent.
-    pub(super) fn limit() -> usize { configured_limit().load(Relaxed).min(max_threads()) }
+    thread_local!(static LOCAL: Cell<usize> = const { Cell::new(0) }); // this thread's own limit; 0: that of the process
 
-    #[no_mangle]
-    pub extern "C" fn openblas_set_num_threads_local(threads: c_int) -> c_int {
-        if threads <= 0 { return limit() as c_int }
-        let next = (threads as usize).min(max_threads());
-        configured_limit().swap(next, Relaxed).min(max_threads()) as c_int
+    /// What was set for this thread or else for the process, but no more than this process can use: a forked child may be
+    /// tied to fewer CPUs than its parent.
+    pub(super) fn limit() -> usize {
+        let own = LOCAL.try_with(Cell::get).unwrap_or(0);
+        if own > 0 { own } else { configured_limit().load(Relaxed) }.min(max_threads())
     }
 
+    /// Sets the limit for calls from this thread alone and returns the one that was in force. Zero or less changes nothing.
+    #[no_mangle]
+    pub extern "C" fn openblas_set_num_threads_local(threads: c_int) -> c_int {
+        let before = limit() as c_int;
+        if threads > 0 { let _ = LOCAL.try_with(|own| own.set((threads as usize).min(max_threads()))); }
+        before
+    }
+
+    /// Sets the limit of the process. The calling thread gives up a limit of its own, so that this one holds for it too.
     #[no_mangle]
     pub extern "C" fn openblas_set_num_threads(threads: c_int) {
-        openblas_set_num_threads_local(threads);
+        if threads <= 0 { return }
+        configured_limit().store((threads as usize).min(max_threads()), Relaxed);
+        let _ = LOCAL.try_with(|own| own.set(0));
     }
 
     #[no_mangle]
@@ -346,8 +361,8 @@ mod capi {
     #[no_mangle]
     pub unsafe extern "C" fn openblas_set_num_threads_(threads: *const c_int) {
         if !threads.is_null() {
-            // SAFETY: Fortran callers pass a readable LP64 integer by reference.
-            openblas_set_num_threads(unsafe { *threads });
+            // SAFETY: Fortran callers pass a readable LP64 integer by reference; it may lie at any address.
+            openblas_set_num_threads(unsafe { threads.read_unaligned() });
         }
     }
 
@@ -439,6 +454,31 @@ fn thread_cap_from_environment() {
     run(8, &|| arrive(&calls, expected));
     assert_eq!(calls.load(Relaxed), expected);
     assert_eq!(POOL.workers.get().map_or(0, Vec::len), expected - 1);
+}
+
+#[cfg(feature = "capi")]
+#[test]
+fn a_local_limit_holds_for_its_own_thread_only() {
+    if !in_child("a_local_limit_holds_for_its_own_thread_only") { return } // the limit belongs to the whole process
+    let most = cpus().min(4);
+    if most < 3 { return }
+    let elsewhere = || std::thread::spawn(threads).join().unwrap();
+    capi::openblas_set_num_threads(most as _);
+    assert_eq!(capi::openblas_set_num_threads_local(2), most as _);
+    assert_eq!((threads(), capi::openblas_get_num_threads(), elsewhere()), (2, 2, most));
+    let calls = AtomicUsize::new(0);
+    run(most, &|| arrive(&calls, 2)); // the jobs of this thread keep to its limit as well
+    assert_eq!(calls.load(Relaxed), 2);
+    assert_eq!((capi::openblas_set_num_threads_local(0), capi::openblas_set_num_threads_local(-1), threads()), (2, 2, 2));
+    assert_eq!(capi::openblas_set_num_threads_local(most as _), 2);
+    assert_eq!(threads(), most);
+    // The limit of the process holds for its caller too, and Fortran may pass it at any address.
+    let mut bytes = [0u8; 12];
+    let at = (0..4).find(|&i| !bytes[i..].as_ptr().cast::<i32>().is_aligned()).unwrap();
+    bytes[at..at + 4].copy_from_slice(&3i32.to_ne_bytes());
+    // SAFETY: four readable bytes at a misaligned address.
+    unsafe { capi::openblas_set_num_threads_(bytes[at..].as_ptr().cast()) };
+    assert_eq!((threads(), elsewhere()), (3, 3));
 }
 
 #[test]

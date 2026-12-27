@@ -134,26 +134,30 @@ macro_rules! gemv {
             order: c_int, trans: c_int, m: BlasInt, n: BlasInt, al: scalar_type!($mode, $t),
             a: *const $t, ld: BlasInt, x: *const $t, ix: BlasInt, be: scalar_type!($mode, $t), y: *mut $t, iy: BlasInt,
         ) {
-            if bad_gemv(const { routine(stringify!($cblas)) }, order, trans, m, n, ld, ix, iy) { return }
-            let (Some((rs, cs)), Some((transpose, conjugate))) = (matrix::<$t>(order, m, n, ld), operation(trans)) else { return };
-            let (m, n, rs, cs) = if transpose { (n, m, cs, rs) } else { (m, n, rs, cs) };
-            let (alpha, beta) = (scalar!($mode, al), scalar!($mode, be));
-            // SAFETY: the stored matrix extent was checked; only logical elements are addressed.
-            unsafe { matrix_vector(m, n, alpha, beta, a, (0, rs, cs), (usize::MAX, usize::MAX), x, ix, y, iy, conjugate) }
+            ffi(|| {
+                if bad_gemv(const { routine(stringify!($cblas)) }, order, trans, m, n, ld, ix, iy) { return }
+                let (Some((rs, cs)), Some((transpose, conjugate))) = (matrix::<$t>(order, m, n, ld), operation(trans)) else { return };
+                let (m, n, rs, cs) = if transpose { (n, m, cs, rs) } else { (m, n, rs, cs) };
+                let (alpha, beta) = (scalar!($mode, al), scalar!($mode, be));
+                // SAFETY: the stored matrix extent was checked; only logical elements are addressed.
+                unsafe { matrix_vector(m, n, alpha, beta, a, (0, rs, cs), (usize::MAX, usize::MAX), x, ix, y, iy, conjugate) }
+            });
         }
 
         #[no_mangle] pub unsafe extern "C" fn $fortran(
             trans: *const c_char, m: *const BlasInt, n: *const BlasInt, al: *const $t, a: *const $t, ld: *const BlasInt,
             x: *const $t, ix: *const BlasInt, be: *const $t, y: *mut $t, iy: *const BlasInt,
         ) {
-            if ![m, n, ld, ix, iy].into_iter().all(given) { return }
-            // SAFETY: Fortran caller provides the flag, dimension, and increment pointers.
-            let (m, n, ld, ix, iy, trans) = unsafe { (*m, *n, *ld, *ix, *iy, f_blas_tr(rd_ch(trans)).unwrap_or(0)) };
-            if bad_gemv(const { routine(stringify!($fortran)) }, 102, trans, m, n, ld, ix, iy) { return }
-            if m <= 0 || n <= 0 { return }
-            let (al, be) = (forward!($mode, al), forward!($mode, be));
-            // SAFETY: operands are passed through to the validated column-major CBLAS entry point.
-            unsafe { $cblas(102, trans, m, n, al, a, ld, x, ix, be, y, iy) }
+            ffi(|| {
+                if ![m, n, ld, ix, iy].into_iter().all(given) { return }
+                // SAFETY: Fortran caller provides the flag, dimension, and increment pointers.
+                let (m, n, ld, ix, iy, trans) = unsafe { (*m, *n, *ld, *ix, *iy, f_blas_tr(rd_ch(trans)).unwrap_or(0)) };
+                if bad_gemv(const { routine(stringify!($fortran)) }, 102, trans, m, n, ld, ix, iy) { return }
+                if m <= 0 || n <= 0 { return }
+                let (al, be) = (forward!($mode, al), forward!($mode, be));
+                // SAFETY: operands are passed through to the validated column-major CBLAS entry point.
+                unsafe { $cblas(102, trans, m, n, al, a, ld, x, ix, be, y, iy) }
+            });
         }
     };
 }
