@@ -232,8 +232,8 @@ fn curvature(h: &[f32], low: f32, high: f32) -> Vec<f32> {
     out
 }
 
-/// Peaks between `start` and `stop` that stand out by at least 1% of the largest value there. PLImig never looks at the first
-/// bin when it measures by how much, so it misses peaks that rise from nowhere but there.
+/// Peaks between `start` and `stop` that stand out by at least 1% of the largest value there. As in PLImig, the first bin
+/// does not count when it is measured by how much, so a peak that rises only from there is not found.
 fn peaks(h: &[f32], start: i64, stop: i64) -> Vec<usize> {
     let mut found = Vec::new();
     if stop < start { return found }
@@ -250,7 +250,8 @@ fn peaks(h: &[f32], start: i64, stop: i64) -> Vec<usize> {
     found.retain(|&p| {
         if h[p] == top { return true }
         let (mut left, mut right) = (h[p], h[p]);
-        for &v in h[..p].iter().rev().take_while(|&&v| v <= h[p]) { left = left.min(v) }
+        let mut i = p - 1;
+        while i > 0 && h[i] <= h[p] { left = left.min(h[i]); i -= 1 }
         let mut i = p + 1;
         while i < h.len() && h[i] <= h[p] { right = right.min(h[i]); i += 1 }
         (h[p] - left.max(right)) / top >= 0.01
@@ -395,9 +396,9 @@ mod tests {
     }
 
     #[test]
-    fn a_peak_may_rise_from_the_first_bin() {
-        assert_eq!(peaks(&[0.0, 5.0, 2.0, 1.0, 9.0, 3.0, 0.0, 0.0], 0, 8), [1, 4]);
-        assert_eq!(peaks(&[4.99, 5.0, 2.0, 1.0, 9.0, 3.0, 0.0, 0.0], 0, 8), [4]); // it stands out by too little
+    fn the_first_bin_does_not_count_as_in_plimig() {
+        assert_eq!(peaks(&[0.0, 5.0, 2.0, 1.0, 9.0, 3.0, 0.0, 0.0], 0, 8), [4]);
+        assert_eq!(peaks(&[0.0, 0.0, 5.0, 2.0, 1.0, 9.0, 3.0, 0.0], 0, 8), [2, 5]);
     }
 
     #[test]

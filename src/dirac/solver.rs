@@ -194,7 +194,6 @@ pub fn solve_single_bicgstab(op: &DiracOp, b: &[Spinor], tol: f64, max_iters: us
         let inner_target = (tol * 0.25 / rel).max(2e-6);
         let max_inner = (max_iters - matvecs).min(200);
         for _ in 0..max_inner {
-            if matvecs >= max_iters { break; }
             let rho_new = dot_f32_single(&r0, &r);
             if broken(rho_new) { break; }
             let beta = cmul(cdiv(rho_new, rho), cdiv(alpha, omega));
@@ -215,7 +214,7 @@ pub fn solve_single_bicgstab(op: &DiracOp, b: &[Spinor], tol: f64, max_iters: us
             }}
             let sn = norm2_f32_single(&s).sqrt();
             if !sn.is_finite() { break; }
-            if sn <= inner_target || matvecs >= max_iters { // the half step is enough, or all that is left
+            if sn <= inner_target {
                 for i in 0..h { for k in (0..24).step_by(2) {
                     dx[i][k] = (dx[i][k] as f64 + alpha[0]*p[i][k] as f64 - alpha[1]*p[i][k+1] as f64) as f32;
                     dx[i][k+1] = (dx[i][k+1] as f64 + alpha[0]*p[i][k+1] as f64 + alpha[1]*p[i][k] as f64) as f32;
@@ -350,7 +349,8 @@ pub(super) fn par_rhs<I: Iterator + Send>(n: usize, items: I, f: impl Fn(I::Item
 
 /// Multi-RHS even-odd mixed-precision BiCGStab (`W=4` tiles for up to 4 sources, `W=8` above).
 /// `converged` guarantees an exact unpreconditioned f64 residual `<= tol` for EVERY individual RHS. One whose numbers leave the
-/// range stops alone and returns its best iterate. `max_iters` bounds the operator applications, which all RHS share.
+/// range stops alone and returns its best iterate. `max_iters` bounds the BiCGStab steps of up to two operator applications each,
+/// which all RHS share: at most `2 * max_iters` applications and at most `max_iters + 200`, as `bismuth.h` says.
 pub fn solve_mrhs_bicgstab(op: &DiracOp, bs: &[Vec<Spinor>], tol: f64, max_iters: usize) -> (Vec<Vec<Spinor>>, SolveStats) {
     let _timer = crate::monitor::enter("solver.solve_mrhs_bicgstab");
     if bs.len() <= 4 {
@@ -485,7 +485,6 @@ fn solve_mrhs_impl<const W: usize>(
         let max_inner = (max_iters - matvecs).min(200);
 
         for _ in 0..max_inner {
-            if matvecs >= max_iters { break; }
             let rho_new = dot_mrhs(&r0_v, &r_v, nrhs);
             let mut beta = vec![[0.0; 2]; nrhs];
             for r in 0..nrhs {
@@ -558,7 +557,7 @@ fn solve_mrhs_impl<const W: usize>(
                 if !sn[r].is_finite() { inner_act[r] = false; } // it keeps what it had before this step
                 if inner_act[r] && sn[r].sqrt() > inner_target { need_t = true; }
             }
-            if !need_t || matvecs >= max_iters { // the half step is enough, or all that is left
+            if !need_t {
                 let dx_ptrs: Vec<SyncPtr<f32>> = dx_v.iter_mut().map(|v| SyncPtr(v.data.as_mut_ptr())).collect();
                 let p_ptrs: Vec<SyncPtr<f32>> = p_v.iter().map(|v| SyncPtr(v.data.as_ptr() as *mut f32)).collect();
                 par_mrhs_sites(h, |s0, s1| {
@@ -845,7 +844,7 @@ fn a_source_that_overflows_does_not_stop_the_others() {
     for nrhs in [3, 11] {
         let sources: Vec<_> = (0..nrhs).map(|r| source(if r == 1 { bad } else { 20 + r })).collect();
         let (xs, st) = solve_mrhs_bicgstab(&op, &sources, 1e-11, 400);
-        assert!(!st.converged && st.inner_matvecs <= 400, "{st:?}");
+        assert!(!st.converged && st.inner_matvecs <= 600, "{st:?}");
         for (r, (x, b)) in xs.iter().zip(&sources).enumerate() {
             let res = true_rel_residual(&op, x, b);
             assert!(if r == 1 { res <= 1.0 } else { res <= 1e-11 }, "{nrhs}, source {r}: {res:e}");
@@ -856,14 +855,22 @@ fn a_source_that_overflows_does_not_stop_the_others() {
 }
 
 #[test]
-fn the_limit_of_applications_holds() {
+fn the_limits_in_the_header_hold() {
     let op = DiracOp::new(&super::GaugeField::thermalized(super::Lattice::new([4; 4]), 5.8, 3, 0x68a1), 0.15, 1.769);
     let mut b = vec![[[[0.0; 2]; 3]; 4]; op.lat.vol];
     b[1][2][0][0] = 1.0;
     for most in 0..12 {
-        let stats = [solve_single_bicgstab(&op, &b, 1e-10, most).1, solve_mrhs_bicgstab(&op, &[b.clone(), b.clone()], 1e-10, most).1,
-                     solve_fgmres_precond(&op, &b, 5, 1e-10, most, |r, z| z.copy_from_slice(r)).1];
-        for st in stats { assert!(st.inner_matvecs == most && !st.converged && st.max_true_rel_res <= 1.0, "{most}: {st:?}") }
+        // A BiCGStab step has up to two applications, a step of FGMRES has one.
+        let bicgstab = [solve_single_bicgstab(&op, &b, 1e-10, most).1, solve_mrhs_bicgstab(&op, &[b.clone(), b.clone()], 1e-10, most).1];
+        for st in bicgstab { assert!((most..=2 * most).contains(&st.inner_matvecs) && !st.converged && st.max_true_rel_res <= 1.0, "{most}: {st:?}") }
+        let st = solve_fgmres_precond(&op, &b, 5, 1e-10, most, |r, z| z.copy_from_slice(r)).1;
+        assert!(st.inner_matvecs == most && !st.converged && st.max_true_rel_res <= 1.0, "{most}: {st:?}");
+    }
+    // A limit below the applications that a solve needs is enough if it covers the steps.
+    for sources in [vec![b.clone()], vec![b.clone(); 2]] {
+        let needed = solve_mrhs_bicgstab(&op, &sources, 1e-10, 1000).1.inner_matvecs;
+        let st = solve_mrhs_bicgstab(&op, &sources, 1e-10, needed - 2).1;
+        assert!(st.converged && st.inner_matvecs > needed - 2, "{needed}: {st:?}");
     }
 }
 

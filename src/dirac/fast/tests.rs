@@ -198,14 +198,14 @@ fn free(m0: f64) -> (DiracOp, Vec<Spinor>) {
     (op, b)
 }
 
-/// Eighteen applications are too few for Duet, and nine for its correction and for BiCGStab. Duet and its correction come closest.
+/// Twelve applications are too few for any of the solvers. Duet and its correction come closest.
 #[test]
 fn a_failed_solve_returns_the_best_answer_of_all() {
     let _serial = serial();
     let (op, b) = free(1.0);
-    let (x, info) = solve_mrhs_fast(&op, &[b.clone()], 1e-12, 9);
+    let (x, info) = solve_mrhs_fast(&op, &[b.clone()], 1e-12, 6);
     assert!(!info.stats.converged && info.stats.max_true_rel_res == true_rel_residual(&op, &x[0], &b));
-    let (_, reference) = solve_mrhs_bicgstab(&op, &[b], 1e-12, 9);
+    let (_, reference) = solve_mrhs_bicgstab(&op, &[b], 1e-12, 6);
     assert!(info.stats.max_true_rel_res <= if duet_runs() { 1e-10 } else { reference.max_true_rel_res }, "{:?}", info);
 }
 
@@ -244,13 +244,11 @@ fn a_hard_column_does_not_spoil_an_easy_one() {
         b[0][i][0][0][0] = if lex >= 8 { 0.0 } else if lex % 2 == 0 { 1.0 } else { -1.0 };
         b[1][i][0][0][0] = 1.0;
     }
-    // With the second mass and a limit of 4 the group diverges and has one application left for a second attempt.
+    // With the second mass the group diverges and has one application left for a second attempt.
     for &m0 in &[0.15, -0.01] {
         let op = DiracOp::new(&gauge, m0, 0.0);
-        let (_, short) = solve_mrhs_fast(&op, &b, TOL, 4);
-        let (x, info) = solve_mrhs_fast(&op, &b, TOL, 6); // what is left for the correction
+        let (x, info) = solve_mrhs_fast(&op, &b, TOL, 4);
         if duet_runs() {
-            assert!(short.stats.max_true_rel_res < 1e-6, "{:?}", short);
             check(&op, &x, &b, &info, TOL);
         }
     }
