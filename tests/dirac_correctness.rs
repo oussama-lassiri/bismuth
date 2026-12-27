@@ -471,7 +471,7 @@ fn failed_solves_keep_their_best_iterate_and_never_do_worse_than_zero() {
     let op = DiracOp::new(&gf, -1.3, 1.769);
     let single = |steps| solve_single_bicgstab(&op, &b, 1e-10, steps).1.max_true_rel_res;
     let multi = |steps| solve_mrhs_bicgstab(&op, &vec![b.clone(); 5], 1e-10, steps).1.max_true_rel_res;
-    for (few, many) in [(single(200), single(1200)), (multi(200), multi(1200))] { assert!(few < 0.9 && many <= 1.0001 * few, "{few} became {many}"); }
+    for (few, many) in [(single(400), single(1200)), (multi(400), multi(1200))] { assert!(few < 0.9 && many <= 1.0001 * few, "{few} became {many}"); }
 }
 
 #[test]

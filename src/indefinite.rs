@@ -46,7 +46,7 @@ fn min_len(n: usize, cols: usize, ld: usize) -> usize {
 
 /// The first pivot block, in the order of the elimination, that cannot be divided by, as `factor` reports it. A factor
 /// that was rounded to single precision can have one that the factorization in double precision did not have.
-fn unusable<W: Number>(n: usize, up: Uplo, ipiv: &[isize], read: impl Fn(usize, usize) -> W) -> Option<usize> {
+pub(crate) fn unusable<W: Number>(n: usize, up: Uplo, ipiv: &[isize], read: impl Fn(usize, usize) -> W) -> Option<usize> {
     let mut k = 0;
     while k < n {
         let second = (ipiv[index(n,up,k)] < 0).then(|| (read(k+1,k), read(k+1,k+1).pair()[0]));
