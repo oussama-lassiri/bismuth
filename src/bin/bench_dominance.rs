@@ -151,9 +151,11 @@ fn rows_gemm(th: &str) {
     println!("gemm pass bound = 10 eps sqrt(k) |A||B| (beta 0): f64 {:.1e}, f32 {:.1e}", bound(1e-12), bound(1e-4));
     // SAFETY (both closures): column-major n x n operands with ld = n; a, b, c each hold n * n elements.
     row("gemm", shape, "f64", th, n * n, bound(1e-12), true,
+        // SAFETY: see above.
         |c| unsafe { dg(102, 111, 111, ni, ni, ni, 1.0, a.as_ptr(), ni, b.as_ptr(), ni, 0.0, c.as_mut_ptr(), ni) },
         |c| gemm_f64(ColMajor, NoTrans, NoTrans, n, n, n, 1.0, &a, n, &b, n, 0.0, c, n));
     row("gemm", shape, "f32", th, n * n, bound(1e-4), false,
+        // SAFETY: see above.
         |c| unsafe { sg(102, 111, 111, ni, ni, ni, 1.0, a32.as_ptr(), ni, b32.as_ptr(), ni, 0.0, c.as_mut_ptr(), ni) },
         |c| gemm_f32(ColMajor, NoTrans, NoTrans, n, n, n, 1.0, &a32, n, &b32, n, 0.0, c, n));
 }
@@ -198,7 +200,7 @@ pub fn run() {
     }
     println!("All worker pools park before each warmup. Timing excludes that wait.");
     if cats.iter().any(|c| *c != "cabi") {
-        println!("Outside cabi, order alternates by precision or caller count, and TRSM includes both RHS resets.");
+        println!("In the gemm, complex, trsm, syrk, batch and nested rows the order alternates by precision or caller count; the other categories outside cabi time the reference first. TRSM includes both RHS resets.");
     }
     println!("load = {}", std::fs::read_to_string("/proc/loadavg").unwrap_or_default());
     let mut table = String::new();

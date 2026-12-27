@@ -40,10 +40,18 @@ for path in paths:
     print(hashlib.sha256(path.read_bytes()).hexdigest(), path)
 for key in flags[0]:
     print(*key, "fallback on", sum(f[key][0] for f in flags), "of 3 validated outputs")
-print("\n| Category | Shape | Type | Threads | OpenBLAS ms | bismuth ms | Speedup x | Max error | OB cpu/wall | BI cpu/wall |")
-print("|---|---|---|---|--:|--:|--:|--:|--:|--:|")
-for key in runs[0]:
-    ot, bt, err, oc, bc, hot = zip(*(r[key] for r in runs))
-    ob, bi, co, cb = (sorted(x, key=float)[1] for x in (ot, bt, oc, bc))
-    suffix = " ⚠ low utilization" if any(hot) else ""
-    print("| " + " | ".join((*key, ob, bi, f"{float(ob)/float(bi):.4f}", max(err, key=float), co, cb+suffix)) + " |")
+# A row in which a library left cores idle in any run does not compare like with like, for instance 24 callers of one
+# OpenBLAS thread each against one Bismuth pool, or a routine that one side runs on one core. Those rows are listed apart,
+# so that no score taken from the first table counts them.
+low = {key for key in runs[0] if any(r[key][5] for r in runs)}
+def table(title, keys):
+    print(f"\n{title}: {len(keys)} rows")
+    print("\n| Category | Shape | Type | Threads | OpenBLAS ms | bismuth ms | Speedup x | Max error | OB cpu/wall | BI cpu/wall |")
+    print("|---|---|---|---|--:|--:|--:|--:|--:|--:|")
+    for key in keys:
+        ot, bt, err, oc, bc, hot = zip(*(r[key] for r in runs))
+        ob, bi, co, cb = (sorted(x, key=float)[1] for x in (ot, bt, oc, bc))
+        suffix = " ⚠ low utilization" if any(hot) else ""
+        print("| " + " | ".join((*key, ob, bi, f"{float(ob)/float(bi):.4f}", max(err, key=float), co, cb+suffix)) + " |")
+table("Like for like", [key for key in runs[0] if key not in low])
+table("Low utilization, not part of any score", [key for key in runs[0] if key in low])

@@ -7,8 +7,18 @@ extern "C" {
     fn dlerror() -> *mut c_char;
     fn dladdr(addr: *const c_void, info: *mut [*const c_void; 4]) -> c_int; // Dl_info: 4 pointer-sized fields
 }
-const RTLD_NOW: c_int = 0x2; const RTLD_NOLOAD: c_int = 0x4; // glibc x86_64 values
-const RTLD_LOCAL: c_int = 0x0; const RTLD_DEEPBIND: c_int = 0x8;
+// The loader's flags differ between systems. Only glibc has RTLD_DEEPBIND; elsewhere it is 0 and `lapack()`'s check of
+// the defining file rejects a reference that bound to the linked copy.
+const RTLD_NOW: c_int = 0x2;
+#[cfg(target_os = "linux")]
+const RTLD: [c_int; 3] = [0x4, 0x0, 0x8]; // glibc: NOLOAD, LOCAL, DEEPBIND
+#[cfg(target_os = "macos")]
+const RTLD: [c_int; 3] = [0x10, 0x4, 0x0];
+#[cfg(target_os = "freebsd")]
+const RTLD: [c_int; 3] = [0x2000, 0x0, 0x0];
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "freebsd")))]
+const RTLD: [c_int; 3] = [0x0, 0x0, 0x0]; // unknown system: no optional flag
+const RTLD_NOLOAD: c_int = RTLD[0]; const RTLD_LOCAL: c_int = RTLD[1]; const RTLD_DEEPBIND: c_int = RTLD[2];
 static BLAS: OnceLock<Lib> = OnceLock::new(); static LAPACK: OnceLock<Lib> = OnceLock::new();
 static MKL: OnceLock<Lib> = OnceLock::new();
 /// A reference library: the global symbol scope (null handle, `RTLD_DEFAULT`) or a `dlopen` handle never closed.
@@ -73,7 +83,7 @@ impl Lib {
         if var("BISMUTH_REF").ok().as_deref() == Some("mkl") { return Self::mkl(); }
         LAPACK.get_or_init(|| {
             let path = var("BISMUTH_LAPACK_LIB").unwrap_or_else(|_| lapack_sibling());
-            assert!(open(&path, RTLD_NOW | RTLD_NOLOAD).is_null(), "LAPACK reference {path} is already loaded (the \
+            assert!(RTLD_NOLOAD == 0 || open(&path, RTLD_NOW | RTLD_NOLOAD).is_null(), "LAPACK reference {path} is already loaded (the \
                 linked BLAS, or bound without RTLD_DEEPBIND); point BISMUTH_LAPACK_LIB at a separate OpenBLAS+LAPACK");
             let lib = Lib { handle: open(&path, RTLD_NOW | RTLD_LOCAL | RTLD_DEEPBIND), path, is_mkl: false };
             assert!(!lib.handle.is_null(), "dlopen({}) failed: {}", lib.path, dl_err());
