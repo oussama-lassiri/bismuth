@@ -2,7 +2,7 @@
 
 Bismuth is a linear algebra library for Rust, for dense and sparse matrices. It implements real and complex matrix operations, factorizations, solves, and inversion with zero runtime dependencies. Its iterative solvers also take operators that are never stored as a matrix, such as stencils and lattice operators. The optimized backend uses AVX2 and FMA on x86-64. The public interface uses Rust slices and explicit leading dimensions.
 
-Speed depends on the calculation, matrix dimensions, number format and CPU. The [standard comparison with OpenBLAS](DOMINANCE.md) includes times, accuracy and thread counts. The [broader comparison](BREADTH.md) shows how the results changed on new matrix sizes and layouts, including what happened when each library ran first. The [experiment log](BENCHLOG.md) records accepted changes and unsuccessful attempts.
+Speed depends on the calculation, matrix dimensions, number format and CPU. The [standard comparison with OpenBLAS](DOMINANCE.md) includes times, accuracy and thread counts; it measured the version of 12 December 2026. The [broader comparison](BREADTH.md) shows how the results changed on new matrix sizes and layouts, including what happened when each library ran first. The [experiment log](BENCHLOG.md) records accepted changes and unsuccessful attempts.
 
 Documentation, examples and benchmarks are on the [project website](https://oussama-lassiri.github.io/bismuth-site/).
 
@@ -16,7 +16,7 @@ For interruptible GPU distillation, use the [campaign crate and recovery protoco
 
 On one NVIDIA A100 and gauge fields we generated, a research solver in Bismuth finished a checked batch of 800 lattice solves in about a third of the time of the fastest QUDA setting we screened. On one 64-core node, its CPU counterpart took 44% to 51% of openQCD's time for 32 solves with setup. The [results page](https://oussama-lassiri.github.io/bismuth-site/benchmarks/lattice/) shows the figures and what they do not show.
 
-These standalone race solvers live in [comparisons/em1/final-20261220](comparisons/em1/final-20261220/README.md) and are not merged into the core library. The [race record](comparisons/em1/final-20261220/results-final-20261220/RESULTS.md), the [test kits](comparisons/em1/final-20261220) and the [research report](research-report/Bismuth-Research-Report.pdf) are in this repository.
+The race programs live in [comparisons/em1/final-20261220](comparisons/em1/final-20261220/README.md). Both solvers are now also optional functions of the library: [`solve_mrhs_fast`](#lattice-dirac-solves) on processors, and `dirac_gpu_solve_duet_f64` in the [CUDA library](gpu/bismuth_gpu.h). The race figures belong to the race programs. The library versions were timed on one workstation only ([BENCHLOG](BENCHLOG.md) row 285), and the GPU one has not run on an A100. The [race record](comparisons/em1/final-20261220/results-final-20261220/RESULTS.md), the [test kits](comparisons/em1/final-20261220) and the [research report](research-report/Bismuth-Research-Report.pdf) are in this repository.
 
 The [December Knechtli-scale report](KNECHTLI_BENCH.md) records an earlier generated test on one workstation, not a reproduction of the group's run. It predates the races. The [integration audit](comparisons/MAIN_AUDIT.md) of 14 December records which draft changes were verified and the evidence then still needed for the Knechtli comparisons.
 
