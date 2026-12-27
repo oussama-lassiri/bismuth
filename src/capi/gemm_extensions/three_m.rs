@@ -13,6 +13,7 @@ macro_rules! three_m {
                 let shape = Shape { order, trans: [ta, tb], size: [m, n, k], ld: [lda, ldb, ldc] };
                 if shape.invalid(const { routine_with_space(stringify!($cblas)) }) { return }
                 let Some(stored) = shape.storage::<$t>() else { return };
+                if alpha.is_null() || beta.is_null() { return } // as in GEMM
                 // SAFETY: ABI caller provides readable scalar pointers and live matrices of the validated shape.
                 unsafe { gemm(shape, stored, if k == 0 { <$t>::default() } else { read_c(alpha) }, a, b, read_c(beta), c, $ops) };
             });

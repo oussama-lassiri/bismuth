@@ -65,13 +65,14 @@ unsafe fn read_c<T: Copy + Default>(p: *const T) -> T {
     if p.is_null() { T::default() } else { unsafe { p.read_unaligned() } }
 }
 macro_rules! cblas_gemm_impl {
-    ($name:ident, $ty:ty, $func:ident, $tr:ident, $ops:ident, $zero:expr, $one:expr, $alpha_arg:ty, $beta_arg:ty, $get_a:expr, $get_b:expr, $mul:expr) => {
+    ($name:ident, $ty:ty, $func:ident, $tr:ident, $ops:ident, $zero:expr, $one:expr, $alpha_arg:ty, $beta_arg:ty, $get_a:expr, $get_b:expr, $missing:expr, $mul:expr) => {
         #[no_mangle] pub unsafe extern "C" fn $name(
             order: c_int, ta: c_int, tb: c_int, m: BlasInt, n: BlasInt, k: BlasInt,
             alpha: $alpha_arg, a: *const $ty, lda: BlasInt, b: *const $ty, ldb: BlasInt, beta: $beta_arg, c: *mut $ty, ldc: BlasInt,
         ) {
             ffi(|| {
                 if bad_gemm(const { routine(stringify!($name)) }, order, ta, tb, m, n, k, lda, ldb, ldc) { return }
+                if ($missing)(alpha) || ($missing)(beta) { return }
                 if ta == 114 || tb == 114 {
                     let shape = gemm_extensions::Shape { order, trans: [ta, tb], size: [m, n, k], ld: [lda, ldb, ldc] };
                     let alpha = || ($get_a)(alpha);
@@ -128,10 +129,10 @@ macro_rules! cblas_gemm_impl {
         }
     };
 }
-cblas_gemm_impl!(cblas_dgemm, f64, gemm_f64, trans, D, 0.0, 1.0, f64, f64, |x| x, |x| x, |b, x| b * x);
-cblas_gemm_impl!(cblas_sgemm, f32, gemm_f32, trans, S, 0.0, 1.0, f32, f32, |x| x, |x| x, |b, x| b * x);
-cblas_gemm_impl!(cblas_zgemm, [f64; 2], zgemm, ctrans, Z, [0.0; 2], [1.0, 0.0], *const [f64; 2], *const [f64; 2], |p| unsafe { read_c(p) }, |p| unsafe { read_c(p) }, |b: [f64; 2], x: [f64; 2]| [b[0]*x[0] - b[1]*x[1], b[0]*x[1] + b[1]*x[0]]); // SAFETY: read_c takes null or an initialized scalar.
-cblas_gemm_impl!(cblas_cgemm, [f32; 2], cgemm, ctrans, C, [0.0; 2], [1.0, 0.0], *const [f32; 2], *const [f32; 2], |p| unsafe { read_c(p) }, |p| unsafe { read_c(p) }, |b: [f32; 2], x: [f32; 2]| [b[0]*x[0] - b[1]*x[1], b[0]*x[1] + b[1]*x[0]]); // SAFETY: read_c takes null or an initialized scalar.
+cblas_gemm_impl!(cblas_dgemm, f64, gemm_f64, trans, D, 0.0, 1.0, f64, f64, |x| x, |x| x, |_| false, |b, x| b * x);
+cblas_gemm_impl!(cblas_sgemm, f32, gemm_f32, trans, S, 0.0, 1.0, f32, f32, |x| x, |x| x, |_| false, |b, x| b * x);
+cblas_gemm_impl!(cblas_zgemm, [f64; 2], zgemm, ctrans, Z, [0.0; 2], [1.0, 0.0], *const [f64; 2], *const [f64; 2], |p| unsafe { read_c(p) }, |p| unsafe { read_c(p) }, |p: *const [f64; 2]| p.is_null(), |b: [f64; 2], x: [f64; 2]| [b[0]*x[0] - b[1]*x[1], b[0]*x[1] + b[1]*x[0]]); // SAFETY: read_c takes null or an initialized scalar.
+cblas_gemm_impl!(cblas_cgemm, [f32; 2], cgemm, ctrans, C, [0.0; 2], [1.0, 0.0], *const [f32; 2], *const [f32; 2], |p| unsafe { read_c(p) }, |p| unsafe { read_c(p) }, |p: *const [f32; 2]| p.is_null(), |b: [f32; 2], x: [f32; 2]| [b[0]*x[0] - b[1]*x[1], b[0]*x[1] + b[1]*x[0]]); // SAFETY: read_c takes null or an initialized scalar.
 fn storage(lay: Layout, m: usize, n: usize) -> (usize, usize) {
     if lay == Layout::ColMajor { (m, n) } else { (n, m) }
 }

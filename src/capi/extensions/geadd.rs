@@ -106,9 +106,10 @@ macro_rules! geadd_abi {
             if [m, n, lda, ldc].iter().any(|&p| !given(p)) { return }
             // SAFETY: Fortran supplies readable non-null scalars and live operands at their specified strides.
             ffi(|| unsafe {
-                let t = |p| matches!(rd_ch(p), b'T' | b'C');
-                let (ta, tc) = (t(ta), t(tc));
-                if bad_geadd(const { routine_with_space(stringify!($fortran)) }, 102, ta, tc, *m, *n, *lda, *ldc, true) { return }
+                let (name, sides) = (const { routine_with_space(stringify!($fortran)) }, [ta, tc].map(|p| ext_trans(rd_ch(p)).and_then(transpose_flags)));
+                let [ta, tc] = sides.map(|side| side.is_some_and(|(turned, _)| turned));
+                if bad_geadd(name, 102, ta, tc, *m, *n, *lda, *ldc, true)
+                    || invalid(name, &[(9, sides[0].is_none()), (10, sides[1].is_none())]) { return }
                 let Some((m, n)) = shape(*m, *n) else { return };
                 if m == 0 || n == 0 { return }
                 fastest!(add_matrix(Layout::ColMajor, ta, tc, m, n, read_c(alpha), a, *lda, read_c(beta), c, *ldc, $ops));
@@ -125,6 +126,20 @@ geadd_abi!(cblas_zgeadd, zgeadd_, [f64; 2], *const [f64; 2], read_c, CDOUBLE);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unknown_transposition_is_reported() {
+        let call = |ta: &std::ffi::CStr, tc: &std::ffi::CStr| {
+            let mut c = 5.0f64;
+            // SAFETY: 1 x 1 matrices and scalars by reference.
+            let seen = crate::capi::diagnostic::reported(|| unsafe { dgeadd_(&1, &1, &2.0, &3.0, &1, &1.0, &mut c, &1, ta.as_ptr(), tc.as_ptr()) });
+            (seen, c)
+        };
+        let named = |number| vec![("DGEADD".to_string(), number)];
+        assert_eq!(call(c"X", c"N"), (named(9), 5.0));
+        assert_eq!(call(c"N", c"?"), (named(10), 5.0));
+        for flag in [c"N", c"T", c"C", c"R", c"n", c"t"] { assert_eq!(call(flag, flag), (vec![], 11.0)) }
+    }
 
     #[test]
     fn every_layout_and_transposition_matches_the_definition() {
