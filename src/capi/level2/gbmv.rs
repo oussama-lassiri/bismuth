@@ -17,20 +17,22 @@ macro_rules! gbmv {
             order: c_int, trans: c_int, m: BlasInt, n: BlasInt, kl: BlasInt, ku: BlasInt, al: scalar_type!($mode, $t),
             a: *const $t, ld: BlasInt, x: *const $t, ix: BlasInt, be: scalar_type!($mode, $t), y: *mut $t, iy: BlasInt,
         ) {
-            if bad_gbmv(const { routine(stringify!($cblas)) }, order, trans, m, n, kl, ku, ld, ix, iy) { return }
-            let (Some(lay), Some((transpose, conjugate))) = (layout(order), operation(trans)) else { return };
-            if m <= 0 || n <= 0 { return }
-            let [Ok(ld), Ok(kl), Ok(ku), Ok(rows), Ok(cols)] = [ld, kl, ku, m, n].map(usize::try_from) else { return };
-            let Some(band) = kl.checked_add(ku).and_then(|k| k.checked_add(1)) else { return };
-            let (stored_cols, stored_upper) = if lay == Layout::RowMajor { (rows, kl) } else { (cols, ku) };
-            if !valid_extent::<$t>(band, stored_cols, ld) { return }
-            let (m, n, lower, upper) = if transpose { (n, m, ku, kl) } else { (m, n, kl, ku) };
-            let alpha = scalar!($mode, al);
-            let beta = scalar!($mode, be);
-            // In the band format, a step along a stored line skips one element less than `ld`.
-            let (rs, cs) = if transpose != (lay == Layout::RowMajor) { (ld - 1, 1) } else { (1, ld - 1) };
-            // SAFETY: the band extent is validated and only stored band entries are read.
-            unsafe { matrix_vector(m, n, alpha, beta, a, (stored_upper, rs, cs), (upper, lower), x, ix, y, iy, conjugate) };
+            ffi(|| {
+                if bad_gbmv(const { routine(stringify!($cblas)) }, order, trans, m, n, kl, ku, ld, ix, iy) { return }
+                let (Some(lay), Some((transpose, conjugate))) = (layout(order), operation(trans)) else { return };
+                if m <= 0 || n <= 0 { return }
+                let [Ok(ld), Ok(kl), Ok(ku), Ok(rows), Ok(cols)] = [ld, kl, ku, m, n].map(usize::try_from) else { return };
+                let Some(band) = kl.checked_add(ku).and_then(|k| k.checked_add(1)) else { return };
+                let (stored_cols, stored_upper) = if lay == Layout::RowMajor { (rows, kl) } else { (cols, ku) };
+                if !valid_extent::<$t>(band, stored_cols, ld) { return }
+                let (m, n, lower, upper) = if transpose { (n, m, ku, kl) } else { (m, n, kl, ku) };
+                let alpha = scalar!($mode, al);
+                let beta = scalar!($mode, be);
+                // In the band format, a step along a stored line skips one element less than `ld`.
+                let (rs, cs) = if transpose != (lay == Layout::RowMajor) { (ld - 1, 1) } else { (1, ld - 1) };
+                // SAFETY: the band extent is validated and only stored band entries are read.
+                unsafe { matrix_vector(m, n, alpha, beta, a, (stored_upper, rs, cs), (upper, lower), x, ix, y, iy, conjugate) };
+            });
         }
 
         #[no_mangle] pub unsafe extern "C" fn $fortran(
@@ -38,14 +40,16 @@ macro_rules! gbmv {
             al: *const $t, a: *const $t, ld: *const BlasInt, x: *const $t, ix: *const BlasInt,
             be: *const $t, y: *mut $t, iy: *const BlasInt,
         ) {
-            if ![m, n, kl, ku, ld, ix, iy].into_iter().all(given) { return }
-            // SAFETY: Fortran callers pass readable flags, dimensions, and increments by reference.
-            let (m, n, kl, ku, ld, ix, iy, trans) = unsafe { (*m, *n, *kl, *ku, *ld, *ix, *iy, f_blas_tr(rd_ch(trans)).unwrap_or(0)) };
-            if bad_gbmv(const { routine(stringify!($fortran)) }, 102, trans, m, n, kl, ku, ld, ix, iy) { return }
-            if m <= 0 || n <= 0 { return }
-            let (al, be) = (forward!($mode, al), forward!($mode, be));
-            // SAFETY: column-major CBLAS validates the structures supplied by the Fortran caller.
-            unsafe { $cblas(102, trans, m, n, kl, ku, al, a, ld, x, ix, be, y, iy) };
+            ffi(|| {
+                if ![m, n, kl, ku, ld, ix, iy].into_iter().all(given) { return }
+                // SAFETY: Fortran callers pass readable flags, dimensions, and increments by reference.
+                let (m, n, kl, ku, ld, ix, iy, trans) = unsafe { (*m, *n, *kl, *ku, *ld, *ix, *iy, f_blas_tr(rd_ch(trans)).unwrap_or(0)) };
+                if bad_gbmv(const { routine(stringify!($fortran)) }, 102, trans, m, n, kl, ku, ld, ix, iy) { return }
+                if m <= 0 || n <= 0 { return }
+                let (al, be) = (forward!($mode, al), forward!($mode, be));
+                // SAFETY: column-major CBLAS validates the structures supplied by the Fortran caller.
+                unsafe { $cblas(102, trans, m, n, kl, ku, al, a, ld, x, ix, be, y, iy) };
+            });
         }
     };
 }

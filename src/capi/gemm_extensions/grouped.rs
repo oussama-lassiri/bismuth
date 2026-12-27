@@ -69,11 +69,13 @@ macro_rules! grouped {
             alpha: *const $t, a: *const *const $t, lda: *const BlasInt, b: *const *const $t, ldb: *const BlasInt,
             beta: *const $t, c: *const *mut $t, ldc: *const BlasInt, count: BlasInt, sizes: *const BlasInt,
         ) {
-            let Ok(groups) = usize::try_from(count) else { return };
-            if ![ta, tb].into_iter().all(|p| array_ok(p, groups)) { return }
-            let data = Grouped { dimensions: [m, n, k], ld: [lda, ldb, ldc], scalars: [alpha, beta], a, b, c, sizes };
-            // SAFETY: validated flag array extent; the caller initializes one entry per group.
-            unsafe { run(const { routine_with_space(stringify!($cblas)) }, order, count, data, |g| [ta.add(g).read_unaligned(), tb.add(g).read_unaligned()], $ops) };
+            ffi(|| {
+                let Ok(groups) = usize::try_from(count) else { return };
+                if ![ta, tb].into_iter().all(|p| array_ok(p, groups)) { return }
+                let data = Grouped { dimensions: [m, n, k], ld: [lda, ldb, ldc], scalars: [alpha, beta], a, b, c, sizes };
+                // SAFETY: validated flag array extent; the caller initializes one entry per group.
+                unsafe { run(const { routine_with_space(stringify!($cblas)) }, order, count, data, |g| [ta.add(g).read_unaligned(), tb.add(g).read_unaligned()], $ops) };
+            });
         }
 
         #[no_mangle] pub unsafe extern "C" fn $fortran(
@@ -81,15 +83,17 @@ macro_rules! grouped {
             alpha: *const $t, a: *const *const $t, lda: *const BlasInt, b: *const *const $t, ldb: *const BlasInt,
             beta: *const $t, c: *const *mut $t, ldc: *const BlasInt, count: *const BlasInt, sizes: *const BlasInt,
         ) {
-            if !array_ok(count, 1) { return }
-            // SAFETY: Fortran caller provides the group count by reference.
-            let count = unsafe { count.read_unaligned() };
-            let Ok(groups) = usize::try_from(count) else { return };
-            if ![ta, tb].into_iter().all(|p| array_ok(p, groups)) { return }
-            let data = Grouped { dimensions: [m, n, k], ld: [lda, ldb, ldc], scalars: [alpha, beta], a, b, c, sizes };
-            // SAFETY: validated flag array extent; the caller initializes one entry per group.
-            unsafe { run(const { routine_with_space(stringify!($fortran)) }, 102, count, data,
-                |g| [batch_trans(rd_ch(ta.add(g))), batch_trans(rd_ch(tb.add(g)))], $ops) };
+            ffi(|| {
+                if !array_ok(count, 1) { return }
+                // SAFETY: Fortran caller provides the group count by reference.
+                let count = unsafe { count.read_unaligned() };
+                let Ok(groups) = usize::try_from(count) else { return };
+                if ![ta, tb].into_iter().all(|p| array_ok(p, groups)) { return }
+                let data = Grouped { dimensions: [m, n, k], ld: [lda, ldb, ldc], scalars: [alpha, beta], a, b, c, sizes };
+                // SAFETY: validated flag array extent; the caller initializes one entry per group.
+                unsafe { run(const { routine_with_space(stringify!($fortran)) }, 102, count, data,
+                    |g| [batch_trans(rd_ch(ta.add(g))), batch_trans(rd_ch(tb.add(g)))], $ops) };
+            });
         }
     };
 }

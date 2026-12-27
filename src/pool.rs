@@ -61,8 +61,13 @@ static POOL: PerProcess<Pool> = PerProcess::new();
 const SPIN: Duration = Duration::from_micros(100);
 thread_local!(static IN_JOB: Cell<bool> = const { Cell::new(false) }); // true while this thread runs a job closure
 struct InJob(bool); // sets IN_JOB while alive; drop (also on unwind) restores the previous value
-impl InJob { fn enter() -> Self { InJob(IN_JOB.replace(true)) } }
-impl Drop for InJob { fn drop(&mut self) { IN_JOB.set(self.0) } }
+// Exit handlers and destructors of static C++ objects can run when this thread's storage is already gone, hence `try_with`.
+impl InJob { fn enter() -> Self { InJob(IN_JOB.try_with(|j| j.replace(true)).unwrap_or(false)) } }
+impl Drop for InJob { fn drop(&mut self) { let _ = IN_JOB.try_with(|j| j.set(self.0)); } }
+fn in_job() -> bool { IN_JOB.try_with(Cell::get).unwrap_or(false) }
+/// Counts a worker as done when dropped, also on unwind, because the caller waits for every worker that began.
+struct Done<'a>(&'a AtomicUsize);
+impl Drop for Done<'_> { fn drop(&mut self) { self.0.fetch_add(1, Release); } }
 /// Lends out this thread's scratch. A reentrant call from its scheduler gets fresh memory, and so does a call after the
 /// thread gave its scratch back: `atexit` handlers and destructors of static C++ objects run that late.
 pub(crate) fn with_scratch<S: Default + 'static, R>(
@@ -153,7 +158,7 @@ fn workers() -> &'static [Worker] {
 }
 /// Threads to use for parallel work: 1 inside a job (nested calls run serially on their thread).
 pub(crate) fn threads() -> usize {
-    if IN_JOB.get() { return 1 }
+    if in_job() { return 1 }
     #[cfg(feature = "capi")]
     { capi::limit() }
     #[cfg(not(feature = "capi"))]
@@ -171,14 +176,14 @@ fn worker(pool: &Pool, i: usize, asleep: &AtomicBool) {
             #[cfg(test)]
             while HOLD.load(Relaxed) { std::thread::yield_now() }
             if begin(pool, e) {
+                let _done = Done(&pool.done); // declared first, so it drops last
                 // SAFETY: `begin` counted this worker while the job was open. The caller keeps `f` alive and `job`
                 // unchanged until `done` counts it too, which happens only after its last use of `f`.
                 let f = unsafe { &*(*pool.job.get()).unwrap() };
                 let _j = InJob::enter(); // until this job's bookkeeping ends
                 // Never drop a panic payload before signaling completion. Its
                 // destructor may itself panic, stranding the waiting caller.
-                if let Err(p) = catch_unwind(AssertUnwindSafe(f)) { pool.panics.lock().unwrap().push(p); }
-                pool.done.fetch_add(1, Release);
+                if let Err(p) = catch_unwind(AssertUnwindSafe(f)) { pool.panics.lock().unwrap_or_else(|e| e.into_inner()).push(p); }
             }
             last = Instant::now();
         } else if last.elapsed() < SPIN {
@@ -232,13 +237,13 @@ impl Dispatch {
     #[cfg(target_arch = "x86_64")]
     pub(crate) fn custom(&self) -> bool {
         #[cfg(feature = "capi")]
-        { self.callback.is_some() && !IN_JOB.get() }
+        { self.callback.is_some() && !in_job() }
         #[cfg(not(feature = "capi"))]
         { false }
     }
 
     pub(crate) fn run(&self, threads: usize, f: &(dyn Fn() + Sync)) {
-        if IN_JOB.get() { return f() }
+        if in_job() { return f() }
         #[cfg(feature = "capi")]
         {
             let threads = threads.min(capi::limit());
@@ -268,7 +273,7 @@ fn run_native(threads: usize, f: &(dyn Fn() + Sync)) {
     while pool.done.load(Acquire) < begun {
         if spins < 1 << 14 { spins += 1; std::hint::spin_loop() } else { std::thread::yield_now() }
     }
-    let errors = std::mem::take(&mut *pool.panics.lock().unwrap());
+    let errors = std::mem::take(&mut *pool.panics.lock().unwrap_or_else(|e| e.into_inner()));
     drop(busy);
     finish_job(mine.err(), errors);
 }
@@ -285,7 +290,7 @@ fn finish_job(primary: Option<Box<dyn Any + Send>>, mut errors: Vec<Box<dyn Any 
 }
 /// Runs `f` on the caller and every already-spawned pool worker (blocking until active work finishes).
 pub(crate) fn for_each_worker(f: &(dyn Fn() + Sync)) {
-    if IN_JOB.get() { return f() }
+    if in_job() { return f() }
     let pool = &*POOL;
     let busy = pool.busy.lock().unwrap_or_else(|e| e.into_inner());
     let p = pool.workers.get().map_or(1, |workers| workers.len() + 1);
@@ -346,8 +351,8 @@ mod capi {
     #[no_mangle]
     pub unsafe extern "C" fn openblas_set_num_threads_(threads: *const c_int) {
         if !threads.is_null() {
-            // SAFETY: Fortran callers pass a readable LP64 integer by reference.
-            openblas_set_num_threads(unsafe { *threads });
+            // SAFETY: Fortran callers pass a readable LP64 integer by reference; it may lie at any address.
+            openblas_set_num_threads(unsafe { threads.read_unaligned() });
         }
     }
 

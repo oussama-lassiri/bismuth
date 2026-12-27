@@ -9,11 +9,13 @@ macro_rules! three_m {
             alpha: *const $t, a: *const $t, lda: BlasInt, b: *const $t, ldb: BlasInt,
             beta: *const $t, c: *mut $t, ldc: BlasInt,
         ) {
-            let shape = Shape { order, trans: [ta, tb], size: [m, n, k], ld: [lda, ldb, ldc] };
-            if shape.invalid(const { routine_with_space(stringify!($cblas)) }) { return }
-            let Some(stored) = shape.storage::<$t>() else { return };
-            // SAFETY: ABI caller provides readable scalar pointers and live matrices of the validated shape.
-            unsafe { gemm(shape, stored, if k == 0 { <$t>::default() } else { read_c(alpha) }, a, b, read_c(beta), c, $ops) };
+            ffi(|| {
+                let shape = Shape { order, trans: [ta, tb], size: [m, n, k], ld: [lda, ldb, ldc] };
+                if shape.invalid(const { routine_with_space(stringify!($cblas)) }) { return }
+                let Some(stored) = shape.storage::<$t>() else { return };
+                // SAFETY: ABI caller provides readable scalar pointers and live matrices of the validated shape.
+                unsafe { gemm(shape, stored, if k == 0 { <$t>::default() } else { read_c(alpha) }, a, b, read_c(beta), c, $ops) };
+            });
         }
 
         #[no_mangle] pub unsafe extern "C" fn $fortran(
@@ -21,9 +23,11 @@ macro_rules! three_m {
             alpha: *const $t, a: *const $t, lda: *const BlasInt, b: *const $t, ldb: *const BlasInt,
             beta: *const $t, c: *mut $t, ldc: *const BlasInt,
         ) {
-            if ![m, n, k, lda, ldb, ldc].into_iter().all(given) { return }
-            // SAFETY: ABI caller provides the flag and dimension scalars by reference.
-            unsafe { $cblas(102, batch_trans(rd_ch(ta)), batch_trans(rd_ch(tb)), *m, *n, *k, alpha, a, *lda, b, *ldb, beta, c, *ldc) };
+            ffi(|| {
+                if ![m, n, k, lda, ldb, ldc].into_iter().all(given) { return }
+                // SAFETY: ABI caller provides the flag and dimension scalars by reference.
+                unsafe { $cblas(102, batch_trans(rd_ch(ta)), batch_trans(rd_ch(tb)), *m, *n, *k, alpha, a, *lda, b, *ldb, beta, c, *ldc) };
+            });
         }
     };
 }

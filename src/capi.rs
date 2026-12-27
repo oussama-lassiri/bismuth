@@ -289,6 +289,7 @@ unsafe fn copy_fill<T: Copy>(
     n: usize,
     fill: bool,
 ) {
+    if m == 0 || n == 0 { return } // the pointers may be null
     const CHUNK: usize = 16;
     // `AtomicPtr` only makes the two base addresses shareable between workers.
     let (src, dst) = (AtomicPtr::new(src.cast_mut()), AtomicPtr::new(dst));
@@ -326,12 +327,12 @@ unsafe fn copy_fill<T: Copy>(
     }
 }
 
-/// Whether `m x n` cells at `p` form one gap-free, aligned block that a slice may cover.
+/// Whether `m x n` cells at `p` form one gap-free, aligned block that a slice may cover. A null pointer never does.
 fn is_packed<T>(p: *const T, m: usize, n: usize, ld: usize) -> bool {
     let bytes = m
         .checked_mul(n)
         .and_then(|len| len.checked_mul(size_of::<T>()));
-    (ld == m || n == 1) && p.is_aligned() && bytes.is_some_and(|b| b <= isize::MAX as usize)
+    (ld == m || n == 1) && !p.is_null() && p.is_aligned() && bytes.is_some_and(|b| b <= isize::MAX as usize)
 }
 
 /// Read-only `m x n` operand with leading dimension `m`: borrowed if packed, else a compact copy.
@@ -364,6 +365,22 @@ fn compact_copy_is_zero_outside_the_live_cells() {
             for (k, &x) in copy.iter().enumerate() {
                 assert_eq!(x, if live_rows(part, n, k / n).contains(&(k % n)) { 2.0 } else { 0.0 }, "n {n} cell {k}");
             }
+        }
+    }
+}
+
+#[test]
+fn a_null_operand_without_cells_is_an_empty_slice() {
+    let none = std::ptr::null_mut::<f64>();
+    assert!(!is_packed(none, 0, 1, 0) && !is_packed(none, 0, 0, 0) && is_packed(&1.0, 1, 1, 1));
+    for (m, n, ld) in [(0, 1, 0), (0, 5, 3), (4, 0, 4), (0, 0, 0)] {
+        // SAFETY: no cell is read or written.
+        unsafe {
+            assert!(col_ref(none, m, n, ld).is_empty());
+            for part in [None, Some(Uplo::Upper)] {
+                if part.is_none() || m == n { assert!(ColMut::new(none, part, m, n, ld, false).slice().is_empty()) }
+            }
+            assert!(ColMut::zeroed(none, None, m, n, ld).slice().is_empty());
         }
     }
 }

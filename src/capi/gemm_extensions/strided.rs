@@ -56,12 +56,14 @@ macro_rules! strided {
             alpha: scalar_type!($mode, $t), a: *const $t, lda: BlasInt, sa: BlasInt,
             b: *const $t, ldb: BlasInt, sb: BlasInt, beta: scalar_type!($mode, $t), c: *mut $t, ldc: BlasInt, sc: BlasInt, count: BlasInt,
         ) {
-            let shape = Shape { order, trans: [ta, tb], size: [m, n, k], ld: [lda, ldb, ldc] };
-            if count <= 0 || shape.invalid(const { routine_with_space(stringify!($cblas)) }) || m == 0 || n == 0 { return }
-            let alpha = if k == 0 { <$t>::default() } else { scalar!($mode, alpha) };
-            let beta = scalar!($mode, beta);
-            // SAFETY: run validates member sizes before accessing caller-provided matrices.
-            unsafe { run(shape, alpha, a, b, beta, c, [sa, sb, sc], count, $ops) };
+            ffi(|| {
+                let shape = Shape { order, trans: [ta, tb], size: [m, n, k], ld: [lda, ldb, ldc] };
+                if count <= 0 || shape.invalid(const { routine_with_space(stringify!($cblas)) }) || m == 0 || n == 0 { return }
+                let alpha = if k == 0 { <$t>::default() } else { scalar!($mode, alpha) };
+                let beta = scalar!($mode, beta);
+                // SAFETY: run validates member sizes before accessing caller-provided matrices.
+                unsafe { run(shape, alpha, a, b, beta, c, [sa, sb, sc], count, $ops) };
+            });
         }
 
         #[no_mangle] pub unsafe extern "C" fn $fortran(
@@ -70,18 +72,20 @@ macro_rules! strided {
             b: *const $t, ldb: *const BlasInt, sb: *const BlasInt, beta: *const $t,
             c: *mut $t, ldc: *const BlasInt, sc: *const BlasInt, count: *const BlasInt,
         ) {
-            if ![m, n, k, lda, ldb, ldc, sa, sb, sc, count].into_iter().all(given) { return }
-            // SAFETY: the Fortran caller provides the dimensions and transposition flags by reference.
-            let (ta, tb, m, n, k, lda, ldb, ldc, count) = unsafe {
-                (batch_trans(rd_ch(ta)), batch_trans(rd_ch(tb)), *m, *n, *k, *lda, *ldb, *ldc, *count)
-            };
-            let shape = Shape { order: 102, trans: [ta, tb], size: [m, n, k], ld: [lda, ldb, ldc] };
-            if count <= 0 || shape.invalid(const { routine_with_space(stringify!($fortran)) }) || m == 0 || n == 0 { return }
-            let unused = <$t>::default();
-            let alpha = if k == 0 { &unused } else { alpha };
-            let (alpha, beta) = (forward!($mode, alpha), forward!($mode, beta));
-            // SAFETY: forward passes the referenced scalars to the checked column-major CBLAS routine.
-            unsafe { $cblas(102, ta, tb, m, n, k, alpha, a, lda, *sa, b, ldb, *sb, beta, c, ldc, *sc, count) };
+            ffi(|| {
+                if ![m, n, k, lda, ldb, ldc, sa, sb, sc, count].into_iter().all(given) { return }
+                // SAFETY: the Fortran caller provides the dimensions and transposition flags by reference.
+                let (ta, tb, m, n, k, lda, ldb, ldc, count) = unsafe {
+                    (batch_trans(rd_ch(ta)), batch_trans(rd_ch(tb)), *m, *n, *k, *lda, *ldb, *ldc, *count)
+                };
+                let shape = Shape { order: 102, trans: [ta, tb], size: [m, n, k], ld: [lda, ldb, ldc] };
+                if count <= 0 || shape.invalid(const { routine_with_space(stringify!($fortran)) }) || m == 0 || n == 0 { return }
+                let unused = <$t>::default();
+                let alpha = if k == 0 { &unused } else { alpha };
+                let (alpha, beta) = (forward!($mode, alpha), forward!($mode, beta));
+                // SAFETY: forward passes the referenced scalars to the checked column-major CBLAS routine.
+                unsafe { $cblas(102, ta, tb, m, n, k, alpha, a, lda, *sa, b, ldb, *sb, beta, c, ldc, *sc, count) };
+            });
         }
     };
 }
